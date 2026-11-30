@@ -38,7 +38,7 @@ const userSchema = new mongoose.Schema(
     },
     role: {
       type: String,
-      enum: ['CUSTOMER', 'VIP', 'ADMIN'],
+      enum: ['CUSTOMER', 'VIP', 'STAFF', 'ADMIN'],
       default: 'CUSTOMER',
     },
     tier: {

@@ -1,10 +1,34 @@
-import { useState } from 'react';
-import { Armchair, Bot, ChartNoAxesColumn, Clapperboard, Globe, PanelLeftClose, PanelLeftOpen, Ticket } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { Armchair, Bot, ChartNoAxesColumn, Clapperboard, Globe, Headphones, PanelLeftClose, PanelLeftOpen, Ticket } from 'lucide-react';
 import { NavLink, Link, useLocation } from 'react-router-dom';
+import api from '../../services/api';
 
 const SidebarAdmin = () => {
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
+  const [cskhBadge, setCskhBadge] = useState(0);
+
+  useEffect(() => {
+    let mounted = true;
+    const loadUnread = async () => {
+      try {
+        const res = await api.get('/support/admin/unread-summary');
+        if (mounted && res.data) {
+          setCskhBadge(Number(res.data.unreadConversations || 0));
+        }
+      } catch {
+        // Bỏ qua nếu chưa kết nối
+      }
+    };
+    loadUnread();
+    const timer = setInterval(loadUnread, 8000);
+    window.addEventListener('cskhSummaryChanged', loadUnread);
+    return () => {
+      mounted = false;
+      clearInterval(timer);
+      window.removeEventListener('cskhSummaryChanged', loadUnread);
+    };
+  }, []);
 
   const navItems = [
     {
@@ -30,6 +54,13 @@ const SidebarAdmin = () => {
       label: 'Vé & Khách hàng',
       icon: Ticket,
       isActiveExtra: ['/admin/bookings', '/admin/check-in', '/admin/users', '/admin/concessions', '/admin/promotions'].includes(location.pathname),
+    },
+    {
+      to: '/admin/support-chat',
+      label: 'CSKH Trực tuyến',
+      icon: Headphones,
+      badge: cskhBadge,
+      isActiveExtra: location.pathname.startsWith('/admin/support-chat'),
     },
     {
       to: '/admin/chatbot',
@@ -72,8 +103,24 @@ const SidebarAdmin = () => {
                 }`;
               }}
             >
-              <item.icon size={19} className="shrink-0" />
-              {!collapsed && <span className="ml-2 hidden truncate md:inline">{item.label}</span>}
+              <div className="relative shrink-0">
+                <item.icon size={19} className="shrink-0" />
+                {collapsed && item.badge > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center">
+                    {item.badge > 9 ? '9+' : item.badge}
+                  </span>
+                )}
+              </div>
+              {!collapsed && (
+                <span className="ml-2 hidden truncate md:flex md:items-center md:justify-between md:flex-1">
+                  <span className="truncate">{item.label}</span>
+                  {item.badge > 0 && (
+                    <span className="ml-1.5 px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black leading-none">
+                      {item.badge}
+                    </span>
+                  )}
+                </span>
+              )}
             </NavLink>
           );
         })}

@@ -33,6 +33,7 @@ const UserManagePage = lazy(() => import('./pages/admin/UserManagePage'));
 const ConcessionManagePage = lazy(() => import('./pages/admin/ConcessionManagePage'));
 const PromotionManagePage = lazy(() => import('./pages/admin/PromotionManagePage'));
 const ChatbotManagePage = lazy(() => import('./pages/admin/ChatbotManagePage'));
+const SupportChatManagePage = lazy(() => import('./pages/admin/SupportChatManagePage'));
 
 const RouteLoadingFallback = () => (
   <div className="min-h-screen bg-[#070B1E] flex items-center justify-center text-slate-300 text-sm">
@@ -93,6 +94,7 @@ function App() {
           <Route path="/admin/movies" element={<MovieManagePage />} />
           <Route path="/admin/rooms" element={<RoomManagePage />} />
           <Route path="/admin/seats" element={<SeatManagePage />} />
+          <Route path="/admin/support-chat" element={<SupportChatManagePage />} />
           <Route path="/admin/chatbot" element={<ChatbotManagePage />} />
 
           {/* Các đường dẫn quản trị và chuyển hướng cũ */}

@@ -84,6 +84,12 @@ const SupportPage = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [ticketResult, setTicketResult] = useState(null);
 
+  // State tra cứu phản hồi phiếu hỗ trợ
+  const [lookupCode, setLookupCode] = useState('');
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [lookupData, setLookupData] = useState(null);
+  const [lookupError, setLookupError] = useState('');
+
   // Tải danh sách FAQ từ API Backend MongoDB
   useEffect(() => {
     const fetchFaqs = async () => {
@@ -185,10 +191,33 @@ const SupportPage = () => {
     }
   };
 
-  // Mở Chat Widget AI
+  // Mở Chat Widget AI hoặc Chat trực tiếp Nhân viên CSKH
   const handleOpenAiChat = () => {
-    const chatTrigger = document.querySelector('[data-chat-toggle="true"]');
-    if (chatTrigger) chatTrigger.click();
+    window.dispatchEvent(new CustomEvent('openChatWidget', { detail: { mode: 'AI' } }));
+  };
+
+  const handleOpenStaffChat = () => {
+    window.dispatchEvent(new CustomEvent('openChatWidget', { detail: { mode: 'STAFF' } }));
+  };
+
+  const handleLookupTicket = async (e) => {
+    e.preventDefault();
+    if (!lookupCode.trim()) return;
+    try {
+      setLookupLoading(true);
+      setLookupError('');
+      setLookupData(null);
+      const res = await api.get('/support/tickets/lookup', {
+        params: { ticketCode: lookupCode.trim() },
+      });
+      if (res.data?.ticket) {
+        setLookupData(res.data.ticket);
+      }
+    } catch (err) {
+      setLookupError(err.response?.data?.message || 'Không tìm thấy mã phiếu hỗ trợ này.');
+    } finally {
+      setLookupLoading(false);
+    }
   };
 
   // Chọn nhanh mục thuê rạp / vé đoàn
@@ -299,14 +328,25 @@ const SupportPage = () => {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleOpenAiChat}
-            className="shrink-0 bg-gradient-to-r from-[#F4A5FF] via-[#A855F7] to-[#42DFFF] text-[#0B1026] font-black text-xs px-4 py-2.5 rounded-xl hover:brightness-110 transition-all flex items-center gap-1.5 cursor-pointer"
-          >
-            <span>✨</span>
-            <span>Mở Chat AI</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleOpenStaffChat}
+              className="bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-200 font-black text-xs px-4 py-2.5 rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
+            >
+              <span>🎧</span>
+              <span>Nhắn tin Nhân viên CSKH</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenAiChat}
+              className="bg-gradient-to-r from-[#F4A5FF] via-[#A855F7] to-[#42DFFF] text-[#0B1026] font-black text-xs px-4 py-2.5 rounded-xl hover:brightness-110 transition-all flex items-center gap-1.5 cursor-pointer"
+            >
+              <span>✨</span>
+              <span>Mở Chat AI</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -463,8 +503,62 @@ const SupportPage = () => {
             )}
           </div>
 
-          {/* CỘT PHẢI (5 cols): FORM GỬI YÊU CẦU & THÔNG TIN RẠP */}
+          {/* CỘT PHẢI (5 cols): TRA CỨU PHIẾU, FORM GỬI YÊU CẦU & THÔNG TIN RẠP */}
           <div ref={ticketFormRef} className="lg:col-span-5 space-y-4">
+            {/* Tra cứu nhanh phản hồi của Nhân viên CSKH theo mã phiếu */}
+            <div className="bg-[var(--bg-secondary)] border border-[#AA9BFF]/20 rounded-2xl p-4 space-y-2.5 shadow-lg">
+              <h3 className="text-xs sm:text-sm font-black text-white flex items-center gap-2">
+                <span>🔎</span>
+                <span>Tra cứu phản hồi phiếu hỗ trợ</span>
+              </h3>
+              <form onSubmit={handleLookupTicket} className="flex gap-2">
+                <input
+                  type="text"
+                  value={lookupCode}
+                  onChange={(e) => setLookupCode(e.target.value)}
+                  placeholder="Nhập mã phiếu (VD: SPT-123456-VN)"
+                  className="flex-1 bg-[var(--bg-main)] border border-[#AA9BFF]/25 rounded-xl px-3 py-2 text-xs text-white placeholder-[#BEC5E5]/45 focus:outline-none focus:border-[#42DFFF]"
+                />
+                <button
+                  type="submit"
+                  disabled={lookupLoading || !lookupCode.trim()}
+                  className="px-3.5 py-2 rounded-xl bg-[#20204B] hover:bg-[#2a2a60] border border-[#AA9BFF]/30 text-xs font-bold text-[#83F5FF] cursor-pointer disabled:opacity-40"
+                >
+                  {lookupLoading ? 'Đang tra...' : 'Kiểm tra'}
+                </button>
+              </form>
+              {lookupError && <p className="text-xs text-rose-400 font-semibold">{lookupError}</p>}
+              {lookupData && (
+                <div className="p-3 rounded-xl bg-[var(--bg-main)] border border-[#AA9BFF]/25 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono font-bold text-[#42DFFF]">#{lookupData.ticketCode}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                        lookupData.status === 'RESOLVED'
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'bg-amber-500/20 text-amber-300'
+                      }`}
+                    >
+                      {lookupData.status === 'RESOLVED' ? 'Đã có phản hồi' : 'Đang chờ xử lý'}
+                    </span>
+                  </div>
+                  <p className="text-[var(--text-muted)] line-clamp-2">Yêu cầu: {lookupData.content}</p>
+                  {lookupData.staffReply ? (
+                    <div className="pt-1.5 border-t border-[#AA9BFF]/15 text-emerald-200">
+                      <strong className="text-emerald-400">
+                        🎧 Phản hồi từ {lookupData.repliedBy || 'CSKH'}:
+                      </strong>{' '}
+                      {lookupData.staffReply}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-amber-300">
+                      Chuyên viên CSKH đang xử lý yêu cầu của bạn. Bạn cũng có thể bấm &quot;Nhắn tin Nhân viên CSKH&quot; ở trên để chat trực tiếp!
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+
             {/* Form gửi yêu cầu */}
             <div className="bg-[var(--bg-secondary)] border border-[#AA9BFF]/20 rounded-2xl p-5 space-y-3.5 shadow-lg">
               <div className="flex items-center justify-between">

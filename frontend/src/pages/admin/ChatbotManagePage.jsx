@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import SidebarAdmin from '../../components/admin/SidebarAdmin';
 import TopbarAdmin from '../../components/admin/TopbarAdmin';
 import api from '../../services/api';
@@ -256,7 +257,13 @@ const ChatbotManagePage = () => {
               </p>
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Link
+                to="/admin/support-chat"
+                className="bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 px-3.5 py-2 rounded-xl text-xs font-bold border border-cyan-400/40 transition-all cursor-pointer"
+              >
+                🎧 Mở Hộp thư Chat CSKH trực tiếp
+              </Link>
               <button
                 type="button"
                 onClick={handleToggleBotEnabled}

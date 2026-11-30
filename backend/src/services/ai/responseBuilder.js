@@ -380,13 +380,13 @@ export const buildVerifiedDatabaseResponse = ({
   const lower = String(userMessage || '').toLowerCase().trim();
 
   // =========================================================================
-  // -1. OUT_OF_SCOPE (Câu hỏi ngoài phạm vi rạp chiếu phim)
+  // -1. OUT_OF_SCOPE (Câu hỏi ngoài phạm vi phim/rạp -> kèm nút nhắn nhân viên CSKH)
   // =========================================================================
   if (intent === INTENTS.OUT_OF_SCOPE) {
     return {
       reply: isEn
-        ? `I only assist with movies, showtimes, seat availability, ticket booking, and policies at **${cinemaName}**. Let me know if you need help checking movies or showtimes!`
-        : `Mình chỉ hỗ trợ tra cứu phim, lịch chiếu, ghế trống, đặt vé và chính sách tại **${cinemaName}** — bạn cần mình kiểm tra thông tin phim hay suất chiếu nào không?`,
+        ? `This topic is outside my automated movie & showtime lookup at **${cinemaName}**. If you need further assistance, please click below to message our CSKH staff directly:\n\n[🎧 Chat with CSKH Staff ➔](#live-staff-chat)`
+        : `Dạ nội dung này nằm ngoài phạm vi tra cứu phim và lịch chiếu tự động tại **${cinemaName}**. Bạn có thể bấm vào nút bên dưới để nhắn tin trực tiếp với **Nhân viên CSKH** hỗ trợ cho mình nhé:\n\n[🎧 Nhắn tin với nhân viên CSKH ➔](#live-staff-chat)`,
       movieCard: null,
       movieCards: [],
       quickReplies: [],
@@ -2549,13 +2549,13 @@ export const buildVerifiedDatabaseResponse = ({
       };
     }
 
-    // 9.5: Gặp nhân viên hỗ trợ
+    // 9.5: Gặp / Chat với nhân viên hỗ trợ
     if (entities.policySubType === 'LIVE_AGENT') {
       if (handoffTicket?.ticketCode) {
         return {
           reply: isEn
-            ? `🎧 **Support Request Created:**\n• **Ticket Code:** **\`${handoffTicket.ticketCode}\`**\n• **Conversation Forwarded:** Your recent chat context has been sent to our Customer Support queue.\n• **Connection Status:** **Waiting for a support agent to pick up** *(live in-chat human takeover is not yet active; an agent will contact you via your registered phone/email shortly)*.\n• **Direct Channels:** Hotline **${cinemaHotline}** (${cinemaHours}) | Email: **support@davenor.vn** | [Support Center ➔](/support)`
-            : `🎧 **Đã tạo yêu cầu kết nối nhân viên hỗ trợ:**\n• **Mã phiếu hỗ trợ:** **\`${handoffTicket.ticketCode}\`**\n• **Chuyển tiếp hội thoại:** Nội dung cuộc trò chuyện đã được gửi tới hàng đợi Chăm sóc khách hàng.\n• **Trạng thái kết nối:** **Đang chờ nhân viên tiếp nhận** *(hiện khung chat chưa kết nối trực tiếp tức thời với nhân viên thật; chuyên viên sẽ liên hệ lại qua SĐT/Email tài khoản của bạn trong khoảng 15 phút)*.\n• **Kênh liên hệ trực tiếp ngay lập tức:** Hotline **${cinemaHotline}** (${cinemaHours}) | Email: **support@davenor.vn** | [Trung tâm Hỗ trợ ➔](/support)`,
+            ? `D'AVENOR Customer Support has noted your request (Code: **\`${handoffTicket.ticketCode}\`**). Please click the button below to chat directly 1-on-1 with our **CSKH Staff** *(Hotline: **${cinemaHotline}** • Email: **support@davenor.vn**)*:\n\n[🎧 Chat with CSKH Staff ➔](#live-staff-chat)`
+            : `Dạ mình đã ghi nhận yêu cầu kết nối của bạn (Mã phiếu: **\`${handoffTicket.ticketCode}\`**). Bạn vui lòng bấm nút bên dưới để trò chuyện trực tiếp 1-1 với **Nhân viên CSKH ${cinemaName}** nhé *(Hotline: **${cinemaHotline}** • Email: **support@davenor.vn**)*:\n\n[🎧 Nhắn tin với nhân viên CSKH ➔](#live-staff-chat)`,
           movieCard: null,
           movieCards: [],
           quickReplies: [],
@@ -2565,8 +2565,8 @@ export const buildVerifiedDatabaseResponse = ({
 
       return {
         reply: isEn
-          ? `🎧 **Connect with ${cinemaName} Customer Support:**\nLive agent chat takeover is not directly active inside this widget yet, so please reach our staff directly through our official channels:\n• 📞 **Hotline:** **${cinemaHotline}** (${cinemaHours})\n• ✉️ **Email:** **support@davenor.vn**\n• 📝 **Online Support Request:** [Submit a Support Ticket ➔](/support) *(staff response within ~15 mins)*\n• 📍 **Counter:** ${primaryCinema.address}`
-          : `🎧 **Liên hệ Nhân viên Hỗ trợ ${cinemaName}:**\nHiện khung chat chưa tích hợp kết nối chat trực tiếp tức thời với nhân viên, bạn vui lòng liên hệ trực tiếp đội ngũ hỗ trợ qua các kênh chính thức sau:\n• 📞 **Hotline:** **${cinemaHotline}** (${cinemaHours})\n• ✉️ **Email:** **support@davenor.vn**\n• 📝 **Gửi phiếu yêu cầu cho nhân viên:** [Mở Trung tâm Hỗ trợ ➔](/support) *(nhân viên phản hồi trong ~15 phút; hoặc đăng nhập tài khoản rồi nhắn lại để mình tạo phiếu tự động)*\n• 📍 **Quầy CSKH trực tiếp:** ${primaryCinema.address}`,
+          ? `Sure! Please click the button below to switch to direct 1-on-1 chat with **${cinemaName} CSKH Staff** *(Hotline: **${cinemaHotline}** • Email: **support@davenor.vn**)*:\n\n[🎧 Chat with CSKH Staff ➔](#live-staff-chat)`
+          : `Dạ vâng! Bạn vui lòng bấm vào nút bên dưới để chuyển sang trò chuyện trực tiếp 1-1 với **Nhân viên CSKH ${cinemaName}** nhé *(Hotline: **${cinemaHotline}** • Email: **support@davenor.vn**)*:\n\n[🎧 Nhắn tin với nhân viên CSKH ➔](#live-staff-chat)`,
         movieCard: null,
         movieCards: [],
         quickReplies: [],
@@ -2636,8 +2636,8 @@ export const buildVerifiedDatabaseResponse = ({
 
   return {
     reply: isEn
-      ? `Could you clarify what you'd like to check at **${cinemaName}** (for example: movie recommendations, showtimes, room types, seat availability, ticket booking, or cinema policies)?`
-      : `Mình chưa nắm rõ yêu cầu của bạn. Bạn vui lòng cho mình biết cụ thể thông tin cần hỗ trợ tại **${cinemaName}** nhé (ví dụ: tư vấn phim, lịch chiếu, phòng chiếu, kiểm tra ghế trống, đặt vé hoặc chính sách rạp)!`,
+      ? `I don't have automated information for that request at **${cinemaName}** yet. You can ask about movies, showtimes, or seats, or click below to chat directly with our **CSKH Staff**:\n\n[🎧 Chat with CSKH Staff ➔](#live-staff-chat)`
+      : `Dạ hiện Trợ lý AI chưa có thông tin tự động cho nội dung này tại **${cinemaName}**. Bạn có thể hỏi cụ thể về phim, lịch chiếu, ghế trống hoặc bấm nút bên dưới để gặp **Nhân viên CSKH** hỗ trợ trực tiếp nhé:\n\n[🎧 Nhắn tin với nhân viên CSKH ➔](#live-staff-chat)`,
     movieCard: null,
     movieCards: [],
     quickReplies: [],

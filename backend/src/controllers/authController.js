@@ -201,6 +201,14 @@ export const register = async (req, res) => {
       { expiresIn: '30d' }
     );
 
+    res.cookie('davenor_session', token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production' || req.secure,
+      sameSite: 'strict',
+      path: '/',
+      maxAge: 30 * 24 * 60 * 60 * 1000,
+    });
+
     res.status(201).json({
       success: true,
       message: "Đăng ký tài khoản thành công! Chào mừng bạn đến với D'AVENOR CINEMA.",
@@ -286,6 +294,14 @@ export const login = async (req, res) => {
       user.tier = actualTier;
       await user.save().catch(() => {});
     }
+
+    res.cookie('davenor_session', token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production' || req.secure,
+      sameSite: 'strict',
+      path: '/',
+      maxAge: 30 * 24 * 60 * 60 * 1000,
+    });
 
     res.json({
       success: true,

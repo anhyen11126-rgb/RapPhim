@@ -490,11 +490,21 @@ export const generateChatResponse = async (
       });
 
       if (geminiReply && geminiReply.trim().length > 0) {
+        const needsStaffButton =
+          (intent === INTENTS.UNKNOWN || intent === INTENTS.OUT_OF_SCOPE) &&
+          !geminiReply.includes('#live-staff-chat');
+        const staffCta = needsStaffButton
+          ? detectedLang === 'en'
+            ? '\n\n[🎧 Chat with CSKH Staff ➔](#live-staff-chat)'
+            : '\n\n[🎧 Nhắn tin với nhân viên CSKH ➔](#live-staff-chat)'
+          : '';
+        const finalGeminiReply = `${geminiReply.trim()}${staffCta}`;
+
         await saveChatLogSafe({
           userName: safeUserInfo.userName,
           userEmail: safeUserInfo.userEmail,
           userMessage: cleanMessage,
-          botReply: geminiReply,
+          botReply: finalGeminiReply,
           intent,
           source: 'GEMINI_RAG',
           recommendedMovie: dbVerified.recommendedMovie || '',
@@ -503,7 +513,7 @@ export const generateChatResponse = async (
 
         return {
           success: true,
-          reply: geminiReply,
+          reply: finalGeminiReply,
           intent,
           source: 'GEMINI_RAG',
           movieCard: dbVerified.movieCard,

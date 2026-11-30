@@ -1051,7 +1051,14 @@ export const extractEntities = (
     policySubType = 'LATE_ARRIVAL';
   } else if (/\b(de\s+quen|bo\s+quen|quen\s+(dien\s+thoai|do|vi|tui|balo|ao|chia\s+khoa)|that\s+lac|roi\s+(dien\s+thoai|vi|do)|left\s+my\s+(phone|wallet|bag|keys?|item)|forgot\s+my\s+(phone|wallet|bag)|lost\s+(my\s+)?(phone|wallet|bag|item)|lost\s+and\s+found)\b/i.test(noTone)) {
     policySubType = 'LOST_ITEM';
-  } else if (/\b(gap\s+nhan\s+vien|can\s+nguoi\s+ho\s+tro|ket\s+noi\s+(voi\s+)?nhan\s+vien|noi\s+chuyen\s+voi\s+nhan\s+vien|chuyen\s+tiep\s+nhan\s+vien|nhan\s+vien\s+ho\s+tro|lien\s+he\s+(nhan\s+vien|ho\s+tro|cskh|tong\s+dai)|talk\s+to\s+(a\s+)?(staff|human|person|agent|representative)|speak\s+(to|with)\s+(staff|an\s+agent|someone)|connect\s+me\s+(with|to)\s+(staff|support|an\s+agent)|need\s+(human\s+|a\s+person\s+to\s+)?support)\b/i.test(noTone)) {
+  } else if (
+    /^(?:cskh|nhan\s+vien|tu\s+van\s+vien|chuyen\s+vien|admin|ad|tong\s+dai|ho\s+tro\s+vien|bo\s+phan\s+cskh|live\s*chat|staff|human|agent|support)[!.,?\s]*$/i.test(
+      noTone
+    ) ||
+    /\b((?:chat|nhan\s+tin|nhan|tro\s+chuyen|noi\s+chuyen|lien\s+he|gap|ket\s+noi|chuyen\s+(?:sang|qua|tiep)|hoi|can|muon(?:\s+gap|\s+chat|\s+nhan)?|goi)\s+(?:voi\s+|cho\s+|cung\s+|truc\s+tiep\s+|qua\s+|sang\s+)?(?:nhan\s+vien|cskh|tu\s+van\s+vien|chuyen\s+vien|bo\s+phan\s+ho\s+tro|nguoi\s+that|admin|ad|tong\s+dai)|nhan\s+vien\s+(?:cskh|ho\s+tro|tu\s+van|truc)|bo\s+phan\s+cskh|can\s+nguoi\s+ho\s+tro|gap\s+cskh|chat\s+cskh|nhan\s+cskh|ho\s+tro\s+truc\s+tiep|(?:chat|talk|speak|message|connect)\s+(?:with|to)\s+(?:a\s+|an\s+)?(?:staff|human|person|agent|representative|support|cskh)|live\s+(?:agent|chat|support)|human\s+(?:agent|support)|customer\s+support\s+agent)\b/i.test(
+      noTone
+    )
+  ) {
     policySubType = 'LIVE_AGENT';
   } else if (/\b(mang\s+do\s+an|do\s+an\s+(tu\s+)?ben\s+ngoai|thuc\s+an\s+ben\s+ngoai|outside\s+food|bring\s+food)\b/i.test(noTone)) {
     policySubType = 'OUTSIDE_FOOD';

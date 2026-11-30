@@ -19,9 +19,9 @@ const AdminProtectedRoute = () => {
     }
   })();
 
-  const isAdmin = token && user?.role === 'ADMIN';
+  const isStaffOrAdmin = token && ['ADMIN', 'STAFF'].includes(user?.role);
 
-  if (!isAdmin) {
+  if (!isStaffOrAdmin) {
     // Tự động chuyển hướng về trang /login duy nhất, kèm ghi nhớ trang quản trị đang muốn vào
     return (
       <Navigate
@@ -29,12 +29,17 @@ const AdminProtectedRoute = () => {
         state={{
           from: location.pathname,
           adminRequired: true,
-          message: 'Vui lòng đăng nhập bằng tài khoản Quản trị viên để truy cập trang này.',
+          message: 'Vui lòng đăng nhập bằng tài khoản Nhân viên CSKH hoặc Quản trị viên để truy cập trang này.',
         }}
         replace
       />
 
     );
+  }
+
+  // Nếu là tài khoản Nhân viên CSKH (STAFF) truy cập vào các trang quản trị khác ngoài CSKH -> điều hướng về hộp thư CSKH
+  if (user?.role === 'STAFF' && !location.pathname.startsWith('/admin/support-chat')) {
+    return <Navigate to="/admin/support-chat" replace />;
   }
 
   return <Outlet />;

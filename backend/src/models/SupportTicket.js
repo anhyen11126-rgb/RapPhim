@@ -37,6 +37,20 @@ const supportTicketSchema = new mongoose.Schema(
       enum: ['PENDING', 'PROCESSING', 'RESOLVED'],
       default: 'PENDING',
     },
+    staffReply: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    repliedBy: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    repliedAt: {
+      type: Date,
+      default: null,
+    },
   },
   {
     timestamps: true,
