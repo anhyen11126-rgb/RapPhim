@@ -131,7 +131,7 @@ class StatisticsService {
 
   /**
    * Kiểm tra suất chiếu có thực sự đang được phép mở bán ghế cho khách đặt vé hay không
-   * (đồng bộ 100% với quy tắc nghiệp vụ trong bookingController.holdSeats):
+   * (theo điều kiện mở bán trong bookingController.checkoutBooking):
    * 1. Chưa bắt đầu chiếu (lifecycle === 'UPCOMING' && startTime > now)
    * 2. Chưa bị hủy (!cancelledAt && lifecycle !== 'CANCELLED')
    * 3. Không bị Admin khóa (!isLocked)
@@ -1580,9 +1580,9 @@ class StatisticsService {
       cancelledBookings.length > 0 ||
       currentExpenses.length > 0;
 
-    const dbMode = String(process.env.DB_MODE || 'LIVE').trim().toUpperCase() === 'DEMO' ? 'DEMO' : 'LIVE';
+    const dbMode = process.env.DB_MODE === 'SANDBOX' ? 'SANDBOX' : 'LIVE';
     const isSimulatedMode =
-      dbMode === 'DEMO' ||
+      process.env.PAYMENT_MODE === 'simulated' ||
       (simulatedRevenueTotal > 0 && verifiedRevenueTotal === 0) ||
       (paymentCounts.SIMULATED || 0) > (paymentCounts.VERIFIED || 0);
 
@@ -2552,7 +2552,7 @@ class StatisticsService {
    * Chỉ thống kê các bộ phim thực sự có hoạt động (lịch chiếu / giao dịch / chi phí) trong kỳ báo cáo đang chọn.
    * Không hiển thị 15 phim không có hoạt động chỉ để lấp đầy bảng.
    */
-  async getMoviesStats(filters = {}) {
+  async getMoviesStats(filters = {}, { paginate = true } = {}) {
     const {
       timeRange = 'this_month',
       search = '',
@@ -2691,6 +2691,7 @@ class StatisticsService {
           ticketRevenue: 0,
           concessionRevenue: 0,
           netRevenue: 0,
+          simulatedRevenue: 0,
           grossRevenue: 0,
           discountAmount: 0,
           advanceTicketsForFutureShowtimes: 0,
@@ -2705,6 +2706,7 @@ class StatisticsService {
       movieBookingsMap[mId].ticketRevenue += split.ticketRev;
       movieBookingsMap[mId].concessionRevenue += split.concessionRev;
       movieBookingsMap[mId].netRevenue += netAmt;
+      if (b.paymentStatus === 'SIMULATED') movieBookingsMap[mId].simulatedRevenue += netAmt;
       movieBookingsMap[mId].grossRevenue += split.grossAmount;
       movieBookingsMap[mId].discountAmount += split.discountAmount;
 
@@ -2834,6 +2836,7 @@ class StatisticsService {
         ticketRevenue: 0,
         concessionRevenue: 0,
         netRevenue: 0,
+        simulatedRevenue: 0,
         grossRevenue: 0,
         discountAmount: 0,
         advanceTicketsForFutureShowtimes: 0,
@@ -2968,6 +2971,8 @@ class StatisticsService {
         concessionRevenue,
         concessionRevenueFormatted: formatCurrency(concessionRevenue),
         revenue,
+        verifiedRevenue: revenue - bookingData.simulatedRevenue,
+        simulatedRevenue: bookingData.simulatedRevenue,
         netRevenue: revenue,
         revenueFormatted: formatCurrency(revenue),
         compactRevenue: formatCompactCurrency(revenue),
@@ -3127,7 +3132,9 @@ class StatisticsService {
 
     const totalItems = moviesStatsList.length;
     const startIndex = (Number(page) - 1) * Number(limit);
-    const paginatedItems = moviesStatsList.slice(startIndex, startIndex + Number(limit));
+    const paginatedItems = paginate
+      ? moviesStatsList.slice(startIndex, startIndex + Number(limit))
+      : moviesStatsList;
 
     const totalRevenueAll = moviesStatsList.reduce((s, m) => s + m.revenue, 0);
     const totalTicketsAll = moviesStatsList.reduce((s, m) => s + m.ticketsSold, 0);
@@ -3570,7 +3577,7 @@ class StatisticsService {
   /**
    * 4. TAB THỐNG KÊ SUẤT CHIẾU (SHOWTIME ANALYTICS)
    */
-  async getShowtimesStats(filters = {}) {
+  async getShowtimesStats(filters = {}, { paginate = true } = {}) {
     const {
       movieId,
       cinemaId,
@@ -3632,7 +3639,9 @@ class StatisticsService {
 
     const total = showtimes.length;
     const startIndex = (Number(page) - 1) * Number(limit);
-    const pageShowtimes = showtimes.slice(startIndex, startIndex + Number(limit));
+    const pageShowtimes = paginate
+      ? showtimes.slice(startIndex, startIndex + Number(limit))
+      : showtimes;
     const ids = pageShowtimes.map((slot) => slot._id);
 
     const [orders, seatStats] = await Promise.all([
@@ -3659,6 +3668,9 @@ class StatisticsService {
         bookings.map((booking) => String(booking.userId || booking.customerPhone || booking._id))
       );
       const revenue = bookings.reduce((sum, booking) => sum + verifiedRevenue(booking), 0);
+      const simulatedRevenue = bookings.reduce(
+        (sum, booking) => sum + (booking.paymentStatus === 'SIMULATED' ? verifiedRevenue(booking) : 0), 0
+      );
 
       const seats = seatStats.perShowtimeMap.get(String(st._id));
       const roomDoc = roomMap.get(String(st.roomId?._id || st.roomId));
@@ -3713,6 +3725,8 @@ class StatisticsService {
         occupancyRate,
         isSoldOut: bookedSeats >= totalSeats && totalSeats > 0,
         revenue,
+        verifiedRevenue: revenue - simulatedRevenue,
+        simulatedRevenue,
         revenueFormatted: formatCurrency(revenue),
         status: showtimeStatus,
         lifecycleStatus: lifecycle,
@@ -4076,6 +4090,8 @@ class StatisticsService {
       csvContent += `Thời điểm xuất: ${nowStr}\n\n`;
       csvContent += `CHỈ SỐ KINH DOANH TỔNG HỢP\n`;
       csvContent += `Doanh thu thuần (Theo thời điểm giao dịch),${data.kpis.netRevenue.value}\n`;
+      csvContent += `Doanh thu thực đã xác minh,${data.revenueSplitByPaymentStatus.verifiedRevenue}\n`;
+      csvContent += `Doanh thu mô phỏng,${data.revenueSplitByPaymentStatus.simulatedRevenue}\n`;
       csvContent += `Doanh thu vé xem phim,${data.kpis.ticketRevenue.value}\n`;
       csvContent += `Doanh thu bắp nước,${data.kpis.concessionRevenue.value}\n`;
       csvContent += `Số vé hợp lệ đã bán (Theo thời điểm giao dịch),${data.kpis.validTicketsSold.value}\n`;
@@ -4157,27 +4173,27 @@ class StatisticsService {
         csvContent += `"${r.date}",${r.orders},${r.tickets},${r.netRev},${r.expense},${r.profit ?? 'N/A'}\n`;
       });
     } else if (type === 'movies') {
-      const data = await this.getMoviesStats({ ...filters, limit: 200 });
+      const data = await this.getMoviesStats(filters, { paginate: false });
       csvContent += `BÁO CÁO HIỆU SUẤT BÁN VÉ, CÔNG SUẤT & LỢI NHUẬN TỪNG PHIM - D'AVENOR CINEMA\n`;
       csvContent += `Khoảng thời gian: ${label}\n`;
       csvContent += `Thời điểm xuất: ${nowStr}\n\n`;
-      csvContent += `Hạng,Tên phim,Thể loại,Trạng thái,Số suất chiếu,Suất đã chiếu,Suất sắp chiếu,Suất cháy vé,Tổng ghế mở bán,Vé giao dịch trong kỳ,Ghế đã đặt (Suất trong kỳ),Ghế không bán được (Đã chiếu),Ghế thực sự còn đặt được (Sắp chiếu),Tỷ lệ bán vé toàn kỳ (%),Tỷ lệ lấp đầy suất đã chiếu (%),Tỷ lệ đặt trước suất sắp chiếu (%),Doanh thu thuần (đ),Chi phí trực tiếp (đ),Chi phí phân bổ (đ),Tổng chi phí (đ),Lợi nhuận (đ),Biên LN (%),ROI (%),Trạng thái LN\n`;
+      csvContent += `Hạng,Tên phim,Thể loại,Trạng thái,Số suất chiếu,Suất đã chiếu,Suất sắp chiếu,Suất cháy vé,Tổng ghế mở bán,Vé giao dịch trong kỳ,Ghế đã đặt (Suất trong kỳ),Ghế không bán được (Đã chiếu),Ghế thực sự còn đặt được (Sắp chiếu),Tỷ lệ bán vé toàn kỳ (%),Tỷ lệ lấp đầy suất đã chiếu (%),Tỷ lệ đặt trước suất sắp chiếu (%),Doanh thu thuần (đ),Doanh thu xác minh (đ),Doanh thu mô phỏng (đ),Chi phí trực tiếp (đ),Chi phí phân bổ (đ),Tổng chi phí (đ),Lợi nhuận (đ),Biên LN (%),ROI (%),Trạng thái LN\n`;
 
       data.items.forEach((m) => {
-        csvContent += `${m.salesRank || ''},"${m.title}","${m.genre}","${m.status}",${m.showtimesCount},${m.screenedShowtimesCount},${m.upcomingShowtimesCount},${m.soldOutShowtimesCount},${m.totalSellableSeats},${m.transactionTicketsSold},${m.showtimeBookedSeats},${m.completedUnsoldSeats},${m.upcomingAvailableSeats},${m.occupancyRate}%,${m.completedOccupancyRate ?? 0}%,${m.upcomingOccupancyRate ?? 0}%,${m.revenue},${m.directExpenses},${m.allocatedExpenses},${m.totalExpenses},${m.profit ?? 'N/A'},${m.profitMargin != null ? m.profitMargin + '%' : 'N/A'},${m.roi != null ? m.roi + '%' : 'N/A'},"${m.statusLabel}"\n`;
+        csvContent += `${m.salesRank || ''},"${m.title}","${m.genre}","${m.status}",${m.showtimesCount},${m.screenedShowtimesCount},${m.upcomingShowtimesCount},${m.soldOutShowtimesCount},${m.totalSellableSeats},${m.transactionTicketsSold},${m.showtimeBookedSeats},${m.completedUnsoldSeats},${m.upcomingAvailableSeats},${m.occupancyRate}%,${m.completedOccupancyRate ?? 0}%,${m.upcomingOccupancyRate ?? 0}%,${m.revenue},${m.verifiedRevenue},${m.simulatedRevenue},${m.directExpenses},${m.allocatedExpenses},${m.totalExpenses},${m.profit ?? 'N/A'},${m.profitMargin != null ? m.profitMargin + '%' : 'N/A'},${m.roi != null ? m.roi + '%' : 'N/A'},"${m.statusLabel}"\n`;
       });
     } else if (type === 'showtimes') {
-      const data = await this.getShowtimesStats({ ...filters, limit: 500 });
+      const data = await this.getShowtimesStats(filters, { paginate: false });
       csvContent += `BÁO CÁO THỐNG KÊ SUẤT CHIẾU - D'AVENOR CINEMA\n`;
       csvContent += `Khoảng thời gian: ${label}\n`;
       csvContent += `Thời điểm xuất: ${nowStr}\n\n`;
-      csvContent += `Tên phim,Cụm rạp,Phòng chiếu,Loại phòng,Thời gian chiếu,Tổng ghế,Khách đặt vé,Ghế đã bán,Ghế đang giữ,Ghế còn trống,Ghế đóng bán,Ghế còn đặt được,Tỷ lệ lấp đầy (%),Doanh thu (đ),Trạng thái\n`;
+      csvContent += `Tên phim,Cụm rạp,Phòng chiếu,Loại phòng,Thời gian chiếu,Tổng ghế,Khách đặt vé,Ghế đã bán,Ghế đang giữ,Ghế còn trống,Ghế đóng bán,Ghế còn đặt được,Tỷ lệ lấp đầy (%),Doanh thu (đ),Doanh thu xác minh (đ),Doanh thu mô phỏng (đ),Trạng thái\n`;
 
       data.items.forEach((st) => {
         const timeFormatted = new Date(st.startTime).toLocaleString('vi-VN', {
           timeZone: 'Asia/Ho_Chi_Minh',
         });
-        csvContent += `"${st.movieTitle}","${st.cinemaName}","${st.roomName}","${st.roomType}","${timeFormatted}",${st.totalSeats},${st.customerCount},${st.bookedSeats},${st.holdingSeats},${st.availableSeats},${st.closedUnsoldSeats},${st.bookableAvailableSeats},${st.occupancyRate}%,${st.revenue},"${st.status}"\n`;
+        csvContent += `"${st.movieTitle}","${st.cinemaName}","${st.roomName}","${st.roomType}","${timeFormatted}",${st.totalSeats},${st.customerCount},${st.bookedSeats},${st.holdingSeats},${st.availableSeats},${st.closedUnsoldSeats},${st.bookableAvailableSeats},${st.occupancyRate}%,${st.revenue},${st.verifiedRevenue},${st.simulatedRevenue},"${st.status}"\n`;
       });
     } else if (type === 'customers') {
       const data = await this.getCustomersStats({ ...filters, limit: 200 });

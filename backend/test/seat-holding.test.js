@@ -17,7 +17,6 @@ import Room from '../src/models/Room.js';
 import Showtime from '../src/models/Showtime.js';
 import ShowtimeSeat from '../src/models/ShowtimeSeat.js';
 import User from '../src/models/User.js';
-import { findContiguousAvailableSeats } from '../src/services/ai/cinemaContextService.js';
 
 let server;
 let mongo;
@@ -31,6 +30,7 @@ let admin;
 const modulePath = process.env.DAVENOR_TEST_MONGO_MODULE || 'mongodb-memory-server';
 
 before(async () => {
+  process.env.PAYMENT_MODE = 'simulated'; process.env.BOOKING_SIMULATION_ENABLED = 'true';
   process.env.JWT_SECRET = 'isolated-hold-test-secret';
   const { MongoMemoryReplSet } = createRequire(import.meta.url)(modulePath);
   mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
@@ -100,218 +100,101 @@ async function makeSlot(hoursFromNow = 30, overrides = {}) {
   return slot;
 }
 
-test('1. Giữ một ghế thành công (600s, trả về holdId, expiresAt, serverTime)', async () => {
-  const slot = await makeSlot(25);
-  const res = await req('/bookings/hold', { account: first, method: 'POST', data: { showtimeId: String(slot._id), seatNumbers: ['A1'] } });
-  assert.equal(res.status, 200);
-  assert.ok(res.data.holdId.startsWith('HOLD-'));
-  const diffSec = Math.round((new Date(res.data.expiresAt) - new Date(res.data.serverTime)) / 1000);
-  assert.equal(diffSec, 600);
-});
-
-test('2. Giữ nhiều ghế thành công', async () => {
-  const slot = await makeSlot(26);
-  const res = await req('/bookings/hold', { account: first, method: 'POST', data: { showtimeId: String(slot._id), seatNumbers: ['A1', 'A2', 'A3'] } });
-  assert.equal(res.status, 200);
-  assert.equal(await ShowtimeSeat.countDocuments({ showtimeId: slot._id, holdId: res.data.holdId, status: 'HOLDING' }), 3);
-});
-
-test('3. Hai khách giữ cùng một ghế đồng thời -> chỉ 1 người thành công, người kia 409', async () => {
-  const slot = await makeSlot(27);
-  const [r1, r2] = await Promise.all([
-    req('/bookings/hold', { account: first, method: 'POST', data: { showtimeId: String(slot._id), seatNumbers: ['A1'] } }),
-    req('/bookings/hold', { account: second, method: 'POST', data: { showtimeId: String(slot._id), seatNumbers: ['A1'] } }),
-  ]);
-  assert.deepEqual([r1.status, r2.status].sort(), [200, 409]);
-});
-
-test('4. Hai khách giữ nhóm ghế có phần giao nhau -> 1 thành công, 1 rollback 409', async () => {
-  const slot = await makeSlot(28);
-  const [r1, r2] = await Promise.all([
-    req('/bookings/hold', { account: first, method: 'POST', data: { showtimeId: String(slot._id), seatNumbers: ['A1', 'A2'] } }),
-    req('/bookings/hold', { account: second, method: 'POST', data: { showtimeId: String(slot._id), seatNumbers: ['A2', 'A3'] } }),
-  ]);
-  assert.deepEqual([r1.status, r2.status].sort(), [200, 409]);
-  assert.equal(await ShowtimeSeat.countDocuments({ showtimeId: slot._id, status: 'HOLDING' }), 2);
-});
-
-test('5. Giữ nhóm ghế có một ghế BOOKED -> 409 và không giữ ghế nào', async () => {
-  const slot = await makeSlot(29);
-  await ShowtimeSeat.updateOne({ showtimeId: slot._id, seatNumber: 'A2' }, { $set: { status: 'BOOKED' } });
-  const res = await req('/bookings/hold', { account: first, method: 'POST', data: { showtimeId: String(slot._id), seatNumbers: ['A1', 'A2'] } });
-  assert.equal(res.status, 409);
-  assert.equal((await ShowtimeSeat.findOne({ showtimeId: slot._id, seatNumber: 'A1' })).status, 'AVAILABLE');
-});
-
-test('6. Giữ ghế không tồn tại -> 400', async () => {
-  const slot = await makeSlot(30);
-  const res = await req('/bookings/hold', { account: first, method: 'POST', data: { showtimeId: String(slot._id), seatNumbers: ['Z99'] } });
-  assert.equal(res.status, 400);
-});
-
-test('7 & 27. Ghế cùng mã tại hai suất khác nhau hoạt động độc lập', async () => {
-  const s1 = await makeSlot(31);
-  const s2 = await makeSlot(32);
-  const r1 = await req('/bookings/hold', { account: first, method: 'POST', data: { showtimeId: String(s1._id), seatNumbers: ['A1'] } });
-  const r2 = await req('/bookings/hold', { account: second, method: 'POST', data: { showtimeId: String(s2._id), seatNumbers: ['A1'] } });
-  assert.equal(r1.status, 200);
-  assert.equal(r2.status, 200);
-  assert.notEqual(r1.data.holdId, r2.data.holdId);
-});
-
-test('8. Giữ ghế khi chưa đăng nhập -> 401', async () => {
-  const slot = await makeSlot(33);
-  const res = await req('/bookings/hold', { method: 'POST', data: { showtimeId: String(slot._id), seatNumbers: ['A1'] } });
-  assert.equal(res.status, 401);
-});
-
-test('9, 10, 11. Giữ ghế của suất bị khóa (403), bị hủy (409), ngoài thời gian mở bán (400)', async () => {
-  const locked = await makeSlot(34, { isLocked: true });
-  const cancelled = await makeSlot(35, { cancelledAt: new Date() });
-  const tooFar = await makeSlot(24 * 10);
-  assert.equal((await req('/bookings/hold', { account: first, method: 'POST', data: { showtimeId: String(locked._id), seatNumbers: ['A1'] } })).status, 403);
-  assert.equal((await req('/bookings/hold', { account: first, method: 'POST', data: { showtimeId: String(cancelled._id), seatNumbers: ['A1'] } })).status, 409);
-  assert.equal((await req('/bookings/hold', { account: first, method: 'POST', data: { showtimeId: String(tooFar._id), seatNumbers: ['A1'] } })).status, 400);
-});
-
-test('12. Giữ lại ghế đã hết hạn giữ -> thành công cho khách khác', async () => {
-  const slot = await makeSlot(36);
-  await ShowtimeSeat.updateOne(
-    { showtimeId: slot._id, seatNumber: 'A1' },
-    { $set: { status: 'HOLDING', holdId: 'HOLD-OLD', holdOwnerId: first._id, holdExpiresAt: new Date(Date.now() - 5000) } }
-  );
-  const res = await req('/bookings/hold', { account: second, method: 'POST', data: { showtimeId: String(slot._id), seatNumbers: ['A1'] } });
-  assert.equal(res.status, 200);
-  assert.notEqual(res.data.holdId, 'HOLD-OLD');
-});
-
-test('13 & 14. Hủy giữ ghế đúng chủ sở hữu (200) vs người khác cố tình hủy (403)', async () => {
-  const slot = await makeSlot(37);
-  const hold = await req('/bookings/hold', { account: first, method: 'POST', data: { showtimeId: String(slot._id), seatNumbers: ['A1'] } });
-  const forbidden = await req('/bookings/hold/' + hold.data.holdId, { account: second, method: 'DELETE' });
-  assert.equal(forbidden.status, 403);
-  const ok = await req('/bookings/hold/' + hold.data.holdId, { account: first, method: 'DELETE' });
-  assert.equal(ok.status, 200);
-  assert.equal((await ShowtimeSeat.findOne({ showtimeId: slot._id, seatNumber: 'A1' })).status, 'AVAILABLE');
-});
-
-test('15, 16, 17, 18, 19. Checkout với holdId hợp lệ, hết hạn, của người khác, sửa ghế và trùng Idempotency-Key', async () => {
-  const slot = await makeSlot(38);
-  const hold = await req('/bookings/hold', { account: first, method: 'POST', data: { showtimeId: String(slot._id), seatNumbers: ['A1', 'A2'] } });
-
-  // 17. Của người khác -> 409
-  const steal = await req('/bookings/checkout', {
-    account: second, method: 'POST',
-    data: { showtimeId: String(slot._id), seatNumbers: ['A1', 'A2'], holdId: hold.data.holdId, customerName: 'U2', customerPhone: '0902222222' },
+function submit(slot, account, seatNumbers, overrides = {}) {
+  return req('/bookings/checkout', {
+    account, method: 'POST', data: {
+      showtimeId: String(slot._id), seatNumbers, customerName: account.name, customerPhone: account.phone,
+      ...overrides,
+    },
   });
-  assert.equal(steal.status, 409);
+}
 
-  // 18. Sửa danh sách ghế -> 409
-  const tampered = await req('/bookings/checkout', {
-    account: first, method: 'POST',
-    data: { showtimeId: String(slot._id), seatNumbers: ['A1', 'A3'], holdId: hold.data.holdId, customerName: 'U1', customerPhone: '0901111111' },
-  });
-  assert.equal(tampered.status, 409);
-
-  // 15 & 19. Hợp lệ + Idempotency-Key replay
-  const key = '11111111-2222-3333-4444-555555555555';
-  const ok = await req('/bookings/checkout', {
-    account: first, method: 'POST', key,
-    data: { showtimeId: String(slot._id), seatNumbers: ['A1', 'A2'], holdId: hold.data.holdId, customerName: 'U1', customerPhone: '0901111111' },
-  });
-  assert.equal(ok.status, 201);
-  const replay = await req('/bookings/checkout', {
-    account: first, method: 'POST', key,
-    data: { showtimeId: String(slot._id), seatNumbers: ['A1', 'A2'], holdId: hold.data.holdId, customerName: 'U1', customerPhone: '0901111111' },
-  });
-  assert.equal(replay.data.booking.id, ok.data.booking.id);
-
-  // 16. holdId hết hạn -> 409
-  const holdExp = await req('/bookings/hold', { account: first, method: 'POST', data: { showtimeId: String(slot._id), seatNumbers: ['B1'] } });
-  await ShowtimeSeat.updateOne({ showtimeId: slot._id, seatNumber: 'B1' }, { $set: { holdExpiresAt: new Date(Date.now() - 1000) } });
-  const expRes = await req('/bookings/checkout', {
-    account: first, method: 'POST',
-    data: { showtimeId: String(slot._id), seatNumbers: ['B1'], holdId: holdExp.data.holdId, customerName: 'U1', customerPhone: '0901111111' },
-  });
-  assert.equal(expRes.status, 409);
-});
-
-test('20. Tạo Booking thất bại -> rollback trạng thái ghế HOLDING ban đầu', async () => {
-  const slot = await makeSlot(39);
-  const hold = await req('/bookings/hold', { account: first, method: 'POST', data: { showtimeId: String(slot._id), seatNumbers: ['A1'] } });
-  const origCreate = Booking.create;
-  Booking.create = async () => { throw new Error('Simulated DB failure'); };
-  try {
-    const res = await req('/bookings/checkout', {
-      account: first, method: 'POST',
-      data: { showtimeId: String(slot._id), seatNumbers: ['A1'], holdId: hold.data.holdId, customerName: 'U1', customerPhone: '0901111111' },
-    });
-    assert.equal(res.status, 503);
-    assert.equal((await ShowtimeSeat.findOne({ showtimeId: slot._id, seatNumber: 'A1' })).status, 'HOLDING');
-  } finally {
-    Booking.create = origCreate;
+test('seat-map reads and old hold endpoints never reserve or create seats', async () => {
+  const slot = await makeSlot();
+  const snapshot = () => ShowtimeSeat.find({ showtimeId: slot._id }).sort({ _id: 1 }).lean();
+  const before = await snapshot();
+  for (const account of [first, second]) {
+    const read = await req('/showtimes/' + slot._id + '/seats', { account });
+    assert.equal(read.status, 200);
+    assert.ok(read.data.seats.every(seat => seat.status === 'AVAILABLE'));
+    assert.equal((await req('/bookings/hold', { account, method: 'POST', data: {
+      showtimeId: String(slot._id), seatNumbers: ['A1'],
+    } })).status, 410);
   }
+  assert.deepEqual(await snapshot(), before);
+  assert.equal(await Booking.countDocuments({ showtimeId: slot._id }), 0);
 });
 
-test('21. Checkout thiếu holdId bị từ chối (400) & hai khách giữ đồng thời chỉ 1 thành công', async () => {
-  const slot = await makeSlot(40);
-  const missingHold = await req('/bookings/checkout', {
-    account: first,
-    method: 'POST',
-    data: { showtimeId: String(slot._id), seatNumbers: ['A1'], customerName: 'U1', customerPhone: '0901111111' },
-  });
-  assert.equal(missingHold.status, 400);
-
-  const [h1, h2] = await Promise.all([
-    req('/bookings/hold', { account: first, method: 'POST', data: { showtimeId: String(slot._id), seatNumbers: ['A1'] } }),
-    req('/bookings/hold', { account: second, method: 'POST', data: { showtimeId: String(slot._id), seatNumbers: ['A1'] } }),
-  ]);
-  assert.deepEqual([h1.status, h2.status].sort(), [200, 409]);
+test('two competing checkouts for overlapping seats create one whole booking', async () => {
+  const slot = await makeSlot();
+  const results = await Promise.all([submit(slot, first, ['A1', 'A2']), submit(slot, second, ['A2', 'A3'])]);
+  assert.deepEqual(results.map(result => result.status).sort(), [201, 409]);
+  const bookings = await Booking.find({ showtimeId: slot._id }).lean();
+  assert.equal(bookings.length, 1);
+  assert.equal(await ShowtimeSeat.countDocuments({ showtimeId: slot._id, bookingId: bookings[0]._id, status: 'BOOKED' }), 2);
+  assert.equal(await ShowtimeSeat.countDocuments({ showtimeId: slot._id, status: 'AVAILABLE' }), 4);
 });
 
-test('22, 23, 24. Admin khóa suất, chặn xóa suất đang có HOLDING (409), và hủy đồng thời với checkout', async () => {
-  const slot = await makeSlot(41);
-  const hold = await req('/bookings/hold', { account: first, method: 'POST', data: { showtimeId: String(slot._id), seatNumbers: ['A1'] } });
-  assert.equal((await req('/admin/showtimes/' + slot._id, { account: admin, method: 'DELETE' })).status, 409);
-  assert.equal((await req('/admin/showtimes/' + slot._id + '/toggle-lock', { account: admin, method: 'PUT' })).status, 200);
-  const chkAfterLock = await req('/bookings/checkout', {
-    account: first, method: 'POST',
-    data: { showtimeId: String(slot._id), seatNumbers: ['A1'], holdId: hold.data.holdId, customerName: 'U1', customerPhone: '0901111111' },
-  });
-  assert.equal(chkAfterLock.status, 403);
+test('provider unavailable and invalid payment leave inventory and bookings intact', async () => {
+  const slot = await makeSlot();
+  process.env.BOOKING_SIMULATION_ENABLED = 'false';
+  try {
+    const rejected = await submit(slot, first, ['A1']);
+    assert.equal(rejected.status, 503);
+    assert.equal(rejected.data.code, 'PAYMENT_PROVIDER_UNAVAILABLE');
+  } finally {
+    process.env.BOOKING_SIMULATION_ENABLED = 'true';
+  }
+  assert.equal((await submit(slot, first, ['A1'], { paymentMethod: 'FAILED' })).status, 400);
+  assert.equal(await ShowtimeSeat.countDocuments({ showtimeId: slot._id, status: 'AVAILABLE' }), 6);
+  assert.equal(await Booking.countDocuments({ showtimeId: slot._id }), 0);
 });
 
-test('25, 26, 28, 29, 30. Ghế HOLDING không tính doanh thu, không lộ thông tin, không gợi ý AI, không gia hạn vô hạn, không xóa ghế BOOKED', async () => {
-  const slot = await makeSlot(42);
-  const h1 = await req('/bookings/hold', { account: first, method: 'POST', data: { showtimeId: String(slot._id), seatNumbers: ['A1', 'A2'] } });
-  // 29. Gọi lại giữ đúng ghế đó -> không gia hạn vô hạn (expiresAt giữ nguyên)
-  const h2 = await req('/bookings/hold', { account: first, method: 'POST', data: { showtimeId: String(slot._id), seatNumbers: ['A1', 'A2'] } });
-  assert.equal(h2.data.holdId, h1.data.holdId);
-  assert.equal(h2.data.expiresAt, h1.data.expiresAt);
-
-  // 30. API /seats không lộ holdId hay holdOwnerId
-  const seatsRes = await req('/showtimes/' + slot._id + '/seats');
-  assert.equal(seatsRes.status, 200);
-  assert.equal(seatsRes.data.holdingSeatsCount, 2);
-  assert.equal(seatsRes.data.seats[0].holdId, undefined);
-  assert.equal(seatsRes.data.seats[0].holdOwnerId, undefined);
-
-  // 25. HOLDING không tính vào doanh thu
-  const statsRes = await req('/admin/statistics/showtimes/' + slot._id, { account: admin });
-  assert.equal(statsRes.data.data.stats.totalRevenue, 0);
-  assert.equal(statsRes.data.data.stats.holdingCount, 2);
-
-  // 26. AI & recommendSeats không gợi ý ghế HOLDING còn hạn
-  const dbSeats = await ShowtimeSeat.find({ showtimeId: slot._id }).lean();
-  const aiBlocks = findContiguousAvailableSeats(dbSeats, 2);
-  assert.ok(!aiBlocks.some((b) => b.includes('A1') || b.includes('A2')));
-
-  // 28. Ghế BOOKED không bị ảnh hưởng bởi giải phóng hold
-  await req('/bookings/checkout', {
-    account: first, method: 'POST',
-    data: { showtimeId: String(slot._id), seatNumbers: ['A1', 'A2'], holdId: h1.data.holdId, customerName: 'U1', customerPhone: '0901111111' },
+test('expired historical hold does not reserve inventory in the new checkout', async () => {
+  const slot = await makeSlot();
+  await ShowtimeSeat.updateOne({ showtimeId: slot._id, seatNumber: 'A1' }, {
+    $set: { status: 'HOLDING', holdOwnerId: second._id, holdExpiresAt: new Date(Date.now() - 1000) },
   });
-  const relAfterBook = await req('/bookings/hold/' + h1.data.holdId, { account: first, method: 'DELETE' });
-  assert.equal(relAfterBook.status, 404);
-  assert.equal(await ShowtimeSeat.countDocuments({ showtimeId: slot._id, status: 'BOOKED' }), 2);
+  const result = await submit(slot, first, ['A1']);
+  assert.equal(result.status, 201);
+  const seat = await ShowtimeSeat.findOne({ showtimeId: slot._id, seatNumber: 'A1' }).lean();
+  assert.equal(seat.status, 'BOOKED');
+  assert.equal(seat.holdOwnerId, null);
+});
+
+test('production and unconfigured sandbox cannot fall back to simulated checkout', async () => {
+  const slot = await makeSlot();
+  const original = process.env.NODE_ENV;
+  try {
+    process.env.NODE_ENV = 'production';
+    assert.equal((await submit(slot, first, ['A1'])).status, 503);
+    if (original === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = original;
+    for (const mode of ['sandbox', 'production']) {
+      process.env.PAYMENT_MODE = mode;
+      assert.equal((await submit(slot, first, ['A1'])).status, 503);
+    }
+  } finally {
+    if (original === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = original;
+    process.env.PAYMENT_MODE = 'simulated';
+  }
+  assert.equal(await Booking.countDocuments({ showtimeId: slot._id }), 0);
+  assert.equal(await ShowtimeSeat.countDocuments({ showtimeId: slot._id, status: 'AVAILABLE' }), 6);
+});
+
+test('a backend-declined simulation ignores client payment claims and rolls back inventory', async () => {
+  const slot = await makeSlot();
+  const original = process.env.SIMULATED_PAYMENT_OUTCOME;
+  try {
+    process.env.SIMULATED_PAYMENT_OUTCOME = 'declined';
+    const declined = await submit(slot, first, ['A1'], { paymentStatus: 'VERIFIED', totalAmount: 1 });
+    assert.equal(declined.status, 402);
+    assert.equal(declined.data.code, 'SIMULATED_PAYMENT_DECLINED');
+  } finally {
+    if (original === undefined) delete process.env.SIMULATED_PAYMENT_OUTCOME;
+    else process.env.SIMULATED_PAYMENT_OUTCOME = original;
+  }
+  assert.equal(await Booking.countDocuments({ showtimeId: slot._id }), 0);
+  assert.equal(await ShowtimeSeat.countDocuments({ showtimeId: slot._id, status: 'AVAILABLE' }), 6);
 });

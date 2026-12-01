@@ -5,6 +5,7 @@ import {
   deleteShowtimeSafe,
 } from '../controllers/bulkShowtimeController.js';
 import express from 'express';
+import { syncCinemaBanners } from '../controllers/cinemaController.js';
 import {
   adminLogin,
   getDashboardStats,
@@ -77,6 +78,7 @@ router.delete('/movies/:id', authenticateAdmin, deleteMovie);
 
 // Quản lý Cụm rạp
 router.get('/cinemas', authenticateAdmin, getAdminCinemas);
+router.post('/cinemas/sync-banners', authenticateAdmin, syncCinemaBanners);
 router.post('/cinemas', authenticateAdmin, createCinema);
 router.put('/cinemas/:id', authenticateAdmin, updateCinema);
 router.delete('/cinemas/:id', authenticateAdmin, deleteCinema);

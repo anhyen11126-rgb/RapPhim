@@ -28,14 +28,13 @@ const SeatSelectionPage = () => {
   const [bookedSeats, setBookedSeats] = useState([]);
   const [holdingOtherSeats, setHoldingOtherSeats] = useState([]);
   const [holdingSelfSeats, setHoldingSelfSeats] = useState([]);
-  const [isHoldingSubmitting, setIsHoldingSubmitting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [pricingConfig, setPricingConfig] = useState(DEFAULT_PRICING_CONFIG);
   const [conflictToast, setConflictToast] = useState(null);
   const [initialSeatId, setInitialSeatId] = useState();
   const [is3DMode, setIs3DMode] = useState(false);
-  const [saleStatus, setSaleStatus] = useState('OPEN_FOR_SALE');
+  const [saleStatus, setSaleStatus] = useState(null);
   const [saleMessage, setSaleMessage] = useState('');
 
   // Ref giữ danh sách ghế đang chọn & trạng thái polling mới nhất
@@ -72,6 +71,8 @@ const SeatSelectionPage = () => {
     setHoldingOtherSeats([]);
     setHoldingSelfSeats([]);
     setIs3DMode(false);
+    setSaleStatus(null);
+    setSaleMessage('');
     fetchSeats(false, request.signal);
 
     const syncInterval = setInterval(() => {
@@ -116,6 +117,10 @@ const SeatSelectionPage = () => {
       if (res.data?.saleStatus) {
         setSaleStatus((prev) => (prev === res.data.saleStatus ? prev : res.data.saleStatus));
         setSaleMessage((prev) => (prev === (res.data.saleMessage || '') ? prev : res.data.saleMessage || ''));
+        if (res.data.saleStatus !== 'OPEN_FOR_SALE' && selectedSeatsRef.current.length) {
+          selectedSeatsRef.current = [];
+          setSelectedSeats([]);
+        }
       }
 
       if (!isSilent && res.data?.showtime) {
@@ -149,7 +154,9 @@ const SeatSelectionPage = () => {
           time:
             dbShowtime.time ||
             (dbShowtime.startTime
-              ? new Date(dbShowtime.startTime).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+              ? new Date(dbShowtime.startTime).toLocaleTimeString('vi-VN', {
+                  hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh',
+                })
               : slotInfo?.time),
           date:
             dbShowtime.startTime ||
@@ -189,7 +196,7 @@ const SeatSelectionPage = () => {
 
         const unavailableForSelect = new Set([...latestBooked, ...latestHoldingOther]);
 
-        if (!isSilent && Array.isArray(draftSeats)) {
+        if (!isSilent && res.data.saleStatus === 'OPEN_FOR_SALE' && Array.isArray(draftSeats)) {
           const restored = draftSeats.filter((code) => !unavailableForSelect.has(code));
           setSelectedSeats(restored);
           selectedSeatsRef.current = restored;
@@ -294,6 +301,7 @@ const SeatSelectionPage = () => {
 
   const handleSeatClick = useCallback((code) => {
     if (
+      saleStatus !== 'OPEN_FOR_SALE' ||
       !seatsByCode.has(code) ||
       bookedSeatsRef.current.includes(code) ||
       holdingOtherSeatsRef.current.includes(code)
@@ -305,7 +313,7 @@ const SeatSelectionPage = () => {
         ? current.filter((seat) => seat !== code)
         : [...current, code]
     );
-  }, [seatsByCode]);
+  }, [saleStatus, seatsByCode]);
 
   const calculateTotal = () => {
     const priceByType = { STANDARD: PRICE_STANDARD, VIP: PRICE_VIP, SWEETBOX: PRICE_SWEETBOX };
@@ -317,8 +325,8 @@ const SeatSelectionPage = () => {
     }, 0);
   };
 
-  const handleProceed = async () => {
-    if (isHoldingSubmitting) return;
+  const handleProceed = () => {
+    if (saleStatus !== 'OPEN_FOR_SALE') return;
     if (selectedSeats.length === 0) {
       alert('Vui lòng chọn ít nhất 1 ghế để tiếp tục!');
       return;
@@ -331,57 +339,29 @@ const SeatSelectionPage = () => {
     }
 
     const targetShowtimeId = showtime?._id?.toString() || showtime?.id || showtimeId;
-    setIsHoldingSubmitting(true);
-    try {
-      const holdRes = await api.post('/bookings/hold', {
+    navigate(location.pathname + location.search + location.hash, {
+      replace: true,
+      state: { ...location.state, draftSeats: selectedSeats },
+    });
+    navigate('/checkout', {
+      state: {
         showtimeId: targetShowtimeId,
-        seatNumbers: selectedSeats,
-      });
-
-      const { holdId, expiresAt, serverTime, seatNumbers } = holdRes.data || {};
-      if (!holdId || !expiresAt) {
-        throw new Error('Không nhận được mã phiên giữ ghế từ máy chủ.');
-      }
-
-      sessionStorage.setItem(
-        'davenor_active_hold',
-        JSON.stringify({ holdId, showtimeId: targetShowtimeId, seatNumbers, expiresAt, serverTime })
-      );
-
-      navigate(location.pathname + location.search + location.hash, {
-        replace: true,
-        state: { ...location.state, draftSeats: selectedSeats },
-      });
-      navigate('/checkout', {
-        state: {
-          holdId,
-          expiresAt,
-          serverTime,
-          showtimeId: targetShowtimeId,
-          returnToSeatHistory: true,
-          showtime: {
-            ...showtime,
-            id: targetShowtimeId,
-            format: showtime?.format || roomTypeLabel,
-            cinemaName: showtime?.cinemaName || showtime?.cinema?.name || "D'AVENOR Thanh Khê Plaza",
-          },
-          selectedSeats: seatNumbers || selectedSeats,
-          seatTotal: calculateTotal(),
-          ticketPrices: {
-            standard: PRICE_STANDARD,
-            vip: PRICE_VIP,
-            sweetbox: PRICE_SWEETBOX,
-          },
+        returnToSeatHistory: true,
+        showtime: {
+          ...showtime,
+          id: targetShowtimeId,
+          format: showtime?.format || roomTypeLabel,
+          cinemaName: showtime?.cinemaName || showtime?.cinema?.name || "D'AVENOR Thanh Khê Plaza",
         },
-      });
-    } catch (err) {
-      const msg = err?.response?.data?.message || 'Không thể giữ ghế lúc này. Vui lòng thử lại!';
-      setConflictToast(msg);
-      setTimeout(() => setConflictToast(null), 6000);
-      fetchSeats(true, new AbortController().signal);
-    } finally {
-      setIsHoldingSubmitting(false);
-    }
+        selectedSeats,
+        seatTotal: calculateTotal(),
+        ticketPrices: {
+          standard: PRICE_STANDARD,
+          vip: PRICE_VIP,
+          sweetbox: PRICE_SWEETBOX,
+        },
+      },
+    });
   };
 
   if (loading) {
@@ -659,9 +639,11 @@ const SeatSelectionPage = () => {
                   seats={seats}
                   selectedSeats={selectedSeats}
                   bookedSeats={bookedSeats}
-                  onSelectSeats={(codes) => setSelectedSeats(codes.filter((code) =>
-                    seatsByCode.has(code) && !bookedSeats.includes(code)
-                  ))}
+                  onSelectSeats={(codes) => {
+                    if (saleStatus === 'OPEN_FOR_SALE') {
+                      setSelectedSeats(codes.filter(code => seatsByCode.has(code) && !bookedSeats.includes(code)));
+                    }
+                  }}
                 />
               )}
               <div className="mb-3 flex justify-end">
@@ -676,6 +658,9 @@ const SeatSelectionPage = () => {
               </div>
               <div className={`w-full backdrop-blur-2xl border rounded-2xl p-4 sm:p-6 ${roomTheme.gridCardBg}`}>
                 {errorMsg && <p role="alert" className="mb-3 text-center text-sm text-amber-200">{errorMsg}</p>}
+                {!errorMsg && saleStatus !== 'OPEN_FOR_SALE' && saleMessage && (
+                  <p role="status" className="mb-3 text-center text-sm text-amber-200">{saleMessage}</p>
+                )}
                 <SeatGrid roomType={currentRoomType} rows={rows} bookedSeats={bookedSeats}
                   holdingOtherSeats={holdingOtherSeats} holdingSelfSeats={holdingSelfSeats}
                   selectedSeats={selectedSeats} onSeatClick={handleSeatClick} />
@@ -702,7 +687,6 @@ const SeatSelectionPage = () => {
         priceStandard={PRICE_STANDARD}
         priceVip={PRICE_VIP}
         priceSweetbox={PRICE_SWEETBOX}
-        isSubmitting={isHoldingSubmitting}
         onProceed={handleProceed}
       />}
     </div>

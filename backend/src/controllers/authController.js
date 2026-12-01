@@ -119,7 +119,7 @@ export const resolveUserTier = (user) => {
 };
 
 // 1. Đăng ký tài khoản khách hàng mới
-function phoneVariants(value) {
+export function phoneVariants(value) {
   const compact = value.replace(/[\s.-]/g, '');
   const local = compact.replace(/^\+84/, '0');
   return /^0[35789]\d{8}$/.test(local) ? [local, '+84' + local.slice(1)] : [compact];
@@ -234,7 +234,7 @@ export const register = async (req, res) => {
 export const login = async (req, res) => {
   try {
     if (!process.env.JWT_SECRET) return res.sendStatus(503);
-    const { identifier, password } = req.body;
+    const { identifier, password, rememberMe } = req.body;
 
     if (typeof identifier !== 'string' || !identifier.trim() || typeof password !== 'string' || !password) {
       return res.status(400).json({ message: 'Vui lòng nhập Email/Số điện thoại và mật khẩu' });
@@ -286,7 +286,7 @@ export const login = async (req, res) => {
         role: user.role || (isAdminUser ? 'ADMIN' : 'CUSTOMER'),
       },
       process.env.JWT_SECRET,
-      { expiresIn: '30d' }
+      { expiresIn: rememberMe === false ? '8h' : '30d' }
     );
 
     const actualTier = resolveUserTier(user);
@@ -528,7 +528,7 @@ export const generateAndSendEmailOtp = async ({ email, type = 'register' }) => {
   try {
     await OtpVerification.deleteMany({
       $or: [
-        { email: cleanEmail },
+        { email: cleanEmail, type: type === 'social_register' ? 'social_register' : { $ne: 'social_register' } },
         { expiresAt: { $lt: new Date() } },
         { status: 'EXPIRED' },
       ],
@@ -536,7 +536,7 @@ export const generateAndSendEmailOtp = async ({ email, type = 'register' }) => {
     otpDoc = await OtpVerification.create({
       email: cleanEmail,
       code: otpCode,
-      type: type === 'reset_password' ? 'reset_password' : 'register',
+      type: ['reset_password', 'social_register'].includes(type) ? type : 'register',
       status: 'PENDING',
       emailSent,
       senderEmail: emailUser,
@@ -617,7 +617,7 @@ function deliveredOtpQuery(email, code, type) {
   };
 }
 
-async function consumeDeliveredOtp(email, code, type) {
+export async function consumeDeliveredOtp(email, code, type) {
   if (!/^\d{6}$/.test(String(code ?? '').trim())) return null;
   return OtpVerification.findOneAndDelete(deliveredOtpQuery(email, code, type));
 }

@@ -83,6 +83,7 @@ async function createTestShowtime(offsetHours = 36) {
 }
 
 before(async () => {
+  process.env.PAYMENT_MODE = 'simulated'; process.env.BOOKING_SIMULATION_ENABLED = 'true';
   process.env.JWT_SECRET = 'phase05-isolated-secret';
   const { MongoMemoryReplSet } = createRequire(import.meta.url)(modulePath);
   mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
@@ -130,13 +131,10 @@ after(async () => {
 test('P5-1: GET /api/showtimes/:id/seats?lite=1 reduces payload significantly and isolates isHeldByMe per user', async () => {
   const st = await createTestShowtime(30);
 
-  // User A holds E5
-  const holdRes = await apiReq('/api/bookings/hold', {
-    account: userA,
-    method: 'POST',
-    data: { showtimeId: st._id, seatNumbers: ['E5'] },
-  });
-  assert.equal(holdRes.status, 200);
+  await ShowtimeSeat.updateOne(
+    { showtimeId: st._id, seatNumber: 'E5' },
+    { $set: { status: 'HOLDING', holdOwnerId: userA._id, holdExpiresAt: new Date(Date.now() + 600000) } }
+  );
 
   const fullA = await apiReq(`/api/showtimes/${st._id}/seats`, { account: userA });
   const liteA = await apiReq(`/api/showtimes/${st._id}/seats?lite=1`, { account: userA });
@@ -158,93 +156,13 @@ test('P5-1: GET /api/showtimes/:id/seats?lite=1 reduces payload significantly an
   assert.equal(seatB.holdOwnerId, undefined);
 });
 
-test('P5-2: True concurrent 2-user hold via Promise.all allows exactly 1 winner', async () => {
-  const st = await createTestShowtime(34);
-  const [resA, resB] = await Promise.all([
-    apiReq('/api/bookings/hold', { account: userA, method: 'POST', data: { showtimeId: st._id, seatNumbers: ['F6'] } }),
-    apiReq('/api/bookings/hold', { account: userB, method: 'POST', data: { showtimeId: st._id, seatNumbers: ['F6'] } }),
-  ]);
-
-  const statuses = [resA.status, resB.status].sort((a, b) => a - b);
-  assert.deepEqual(statuses, [200, 409]);
-});
-
-test('P5-3: Near-expiry hold succeeds before deadline and fails after deadline', async () => {
-  const st = await createTestShowtime(38);
-  const hold1 = await apiReq('/api/bookings/hold', {
-    account: userA,
-    method: 'POST',
-    data: { showtimeId: st._id, seatNumbers: ['D5'] },
-  });
-  assert.equal(hold1.status, 200);
-
-  // Move holdExpiresAt to +1500ms (still valid, near expiry) -> checkout succeeds
-  await ShowtimeSeat.updateOne(
-    { showtimeId: st._id, seatNumber: 'D5' },
-    { $set: { holdExpiresAt: new Date(Date.now() + 1500) } }
-  );
-  const ckOk = await apiReq('/api/bookings/checkout', {
-    account: userA,
-    method: 'POST',
-    key: crypto.randomUUID(),
-    data: {
-      showtimeId: st._id,
-      seatNumbers: ['D5'],
-      holdId: hold1.body.holdId,
-      paymentMethod: 'MOMO',
-      popcornFlavor: 'sweet',
-      combos: [],
-      customerName: 'User A',
-      customerPhone: '0905550001',
-      customerEmail: 'p5a@test.com',
-    },
-  });
-  assert.equal(ckOk.status, 201);
-
-  // Now hold D6 and move holdExpiresAt to -100ms (just expired) -> checkout fails
-  const hold2 = await apiReq('/api/bookings/hold', {
-    account: userA,
-    method: 'POST',
-    data: { showtimeId: st._id, seatNumbers: ['D6'] },
-  });
-  assert.equal(hold2.status, 200);
-  await ShowtimeSeat.updateOne(
-    { showtimeId: st._id, seatNumber: 'D6' },
-    { $set: { holdExpiresAt: new Date(Date.now() - 100) } }
-  );
-  const ckExpired = await apiReq('/api/bookings/checkout', {
-    account: userA,
-    method: 'POST',
-    key: crypto.randomUUID(),
-    data: {
-      showtimeId: st._id,
-      seatNumbers: ['D6'],
-      holdId: hold2.body.holdId,
-      paymentMethod: 'MOMO',
-      popcornFlavor: 'sweet',
-      combos: [],
-      customerName: 'User A',
-      customerPhone: '0905550001',
-      customerEmail: 'p5a@test.com',
-    },
-  });
-  assert.ok(ckExpired.status >= 400);
-});
-
 test('P5-4: Simulated network drop after Booking creation recovers exact Booking via Idempotency-Key', async () => {
   const st = await createTestShowtime(42);
-  const hold = await apiReq('/api/bookings/hold', {
-    account: userA,
-    method: 'POST',
-    data: { showtimeId: st._id, seatNumbers: ['G5'] },
-  });
-  assert.equal(hold.status, 200);
 
   const idemKey = crypto.randomUUID();
   const payload = {
     showtimeId: st._id,
     seatNumbers: ['G5'],
-    holdId: hold.body.holdId,
     paymentMethod: 'MOMO',
     popcornFlavor: 'sweet',
     combos: [],

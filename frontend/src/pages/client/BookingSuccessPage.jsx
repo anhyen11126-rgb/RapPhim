@@ -124,7 +124,9 @@ const BookingSuccessPage = () => {
           </h1>
 
           <p className="text-xs sm:text-sm text-[var(--text-muted)] mt-2.5 leading-relaxed">
-            Vé mô phỏng đã có trong mục Vé của tôi. Mã QR áp dụng cho toàn bộ ghế trong đơn.
+            {booking?.paymentMode === 'SANDBOX'
+              ? 'Vé VNPay Sandbox đã có trong Vé của tôi. Mã QR chỉ dùng trong môi trường thử nghiệm.'
+              : 'Vé mô phỏng đã có trong mục Vé của tôi. Mã QR áp dụng cho toàn bộ ghế trong đơn.'}
           </p>
         </div>
 

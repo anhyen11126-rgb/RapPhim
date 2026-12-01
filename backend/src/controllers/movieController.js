@@ -1,5 +1,6 @@
 import { summarizeReviews } from '../services/reviewSummary.js';
 import mongoose from 'mongoose';
+import { BOOKING_WINDOW_MS, getMovieReleaseStatus, opensMoreThanSevenDaysAhead } from '../services/bookingPolicy.js';
 import Movie from '../models/Movie.js';
 import Showtime from '../models/Showtime.js';
 import Booking from '../models/Booking.js';
@@ -216,7 +217,7 @@ export const getMovies = async (req, res) => {
       ? await Promise.all([
           Showtime.find({ movieId: { $in: movieIds }, cancelledAt: null })
             .sort({ startTime: 1 })
-            .select('_id movieId startTime endTime cleaningMinutes cleaningEndTime lifecycleStatus roomId roomName formatFeature price')
+            .select('_id movieId startTime endTime cleaningMinutes cleaningEndTime lifecycleStatus roomId roomName formatFeature price isLocked')
             .lean(),
           Room.find({}).select('_id name roomType formatFeature totalSeats').lean(),
         ])
@@ -329,6 +330,7 @@ export const getMovies = async (req, res) => {
 
       return {
         ...m,
+        releaseStatus: getMovieReleaseStatus(m, showtimes, now),
         ...spec,
         ...statsAndReviews,
         externalRating: Number.isFinite(Number(m.rating)) ? Number(m.rating) : null,
@@ -373,7 +375,7 @@ export const getMovieSchedule = async (req, res) => {
     }
 
     const query = mongoose.Types.ObjectId.isValid(id) ? { _id: id } : { slug: id };
-    const movie = await Movie.findOne(query).select('releaseDate duration').lean();
+    const movie = await Movie.findOne(query).select('releaseDate releaseEndDate duration status').lean();
     if (!movie) return res.sendStatus(404);
 
     const localRelease = movie.releaseDate?.toLocaleDateString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' });
@@ -388,25 +390,11 @@ export const getMovieSchedule = async (req, res) => {
       .sort({ startTime: 1 }).lean();
 
     const now = new Date();
-    const completedUpdateIds = [];
-    const showtimes = rawShowtimes.filter((st) => {
-      const lifecycle = computeShowtimeLifecycle({ ...st, movieDuration: movie.duration }, now);
-      if (lifecycle.lifecycleStatus === 'COMPLETED' && st.lifecycleStatus !== 'COMPLETED') {
-        completedUpdateIds.push(st._id);
-      }
-      // Suất đã qua giờ bắt đầu (NOW_SHOWING, CLEANING, COMPLETED) không còn mở bán vé cho khách hàng
-      return lifecycle.lifecycleStatus === 'UPCOMING';
-    });
-
-    if (completedUpdateIds.length > 0) {
-      Showtime.updateMany(
-        { _id: { $in: completedUpdateIds } },
-        { $set: { lifecycleStatus: 'COMPLETED' } }
-      ).catch(() => {});
-    }
+    const showtimes = rawShowtimes.filter(st =>
+      computeShowtimeLifecycle({ ...st, movieDuration: movie.duration }, now).lifecycleStatus === 'UPCOMING');
 
     const ids = showtimes.map(({ _id }) => _id);
-    const [countsByShowtime, cinema] = await Promise.all([
+    const [countsByShowtime, cinema, releaseShowtimes] = await Promise.all([
       ShowtimeSeat.aggregate([
         { $match: { showtimeId: { $in: ids } } },
         {
@@ -456,12 +444,14 @@ export const getMovieSchedule = async (req, res) => {
         },
       ]),
       Cinema.findOne().sort({ isFlagship: -1, _id: 1 }).select('name address').lean(),
+      Showtime.find({ movieId: movie._id, cancelledAt: null, isLocked: { $ne: true } }).select('startTime').lean(),
     ]);
     const counts = new Map(countsByShowtime.map(row => [String(row._id), row]));
 
     res.set('Cache-Control', 'no-store');
     return res.json({
       cinema: showtimes.find(slot => slot.cinemaId)?.cinemaId ?? cinema,
+      releaseStatus: getMovieReleaseStatus(movie, releaseShowtimes, now),
       showtimes: showtimes.map(({ _id, roomId, roomName, cinemaId, startTime, endTime, price, isLocked, formatFeature }) => {
         const row = counts.get(String(_id));
         const availableSeats = row?.available ?? null;
@@ -470,6 +460,8 @@ export const getMovieSchedule = async (req, res) => {
           id: String(_id), roomId: roomId?._id ?? null, roomName: roomId?.name ?? roomName,
           roomType: roomId?.roomType, roomFeature: roomId?.formatFeature,
           cinemaName: cinemaId?.name, startTime, endTime, price, isLocked, formatFeature,
+          bookingOpenTime: new Date(+startTime - BOOKING_WINDOW_MS),
+          saleStatus: opensMoreThanSevenDaysAhead(startTime, now) ? 'COMING_SOON' : 'OPEN_FOR_SALE',
           availableSeats,
           holdingSeats: row?.holding ?? 0,
           bookedSeats: row?.booked ?? 0,
@@ -537,6 +529,7 @@ export const getMovieById = async (req, res) => {
 
     res.json({
       ...movie,
+      releaseStatus: getMovieReleaseStatus(movie, showtimes, now),
       ...spec,
       ...statsAndReviews,
       viewerEligibility,

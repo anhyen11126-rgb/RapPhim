@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import api from '../../services/api';
 
@@ -50,6 +50,9 @@ const MovieDetailPage = () => {
   const { id } = useParams();
 
   const [movie, setMovie] = useState(null);
+  const updateReleaseStatus = useCallback((releaseStatus) => {
+    setMovie(current => current && current.releaseStatus !== releaseStatus ? { ...current, releaseStatus } : current);
+  }, []);
   const [loading, setLoading] = useState(true);
   const [errorState, setErrorState] = useState(null); // { type: 'NOT_FOUND'|'INVALID_ID'|'NETWORK'|'SERVER', title, message }
   const [retryCount, setRetryCount] = useState(0);
@@ -228,7 +231,7 @@ const MovieDetailPage = () => {
       </section>
 
       {/* 3. LỊCH CHIẾU RẠP TOÀN QUỐC (SHOWTIMES & BOOKING SECTION) */}
-      <MovieShowtimesSection key={id} movie={movie} />
+      <MovieShowtimesSection key={id} movie={movie} onReleaseStatus={updateReleaseStatus} />
     </div>
   );
 };

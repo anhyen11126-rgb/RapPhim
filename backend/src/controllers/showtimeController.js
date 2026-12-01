@@ -1,4 +1,5 @@
-import { opensMoreThanSevenDaysAhead } from '../services/bookingPolicy.js';
+import { BOOKING_WINDOW_MS, opensMoreThanSevenDaysAhead } from '../services/bookingPolicy.js';
+import { checkoutMode } from '../services/payment/paymentMode.js';
 import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import Showtime from '../models/Showtime.js';
@@ -174,6 +175,7 @@ export const getShowtimeSeats = async (req, res) => {
         availableSeatsCount,
         occupancyRate,
         saleStatus,
+        bookingOpenTime: new Date(+stStart - BOOKING_WINDOW_MS),
         saleMessage,
         seats: liteSeats,
       });
@@ -237,8 +239,11 @@ export const getShowtimeSeats = async (req, res) => {
       availableSeatsCount,
       occupancyRate,
       saleStatus,
+      bookingOpenTime: new Date(+stStart - BOOKING_WINDOW_MS),
       saleMessage,
       ticketPrices,
+      checkoutAvailable: Boolean(checkoutMode()),
+      checkoutMode: checkoutMode(),
       showtime: {
         ...showtimeData,
         id: showtimeData._id.toString(),

@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import api from '../../services/api';
 import { getCinemasCached, getCachedData } from '../../services/clientDataCache';
 import { FALLBACK_CINEMAS, resolveCanonicalCinema } from '../../constants/cinemas';
+import { cinemaDate } from '../../utils/cinemaCalendar';
 import {
   calculateDynamicPrices,
   loadPricingConfig,
@@ -172,11 +173,12 @@ const TheatersPage = () => {
     if (!selectedCinemaId) return;
 
     const request = new AbortController();
+    let timer;
+    setLoadingShowtimes(true);
+    setMoviesWithShowtimes([]);
+    setMonthMovies([]);
     const fetchCinemaShowtimes = async () => {
       try {
-        setLoadingShowtimes(true);
-        setMoviesWithShowtimes([]);
-        setMonthMovies([]);
         const selectedDate = customDate || dates[activeDateIndex]?.isoDate;
         const res = await api.get(`/cinemas/${selectedCinemaId}/showtimes`, {
           params: { date: selectedDate, view: 'published' }, signal: request.signal,
@@ -195,12 +197,18 @@ const TheatersPage = () => {
           setCinemaDetails(currentCinema);
         }
       } finally {
-        if (!request.signal.aborted) setLoadingShowtimes(false);
+        if (!request.signal.aborted) {
+          setLoadingShowtimes(false);
+          timer = window.setTimeout(fetchCinemaShowtimes, 15000);
+        }
       }
     };
 
     fetchCinemaShowtimes();
-    return () => request.abort();
+    return () => {
+      request.abort();
+      window.clearTimeout(timer);
+    };
   }, [selectedCinemaId, activeDateIndex, customDate]);
 
   // Điều hướng sang màn hình chọn ghế với showtimeId thật từ DB kèm slotInfo hiển thị tức thì
@@ -673,6 +681,7 @@ const TheatersPage = () => {
                                   {room.showtimes.map((st) => (
                                     <button
                                       key={st.id}
+                                      disabled={st.opensLater}
                                       onClick={() => handleSelectShowtime(st.id, movie, room, st)}
                                       className={`group relative px-3.5 py-2 rounded-xl text-left transition-all duration-200 shadow-sm cursor-pointer ${roomTheme.slotBtn}`}
                                     >
@@ -734,6 +743,7 @@ const TheatersPage = () => {
                           {monthMovies.map(movie => <li key={movie._id}>
                             <Link to={'/movie/' + movie._id} className="inline-block rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-[var(--cyan)]">
                               {movie.title}
+                              {movie.releaseStatus === 'COMING_SOON' && movie.releaseDate && ` · Sắp chiếu · Khởi chiếu ${cinemaDate(movie.releaseDate).split('-').reverse().join('/')}`}
                             </Link>
                           </li>)}
                         </ul>

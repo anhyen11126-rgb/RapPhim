@@ -24,6 +24,7 @@ const CheckoutOrderSummary = ({
   customerEmail,
   setCustomerEmail,
   isSubmitting,
+  checkoutReady,
   onInitiatePayment,
   showQRModal,
   setShowQRModal,
@@ -220,9 +221,9 @@ const CheckoutOrderSummary = ({
         <button
           type="button"
           onClick={onInitiatePayment}
-          disabled={isSubmitting || !agreedTerms}
+          disabled={isSubmitting || !agreedTerms || !checkoutReady}
           className={`w-full py-3.5 rounded-xl font-black text-sm tracking-wide transition-all shadow-xl flex items-center justify-center space-x-2 cursor-pointer ${
-            !agreedTerms || isSubmitting
+            !agreedTerms || isSubmitting || !checkoutReady
               ? 'bg-[var(--bg-card)] text-[#BEC5E5]/40 border border-[#AA9BFF]/15 cursor-not-allowed'
               : 'cinema-action hover:brightness-108 shadow-[0_0_8px_rgba(255,255,255,0.25),0_0_20px_rgba(204,130,255,0.35),0_0_30px_rgba(80,220,255,0.22)] hover:scale-[1.01]'
           }`}

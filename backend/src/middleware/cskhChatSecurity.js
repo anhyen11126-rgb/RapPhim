@@ -9,6 +9,7 @@ const revokedTokenHashes = new Map();
 
 // Bộ đếm Rate Limit theo cửa sổ trượt 60 giây (mặc định 60 request/phút/user hoặc IP)
 const rateLimitBuckets = new Map();
+const customerRoles = new Set(['CUSTOMER', 'VIP']);
 
 export const hashTokenValue = (raw = '') => {
   if (!raw) return '';
@@ -67,6 +68,16 @@ export const extractRequestToken = (req) => {
   const cookies = parseCookies(req.headers?.cookie || '');
   if (cookies.davenor_session) return cookies.davenor_session.trim();
   return '';
+};
+
+export const clearMatchingCskhCookie = (req, res, token) => {
+  if (!token || parseCookies(req.headers?.cookie).davenor_session?.trim() !== token) return;
+  res.clearCookie('davenor_session', {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production' || req.secure,
+    sameSite: 'strict',
+    path: '/',
+  });
 };
 
 export const logDeniedCskhAccess = async (req, statusCode, reason, extra = {}) => {
@@ -170,6 +181,7 @@ export const requireAuthenticatedCskhCustomer = async (req, res, next) => {
   }
 
   if (isJwtTokenRevoked(token)) {
+    clearMatchingCskhCookie(req, res, token);
     await logDeniedCskhAccess(req, 401, 'REVOKED_AUTH_TOKEN');
     return res.status(401).json({ message: 'Phiên đăng nhập đã đăng xuất hoặc bị thu hồi.' });
   }
@@ -184,20 +196,32 @@ export const requireAuthenticatedCskhCustomer = async (req, res, next) => {
     decoded = jwt.verify(token, secret, { algorithms: ['HS256'] });
   } catch (err) {
     const reason = err?.name === 'TokenExpiredError' ? 'EXPIRED_AUTH_TOKEN' : 'INVALID_AUTH_TOKEN';
+    clearMatchingCskhCookie(req, res, token);
     await logDeniedCskhAccess(req, 401, reason);
     return res.status(401).json({ message: 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn.' });
   }
 
   if (!mongoose.isObjectIdOrHexString(decoded?.id)) {
+    clearMatchingCskhCookie(req, res, token);
     await logDeniedCskhAccess(req, 401, 'MALFORMED_TOKEN_SUBJECT');
     return res.status(401).json({ message: 'Phiên đăng nhập không hợp lệ.' });
+  }
+
+  if (decoded.role && !customerRoles.has(decoded.role)) {
+    await logDeniedCskhAccess(req, 403, 'CUSTOMER_ROLE_REQUIRED');
+    return res.status(403).json({ message: 'Kênh này dành cho tài khoản khách hàng.' });
   }
 
   try {
     const account = await User.findById(decoded.id).select('name email phone role').lean();
     if (!account) {
+      clearMatchingCskhCookie(req, res, token);
       await logDeniedCskhAccess(req, 401, 'ACCOUNT_NOT_FOUND', { userId: String(decoded.id) });
       return res.status(401).json({ message: 'Tài khoản không tồn tại hoặc đã bị vô hiệu hóa.' });
+    }
+    if (!customerRoles.has(account.role)) {
+      await logDeniedCskhAccess(req, 403, 'CUSTOMER_ROLE_REQUIRED');
+      return res.status(403).json({ message: 'Kênh này dành cho tài khoản khách hàng.' });
     }
 
     req.user = {

@@ -1,4 +1,5 @@
 import { getCancellationRefundUpdate } from '../services/bookingRefundService.js';
+import { cancelSandboxPayment } from '../services/payment/sandboxBooking.js';
 import mongoose from 'mongoose';
 import Showtime from '../models/Showtime.js';
 import ShowtimeSeat from '../models/ShowtimeSeat.js';
@@ -556,7 +557,9 @@ export const deleteShowtimeSafe = async (req, res) => {
       }, { session });
 
       for (const order of orders) {
-        const newRefund = getCancellationRefundUpdate(order);
+        const newRefund = order.paymentMode === 'SANDBOX'
+          ? await cancelSandboxPayment(order, session)
+          : getCancellationRefundUpdate(order);
         await Booking.updateOne({ _id: order._id }, {
           $set: { status: 'CANCELLED', qrToken: null, ...newRefund },
         }, { session });

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import dns from 'node:dns';
 import net from 'node:net';
 import mongoose from 'mongoose';
@@ -45,18 +46,87 @@ const isValidDnsServerEntry = (entry) => {
   return false;
 };
 
+const isLoopbackDns = (entry) => {
+  const clean = String(entry || '').trim().toLowerCase();
+  return !clean || clean === '127.0.0.1' || clean === '::1' || clean === '[::1]';
+};
+
+/**
+ * Trên Windows, thư viện c-ares của Node.js đôi khi fallback về 127.0.0.1 dù Windows có DNS hợp lệ
+ * (gây lỗi querySrv ECONNREFUSED do Windows không lắng nghe port 53 trên localhost).
+ * Khi không cấu hình DNS_SERVERS và dns.getServers() chỉ toàn loopback, tự động đồng bộ đúng
+ * DNS mặc định hiện tại của card mạng Windows (không hard-code Google DNS).
+ */
+const readWindowsAdapterDnsServers = () => {
+  if (process.platform !== 'win32') return [];
+  try {
+    const output = execFileSync('netsh', ['interface', 'ipv4', 'show', 'dnsservers'], {
+      encoding: 'utf8',
+      timeout: 2500,
+      windowsHide: true,
+    });
+    const servers = [];
+    const seen = new Set();
+    let skipSection = false;
+
+    for (const rawLine of output.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (line.includes('"')) {
+        skipSection = /loopback|vmnet/i.test(line);
+        continue;
+      }
+      if (skipSection) continue;
+      const ipMatch = line.match(/\b(\d{1,3}(?:\.\d{1,3}){3})\b/);
+      if (ipMatch) {
+        const ip = ipMatch[1];
+        if (net.isIP(ip) === 4 && !ip.startsWith('127.') && ip !== '0.0.0.0' && !seen.has(ip)) {
+          seen.add(ip);
+          servers.push(ip);
+        }
+      }
+    }
+    return servers;
+  } catch {
+    return [];
+  }
+};
+
 /**
  * Cấu hình máy chủ DNS tùy chọn từ biến môi trường DNS_SERVERS (ví dụ: DNS_SERVERS=8.8.8.8,8.8.4.4)
  * trước khi thực hiện truy vấn SRV kết nối MongoDB Atlas.
- * - Nếu DNS_SERVERS không được thiết lập hoặc để trống: giữ nguyên cơ chế DNS mặc định của Node.js/OS.
+ * - Nếu DNS_SERVERS không được thiết lập hoặc để trống: giữ nguyên cơ chế DNS mặc định của Node.js/OS;
+ *   nếu c-ares trên Windows rơi về 127.0.0.1, tự đồng bộ đúng DNS của card mạng Windows hiện tại.
  * - Chỉ áp dụng các địa chỉ IP DNS hợp lệ.
  */
 export const configureOptionalDnsServers = (rawEnvValue = process.env.DNS_SERVERS) => {
   const raw = typeof rawEnvValue === 'string' ? rawEnvValue.trim() : '';
   if (!raw) {
+    const currentServers = dns.getServers();
+    const hasUsableDns = currentServers.some((srv) => !isLoopbackDns(srv));
+    if (!hasUsableDns) {
+      const winServers = readWindowsAdapterDnsServers();
+      if (winServers.length > 0) {
+        try {
+          dns.setServers(winServers);
+          const applied = dns.getServers();
+          console.log(
+            `🌐 [DNS Config] Node.js c-ares rơi về loopback (${currentServers.join(', ') || 'trống'}) — đã đồng bộ DNS hệ thống Windows: ${applied.join(', ')}`
+          );
+          return {
+            configured: false,
+            syncedFromOs: true,
+            servers: applied,
+            invalidEntries: [],
+          };
+        } catch {
+          // giữ nguyên mặc định nếu không set được
+        }
+      }
+    }
     return {
       configured: false,
-      servers: dns.getServers(),
+      servers: currentServers,
       invalidEntries: [],
     };
   }
@@ -123,85 +193,33 @@ export const configureOptionalDnsServers = (rawEnvValue = process.env.DNS_SERVER
  * Mặc định luôn là 'LIVE' (movietix_db).
  */
 export const getActiveDbMode = () => {
-  return String(process.env.DB_MODE || 'LIVE').trim().toUpperCase() === 'DEMO' ? 'DEMO' : 'LIVE';
+  const mode = (process.env.DB_MODE || 'LIVE').trim().toUpperCase();
+  if (mode !== 'LIVE' && mode !== 'SANDBOX') throw new Error('DB_MODE must be LIVE or SANDBOX.');
+  return mode;
 };
 
-/**
- * Xác định URI kết nối dựa trên chế độ DB_MODE ('LIVE' | 'DEMO')
- * - Khi DB_MODE=LIVE: bắt buộc sử dụng MONGODB_LIVE_URI hoặc MONGODB_URI trỏ về movietix_db
- * - Khi DB_MODE=DEMO: sử dụng MONGODB_DEMO_URI (movietix_demo_db)
- */
 export const resolveMongoUri = () => {
-  const mode = getActiveDbMode();
-  const liveUri =
-    process.env.MONGODB_LIVE_URI ||
-    (process.env.MONGODB_URI
-      ? process.env.MONGODB_URI.replace(/\/movietix_demo_db(\?|$)/, '/movietix_db$1')
-      : 'mongodb://127.0.0.1:27017/movietix_db');
-
-  if (mode === 'DEMO') {
-    if (process.env.MONGODB_DEMO_URI) {
-      return process.env.MONGODB_DEMO_URI;
-    }
-    return liveUri.replace(/\/movietix_db(\?|$)/, '/movietix_demo_db$1');
+  if (getActiveDbMode() === 'SANDBOX') {
+    if (!process.env.MONGODB_SANDBOX_URI) throw new Error('MONGODB_SANDBOX_URI is required.');
+    return process.env.MONGODB_SANDBOX_URI;
   }
-
-  return liveUri;
+  const uri = process.env.MONGODB_LIVE_URI || process.env.MONGODB_URI;
+  if (!uri || !/^mongodb(?:\+srv)?:\/\/[^/?]+\/movietix_db(?:\?.*)?$/.test(uri)) {
+    throw new Error('MongoDB URI must select movietix_db.');
+  }
+  return uri;
 };
 
 const connectDB = async () => {
-  // Áp dụng cấu hình DNS_SERVERS tùy chọn (nếu có) TRƯỚC KHI gọi mongoose.connect()
   configureOptionalDnsServers();
-
   const mode = getActiveDbMode();
-  const uri = resolveMongoUri();
-  const expectedDbName = mode === 'DEMO' ? 'movietix_demo_db' : 'movietix_db';
-
-  try {
-    const conn = await mongoose.connect(uri, {
-      serverSelectionTimeoutMS: 15000,
-    });
-    const connectedDbName = conn.connection.name;
-    console.log(
-      `🍃 [MongoDB - ${mode} MODE] Đã kết nối thành công: ${conn.connection.host}/${connectedDbName}`
-    );
-
-    if (connectedDbName !== expectedDbName) {
-      console.warn(
-        `⚠️ [MongoDB] Cảnh báo: DB_MODE=${mode} kỳ vọng kết nối tới "${expectedDbName}" nhưng đang kết nối tới "${connectedDbName}".`
-      );
-    }
-    return conn;
-  } catch (error) {
-    console.error(
-      `❌ [MongoDB - ${mode} MODE] Không thể kết nối tới cơ sở dữ liệu chính (${expectedDbName}): ${error.message}`
-    );
-    console.error(
-      '⚠️ Hệ thống KHÔNG tự động chuyển sang database DEMO hoặc MongoDB Local để tránh sai lệch dữ liệu.'
-    );
-
-    if (
-      String(process.env.ALLOW_LOCAL_DB_FALLBACK || '').trim().toLowerCase() === 'true' &&
-      !uri.includes('localhost') &&
-      !uri.includes('127.0.0.1')
-    ) {
-      try {
-        console.warn(
-          `⚠️ [CẢNH BÁO FALLBACK] ALLOW_LOCAL_DB_FALLBACK=true được bật: Đang kết nối dự phòng tới mongodb://127.0.0.1:27017/${expectedDbName}...`
-        );
-        const localConn = await mongoose.connect(`mongodb://127.0.0.1:27017/${expectedDbName}`, {
-          serverSelectionTimeoutMS: 3000,
-        });
-        console.warn(
-          `⚠️ [MongoDB Local Fallback - ${mode}] Đang chạy tạm trên Local DB: ${localConn.connection.host}/${localConn.connection.name}`
-        );
-        return localConn;
-      } catch (localErr) {
-        console.error(`❌ [MongoDB Local Fallback] Thất bại: ${localErr.message}`);
-      }
-    }
-    return null;
+  const dbName = mode === 'SANDBOX' ? 'movietix_sandbox_db' : 'movietix_db';
+  const conn = await mongoose.connect(resolveMongoUri(), { dbName, serverSelectionTimeoutMS: 15000 });
+  if (conn.connection.name !== dbName) {
+    await mongoose.disconnect();
+    throw new Error('Unexpected MongoDB database.');
   }
+  return conn;
 };
 
 export default connectDB;

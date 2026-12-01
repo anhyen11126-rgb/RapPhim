@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import api from '../../services/api';
+import { beginSocialLogin, readSocialReturn, socialRequest } from '../../services/socialAuth';
 import { KeyRound, LockKeyhole, LogIn, Mail, Phone, UserRound, X } from 'lucide-react';
 import AuthLayout, { AuthDialog, AuthField, AuthMessage, AuthSubmit, SocialIcon } from '../../components/auth/AuthLayout';
 
@@ -16,7 +17,7 @@ const AuthPage = ({ initialMode = 'login' }) => {
   // Form Đăng nhập
   const [loginForm, setLoginForm] = useState({
     identifier: '',
-    password: '',
+    resetCount: 0,
     rememberMe: false,
   });
 
@@ -30,6 +31,16 @@ const AuthPage = ({ initialMode = 'login' }) => {
     agreeTerms: false, // Để trống mặc định để người dùng tự tay tích chọn
   });
 
+  const registerFormRef = useRef(null);
+  const [authComplete, setAuthComplete] = useState(false);
+  const [socialProviders, setSocialProviders] = useState({});
+  const [socialFlow, setSocialFlow] = useState(null);
+  const [socialBusy, setSocialBusy] = useState(false);
+  const [socialOtpSent, setSocialOtpSent] = useState(false);
+  const [socialError, setSocialError] = useState('');
+  const socialReturnHandled = useRef(false);
+  const [passwordStrength, setPasswordStrength] = useState(null);
+
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -42,8 +53,6 @@ const AuthPage = ({ initialMode = 'login' }) => {
   const [forgotStep, setForgotStep] = useState(1); // 1: Nhập email/SĐT, 2: Nhập OTP, 3: Đặt mật khẩu mới
   const [forgotIdentifier, setForgotIdentifier] = useState('');
   const [forgotOtpInput, setForgotOtpInput] = useState('');
-  const [forgotNewPassword, setForgotNewPassword] = useState('');
-  const [forgotConfirmPassword, setForgotConfirmPassword] = useState('');
   const [showForgotNewPassword, setShowForgotNewPassword] = useState(false);
   const [forgotLoading, setForgotLoading] = useState(false);
   const [forgotError, setForgotError] = useState('');
@@ -116,8 +125,86 @@ const AuthPage = ({ initialMode = 'login' }) => {
   }, [location.pathname]);
 
   // Chuyển đổi qua lại giữa Đăng nhập & Đăng ký kèm cập nhật URL mượt mà
+  const finishSocialLogin = (data, flow) => {
+    if (!data.token || !['CUSTOMER', 'VIP'].includes(data.user?.role)) {
+      throw new Error('Không thể tạo phiên đăng nhập khách hàng.');
+    }
+    const storage = flow.rememberMe ? localStorage : sessionStorage;
+    const other = flow.rememberMe ? sessionStorage : localStorage;
+    for (const key of ['token', 'user', 'adminUser']) other.removeItem(key);
+    storage.removeItem('adminUser');
+    storage.setItem('token', data.token);
+    storage.setItem('user', JSON.stringify(data.user));
+    setSocialFlow(null);
+    window.dispatchEvent(new Event('authChange'));
+    const target = flow.target;
+    navigate(typeof target === 'string' && /^\/(?![\/\\])/.test(target) &&
+      !target.startsWith('/admin') && !['/login', '/register', '/auth'].includes(target) ? target : '/', { replace: true });
+  };
+
+  useEffect(() => {
+    let active = true;
+    socialRequest('/status').then(data => { if (active) setSocialProviders(data); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (socialReturnHandled.current) return;
+    socialReturnHandled.current = true;
+    const flow = readSocialReturn();
+    if (!flow) return;
+    if (flow.error || !flow.verifier) {
+      setErrorMsg(flow.error === 'cancelled' ? 'Bạn đã hủy đăng nhập qua mạng xã hội.' :
+        'Phiên đăng nhập không thành công hoặc đã hết hạn. Vui lòng thử lại.');
+      return;
+    }
+    setSocialBusy(true);
+    socialRequest('/complete', { code: flow.code, verifier: flow.verifier, action: 'inspect', rememberMe: flow.rememberMe })
+      .then(data => {
+        if (data.token) return finishSocialLogin(data, flow);
+        setSocialFlow({ ...flow, ...data });
+        if (data.step === 'link') {
+          setLoginForm(prev => ({ ...prev, identifier: data.email, resetCount: prev.resetCount + 1 }));
+          setSuccessMsg('Email đã có tài khoản. Nhập mật khẩu hiện tại để xác nhận liên kết.');
+        }
+      }).catch(error => setErrorMsg(error.message)).finally(() => setSocialBusy(false));
+  }, []);
+
+  const handleSocialStart = async (provider) => {
+    setErrorMsg('');
+    setSocialBusy(true);
+    try {
+      await beginSocialLogin(provider, redirectFrom, loginForm.rememberMe);
+    } catch {
+      setErrorMsg('Không thể mở đăng nhập qua mạng xã hội. Vui lòng thử lại.');
+      setSocialBusy(false);
+    }
+  };
+
+  const handleSocialEnrollment = async (event) => {
+    event.preventDefault();
+    if (socialBusy) return;
+    const fields = new FormData(event.currentTarget);
+    setSocialBusy(true);
+    setSocialError('');
+    try {
+      const data = await socialRequest('/complete', {
+        code: socialFlow.code, verifier: socialFlow.verifier, rememberMe: socialFlow.rememberMe,
+        action: socialOtpSent ? 'enroll' : 'send-otp', phone: fields.get('phone'), otp: fields.get('otp'),
+      });
+      if (data.token) finishSocialLogin(data, socialFlow);
+      else setSocialOtpSent(true);
+    } catch (error) {
+      setSocialError(error.message);
+    } finally {
+      setSocialBusy(false);
+    }
+  };
+
   const handleSwitchMode = (targetMode) => {
+    setSocialFlow(null);
     setMode(targetMode);
+    setPasswordStrength(null);
     setErrorMsg('');
     setSuccessMsg('');
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
@@ -146,29 +233,41 @@ const AuthPage = ({ initialMode = 'login' }) => {
     return { score: 3, label: 'Mật khẩu mạnh & an toàn', color: 'bg-emerald-500', text: 'text-emerald-400', width: '100%' };
   };
 
-  const passwordStrength = getPasswordStrength(registerForm.password);
 
   // Xử lý Đăng nhập
   const handleLogin = async (e) => {
     e.preventDefault();
-    if (loading) return;
+    if (loading || socialBusy) return;
     setErrorMsg('');
     setSuccessMsg('');
 
-    if (!loginForm.identifier.trim() || !loginForm.password) {
+    const fields = new FormData(e.currentTarget);
+    const identifier = fields.get('email').trim();
+    const password = fields.get('password');
+    if (!identifier || !password) {
       setErrorMsg('Vui lòng nhập Email hoặc Số điện thoại và mật khẩu.');
       return;
     }
 
     try {
       setLoading(true);
+      if (socialFlow?.step === 'link') {
+        const flow = { ...socialFlow, rememberMe: loginForm.rememberMe };
+        const data = await socialRequest('/complete', {
+          code: flow.code, verifier: flow.verifier, action: 'link', identifier, password, rememberMe: flow.rememberMe,
+        });
+        finishSocialLogin(data, flow);
+        return;
+      }
       const res = await api.post('/auth/login', {
-        identifier: loginForm.identifier.trim(),
-        password: loginForm.password,
+        identifier,
+        password,
+        rememberMe: loginForm.rememberMe,
       });
 
       if (res.data.token) {
         const isAdmin = res.data.user.role === 'ADMIN';
+        const isStaff = res.data.user.role === 'STAFF';
 
         // Áp dụng đúng chuẩn "Ghi nhớ đăng nhập":
         if (loginForm.rememberMe) {
@@ -188,13 +287,15 @@ const AuthPage = ({ initialMode = 'login' }) => {
         }
 
         // Bắn sự kiện đồng bộ toàn bộ app
+        setAuthComplete(true);
         window.dispatchEvent(new Event('authChange'));
 
         // Xác định trang chuyển tiếp
-        let target = isBackToPage ? redirectFrom : (isAdmin ? '/admin/dashboard' : '/');
+        let target = isStaff ? '/admin/support-chat'
+          : isBackToPage ? redirectFrom : (isAdmin ? '/admin/dashboard' : '/');
 
         // Nếu là khách hàng bình thường nhưng cố truy cập admin -> điều hướng về trang chủ
-        if (!isAdmin && target.startsWith('/admin')) {
+        if (!isAdmin && !isStaff && target.startsWith('/admin')) {
           target = '/';
         }
 
@@ -213,7 +314,8 @@ const AuthPage = ({ initialMode = 'login' }) => {
         }, 800);
       }
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'Đăng nhập thất bại. Vui lòng kiểm tra lại tài khoản hoặc mật khẩu.');
+      setErrorMsg(err.response?.data?.message || (socialFlow?.step === 'link' && err.message) ||
+        'Đăng nhập thất bại. Vui lòng kiểm tra lại tài khoản hoặc mật khẩu.');
     } finally {
       setLoading(false);
     }
@@ -225,8 +327,6 @@ const AuthPage = ({ initialMode = 'login' }) => {
     setForgotStep(1);
     setForgotIdentifier(loginForm.identifier.includes('@') ? loginForm.identifier.trim() : '');
     setForgotOtpInput('');
-    setForgotNewPassword('');
-    setForgotConfirmPassword('');
     setForgotError('');
     setForgotSuccess('');
     setForgotCountdown(60);
@@ -298,7 +398,11 @@ const AuthPage = ({ initialMode = 'login' }) => {
 
   // 4. Lưu mật khẩu mới sau khi xác thực OTP thành công
   const handleResetPassword = async (e) => {
-    e?.preventDefault();
+    e.preventDefault();
+    if (forgotLoading) return;
+    const fields = new FormData(e.currentTarget);
+    const forgotNewPassword = fields.get('password');
+    const forgotConfirmPassword = fields.get('confirmPassword');
     setForgotError('');
     setForgotSuccess('');
 
@@ -326,12 +430,9 @@ const AuthPage = ({ initialMode = 'login' }) => {
         otp: forgotOtpInput.trim(),
       });
 
-      setForgotSuccess('Cập nhật mật khẩu thành công! Đang chuyển bạn về đăng nhập...');
-      setTimeout(() => {
-        setShowForgotModal(false);
-        setLoginForm((prev) => ({ ...prev, identifier: forgotIdentifier.trim(), password: '' }));
-        setSuccessMsg('Đổi mật khẩu thành công! Vui lòng nhập mật khẩu mới để đăng nhập.');
-      }, 1200);
+      setShowForgotModal(false);
+      setLoginForm((prev) => ({ ...prev, identifier: forgotIdentifier.trim(), resetCount: prev.resetCount + 1 }));
+      setSuccessMsg('Đổi mật khẩu thành công! Vui lòng nhập mật khẩu mới để đăng nhập.');
     } catch (err) {
       setForgotError(err.response?.data?.message || 'Có lỗi xảy ra khi đổi mật khẩu. Vui lòng thử lại.');
     } finally {
@@ -343,7 +444,8 @@ const AuthPage = ({ initialMode = 'login' }) => {
   // Bước 1: Validate Form Đăng ký & Gửi OTP qua Email
   const handleRegister = async (e) => {
     e.preventDefault();
-    if (loading) return;
+    if (loading || registerOtpLoading) return;
+    const registerForm = Object.fromEntries(new FormData(registerFormRef.current));
     setErrorMsg('');
     setSuccessMsg('');
 
@@ -390,6 +492,7 @@ const AuthPage = ({ initialMode = 'login' }) => {
         type: 'register',
       });
 
+      setRegisterForm(registerForm);
       setRegisterOtpInput('');
       setRegisterCountdown(30);
       setRegisterOtpError('');
@@ -404,7 +507,7 @@ const AuthPage = ({ initialMode = 'login' }) => {
   // Bước 2: Xác nhận mã OTP Email và gửi API tạo tài khoản chính thức
   const handleConfirmRegisterOtp = async (e) => {
     e?.preventDefault();
-    if (registerOtpLoading) return;
+    if (registerOtpLoading || loading) return;
     setRegisterOtpError('');
 
     if (!registerOtpInput.trim()) {
@@ -444,6 +547,8 @@ const AuthPage = ({ initialMode = 'login' }) => {
         sessionStorage.removeItem('token');
         sessionStorage.removeItem('user');
 
+        setRegisterForm({});
+        setAuthComplete(true);
         setShowRegisterOtpModal(false);
 
         const target = redirectFrom.startsWith('/admin') ? '/' : redirectFrom;
@@ -476,19 +581,14 @@ const AuthPage = ({ initialMode = 'login' }) => {
     : location.hash === '#bao-mat' ? 'privacy' : null;
   const legalLink = (hash) => ({ pathname: location.pathname, search: location.search, hash });
   const closeLegal = () => navigate(legalLink(''), { replace: true, state: location.state });
-  const updateRegister = (field, event) => {
-    const { value } = event.target;
-    setRegisterForm(current => ({ ...current, [field]: value }));
-  };
-
   return (
     <>
       <AuthLayout>
         <section className="auth-panel" data-mode={mode} aria-labelledby="auth-heading">
           <div className="auth-toolbar">
             <div className="auth-tabs" data-register={isRegister} role="group" aria-label="Chọn chế độ xác thực">
-              <button type="button" aria-pressed={!isRegister} disabled={loading} onClick={() => handleSwitchMode('login')}><LogIn /> Đăng nhập</button>
-              <button type="button" aria-pressed={isRegister} disabled={loading} onClick={() => handleSwitchMode('register')}><UserRound /> Đăng ký</button>
+              <button type="button" aria-pressed={!isRegister} disabled={loading || authComplete} onClick={() => handleSwitchMode('login')}><LogIn /> Đăng nhập</button>
+              <button type="button" aria-pressed={isRegister} disabled={loading || authComplete} onClick={() => handleSwitchMode('register')}><UserRound /> Đăng ký</button>
             </div>
             <Link to={isBackToPage ? redirectFrom : '/'} state={location.state?.returnState} className="auth-close"><X size={16} /> Đóng</Link>
           </div>
@@ -500,28 +600,28 @@ const AuthPage = ({ initialMode = 'login' }) => {
               : 'Nhập thông tin xác thực để truy cập kho vé và quyền lợi hội viên D’AVENOR.'}</p>
             <AuthMessage error={errorMsg} success={successMsg} />
 
-            {isRegister ? (
-              <form className="auth-form" onSubmit={handleRegister}>
+            {!authComplete && (isRegister ? (
+              <form ref={registerFormRef} className="auth-form" method="post" onSubmit={handleRegister}>
                 <AuthField label="Họ và tên" icon={UserRound} autoComplete="name" placeholder="Nhập họ và tên của bạn"
-                  value={registerForm.name} onChange={event => updateRegister('name', event)} />
-                <AuthField label="Email" icon={Mail} type="email" autoComplete="email" placeholder="Ví dụ your@email.com"
-                  value={registerForm.email} onChange={event => updateRegister('email', event)} />
+                  name="name" />
+                <AuthField label="Email" icon={Mail} type="email" autoComplete="username" placeholder="Ví dụ your@email.com"
+                  name="email" />
                 <AuthField label="Số điện thoại" icon={Phone} type="tel" autoComplete="tel" placeholder="Ví dụ 0912 345 678"
-                  value={registerForm.phone} onChange={event => updateRegister('phone', event)} />
+                  name="phone" />
                 <div className="auth-password-grid">
                   <AuthField label="Mật khẩu" icon={LockKeyhole} type={showPassword ? 'text' : 'password'} autoComplete="new-password"
-                    minLength={6} placeholder="Tối thiểu 6 ký tự" value={registerForm.password} onChange={event => updateRegister('password', event)}
+                    minLength={6} placeholder="Tối thiểu 6 ký tự" name="password" onInput={event => setPasswordStrength(event.currentTarget.value ? getPasswordStrength(event.currentTarget.value) : null)}
                     isVisible={showPassword} onToggle={() => setShowPassword(value => !value)} />
                   <AuthField label="Xác nhận mật khẩu" icon={LockKeyhole} type={showConfirmPassword ? 'text' : 'password'} autoComplete="new-password"
-                    minLength={6} placeholder="Nhập lại mật khẩu" value={registerForm.confirmPassword} onChange={event => updateRegister('confirmPassword', event)}
+                    minLength={6} placeholder="Nhập lại mật khẩu" name="confirmPassword"
                     isVisible={showConfirmPassword} onToggle={() => setShowConfirmPassword(value => !value)} />
                 </div>
-                {registerForm.password && <div className="auth-strength">
+                {passwordStrength && <div className="auth-strength">
                   <progress value={passwordStrength.score} max={3} aria-label="Độ mạnh mật khẩu" />
                   <span>{passwordStrength.label}</span>
                 </div>}
                 <label className="auth-check">
-                  <input type="checkbox" required checked={registerForm.agreeTerms} onChange={event => setRegisterForm(current => ({ ...current, agreeTerms: event.target.checked }))} />
+                  <input type="checkbox" name="agreeTerms" required />
                   <span>Tôi đồng ý với{' '}
                     <Link to={legalLink('#dieu-khoan')} replace state={location.state}>Điều khoản sử dụng</Link>{' và '}
                     <Link to={legalLink('#bao-mat')} replace state={location.state}>Chính sách bảo mật</Link>{' của D’AVENOR.'}
@@ -530,11 +630,11 @@ const AuthPage = ({ initialMode = 'login' }) => {
                 <AuthSubmit busy={loading}>Đăng ký tài khoản</AuthSubmit>
               </form>
             ) : (
-              <form className="auth-form auth-form--login" onSubmit={handleLogin}>
-                <AuthField label="Email hoặc Số điện thoại" icon={Mail} autoComplete="username" placeholder="nguyen.van.a@example.com hoặc 0912…"
-                  value={loginForm.identifier} onChange={event => setLoginForm(current => ({ ...current, identifier: event.target.value }))} />
+              <form key={loginForm.resetCount} className="auth-form auth-form--login" method="post" noValidate onSubmit={handleLogin}>
+                <AuthField label="Email hoặc Số điện thoại" icon={Mail} type="email" name="email" autoComplete="username" placeholder="nguyen.van.a@example.com hoặc 0912…"
+                  defaultValue={loginForm.identifier} />
                 <AuthField label="Mật khẩu" icon={LockKeyhole} type={showPassword ? 'text' : 'password'} autoComplete="current-password"
-                  placeholder="Nhập mật khẩu" value={loginForm.password} onChange={event => setLoginForm(current => ({ ...current, password: event.target.value }))}
+                  placeholder="Nhập mật khẩu" name="password"
                   isVisible={showPassword} onToggle={() => setShowPassword(value => !value)} />
                 <div className="auth-form-options">
                   <label className="auth-check"><input type="checkbox" checked={loginForm.rememberMe}
@@ -543,18 +643,22 @@ const AuthPage = ({ initialMode = 'login' }) => {
                 </div>
                 <AuthSubmit busy={loading}>Đăng nhập ngay</AuthSubmit>
               </form>
-            )}
+            ))}
 
             <div className="auth-footer">
               <div className="auth-divider">{isRegister ? 'Hoặc đăng ký bằng' : 'Hoặc tiếp tục với'}</div>
-              <div className="auth-social" aria-describedby="auth-social-status">
-                <button type="button" disabled><SocialIcon provider="google" /> Google</button>
-                <button type="button" disabled><SocialIcon provider="facebook" /> Facebook</button>
+              <div className="auth-social" aria-describedby={socialProviders.google && socialProviders.facebook ? undefined : 'auth-social-status'}>
+                <button type="button" disabled={!socialProviders.google || socialBusy || loading || authComplete} onClick={() => handleSocialStart('google')}><SocialIcon provider="google" /> Google</button>
+                <button type="button" disabled={!socialProviders.facebook || socialBusy || loading || authComplete} onClick={() => handleSocialStart('facebook')}><SocialIcon provider="facebook" /> Facebook</button>
               </div>
-              <p id="auth-social-status" className="auth-social-status">Đăng nhập qua Google và Facebook chưa khả dụng.</p>
+              {!(socialProviders.google && socialProviders.facebook) && (
+                <p id="auth-social-status" className="auth-social-status">
+                  Đăng nhập qua {socialProviders.google ? 'Facebook' : socialProviders.facebook ? 'Google' : 'Google và Facebook'} chưa khả dụng.
+                </p>
+              )}
               <p className="auth-switch">
                 {isRegister ? 'Bạn đã có tài khoản?' : 'Bạn chưa có tài khoản D’AVENOR?'}{' '}
-                <button type="button" disabled={loading} onClick={() => handleSwitchMode(isRegister ? 'login' : 'register')}>
+                <button type="button" disabled={loading || authComplete} onClick={() => handleSwitchMode(isRegister ? 'login' : 'register')}>
                   {isRegister ? 'Đăng nhập ngay' : 'Đăng ký ngay'}
                 </button>
               </p>
@@ -562,6 +666,21 @@ const AuthPage = ({ initialMode = 'login' }) => {
           </div>
         </section>
       </AuthLayout>
+
+      {socialFlow?.step === 'enroll' && (
+        <AuthDialog title="Xác minh tài khoản" onClose={() => {
+          if (!socialBusy) { setSocialFlow(null); setSocialOtpSent(false); setSocialError(''); }
+        }}>
+          <p className="auth-intro">{socialOtpSent ? 'Nhập mã gửi tới ' : 'Xác minh email '}<strong>{socialFlow.email}</strong>{socialOtpSent ? '.' : ' và bổ sung số điện thoại để tạo tài khoản.'}</p>
+          <AuthMessage error={socialError} />
+          <form className="auth-form" method="post" onSubmit={handleSocialEnrollment}>
+            <AuthField icon={Phone} label="Số điện thoại" type="tel" name="phone" autoComplete="tel" />
+            {socialOtpSent && <AuthField icon={KeyRound} label="Mã OTP" name="otp" autoComplete="one-time-code"
+              inputMode="numeric" pattern="[0-9]{6}" maxLength={6} />}
+            <AuthSubmit busy={socialBusy}>{socialOtpSent ? 'Xác minh và đăng nhập' : 'Gửi mã xác minh'}</AuthSubmit>
+          </form>
+        </AuthDialog>
+      )}
 
       {legalDocument && (
         <AuthDialog key={legalDocument}
@@ -585,7 +704,7 @@ const AuthPage = ({ initialMode = 'login' }) => {
           <p className="auth-intro">{forgotStep === 1 ? 'Nhập email đã đăng ký để nhận mã OTP.'
             : forgotStep === 2 ? 'Nhập mã gồm 6 chữ số gửi tới ' + forgotIdentifier : 'Tạo mật khẩu mới cho tài khoản của bạn.'}</p>
           <AuthMessage error={forgotError} success={forgotSuccess} />
-          <form className="auth-form" onSubmit={[handleSendForgotOtp, handleVerifyForgotOtp, handleResetPassword][forgotStep - 1]}>
+          <form key={forgotStep} className="auth-form" method="post" onSubmit={[handleSendForgotOtp, handleVerifyForgotOtp, handleResetPassword][forgotStep - 1]}>
             {forgotStep === 1 && <AuthField label="Email" icon={Mail} type="email" autoComplete="email" value={forgotIdentifier}
               onChange={event => setForgotIdentifier(event.target.value)} />}
             {forgotStep === 2 && <>
@@ -596,11 +715,12 @@ const AuthPage = ({ initialMode = 'login' }) => {
               </button>
             </>}
             {forgotStep === 3 && <>
+              <input type="hidden" name="email" autoComplete="username" value={forgotIdentifier.trim()} />
               <AuthField label="Mật khẩu mới" icon={LockKeyhole} type={showForgotNewPassword ? 'text' : 'password'} autoComplete="new-password"
-                minLength={6} value={forgotNewPassword} onChange={event => setForgotNewPassword(event.target.value)}
+                minLength={6} name="password"
                 isVisible={showForgotNewPassword} onToggle={() => setShowForgotNewPassword(value => !value)} />
               <AuthField label="Xác nhận mật khẩu mới" icon={LockKeyhole} type={showForgotNewPassword ? 'text' : 'password'} autoComplete="new-password"
-                minLength={6} value={forgotConfirmPassword} onChange={event => setForgotConfirmPassword(event.target.value)} />
+                minLength={6} name="confirmPassword" />
             </>}
             <AuthSubmit busy={forgotLoading}>{['Gửi mã xác thực', 'Xác minh mã', 'Đặt lại mật khẩu'][forgotStep - 1]}</AuthSubmit>
           </form>
@@ -608,10 +728,14 @@ const AuthPage = ({ initialMode = 'login' }) => {
       )}
 
       {showRegisterOtpModal && (
-        <AuthDialog title="Xác thực email" onClose={() => setShowRegisterOtpModal(false)}>
+        <AuthDialog title="Xác thực email" onClose={() => {
+          if (loading || registerOtpLoading) return;
+          setRegisterForm({});
+          setShowRegisterOtpModal(false);
+        }}>
           <p className="auth-intro">Nhập mã gồm 6 chữ số đã gửi tới <strong>{registerForm.email}</strong>.</p>
           <AuthMessage error={registerOtpError} />
-          <form className="auth-form" onSubmit={handleConfirmRegisterOtp}>
+          <form className="auth-form" method="post" onSubmit={handleConfirmRegisterOtp}>
             <AuthField label="Mã OTP" icon={KeyRound} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6}
               value={registerOtpInput} onChange={event => setRegisterOtpInput(event.target.value.replace(/\D/g, ''))} />
             <button className="auth-link" type="button" disabled={registerCountdown > 0 || loading || registerOtpLoading} onClick={handleRegister}>

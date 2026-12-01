@@ -56,19 +56,10 @@ const HomeMovieTabs = ({ moviesList }) => {
   const autoScrollTimerRef = useRef(null);
   const initialPositionedRef = useRef(false);
 
-  const today = cinemaDate();
-  const month = today.slice(0, 7);
-  const nowShowingMovies = moviesList.filter((movie) => {
-    if (movie.status === 'ENDED') return false;
-    const release = cinemaDate(movie.releaseDate);
-    const hasUpcomingShowtimes = Array.isArray(movie.showtimes) && movie.showtimes.length > 0;
-    if (hasUpcomingShowtimes && (!release || release <= today)) return true;
-    return release ? release.slice(0, 7) === month && release <= today : movie.status === 'NOW_SHOWING';
-  });
-  const comingSoonMovies = useMemo(() => moviesList.filter((movie) => {
-    const release = cinemaDate(movie.releaseDate);
-    return release ? release > today : movie.status === 'COMING_SOON';
-  }).sort((a, b) => cinemaDate(a.releaseDate).localeCompare(cinemaDate(b.releaseDate))), [moviesList, today]);
+  const nowShowingMovies = moviesList.filter(movie => (movie.releaseStatus || movie.status) === 'NOW_SHOWING');
+  const comingSoonMovies = useMemo(() => moviesList
+    .filter(movie => (movie.releaseStatus || movie.status) === 'COMING_SOON')
+    .sort((a, b) => cinemaDate(a.releaseDate).localeCompare(cinemaDate(b.releaseDate))), [moviesList]);
 
   // Vòng lặp vô tận: 3 chu kỳ lặp liên tục (Set 0, Set 1, Set 2) để cuộn không bao giờ bị đứt quãng
   const loopedMovies = useMemo(() => {

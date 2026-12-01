@@ -41,31 +41,19 @@ const getAgeBadgeStyle = (ageRating) => {
 };
 
 // Helper lấy chuỗi YYYY-MM-DD theo giờ thực tế địa phương
-export const getIsoDateString = (dateObj) => {
-  const d = dateObj instanceof Date ? dateObj : new Date(dateObj);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-};
+export const getIsoDateString = cinemaDate;
 
 // Helper lấy nhãn ngày ngắn (DD-MM)
 export const getFormattedDayMonth = (dateObj) => {
-  const d = dateObj instanceof Date ? dateObj : new Date(dateObj);
-  const day = String(d.getDate()).padStart(2, '0');
-  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const [, month, day] = cinemaDate(dateObj).split('-');
   return `${day}-${month}`;
 };
 
 // Sinh 3 mốc ngày gần nhất linh hoạt theo thời gian thực (Hôm nay, Ngày mai, Ngày kia)
 export const getDynamicRecentDays = () => {
-  const now = new Date();
-
-  const today = new Date(now);
-  const tomorrow = new Date(now);
-  tomorrow.setDate(now.getDate() + 1);
-  const dayAfter = new Date(now);
-  dayAfter.setDate(now.getDate() + 2);
+  const today = new Date(cinemaDate() + 'T00:00:00+07:00');
+  const tomorrow = new Date(+today + 86400000);
+  const dayAfter = new Date(+today + 2 * 86400000);
 
   return {
     today: {
@@ -89,10 +77,10 @@ export const getDynamicRecentDays = () => {
   };
 };
 
-// Sinh lịch chiếu 6 tháng linh hoạt theo năm/tháng thực tế hiện tại
-// Tháng hiện tại là "Đang chiếu", 5 tháng tiếp theo là "Sắp chiếu"
 function monthSchedule(month, today, movies) {
-  const status = month < today ? 'ENDED' : month === today ? 'NOW_SHOWING' : 'COMING_SOON';
+  const todayMonth = today.slice(0, 7);
+  const releasesLater = movies.length > 0 && movies.every(movie => movie.releaseStatus === 'COMING_SOON');
+  const status = month < todayMonth ? 'ENDED' : month > todayMonth || releasesLater ? 'COMING_SOON' : 'NOW_SHOWING';
   const label = monthLabel(month);
   const [year, number] = month.split('-').map(Number);
   return {
@@ -140,18 +128,15 @@ export const parseSelectedDateInfo = (val) => {
     const parts = val.replace('month-', '').split('-');
     const y = parseInt(parts[0], 10);
     const m = parseInt(parts[1], 10);
-    const now = new Date();
-    const curY = now.getFullYear();
-    const curM = now.getMonth() + 1;
-    const isPast = y < curY || (y === curY && m < curM);
-    const isCurrentMonth = y === curY && m === curM;
-    const dateStr = isCurrentMonth ? todayIso : `${parts[0]}-${parts[1].padStart(2, '0')}-15`;
+    const month = val.slice(6);
+    const todayMonth = cinemaDate().slice(0, 7);
+    const isPast = month < todayMonth;
+    const dateStr = month === todayMonth ? cinemaDate() : month + '-01';
     return { month: m, year: y, dateStr, isPast };
   }
   const parsed = new Date(val);
   if (!isNaN(parsed.getTime())) {
-    const y = parsed.getFullYear();
-    const m = parsed.getMonth() + 1;
+    const [y, m] = cinemaDate(parsed).split('-').map(Number);
     const isPast = val < todayIso;
     return { month: m, year: y, dateStr: val, isPast };
   }
@@ -203,17 +188,18 @@ const HomeQuickBooking = ({
   }, []);
 
   // 3 mốc ngày gần nhất linh hoạt theo thời gian thực (Hôm nay, Ngày mai, Ngày kia)
-  const dynamicDays = useMemo(() => getDynamicRecentDays(), []);
+  const today = cinemaDate();
+  const dynamicDays = useMemo(() => getDynamicRecentDays(), [today]);
 
   // Lịch 6 tháng luân phiên linh hoạt từ tháng hiện tại
-  const todayMonth = cinemaDate().slice(0, 7);
+  const todayMonth = today.slice(0, 7);
   const monthlySchedule = [...new Set([todayMonth, ...moviesList.map(releaseMonth).filter(Boolean)])]
-    .sort().map(key => monthSchedule(key, todayMonth, moviesList.filter(movie => releaseMonth(movie) === key)));
+    .sort().map(key => monthSchedule(key, today, moviesList.filter(movie => movie.status !== 'ENDED' && releaseMonth(movie) === key)));
 
   // Xác định lịch tháng tương ứng với ngày chiếu đang được chọn
   const { month, year, dateStr: selectedDay } = useMemo(
     () => parseSelectedDateInfo(selectedDate),
-    [selectedDate]
+    [selectedDate, today]
   );
 
   // Kiểm tra ngày đã qua so với ngày thực tế hôm nay -> không thể đặt vé
@@ -223,44 +209,48 @@ const HomeQuickBooking = ({
       return false;
     }
     if (typeof selectedDate === 'string' && selectedDate.startsWith('month-')) {
-      const parts = selectedDate.replace('month-', '').split('-');
-      const y = parseInt(parts[0], 10);
-      const m = parseInt(parts[1], 10);
-      const now = new Date();
-      const curY = now.getFullYear();
-      const curM = now.getMonth() + 1;
-      return y < curY || (y === curY && m < curM);
+      return selectedDate.slice(6) < cinemaDate().slice(0, 7);
     }
     return selectedDate < todayIso;
   }, [selectedDate, dynamicDays]);
 
   const currentMonth = year + '-' + String(month).padStart(2, '0');
-  const currentSchedule = monthSchedule(currentMonth, todayMonth, []);
-  const quickBookingMovies = moviesList.filter((movie) => {
-    if (movie.status === 'ENDED') return false;
-    if (releaseMonth(movie) === currentMonth) return true;
-    return Array.isArray(movie.showtimes) && movie.showtimes.some((st) => String(st.date || '').slice(0, 7) === currentMonth);
-  });
+  const quickBookingMovies = moviesList.filter(movie => movie.status !== 'ENDED' && releaseMonth(movie) === currentMonth);
+  const currentSchedule = monthSchedule(currentMonth, today, quickBookingMovies);
   const activeMovie = quickBookingMovies.find(movie => String(movie.id) === String(selectedMovieId)) || quickBookingMovies[0];
   const activeMovieId = activeMovie?.id || activeMovie?._id;
+  const releaseDay = activeMovie?.releaseDate ? cinemaDate(activeMovie.releaseDate) : '';
   const activeBadge = getAgeBadgeStyle(activeMovie?.ageRating);
   const dateStr = typeof selectedDate === 'string' && selectedDate.startsWith('month-')
-    ? [currentMonth + '-01', cinemaDate(), cinemaDate(activeMovie?.releaseDate)].sort().at(-1) : selectedDay;
+    ? [currentMonth + '-01', today, releaseDay].sort().at(-1) : selectedDay;
 
   // Phim của tháng hiện tại -> "Đặt vé"
   // Phim của các tháng tương lai -> "Đặt trước vé"
-  const isAdvanceBooking = Date.parse(dateStr + 'T00:00:00+07:00') - Date.now() > 7 * 86400000;
   const [schedule, setSchedule] = useState(null);
   const showtimeKey = activeMovieId + '/' + dateStr;
+  const activeMovieStatus = (schedule?.key === showtimeKey && schedule.releaseStatus)
+    || activeMovie?.releaseStatus || currentSchedule.status;
   useEffect(() => {
     if (!activeMovieId || isPastDate) return;
     const request = new AbortController();
-    api.get('/movies/' + encodeURIComponent(activeMovieId) + '/schedule', { params: { date: dateStr }, signal: request.signal })
-      .then(({ data }) => {
-        if (!request.signal.aborted) setSchedule({ key: showtimeKey, slots: data.showtimes ?? [] });
-      })
-      .catch(() => { if (!request.signal.aborted) setSchedule({ key: showtimeKey, slots: [] }); });
-    return () => request.abort();
+    let timer;
+    async function refreshSchedule() {
+      try {
+        const { data } = await api.get('/movies/' + encodeURIComponent(activeMovieId) + '/schedule', { params: { date: dateStr }, signal: request.signal });
+        if (!request.signal.aborted) setSchedule({ key: showtimeKey, slots: data.showtimes ?? [], releaseStatus: data.releaseStatus });
+      } catch {
+        if (!request.signal.aborted) {
+          setSchedule(current => current?.key === showtimeKey ? current : { key: showtimeKey, slots: [] });
+        }
+      } finally {
+        if (!request.signal.aborted) timer = window.setTimeout(refreshSchedule, 15000);
+      }
+    }
+    refreshSchedule();
+    return () => {
+      request.abort();
+      window.clearTimeout(timer);
+    };
   }, [showtimeKey, activeMovieId, dateStr, isPastDate]);
 
   const canonicalCinema = useMemo(() => resolveCanonicalCinema(cinemas), [cinemas]);
@@ -271,10 +261,11 @@ const HomeQuickBooking = ({
     return schedule.slots
       .filter((slot) => {
         const start = Date.parse(slot.startTime);
-        return slot.roomId && !slot.isLocked && start > now && start - now <= 7 * 86400000;
+        return slot.roomId && !slot.isLocked && start > now;
       })
       .map((slot) => ({
         ...slot,
+        opensLater: slot.saleStatus !== 'OPEN_FOR_SALE',
         isSoldOut: slot.availableSeats === 0 || slot.isSoldOut === true,
         time: new Date(slot.startTime).toLocaleTimeString('vi-VN', {
           timeZone: 'Asia/Ho_Chi_Minh',
@@ -284,8 +275,12 @@ const HomeQuickBooking = ({
       }));
   }, [isPastDate, schedule, showtimeKey]);
 
+  const isAdvanceBooking = allDayShowtimes.length
+    ? allDayShowtimes.every(slot => slot.opensLater)
+    : activeMovieStatus === 'COMING_SOON';
+
   const availableShowtimes = useMemo(
-    () => allDayShowtimes.filter((slot) => !slot.isSoldOut),
+    () => allDayShowtimes.filter((slot) => !slot.isSoldOut && !slot.opensLater),
     [allDayShowtimes]
   );
 
@@ -478,11 +473,11 @@ const HomeQuickBooking = ({
                 </span>
               </div>
               <div className="flex items-center space-x-1 shrink-0">
-                {currentSchedule.status === 'ENDED' ? (
+                {activeMovieStatus === 'ENDED' ? (
                   <span className="text-[8px] font-bold px-1.5 py-0.5 rounded bg-[#20204B] text-[#BEC5E5] border border-[#AA9BFF]/20">
                     Đã công chiếu
                   </span>
-                ) : currentSchedule.status === 'COMING_SOON' ? (
+                ) : activeMovieStatus === 'COMING_SOON' ? (
                   <span className="text-[8px] font-bold px-1.5 py-0.5 rounded bg-purple-500/20 text-[#F4A5FF] border border-[#A855F7]/30">
                     Sắp chiếu
                   </span>
@@ -571,9 +566,9 @@ const HomeQuickBooking = ({
                               </span>
                             )}
                             <span className="text-[10px] text-[#BEC5E5]">• {m.duration || 120} phút</span>
-                            {m.status === 'ENDED' && (
+                            {cinemaDate(m.releaseDate) > cinemaDate() && (
                               <span className="text-[8px] font-bold text-[#BEC5E5] bg-[#20204B] px-1 py-0.5 rounded border border-[#AA9BFF]/20">
-                                Đã công chiếu
+                                Khởi chiếu {cinemaDate(m.releaseDate).split('-').reverse().join('/')}
                               </span>
                             )}
                           </div>
@@ -773,17 +768,18 @@ const HomeQuickBooking = ({
                           {grp.slots.map((st) => {
                             const isSelected = String(st.id) === String(selectedShowtimeId);
                             const isSoldOut = st.isSoldOut === true;
+                            const unavailable = isSoldOut || st.opensLater;
                             return (
                               <button
                                 key={st.id}
                                 type="button"
-                                disabled={isSoldOut}
+                                disabled={unavailable}
                                 onClick={() => {
-                                  if (isSoldOut) return;
+                                  if (unavailable) return;
                                   setSelectedShowtimeId(String(st.id));
                                   setIsShowtimeDropdownOpen(false);
                                 }}
-                                title={isSoldOut ? 'Suất chiếu đã hết ghế trống' : `${st.time} - ${st.roomName}`}
+                                title={st.opensLater ? 'Sắp mở bán' : isSoldOut ? 'Suất chiếu đã hết ghế trống' : `${st.time} - ${st.roomName}`}
                                 className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all border ${
                                   isSoldOut
                                     ? 'bg-slate-900/80 text-slate-500 border-slate-700/60 cursor-not-allowed line-through'
@@ -793,9 +789,9 @@ const HomeQuickBooking = ({
                                 }`}
                               >
                                 <span>{st.time}</span>
-                                {isSoldOut && (
+                                {unavailable && (
                                   <span className="ml-1.5 no-underline inline-block text-[9px] font-black text-rose-400">
-                                    Hết ghế
+                                    {st.opensLater ? 'Sắp mở bán' : 'Hết ghế'}
                                   </span>
                                 )}
                               </button>

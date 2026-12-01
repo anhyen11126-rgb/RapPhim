@@ -1,3 +1,7 @@
+import PaymentIntent from '../models/PaymentIntent.js';
+import { cancelSandboxPayment, createIntent, queueRefund } from '../services/payment/sandboxBooking.js';
+import { sandboxAvailable } from '../services/payment/vnpay.js';
+import { checkoutMode, simulatePayment } from '../services/payment/paymentMode.js';
 import { getCancellationRefundUpdate } from '../services/bookingRefundService.js';
 import Room from '../models/Room.js';
 import Concession from '../models/Concession.js';
@@ -31,63 +35,12 @@ async function assertSellableShowtime(showtime, session) {
   if (result.modifiedCount !== 1) throw new BookingConflict('Suất chiếu vừa thay đổi. Vui lòng tải lại.');
 }
 
-const HOLD_DURATION_SECONDS = 600; // 10 phút
-
-async function claimSeats(showtimeId, seatNumbers, bookingId, session, holdOptions = {}) {
-  const { holdId, userId, now = new Date() } = holdOptions;
-
-  if (holdId) {
-    // Kiểm tra đúng phiên giữ ghế của người sở hữu, chưa hết hạn và khớp danh sách ghế
-    const heldSeats = await ShowtimeSeat.find({
-      showtimeId,
-      holdId,
-      holdOwnerId: userId,
-      status: 'HOLDING',
-      holdExpiresAt: { $gt: now },
-    })
-      .select('seatNumber')
-      .session(session)
-      .lean();
-
-    const heldSet = new Set(heldSeats.map((s) => s.seatNumber));
-    const exactMatch =
-      heldSeats.length === seatNumbers.length && seatNumbers.every((code) => heldSet.has(code));
-
-    if (!exactMatch) {
-      throw new BookingConflict('Phiên giữ ghế không hợp lệ, đã hết hạn hoặc không khớp danh sách ghế.');
-    }
-
-    const result = await ShowtimeSeat.updateMany(
-      {
-        showtimeId,
-        seatNumber: { $in: seatNumbers },
-        status: 'HOLDING',
-        holdId,
-        holdOwnerId: userId,
-        holdExpiresAt: { $gt: now },
-      },
-      {
-        $set: {
-          status: 'BOOKED',
-          bookingId,
-          holdId: null,
-          holdOwnerId: null,
-          holdCreatedAt: null,
-          holdExpiresAt: null,
-        },
-      },
-      { session }
-    );
-    if (result.modifiedCount !== seatNumbers.length) {
-      throw new BookingConflict('Phiên giữ ghế vừa hết hạn hoặc thay đổi. Vui lòng chọn lại.');
-    }
-    return;
-  }
-
-  // Tương thích ngược khi chưa truyền holdId: chỉ cho phép ghế AVAILABLE hoặc HOLDING đã hết hạn
+async function claimSeats(showtimeId, roomId, seatNumbers, bookingId, session) {
+  const now = new Date();
   const result = await ShowtimeSeat.updateMany(
     {
       showtimeId,
+      roomId,
       seatNumber: { $in: seatNumbers },
       $or: [
         { status: 'AVAILABLE' },
@@ -124,6 +77,9 @@ async function releaseSeats(booking, session) {
 }
 
 function bookingWriteError(res, error) {
+  if (error.code === 'SIMULATED_PAYMENT_DECLINED') {
+    return res.status(402).json({ success: false, code: error.code, message: error.message });
+  }
   if (error instanceof BookingConflict) {
     return res.status(409).json({ success: false, message: error.message });
   }
@@ -131,277 +87,6 @@ function bookingWriteError(res, error) {
   return res.status(503).json({ success: false, message: 'Chưa thể cập nhật vé. Vui lòng kiểm tra Vé của tôi trước khi thử lại.' });
 }
 
-export const holdSeats = async (req, res) => {
-  try {
-    const { showtimeId, seatNumbers } = req.body;
-
-    if (
-      !mongoose.isObjectIdOrHexString(showtimeId) ||
-      !Array.isArray(seatNumbers) ||
-      seatNumbers.length === 0 ||
-      !seatNumbers.every((s) => typeof s === 'string' && s.trim())
-    ) {
-      return res.status(400).json({ success: false, message: 'Dữ liệu chọn ghế không hợp lệ' });
-    }
-
-    const normalizedSeats = [...new Set(seatNumbers.map((s) => normalizeSeatCode(s)))];
-    const targetShowtime = await Showtime.findById(showtimeId);
-    if (!targetShowtime) {
-      return res.status(404).json({ success: false, message: 'Không tìm thấy suất chiếu yêu cầu.' });
-    }
-    if (targetShowtime.cancelledAt) {
-      return res.status(409).json({ success: false, message: 'Suất chiếu này đã bị hủy.' });
-    }
-    if (targetShowtime.isLocked) {
-      return res.status(403).json({ success: false, message: 'Suất chiếu này hiện đang tạm khóa.' });
-    }
-
-    const now = new Date();
-    const showtimeStart = new Date(targetShowtime.startTime);
-    if (opensMoreThanSevenDaysAhead(showtimeStart, now)) {
-      return res.status(400).json({ success: false, message: 'Suất chiếu chưa mở bán (tối đa 7 ngày).' });
-    }
-    if (showtimeStart.getTime() <= now.getTime()) {
-      return res.status(400).json({ success: false, message: 'Suất chiếu đã bắt đầu hoặc đã qua.' });
-    }
-
-    const activeRoom = targetShowtime.roomId
-      ? await Room.exists({ _id: targetShowtime.roomId, status: 'ACTIVE' })
-      : null;
-    if (!activeRoom) {
-      return res.status(409).json({ success: false, message: 'Suất chiếu chưa có phòng hoạt động.' });
-    }
-
-    const existingCount = await ShowtimeSeat.countDocuments({
-      showtimeId: targetShowtime._id,
-      seatNumber: { $in: normalizedSeats },
-    });
-    if (existingCount !== normalizedSeats.length) {
-      return res.status(400).json({ success: false, message: 'Một số ghế không tồn tại trong suất chiếu.' });
-    }
-
-    const holdResult = await mongoose.connection.transaction(async (session) => {
-      await assertSellableShowtime(targetShowtime, session);
-
-      // Kiểm tra nếu chính user này đang giữ đúng nhóm ghế này và còn hạn -> trả về phiên cũ, KHÔNG gia hạn vô hạn
-      const currentOwned = await ShowtimeSeat.find({
-        showtimeId: targetShowtime._id,
-        seatNumber: { $in: normalizedSeats },
-        status: 'HOLDING',
-        holdOwnerId: req.user._id,
-        holdExpiresAt: { $gt: now },
-      })
-        .select('holdId holdExpiresAt')
-        .session(session)
-        .lean();
-
-      if (
-        currentOwned.length === normalizedSeats.length &&
-        currentOwned[0]?.holdId &&
-        currentOwned.every((s) => s.holdId === currentOwned[0].holdId)
-      ) {
-        return {
-          holdId: currentOwned[0].holdId,
-          expiresAt: currentOwned[0].holdExpiresAt,
-          reused: true,
-        };
-      }
-
-      const holdId = 'HOLD-' + randomBytes(12).toString('hex').toUpperCase();
-      const expiresAt = new Date(now.getTime() + HOLD_DURATION_SECONDS * 1000);
-
-      const updateRes = await ShowtimeSeat.updateMany(
-        {
-          showtimeId: targetShowtime._id,
-          seatNumber: { $in: normalizedSeats },
-          $or: [
-            { status: 'AVAILABLE' },
-            { status: 'HOLDING', holdExpiresAt: { $lte: now } },
-          ],
-        },
-        {
-          $set: {
-            status: 'HOLDING',
-            holdId,
-            holdOwnerId: req.user._id,
-            holdCreatedAt: now,
-            holdExpiresAt: expiresAt,
-          },
-        },
-        { session }
-      );
-
-      if (updateRes.modifiedCount !== normalizedSeats.length) {
-        throw new BookingConflict('Một số ghế đã được khách hàng khác giữ hoặc đặt. Vui lòng chọn lại.');
-      }
-
-      return { holdId, expiresAt, reused: false };
-    });
-
-    return res.json({
-      success: true,
-      holdId: holdResult.holdId,
-      showtimeId: String(targetShowtime._id),
-      seatNumbers: normalizedSeats,
-      expiresAt: new Date(holdResult.expiresAt).toISOString(),
-      serverTime: now.toISOString(),
-      reused: holdResult.reused,
-    });
-  } catch (error) {
-    return bookingWriteError(res, error);
-  }
-};
-
-export const getHoldSession = async (req, res) => {
-  try {
-    const { holdId } = req.params;
-    if (!holdId || typeof holdId !== 'string' || !holdId.trim()) {
-      return res.status(400).json({ success: false, message: 'Mã phiên giữ ghế không hợp lệ.' });
-    }
-
-    const now = new Date();
-    const seats = await ShowtimeSeat.find({ holdId: holdId.trim(), status: 'HOLDING' })
-      .select('showtimeId seatNumber row col type holdOwnerId holdCreatedAt holdExpiresAt')
-      .lean();
-
-    if (!seats.length) {
-      return res.status(404).json({ success: false, code: 'HOLD_NOT_FOUND', message: 'Phiên giữ ghế không tồn tại hoặc đã kết thúc.' });
-    }
-
-    const isOwner = seats.every((s) => String(s.holdOwnerId) === String(req.user._id));
-    if (!isOwner) {
-      return res.status(403).json({ success: false, code: 'HOLD_FORBIDDEN', message: 'Bạn không có quyền truy cập phiên giữ ghế này.' });
-    }
-
-    const expiresAt = seats[0].holdExpiresAt ? new Date(seats[0].holdExpiresAt) : null;
-    if (!expiresAt || expiresAt.getTime() <= now.getTime()) {
-      return res.status(410).json({
-        success: false,
-        code: 'HOLD_EXPIRED',
-        showtimeId: String(seats[0].showtimeId),
-        message: 'Phiên giữ ghế đã hết hạn. Vui lòng chọn lại ghế.',
-      });
-    }
-
-    const showtime = await Showtime.findById(seats[0].showtimeId)
-      .populate('movieId')
-      .populate('cinemaId')
-      .populate('roomId')
-      .lean();
-
-    if (!showtime || showtime.cancelledAt || showtime.isLocked) {
-      return res.status(409).json({
-        success: false,
-        code: 'SHOWTIME_UNAVAILABLE',
-        showtimeId: String(seats[0].showtimeId),
-        message: 'Suất chiếu này hiện đã bị khóa hoặc hủy.',
-      });
-    }
-
-    const pricingConfig = await ensurePricingConfig();
-    const calculatedPrices = calculatePricesFromConfig(
-      {
-        ...showtime,
-        room: showtime.roomId,
-        roomId: showtime.roomId,
-        roomType: showtime.roomId?.roomType,
-        roomName: showtime.roomId?.name || showtime.roomName,
-      },
-      pricingConfig
-    );
-    const priceByType = {
-      STANDARD: calculatedPrices.priceStandard,
-      VIP: calculatedPrices.priceVip,
-      SWEETBOX: calculatedPrices.priceSweetbox,
-    };
-    const ticketLines = seats.map((s) => {
-      const seatType = String(s.type || 'STANDARD').toUpperCase();
-      return {
-        seatNumber: normalizeSeatCode(s.seatNumber),
-        type: seatType,
-        price: priceByType[seatType] ?? calculatedPrices.priceStandard,
-      };
-    });
-    const seatTotal = ticketLines.reduce((sum, item) => sum + item.price, 0);
-    const ticketPrices = {
-      standard: calculatedPrices.priceStandard,
-      vip: calculatedPrices.priceVip,
-      sweetbox: calculatedPrices.priceSweetbox,
-    };
-
-    return res.json({
-      success: true,
-      holdId: holdId.trim(),
-      showtimeId: String(seats[0].showtimeId),
-      seatNumbers: ticketLines.map((s) => s.seatNumber),
-      seatTotal,
-      ticketPrices,
-      ticketLines,
-      expiresAt: expiresAt.toISOString(),
-      serverTime: now.toISOString(),
-      showtime: {
-        ...showtime,
-        id: showtime._id.toString(),
-        price: calculatedPrices.priceStandard,
-        roomName: showtime.roomId?.name || showtime.roomName,
-        roomType: showtime.roomId?.roomType,
-        ticketPrices,
-        movie: showtime.movieId ? { ...showtime.movieId, id: showtime.movieId._id.toString() } : null,
-        cinema: showtime.cinemaId ? { ...showtime.cinemaId, id: showtime.cinemaId._id.toString() } : null,
-        room: showtime.roomId ? { ...showtime.roomId, id: showtime.roomId._id.toString() } : null,
-      },
-    });
-  } catch (error) {
-    return res.status(500).json({ success: false, message: 'Lỗi khi kiểm tra phiên giữ ghế', error: error.message });
-  }
-};
-
-export const releaseHoldSeats = async (req, res) => {
-  try {
-    const { holdId } = req.params;
-    if (!holdId || typeof holdId !== 'string' || !holdId.trim()) {
-      return res.status(400).json({ success: false, message: 'Mã giữ ghế không hợp lệ.' });
-    }
-
-    const seatsWithHold = await ShowtimeSeat.find({ holdId: holdId.trim(), status: 'HOLDING' })
-      .select('holdOwnerId')
-      .lean();
-
-    if (!seatsWithHold.length) {
-      return res.status(404).json({ success: false, message: 'Không tìm thấy phiên giữ ghế đang hoạt động.' });
-    }
-
-    const isOwner = seatsWithHold.every((s) => String(s.holdOwnerId) === String(req.user._id));
-    if (!isOwner) {
-      return res.status(403).json({ success: false, message: 'Bạn không có quyền hủy phiên giữ ghế này.' });
-    }
-
-    const released = await ShowtimeSeat.updateMany(
-      { holdId: holdId.trim(), holdOwnerId: req.user._id, status: 'HOLDING' },
-      {
-        $set: {
-          status: 'AVAILABLE',
-          holdId: null,
-          holdOwnerId: null,
-          holdCreatedAt: null,
-          holdExpiresAt: null,
-        },
-      }
-    );
-
-    return res.json({
-      success: true,
-      releasedCount: released.modifiedCount,
-      message: 'Đã giải phóng ghế giữ thành công.',
-    });
-  } catch (error) {
-    return res.status(500).json({ success: false, message: 'Lỗi khi giải phóng ghế giữ', error: error.message });
-  }
-};
-
-/**
- * Xác nhận thanh toán & Tạo mã vé điện tử chính thức
- */
 export const checkoutBooking = async (req, res) => {
   try {
     const {
@@ -414,15 +99,7 @@ export const checkoutBooking = async (req, res) => {
       popcornFlavor = 'cheese',
       voucherCode,
       paymentMethod = 'MOMO',
-      holdId,
     } = req.body;
-
-    if (typeof holdId !== 'string' || !holdId.trim()) {
-      return res.status(400).json({
-        success: false,
-        message: 'Vui lòng giữ ghế hợp lệ trước khi thực hiện thanh toán.',
-      });
-    }
 
     if (
       !mongoose.isObjectIdOrHexString(showtimeId) ||
@@ -492,6 +169,14 @@ export const checkoutBooking = async (req, res) => {
       return res.status(409).json({ success: false, message: 'Suất chiếu chưa có phòng được xác nhận.' });
     }
     const stId = targetShowtime._id;
+    const sandbox = sandboxAvailable();
+    if (!checkoutMode()) {
+      return res.status(503).json({
+        success: false,
+        code: 'PAYMENT_PROVIDER_UNAVAILABLE',
+        message: 'Thanh toán trực tuyến chưa khả dụng. Ghế chưa được đặt.',
+      });
+    }
 
 
     const [seatDocs, comboDocs, pricingConfig] = await Promise.all([
@@ -540,7 +225,33 @@ export const checkoutBooking = async (req, res) => {
     const requestSignature = createHash('sha256').update(JSON.stringify([
       showtimeId, [...normalizedSeats].sort(), combos, popcornFlavor, voucherCode ?? null, paymentMethod,
     ])).digest('hex');
-    const qrToken = randomBytes(24).toString('hex');
+    const qrToken = 'SIM-' + randomBytes(24).toString('hex');
+
+    const ticket = {
+      showtimeId: stId,
+      userId: req.user._id,
+      roomId: targetShowtime.roomId,
+      movieId: targetShowtime.movieId,
+      customerName: customerName.trim(),
+      customerPhone: customerPhone.toString().trim(),
+      customerEmail: customerEmail ? customerEmail.trim().toLowerCase() : '',
+      seats: normalizedSeats.join(', '),
+      concessions: comboLines.map(combo => `${combo.quantity}x ${combo.name}`).join(', '),
+      totalAmount: subtotal - discount,
+      priceSnapshot: { tickets: ticketLines, combos: comboLines, voucherCode: voucher?.voucher.code, discount },
+      status: 'PAID',
+      paymentMethod,
+      isCheckedIn: false,
+    };
+    if (sandbox) {
+      if (paymentMethod !== 'VNPAY' || !requestKey || ticket.totalAmount <= 0) return res.sendStatus(400);
+      if (targetShowtime.cancelledAt || seatDocs.some(seat => String(seat.roomId) !== String(targetShowtime.roomId) || (seat.status !== 'AVAILABLE' && !(seat.status === 'HOLDING' && seat.holdExpiresAt && seat.holdExpiresAt <= now)))) return res.sendStatus(409);
+      const payment = await createIntent({
+        userId: req.user._id, key: requestKey, signature: requestSignature,
+        ticket: { ...ticket, showtimeStart }, seatNumbers: normalizedSeats, ip: req.ip,
+      });
+      return res.status(202).json({ success: true, payment });
+    }
 
     const newBooking = await mongoose.connection.transaction(async session => {
       if (requestKey) {
@@ -551,32 +262,9 @@ export const checkoutBooking = async (req, res) => {
         }
       }
       await assertSellableShowtime(targetShowtime, session);
-      await claimSeats(stId, normalizedSeats, tempBookingId, session, {
-        holdId: typeof holdId === 'string' && holdId.trim() ? holdId.trim() : null,
-        userId: req.user._id,
-        now,
-      });
-      const [created] = await Booking.create([{
-        _id: tempBookingId,
-        bookingCode,
-        requestSignature,
-        qrToken,
-        showtimeId: stId,
-        userId: req.user._id,
-        roomId: targetShowtime.roomId,
-        movieId: targetShowtime.movieId,
-        customerName: customerName.trim(),
-        customerPhone: customerPhone.toString().trim(),
-        customerEmail: customerEmail ? customerEmail.trim().toLowerCase() : '',
-        seats: normalizedSeats.join(', '),
-        concessions: comboLines.map(combo => `${combo.quantity}x ${combo.name}`).join(', '),
-        totalAmount: subtotal - discount,
-        paymentStatus: 'SIMULATED',
-        priceSnapshot: { tickets: ticketLines, combos: comboLines, voucherCode: voucher?.voucher.code, discount },
-        status: 'PAID',
-        paymentMethod,
-        isCheckedIn: false,
-      }], { session });
+      const payment = simulatePayment(ticket.totalAmount);
+      await claimSeats(stId, targetShowtime.roomId, normalizedSeats, tempBookingId, session);
+      const [created] = await Booking.create([{ ...ticket, _id: tempBookingId, bookingCode, requestSignature, qrToken, ...payment }], { session });
       return created;
     });
 
@@ -711,7 +399,7 @@ export const cancelBooking = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Đơn đặt vé này đã được hủy trước đó.' });
     }
 
-    if (booking.status !== 'PAID' || booking.paymentStatus !== 'SIMULATED') {
+    if (booking.status !== 'PAID' || !(booking.paymentStatus === 'SIMULATED' || (booking.paymentMode === 'SANDBOX' && sandboxAvailable()))) {
       return res.status(400).json({ success: false, message: 'Chỉ có thể hủy đơn đặt vé hợp lệ đã thanh toán.' });
     }
 
@@ -738,12 +426,14 @@ export const cancelBooking = async (req, res) => {
 
     const refund = await mongoose.connection.transaction(async (session) => {
       const match = {
-        _id: booking._id, status: 'PAID', paymentStatus: 'SIMULATED',
+        _id: booking._id, status: 'PAID', paymentStatus: booking.paymentStatus,
         qrToken: booking.qrToken, isCheckedIn: { $ne: true },
       };
       const current = await Booking.findOne(match).session(session).lean();
       if (!current) throw new BookingConflict('Đơn vừa thay đổi. Vui lòng tải lại.');
-      const refund = getCancellationRefundUpdate(current);
+      const refund = current.paymentMode === 'SANDBOX'
+        ? await cancelSandboxPayment(current, session)
+        : getCancellationRefundUpdate(current);
       await Booking.updateOne(match, { $set: { status: 'CANCELLED', qrToken: null, ...refund } }, { session });
       await releaseSeats(current, session);
       return {
@@ -771,7 +461,7 @@ export const cancelBooking = async (req, res) => {
 export const exchangeBooking = async (req, res) => {
   try {
     const { id } = req.params;
-    const { targetShowtimeId, newSeatNumbers } = req.body;
+    const { targetShowtimeId, newSeatNumbers, quote, confirmedAmount } = req.body;
 
     if (!mongoose.isObjectIdOrHexString(targetShowtimeId) || !Array.isArray(newSeatNumbers) || !newSeatNumbers.length || !newSeatNumbers.every(seat => typeof seat === 'string' && seat.trim())) {
       return res.status(400).json({ success: false, message: 'Vui lòng cung cấp suất chiếu mới và danh sách ghế muốn đổi.' });
@@ -788,7 +478,7 @@ export const exchangeBooking = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Không tìm thấy đơn đặt vé yêu cầu đổi.' });
     }
 
-    if (booking.status !== 'PAID' || booking.paymentStatus !== 'SIMULATED' || !booking.showtimeId) {
+    if (booking.status !== 'PAID' || !(booking.paymentStatus === 'SIMULATED' || (booking.paymentMode === 'SANDBOX' && sandboxAvailable())) || !booking.showtimeId) {
       return res.status(400).json({ success: false, message: 'Chỉ có thể đổi vé cho đơn đặt vé hợp lệ đang hoạt động.' });
     }
 
@@ -851,7 +541,14 @@ export const exchangeBooking = async (req, res) => {
     }
     const newTotal = Math.max(0, booking.totalAmount + newTickets - oldTickets);
     const priceDiff = newTotal - booking.totalAmount;
-    const newQrToken = randomBytes(24).toString('hex');
+    const sandboxTicket = booking.paymentMode === 'SANDBOX';
+    if (sandboxTicket && priceDiff > 0) return res.status(409).json({ message: 'Vé Sandbox chưa hỗ trợ đổi sang suất cần thanh toán thêm.' });
+    if (!sandboxTicket && checkoutMode() !== 'SIMULATED') return res.sendStatus(503);
+    if (quote === true) return res.json({ success: true, priceDiff });
+    if ((priceDiff > 0 || confirmedAmount !== undefined) && confirmedAmount !== priceDiff) {
+      return res.status(409).json({ message: 'Vui lòng xác nhận khoản chênh lệch mới.', priceDiff });
+    }
+    const newQrToken = (sandboxTicket ? 'SBX-' : 'SIM-') + randomBytes(24).toString('hex');
 
     const exchanged = await mongoose.connection.transaction(async session => {
       const updated = await Booking.findOneAndUpdate(
@@ -861,19 +558,28 @@ export const exchangeBooking = async (req, res) => {
             showtimeId: targetShowtime._id, roomId: targetShowtime.roomId, movieId: targetShowtime.movieId,
             seats: normalizedNewSeats.join(', '), totalAmount: newTotal, qrToken: newQrToken,
             priceSnapshot: { ...priceSnapshot, tickets },
+            ...(sandboxTicket && priceDiff < 0 ? { refundStatus: 'PENDING', refundAmount: -priceDiff } : {}),
           },
           $push: { exchangeHistory: {
             fromShowtimeId: booking.showtimeId._id, fromShowtimeDate: booking.showtimeId.startTime,
             fromRoomName: booking.showtimeId.roomName, oldSeats: booking.seats,
-            exchangedAt: new Date(), priceDiff, paymentStatus: 'SIMULATED',
+            exchangedAt: new Date(), priceDiff, paymentStatus: sandboxTicket ? 'SANDBOX' : 'SIMULATED',
+            ...(!sandboxTicket && priceDiff > 0 ? { paymentAmount: priceDiff } : {}),
+            ...(!sandboxTicket && priceDiff < 0 ? { refundAmount: -priceDiff, refundStatus: 'SIMULATED' } : {}),
           } },
         },
         { new: true, session }
       );
       if (!updated) throw new BookingConflict('Đơn vừa thay đổi. Vui lòng tải lại.');
+      if (!sandboxTicket && priceDiff > 0) simulatePayment(priceDiff);
       await assertSellableShowtime(targetShowtime, session);
-      await claimSeats(targetShowtime._id, normalizedNewSeats, booking._id, session);
+      await claimSeats(targetShowtime._id, targetShowtime.roomId, normalizedNewSeats, booking._id, session);
       await releaseSeats(booking, session);
+      if (sandboxTicket && priceDiff < 0) {
+        const intent = await PaymentIntent.findById(booking.paymentIntentId).session(session);
+        if (!intent) throw new BookingConflict('Không tìm thấy thanh toán Sandbox.');
+        await queueRefund(intent, -priceDiff, 'exchange:' + booking.qrToken, session);
+      }
       return updated;
     });
 
@@ -904,6 +610,8 @@ export const checkInBooking = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Vui lòng cung cấp mã QR vé điện tử.' });
     }
 
+    if (qrToken.trim().startsWith('SBX-') && !sandboxAvailable()) return res.sendStatus(403);
+    if (qrToken.trim().startsWith('SIM-') && checkoutMode() !== 'SIMULATED') return res.sendStatus(403);
     const query = { qrToken: qrToken.trim() };
     const booking = await Booking.findOne(query)
       .populate({
@@ -919,7 +627,8 @@ export const checkInBooking = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Vé này ĐÃ BỊ HỦY trước đó. Không thể check-in vào rạp!' });
     }
 
-    if (booking.status !== 'PAID' || !['SIMULATED', 'VERIFIED'].includes(booking.paymentStatus)) {
+    if (booking.paymentMode === 'SANDBOX' && !sandboxAvailable()) return res.sendStatus(403);
+    if (booking.status !== 'PAID' || (!['SIMULATED', 'VERIFIED'].includes(booking.paymentStatus) && !(booking.paymentStatus === 'SANDBOX' && sandboxAvailable()))) {
       return res.status(400).json({ success: false, message: 'Vé chưa đủ điều kiện soát.' });
     }
 
@@ -935,7 +644,7 @@ export const checkInBooking = async (req, res) => {
     // Đánh dấu check-in hợp lệ
     const checkedInAt = new Date();
     const updated = await Booking.updateOne(
-      { ...query, _id: booking._id, status: 'PAID', paymentStatus: { $in: ['SIMULATED', 'VERIFIED'] }, isCheckedIn: { $ne: true } },
+      { ...query, _id: booking._id, status: 'PAID', paymentStatus: booking.paymentStatus, isCheckedIn: { $ne: true } },
       { $set: { isCheckedIn: true, checkedInAt } }
     );
     if (updated.modifiedCount !== 1) {

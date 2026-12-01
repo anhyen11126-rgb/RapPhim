@@ -92,12 +92,13 @@ export const adminLogin = async (req, res) => {
 // Thống kê Dashboard
 export const getDashboardStats = async (req, res) => {
   try {
-    // 1. Tổng doanh thu từ các đơn PAID
+    // Báo cáo riêng doanh thu xác minh và giá trị giao dịch mô phỏng.
     const revenueResult = await Booking.aggregate([
-      { $match: { status: 'PAID' } },
-      { $group: { _id: null, total: { $sum: '$totalAmount' } } },
+      { $match: { status: 'PAID', paymentStatus: { $in: ['VERIFIED', 'SIMULATED'] } } },
+      { $group: { _id: '$paymentStatus', total: { $sum: '$totalAmount' } } },
     ]);
-    const totalRevenue = revenueResult.length > 0 ? revenueResult[0].total : 0;
+    const totalRevenue = revenueResult.find(row => row._id === 'VERIFIED')?.total ?? 0;
+    const simulatedRevenue = revenueResult.find(row => row._id === 'SIMULATED')?.total ?? 0;
 
     // 2. Tổng số vé đã bán
     const totalTickets = await ShowtimeSeat.countDocuments({ status: 'BOOKED' });
@@ -136,6 +137,7 @@ export const getDashboardStats = async (req, res) => {
     res.json({
       stats: {
         totalRevenue,
+        simulatedRevenue,
         totalTickets,
         totalMovies,
         totalShowtimes,
@@ -165,6 +167,7 @@ export const createMovie = async (req, res) => {
       formats,
       rating,
       releaseDate,
+      releaseEndDate,
       status,
       price,
     } = req.body;
@@ -208,6 +211,7 @@ export const createMovie = async (req, res) => {
       formats: parsedFormats,
       rating: rating ? String(rating) : '4.8',
       releaseDate: releaseDate ? new Date(releaseDate) : new Date(),
+      releaseEndDate,
       status: status || 'NOW_SHOWING',
       price: parseFloat(price) || 95000,
     });
@@ -360,7 +364,7 @@ async function resolveSeatTemplatesForRoom(room, session = null) {
   return seatTemplates;
 }
 
-async function getPricingConfigReadOnly() {
+async function getPricingConfigReadOnly(session = null) {
   const defaultObj = {
     configKey: 'MAIN_PRICING_CONFIG',
     formats: INITIAL_PRICING_FORMATS,
@@ -369,9 +373,10 @@ async function getPricingConfigReadOnly() {
   };
   if (mongoose.connection.readyState !== 1) return defaultObj;
   try {
-    const config = await TicketPricingConfig.findOne({ configKey: 'MAIN_PRICING_CONFIG' }).lean();
+    const config = await TicketPricingConfig.findOne({ configKey: 'MAIN_PRICING_CONFIG' }).session(session).lean();
     return config || defaultObj;
-  } catch {
+  } catch (error) {
+    if (session) throw error;
     return defaultObj;
   }
 }
@@ -593,7 +598,7 @@ export const updateBookingStatus = (_req, res) => {
 // ==================== QUẢN LÝ CỤM RẠP ====================
 export const getAdminCinemas = async (req, res) => {
   try {
-    const cinemas = await Cinema.find().sort({ isFlagship: -1, createdAt: -1 }).lean();
+    const cinemas = await Cinema.find({ archivedAt: null }).sort({ isFlagship: -1, createdAt: 1, _id: 1 }).limit(1).lean();
     res.json(
       cinemas.map((c) => ({
         ...c,
@@ -640,7 +645,7 @@ export const createCinema = async (req, res) => {
 export const updateCinema = async (req, res) => {
   try {
     const { id } = req.params;
-    const updated = await Cinema.findByIdAndUpdate(id, req.body, { new: true });
+    const updated = await Cinema.findOneAndUpdate({ _id: id, archivedAt: null }, req.body, { new: true });
     if (!updated) return res.status(404).json({ message: 'Không tìm thấy rạp' });
     res.json({ ...updated.toObject(), id: updated._id.toString() });
   } catch (error) {
@@ -651,6 +656,13 @@ export const updateCinema = async (req, res) => {
 export const deleteCinema = async (req, res) => {
   try {
     const { id } = req.params;
+    const cinema = await Cinema.findById(id).lean();
+    if (!cinema) return res.status(404).json({ message: 'Không tìm thấy rạp' });
+    if (cinema.isFlagship || cinema.archivedAt || await Cinema.exists({
+      name: cinema.name, city: cinema.city, isFlagship: true, archivedAt: null,
+    })) {
+      return res.status(409).json({ message: 'Cụm rạp chính và bản ghi liên kết được bảo vệ khỏi xóa cứng.' });
+    }
     const showtimes = await Showtime.find({ cinemaId: id });
     const showtimeIds = showtimes.map((s) => s._id);
     await ShowtimeSeat.deleteMany({ showtimeId: { $in: showtimeIds } });
@@ -1069,6 +1081,66 @@ function buildPreferredDayAnchors(desiredCount, firstStartMin, userLatestStartMi
  *    - conflictSlots: Chỉ chứa các xung đột chồng lấn thời gian thực sự trong cùng một Room ID.
  *    - unallocatedCount / roomDaySummaries: Số suất không đủ quỹ thời gian để bố trí so với số suất mong muốn.
  */
+function batchMovieIssue(movie, date) {
+  const duration = Number(movie.duration);
+  if (!Number.isFinite(duration) || duration <= 0) return 'thiếu dữ liệu thời lượng hợp lệ';
+  const release = movie.releaseDate == null ? null : new Date(movie.releaseDate);
+  const releaseEnd = movie.releaseEndDate == null ? null : new Date(movie.releaseEndDate);
+  if ((release && !Number.isFinite(+release)) || (releaseEnd && !Number.isFinite(+releaseEnd))) {
+    return 'có ngày phát hành không hợp lệ';
+  }
+  if (movie.status === 'ENDED' || (releaseEnd && date > businessDate(releaseEnd))) {
+    return 'đã hết thời gian phát hành';
+  }
+  if (!release) return 'chưa có ngày khởi chiếu';
+  const releaseDay = businessDate(release);
+  if (date < releaseDay) return `chưa đến ngày khởi chiếu (${releaseDay})`;
+  if (date.slice(0, 7) !== releaseDay.slice(0, 7)) {
+    return `thuộc lịch phát hành tháng ${releaseDay.slice(5, 7)}/${releaseDay.slice(0, 4)}`;
+  }
+  return null;
+}
+
+// Equal turns within a round keep long films in the rotation. For a given
+// order, the earliest feasible start leaves the most room for later shows.
+function optimizeRoomDay(movies, initialMinute, latestMinute, closeMinute, cleaning, occupied, midnight, rotation) {
+  const fullRound = (1n << BigInt(movies.length)) - 1n;
+  const memo = new Map();
+  const find = (cursor, used) => {
+    if (cursor > latestMinute) return { count: 0 };
+    if (used === fullRound) used = 0n;
+    const key = `${cursor}:${used}`;
+    if (memo.has(key)) return memo.get(key);
+    let best = { count: 0 };
+    for (let offset = 0; offset < movies.length; offset++) {
+      const index = (rotation + offset) % movies.length;
+      const bit = 1n << BigInt(index);
+      if (used & bit) continue;
+      const movie = movies[index];
+      const dur = Number(movie.duration);
+      let startMin = cursor;
+      while (startMin <= latestMinute && startMin + dur + cleaning <= closeMinute) {
+        const hit = occupied.find(iv => midnight + startMin * 60000 < iv.end
+          && midnight + (startMin + dur + cleaning) * 60000 > iv.start);
+        if (!hit) break;
+        startMin = Math.ceil((hit.end - midnight) / 300000) * 5;
+      }
+      const endMin = startMin + dur;
+      const cleanEndMin = endMin + cleaning;
+      if (startMin > latestMinute || cleanEndMin > closeMinute) continue;
+      const readyMin = Math.ceil(cleanEndMin / 5) * 5;
+      const next = find(readyMin, used | bit);
+      const count = next.count + 1;
+      if (count > best.count || (count === best.count && startMin < best.slot.startMin)) {
+        best = { count, slot: { movie, dur, startMin, endMin, cleanEndMin, readyMin }, next };
+      }
+    }
+    memo.set(key, best);
+    return best;
+  };
+  return find(initialMinute, 0n);
+}
+
 function planBatchSchedule({
   roomsInOrder,
   moviesInOrder,
@@ -1106,13 +1178,24 @@ function planBatchSchedule({
   // - optimizeMaxSlots = true: Tối ưu số suất tối đa trong khung giờ hoạt động
   const isOptimizeMax = Boolean(optimizeMaxSlots);
   const desiredCount = Math.max(1, Math.min(8, Number(targetSlotsPerRoom) || 5));
-  const maxSlotsCap = isOptimizeMax ? 10 : desiredCount;
+  const maxSlotsCap = isOptimizeMax ? Infinity : desiredCount;
   const nowMs = now.getTime();
 
   const totalDays = Math.max(1, Math.round((endMsDay - startMsDay) / DAY_MS) + 1);
-  const avgMovieDuration =
-    moviesInOrder.reduce((sum, m) => sum + (Number(m.duration) || 120), 0) /
-    Math.max(1, moviesInOrder.length);
+  const movieIssues = new Map();
+  const eligibleMoviesByDay = new Map();
+  for (let day = startMsDay; day <= endMsDay; day += DAY_MS) {
+    const date = businessDate(new Date(day));
+    const eligible = moviesInOrder.filter((movie) => {
+      const reason = batchMovieIssue(movie, date);
+      if (!reason) return true;
+      const key = `${movie._id}|${reason}`;
+      if (!movieIssues.has(key)) movieIssues.set(key, { movieTitle: movie.title, reason, dates: [] });
+      movieIssues.get(key).dates.push(date);
+      return false;
+    });
+    eligibleMoviesByDay.set(date, eligible);
+  }
 
   // Gom các khoảng thời gian đã bị chiếm bởi suất chiếu hiện có trong DB theo từng Room ID độc lập
   // Loại trừ suất đã hủy (cancelledAt != null) và suất đã hoàn thành (COMPLETED)
@@ -1121,7 +1204,11 @@ function planBatchSchedule({
     if (s.cancelledAt) continue;
     const lc = computeShowtimeLifecycle(s, now);
     if (lc.lifecycleStatus === 'COMPLETED' || lc.lifecycleStatus === 'CANCELLED') continue;
-    const rId = String(s.roomId?._id || s.roomId || '');
+    const legacyRoom = !s.roomId && roomsInOrder.find((room) =>
+      (!s.cinemaId || String(s.cinemaId) === String(room.cinemaId)) &&
+      (s.roomName === room.name || s.roomName === room.shortName)
+    );
+    const rId = String(s.roomId?._id || s.roomId || legacyRoom?._id || '');
     if (!rId) continue;
     if (!dbOccupiedByRoom.has(rId)) dbOccupiedByRoom.set(rId, []);
     const sStart = lc.startTime.getTime();
@@ -1161,9 +1248,10 @@ function planBatchSchedule({
     for (let dayEpoch = startMsDay; dayEpoch <= endMsDay; dayEpoch += DAY_MS, dayIndex++) {
       const dateStr = businessDate(new Date(dayEpoch));
       const dayMidnightMs = new Date(`${dateStr}T00:00:00+07:00`).getTime();
+      const eligibleMovies = eligibleMoviesByDay.get(dateStr);
 
-      if (room.status === 'MAINTENANCE') {
-        const reqForDay = isOptimizeMax ? 0 : desiredCount;
+      if (room.status === 'MAINTENANCE' || !eligibleMovies.length) {
+        const reqForDay = scheduleMode === 'manual' ? timeSlots.length : isOptimizeMax ? 0 : desiredCount;
         requestedTotalSlots += reqForDay;
         unallocatedCount += reqForDay;
         roomDaySummaries.push({
@@ -1175,7 +1263,9 @@ function planBatchSchedule({
           allocatedSlots: 0,
           conflictCount: 0,
           unallocatedSlots: reqForDay,
-          note: 'Phòng đang bảo trì (MAINTENANCE).',
+          note: room.status === 'MAINTENANCE'
+            ? 'Phòng đang bảo trì.'
+            : 'Không có phim đủ điều kiện phát hành trong ngày này.',
         });
         continue;
       }
@@ -1190,8 +1280,8 @@ function planBatchSchedule({
         for (let slotIndex = 0; slotIndex < timeSlots.length; slotIndex++) {
           const timeStr = timeSlots[slotIndex];
           const slotStartMin = parseHHMMToMinutes(timeStr, -1);
-          const movie = moviesInOrder[(roomIndex + dayIndex + slotIndex) % moviesInOrder.length];
-          const dur = Number(movie.duration) || 120;
+          const movie = eligibleMovies[(roomIndex + dayIndex + slotIndex) % eligibleMovies.length];
+          const dur = Number(movie.duration);
 
           if (slotStartMin < 0) {
             manualUnallocated++;
@@ -1262,8 +1352,7 @@ function planBatchSchedule({
             slotStartMin < OPEN_MINUTES ||
             slotStartMin > HARD_LATEST_START_MINUTES ||
             cleanEndMin > CLOSE_MINUTES ||
-            startMs <= nowMs ||
-            (movie.releaseDate && dateStr < businessDate(movie.releaseDate))
+            startMs <= nowMs
           ) {
             manualUnallocated++;
             unallocatedCount++;
@@ -1298,10 +1387,11 @@ function planBatchSchedule({
               : null,
         });
       } else {
+        const avgMovieDuration = eligibleMovies.reduce((sum, movie) => sum + Number(movie.duration), 0) / eligibleMovies.length;
         // ── CHẾ ĐỘ A: XẾP LỊCH THÔNG MINH (SMART MODE) ──
         // Mỗi Room ID và mỗi ngày vận hành có biến thời gian độc lập, khởi tạo lại từ firstStartMin
         const singleMovieStaggerOffset =
-          staggerRooms && moviesInOrder.length === 1 && roomIndex > 0 && firstStartMin + (roomIndex % 3) * 10 <= userLatestStartMin
+          !isOptimizeMax && staggerRooms && eligibleMovies.length === 1 && roomIndex > 0 && firstStartMin + (roomIndex % 3) * 10 <= userLatestStartMin
             ? (roomIndex % 3) * 10
             : 0;
         let cursorMin = firstStartMin + singleMovieStaggerOffset;
@@ -1320,15 +1410,19 @@ function planBatchSchedule({
         let placedInRoomDay = 0;
         let rotationStep = 0;
         let stopReason = null;
+        let roomDayConflict = 0;
+        let optimized = isOptimizeMax
+          ? optimizeRoomDay(eligibleMovies, cursorMin, userLatestStartMin, CLOSE_MINUTES, cleanMin, roomOcc, dayMidnightMs, roomIndex + dayIndex)
+          : null;
 
-        while (placedInRoomDay < maxSlotsCap && rotationStep < maxSlotsCap + 8) {
+        while (placedInRoomDay < maxSlotsCap) {
           // Điều kiện dừng 1: Giờ phòng sẵn sàng đã vượt quá giới hạn mở suất cuối (22:30 hoặc userLatestStartMin)
           if (cursorMin > userLatestStartMin || cursorMin > HARD_LATEST_START_MINUTES) {
-            stopReason = `Phòng hoàn thành vệ sinh sau ${formatMinutesToVNTime(userLatestStartMin, false)}, dừng mở suất mới trong ngày.`;
+            stopReason = `Đã qua giới hạn mở suất ${formatMinutesToVNTime(userLatestStartMin, false)} trong ngày.`;
             break;
           }
 
-          const primaryIdx = (roomIndex + dayIndex + rotationStep) % moviesInOrder.length;
+          const primaryIdx = (roomIndex + dayIndex + rotationStep) % eligibleMovies.length;
           rotationStep++;
 
           // Xác định mốc bắt đầu mục tiêu (kết hợp giữa cursorMin sẵn sàng và mốc ưu tiên cân đối trong ngày)
@@ -1339,7 +1433,7 @@ function planBatchSchedule({
             const estimatedMinutesForRest = Math.ceil(
               remainingSlotsAfterThis * (avgMovieDuration + cleanMin + 5)
             );
-            const primaryMovieDur = Number(moviesInOrder[primaryIdx]?.duration) || 120;
+            const primaryMovieDur = Number(eligibleMovies[primaryIdx].duration);
             // Giới hạn trễ nhất của suất hiện tại để các suất còn lại vẫn kịp bắt đầu trước hoặc đúng userLatestStartMin
             const latestToFitRemaining =
               remainingSlotsAfterThis > 0
@@ -1357,15 +1451,14 @@ function planBatchSchedule({
           }
 
           // Thử chọn bộ phim phù hợp tại vị trí targetStartMin (ưu tiên phim đến lượt luân phiên; nếu quá dài vượt 02:00 thì tìm phim khác trong danh sách Admin đã chọn)
-          let selectedPlan = null;
+          if (isOptimizeMax && placedInRoomDay > 0 && !optimized?.slot) break;
+          let selectedPlan = optimized?.slot || null;
+          if (selectedPlan) optimized = optimized.next;
+          let blockedSlot = null;
 
-          for (let offset = 0; offset < moviesInOrder.length; offset++) {
-            const candidateMovie = moviesInOrder[(primaryIdx + offset) % moviesInOrder.length];
-            const candidateDur = Number(candidateMovie.duration) || 120;
-
-            if (candidateMovie.releaseDate && dateStr < businessDate(candidateMovie.releaseDate)) {
-              continue;
-            }
+          for (let offset = 0; !selectedPlan && offset < eligibleMovies.length; offset++) {
+            const candidateMovie = eligibleMovies[(primaryIdx + offset) % eligibleMovies.length];
+            const candidateDur = Number(candidateMovie.duration);
 
             // Giờ bắt đầu muộn nhất cho phép của bộ phim này để kết thúc + vệ sinh <= 02:00 sáng hôm sau
             const maxAllowedStartForMovie = Math.min(
@@ -1380,23 +1473,32 @@ function planBatchSchedule({
             }
 
             // Nếu targetStartMin (do neo theo mốc 22:30) làm phim dài (VD 192p) vượt 02:00, tự động kéo giờ bắt đầu sớm hơn về maxAllowedStartForMovie (VD 22:20/22:25) miễn là >= cursorMin
-            let candStartMin = Math.min(targetStartMin, maxAllowedStartForMovie);
-            candStartMin = Math.max(cursorMin, candStartMin);
-
-            // Kiểm tra và trượt qua các suất chiếu đã tồn tại trong cùng phòng (chỉ tính những suất nằm trong ngày vận hành này)
-            let bumped = true;
-            let guard = 0;
-            while (bumped && guard < 20) {
-              bumped = false;
-              guard++;
-              const sMs = dayMidnightMs + candStartMin * 60000;
-              const cEndMs = sMs + (candidateDur + cleanMin) * 60000;
-              const hit = roomOcc.find((occ) => sMs < occ.end && cEndMs > occ.start);
-              if (hit) {
-                const hitEndMin = Math.ceil((hit.end - dayMidnightMs) / 60000);
-                candStartMin = Math.max(candStartMin + 5, Math.ceil(hitEndMin / 5) * 5);
-                bumped = true;
+            const findFreeStart = (from) => {
+              let minute = from;
+              while (minute <= maxAllowedStartForMovie) {
+                const startMs = dayMidnightMs + minute * 60000;
+                const cleanEndMs = startMs + (candidateDur + cleanMin) * 60000;
+                const hit = roomOcc.find((occ) => startMs < occ.end && cleanEndMs > occ.start);
+                if (!hit) return minute;
+                if (hit.isExisting && !blockedSlot) {
+                  blockedSlot = {
+                    date: dateStr, roomId: roomIdStr, roomName: room.name, roomType: canonicalRoomType,
+                    movieId: String(candidateMovie._id), movieTitle: candidateMovie.title,
+                    time: formatMinutesToVNTime(minute, false), startTime: new Date(startMs).toISOString(),
+                    duration: candidateDur, cleaningMinutes: cleanMin, totalSeats: roomTotalSeats,
+                    endTimeText: formatMinutesToVNTime(minute + candidateDur, true),
+                    cleaningEndTimeText: formatMinutesToVNTime(minute + candidateDur + cleanMin, true),
+                    status: 'CONFLICT', reason: `Trùng lịch trong cùng phòng với suất ${hit.label}.`,
+                  };
+                }
+                minute = Math.ceil((hit.end - dayMidnightMs) / 300000) * 5;
               }
+              return minute;
+            };
+            const preferredStart = Math.min(targetStartMin, maxAllowedStartForMovie);
+            let candStartMin = findFreeStart(preferredStart);
+            if (candStartMin > maxAllowedStartForMovie && preferredStart > cursorMin) {
+              candStartMin = findFreeStart(cursorMin);
             }
 
             const candEndMin = candStartMin + candidateDur;
@@ -1426,8 +1528,13 @@ function planBatchSchedule({
 
           // Nếu không còn bộ phim nào trong danh sách Admin chọn có thể xếp vừa trước 22:30 / 02:00 -> DỪNG NGAY, không tạo suất ảo!
           if (!selectedPlan) {
-            stopReason =
-              'Không còn bộ phim nào đã chọn có thể kết thúc chiếu và vệ sinh phòng trước giờ đóng cửa 02:00 (+1 ngày) hoặc trước giới hạn mở suất cuối 22:30.';
+            if (blockedSlot) {
+              conflictSlots.push(blockedSlot);
+              allSlots.push(blockedSlot);
+              roomDayConflict = 1;
+            }
+            stopReason = blockedSlot?.reason ||
+              'Không đủ thời gian để hoàn thành suất chiếu và vệ sinh trước 02:00 (+1 ngày), với giờ bắt đầu muộn nhất là 22:30.';
             break;
           }
 
@@ -1494,8 +1601,8 @@ function planBatchSchedule({
           }
         }
 
-        const reqForRoomDay = isOptimizeMax ? placedInRoomDay : desiredCount;
-        const shortfall = isOptimizeMax ? 0 : Math.max(0, desiredCount - placedInRoomDay);
+        const reqForRoomDay = isOptimizeMax ? placedInRoomDay + roomDayConflict : desiredCount;
+        const shortfall = isOptimizeMax ? 0 : Math.max(0, desiredCount - placedInRoomDay - roomDayConflict);
         requestedTotalSlots += reqForRoomDay;
         unallocatedCount += shortfall;
 
@@ -1506,10 +1613,10 @@ function planBatchSchedule({
           roomType: canonicalRoomType,
           requestedSlots: isOptimizeMax ? null : desiredCount,
           allocatedSlots: placedInRoomDay,
-          conflictCount: 0,
+          conflictCount: roomDayConflict,
           unallocatedSlots: shortfall,
           note:
-            shortfall > 0
+            shortfall > 0 || (placedInRoomDay === 0 && isOptimizeMax)
               ? stopReason || `Chỉ đủ thời gian bố trí ${placedInRoomDay}/${desiredCount} suất trước 22:30 / 02:00 (+1 ngày).`
               : null,
         });
@@ -1518,18 +1625,34 @@ function planBatchSchedule({
   }
 
   const validSignature = validSlots
-    .map((s) => `${s.roomId}|${s.movieId}|${s.startTime}|${s.cleaningMinutes}`)
+    .map(s => [
+      s.roomId, s.movieId, s.startTime, s.endTime, s.cleaningMinutes,
+      s.totalSeats, s.priceStandard, s.priceVip, s.priceSweetbox,
+    ].join('|'))
     .join(';');
 
   let allocationSummaryText = '';
   if (scheduleMode === 'smart' && isOptimizeMax) {
     allocationSummaryText = `Chế độ tối ưu tối đa: Đã bố trí ${validSlots.length} suất hợp lệ trên ${roomsInOrder.length} phòng trong ${totalDays} ngày.`;
   } else if (unallocatedCount > 0) {
-    allocationSummaryText = `Đã bố trí ${validSlots.length}/${requestedTotalSlots} suất. Có ${unallocatedCount} suất không đủ thời gian để bố trí.`;
+    allocationSummaryText = `Đã bố trí ${validSlots.length}/${requestedTotalSlots} suất. Còn ${unallocatedCount} suất chưa bố trí.`;
   } else {
     allocationSummaryText = `Đã bố trí đủ ${validSlots.length}/${requestedTotalSlots} suất hợp lệ theo yêu cầu.`;
   }
 
+  const notes = [...new Set(roomDaySummaries.map((summary) => summary.note).filter(Boolean))];
+  const issues = [...movieIssues.values()].map(({ movieTitle, reason, dates }) => {
+    const range = dates.length === 1 ? dates[0] : `${dates[0]}–${dates.at(-1)}`;
+    return `${movieTitle} (${range}): ${reason}.`;
+  });
+  const scheduledMovieIds = new Set(validSlots.map((slot) => slot.movieId));
+  const eligibleMovieIds = new Set([...eligibleMoviesByDay.values()].flat().map((movie) => String(movie._id)));
+  for (const movie of moviesInOrder) {
+    const id = String(movie._id);
+    if (eligibleMovieIds.has(id) && !scheduledMovieIds.has(id)) {
+      issues.push(`${movie.title}: không có suất phù hợp với phòng, khung giờ và số suất đã chọn.`);
+    }
+  }
   return {
     scheduleMode,
     slotAllocationMode: isOptimizeMax ? 'MAX' : 'TARGET',
@@ -1544,6 +1667,7 @@ function planBatchSchedule({
     conflictCount: conflictSlots.length,
     unallocatedCount,
     allocationSummaryText,
+    allocationIssues: [...issues, ...notes],
     roomDaySummaries,
     validSlots,
     conflictSlots,
@@ -1590,7 +1714,6 @@ export const batchScheduleShowtimes = async (req, res) => {
       !Number.isFinite(+start) ||
       !Number.isFinite(+end) ||
       start > end ||
-      +end - +start > 30 * day ||
       businessDate(start) !== startDate ||
       businessDate(end) !== endDate ||
       !Array.isArray(roomIds) ||
@@ -1602,30 +1725,40 @@ export const batchScheduleShowtimes = async (req, res) => {
     ) {
       return res.status(400).json({ message: 'Vui lòng chọn đầy đủ ngày hợp lệ, ít nhất 1 bộ phim và ít nhất 1 phòng chiếu.' });
     }
+    if (+end - +start > 30 * day) {
+      return res.status(400).json({ message: 'Mỗi lần lên lịch hỗ trợ tối đa 31 ngày liên tiếp. Có thể chọn ngày ở các tháng tương lai.' });
+    }
 
     let normalizedTimeSlots = [];
+    const isAllowedStart = (time) =>
+      typeof time === 'string'
+      && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)
+      && time >= '08:00'
+      && time <= '22:30';
     if (scheduleMode === 'manual') {
       if (
         !Array.isArray(timeSlots) ||
         !timeSlots.length ||
-        !timeSlots.every((time) => typeof time === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time.trim()))
+        !timeSlots.every(time => typeof time === 'string' && isAllowedStart(time.trim()))
       ) {
-        return res.status(400).json({ message: 'Chế độ tùy chỉnh yêu cầu ít nhất 1 khung giờ hợp lệ (HH:mm).' });
+        return res.status(400).json({ message: 'Chế độ tùy chỉnh yêu cầu khung giờ bắt đầu hợp lệ trong 08:00–22:30.' });
       }
       const trimmed = timeSlots.map((t) => t.trim());
       if (new Set(trimmed).size !== trimmed.length) {
         return res.status(400).json({ message: 'Danh sách khung giờ tùy chỉnh không được chứa khung giờ trùng lặp.' });
       }
       normalizedTimeSlots = [...trimmed].sort((a, b) => parseHHMMToMinutes(a, 0) - parseHHMMToMinutes(b, 0));
+    } else if (!isAllowedStart(firstShowtimeTime) || !isAllowedStart(latestStartTime)
+      || firstShowtimeTime > latestStartTime) {
+      return res.status(400).json({ message: 'Giờ suất đầu và giờ bắt đầu muộn nhất phải theo thứ tự trong 08:00–22:30.' });
     }
 
     const uniqueRoomIds = [...new Set(roomIds.map(String))];
     const uniqueMovieIds = [...new Set(movieIds.map(String))];
 
-    const [moviesFromDb, roomsFromDb, pricing] = await Promise.all([
+    const [moviesFromDb, roomsFromDb] = await Promise.all([
       Movie.find({ _id: { $in: uniqueMovieIds } }).lean(),
       Room.find({ _id: { $in: uniqueRoomIds } }).lean(),
-      ensurePricingConfig(),
     ]);
 
     if (moviesFromDb.length !== uniqueMovieIds.length) {
@@ -1676,9 +1809,10 @@ export const batchScheduleShowtimes = async (req, res) => {
     };
 
     if (preview) {
-      const existingShowtimes = await Showtime.find(existingShowtimeFilter)
-        .populate('movieId', 'title duration')
-        .lean();
+      const [existingShowtimes, pricing] = await Promise.all([
+        Showtime.find(existingShowtimeFilter).populate('movieId', 'title duration').lean(),
+        getPricingConfigReadOnly(),
+      ]);
 
       const plan = planBatchSchedule({
         roomsInOrder,
@@ -1706,26 +1840,6 @@ export const batchScheduleShowtimes = async (req, res) => {
     }
 
     // 2. NHÁNH CONFIRM (TẠO LỊCH HÀNG LOẠT TRONG 1 TRANSACTION DUY NHẤT - BULK INSERT):
-    // Bước 1: Chuẩn bị và kiểm tra mẫu ghế 1 lần duy nhất cho từng Room ID trước khi mở Transaction
-    for (const m of moviesInOrder) {
-      const dur = Number(m.duration);
-      if (!Number.isFinite(dur) || dur <= 0) {
-        return res.status(409).json({ message: `Phim "${m.title}" chưa có thời lượng hợp lệ.` });
-      }
-    }
-
-    const seatTemplatesByRoomId = new Map();
-    for (const rm of roomsInOrder) {
-      const expectedTotal = Number(rm.totalSeats) || SEAT_GRID_CONFIG.totalSeats;
-      const templates = await resolveSeatTemplatesForRoom(rm, null);
-      if (!isValidRoomSeatTemplate(templates, expectedTotal)) {
-        return res.status(409).json({
-          message: `Cấu hình mẫu ghế của phòng "${rm.name}" không hợp lệ (yêu cầu đúng ${expectedTotal} ghế, không trùng mã/tọa độ).`,
-        });
-      }
-      seatTemplatesByRoomId.set(String(rm._id), templates);
-    }
-
     const batchId =
       'BATCH-' +
       Date.now().toString(36).toUpperCase() +
@@ -1746,6 +1860,7 @@ export const batchScheduleShowtimes = async (req, res) => {
       // Bước 2: Khóa toàn bộ các phòng vật lý liên quan theo thứ tự Room ID nhất quán
       const lockedRoomMap = new Map();
       for (const rm of roomsSortedForLock) {
+        if (rm.status === 'MAINTENANCE') continue;
         const locked = await lockRoom(rm._id, session);
         lockedRoomMap.set(String(rm._id), locked);
       }
@@ -1760,15 +1875,20 @@ export const batchScheduleShowtimes = async (req, res) => {
       const normalizedExistingInTx = existingInTx.map((st) => {
         if (st.roomId) return st;
         const matchedRoom = roomsInOrder.find(
-          (r) => st.roomName === r.name || (r.shortName && st.roomName === r.shortName)
+          (r) => (!st.cinemaId || String(st.cinemaId) === String(r.cinemaId)) &&
+            (st.roomName === r.name || (r.shortName && st.roomName === r.shortName))
         );
         return matchedRoom ? { ...st, roomId: matchedRoom._id } : st;
       });
 
       const txNow = new Date();
+      const pricing = await getPricingConfigReadOnly(session);
+      const txMovies = await Movie.find({ _id: { $in: uniqueMovieIds } }).session(session).lean();
+      const txMoviesById = new Map(txMovies.map((movie) => [String(movie._id), movie]));
+      if (txMoviesById.size !== uniqueMovieIds.length) throw new ScheduleConflict('Một số phim đã chọn không còn tồn tại.');
       const txPlan = planBatchSchedule({
-        roomsInOrder,
-        moviesInOrder,
+        roomsInOrder: roomsInOrder.map((room) => lockedRoomMap.get(String(room._id)) || room),
+        moviesInOrder: uniqueMovieIds.map((id) => txMoviesById.get(id)),
         startMsDay: +start,
         endMsDay: +end,
         scheduleMode,
@@ -1795,19 +1915,20 @@ export const batchScheduleShowtimes = async (req, res) => {
         (expectedSignature && expectedSignature !== txPlan.validSignature)
       ) {
         throw new ScheduleConflict(
-          'Dữ liệu lịch chiếu trong phòng vừa thay đổi hoặc phát sinh xung đột mới. Vui lòng bấm Xem trước lịch dự kiến (Preview) lại trước khi xác nhận.'
+          'Dữ liệu lịch chiếu, giá vé hoặc phòng vừa thay đổi. Vui lòng bấm Xem trước lịch dự kiến (Preview) lại trước khi xác nhận.'
         );
       }
 
       if (txPlan.validSlots.length === 0) {
         throw new ScheduleConflict(
-          txPlan.conflictSlots[0]?.reason || 'Không có suất chiếu hợp lệ nào để tạo.'
+          txPlan.conflictSlots[0]?.reason || txPlan.allocationIssues[0] || 'Không có suất chiếu hợp lệ nào để tạo.'
         );
       }
 
       // Bước 3: Kiểm tra toàn bộ điều kiện nghiệp vụ tương đương scheduleInRoom & chuẩn bị mảng Showtime + ShowtimeSeat
       const showtimeDocsToInsert = [];
       const allSeatDocsToInsert = [];
+      const seatTemplatesByRoomId = new Map();
       const createdByUserId = req.admin?._id || req.user?._id || null;
 
       // Tập khoảng thời gian theo từng phòng để hậu kiểm không có bất kỳ 2 suất nào chồng lấn nhau hoặc chồng với DB
@@ -1827,7 +1948,7 @@ export const batchScheduleShowtimes = async (req, res) => {
 
       for (const slot of txPlan.validSlots) {
         const roomDoc = lockedRoomMap.get(String(slot.roomId));
-        const movieDoc = movieById.get(String(slot.movieId));
+        const movieDoc = txMoviesById.get(String(slot.movieId));
         if (!roomDoc) {
           throw new ScheduleConflict('Phòng không tồn tại hoặc đang bảo trì.');
         }
@@ -1844,10 +1965,6 @@ export const batchScheduleShowtimes = async (req, res) => {
         const slotStartMs = slotStart.getTime();
         if (!Number.isFinite(slotStartMs) || slotStartMs <= txNow.getTime()) {
           throw new ScheduleConflict('Không thể tạo suất chiếu ở thời điểm đã qua.');
-        }
-
-        if (movieDoc.releaseDate && businessDate(slotStart) < businessDate(movieDoc.releaseDate)) {
-          throw new ScheduleConflict(`Suất chiếu phim "${movieDoc.title}" sớm hơn ngày khởi chiếu.`);
         }
 
         const slotCleaningMinutes = normalizeCleaningMinutes(slot.cleaningMinutes, cleaningMinutes);
@@ -1909,6 +2026,14 @@ export const batchScheduleShowtimes = async (req, res) => {
           isLocked: false,
         });
 
+        if (!seatTemplatesByRoomId.has(rKey)) {
+          const expectedTotal = Number(roomDoc.totalSeats) || SEAT_GRID_CONFIG.totalSeats;
+          const templates = await resolveSeatTemplatesForRoom(roomDoc, session);
+          if (!isValidRoomSeatTemplate(templates, expectedTotal)) {
+            throw new ScheduleConflict(`Cấu hình mẫu ghế của phòng "${roomDoc.name}" không hợp lệ (yêu cầu đúng ${expectedTotal} ghế, không trùng mã/tọa độ).`);
+          }
+          seatTemplatesByRoomId.set(rKey, templates);
+        }
         const roomTemplates = seatTemplatesByRoomId.get(rKey);
         for (let sIdx = 0; sIdx < roomTemplates.length; sIdx++) {
           const tmpl = roomTemplates[sIdx];

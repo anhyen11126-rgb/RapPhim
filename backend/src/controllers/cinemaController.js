@@ -11,6 +11,7 @@ import {
 } from '../services/pricingConfigService.js';
 import { ACTIVE_CINEMA_ROOM_TYPES, resolveCanonicalRoomType } from '../utils/roomLayoutConfig.js';
 import { computeShowtimeLifecycle } from '../services/showtimeLifecycleService.js';
+import { BOOKING_WINDOW_MS, getMovieReleaseStatus, opensMoreThanSevenDaysAhead } from '../services/bookingPolicy.js';
 
 export const DEFAULT_CINEMA_BANNER = '/images/cinemas/davenor-flagship-cinema.jpg';
 
@@ -22,11 +23,9 @@ export const resolveCinemaImage = (imageUrl = '') => {
   return clean;
 };
 
-let hasSyncedCinemaBanner = false;
-const ensureCinemaBannerSynced = async () => {
-  if (hasSyncedCinemaBanner) return;
+export const syncCinemaBanners = async (_req, res) => {
   try {
-    await Cinema.updateMany(
+    const result = await Cinema.updateMany(
       {
         $or: [
           { image: { $exists: false } },
@@ -36,18 +35,17 @@ const ensureCinemaBannerSynced = async () => {
       },
       { $set: { image: DEFAULT_CINEMA_BANNER } }
     );
-    hasSyncedCinemaBanner = true;
+    return res.json({ modifiedCount: result.modifiedCount });
   } catch (err) {
-    console.warn('⚠️ [CinemaBannerSync] Không thể đồng bộ ảnh cụm rạp:', err.message);
+    return res.status(500).json({ message: 'Không thể đồng bộ ảnh cụm rạp.' });
   }
 };
 
 // Lấy danh sách rạp (kèm lọc theo thành phố, quận huyện, công nghệ, tìm kiếm)
 export const getCinemas = async (req, res) => {
   try {
-    await ensureCinemaBannerSynced();
     const { city, district, tech, search } = req.query;
-    const filter = {};
+    const filter = { archivedAt: null };
 
     if (city && city !== 'Tất cả khu vực' && city !== 'Tất cả quận') {
       filter.city = { $regex: new RegExp(`^${city.trim()}$`, 'i') };
@@ -241,10 +239,6 @@ export const ensure3DShowtimesSynced = async () => {
 export const getCinemaShowtimes = async (req, res) => {
   try {
     const published = req.query.view === 'published';
-    if (!published) {
-      await ensureCinemaBannerSynced();
-      await ensure3DShowtimesSynced();
-    }
     const { id } = req.params;
     const { date } = req.query; // YYYY-MM-DD (tùy chọn)
 
@@ -266,6 +260,14 @@ export const getCinemaShowtimes = async (req, res) => {
 
     if (!cinema) {
       return res.status(404).json({ message: 'Không tìm thấy cụm rạp yêu cầu' });
+    }
+    if (cinema.archivedAt) {
+      cinema = await Cinema.findOne({ _id: cinema.canonicalCinemaId, archivedAt: null, isFlagship: true }).lean();
+      if (!cinema) return res.sendStatus(404);
+    } else if (!cinema.isFlagship) {
+      const flagship = await Cinema.findOne({ isFlagship: true, name: cinema.name, city: cinema.city })
+        .sort({ createdAt: 1, _id: 1 }).lean();
+      if (flagship) cinema = flagship;
     }
 
     // Xác định khoảng thời gian của ngày cần xem lịch chiếu chuẩn theo giờ địa phương
@@ -297,6 +299,7 @@ export const getCinemaShowtimes = async (req, res) => {
     }
 
     // Truy vấn song song suất chiếu, cấu hình giá và phim trong tháng (loại bỏ 2*N truy vấn tuần tự)
+    const now = new Date();
     const monthQueryPromise =
       published && date
         ? (() => {
@@ -304,23 +307,34 @@ export const getCinemaShowtimes = async (req, res) => {
             const nextMonth = new Date(monthStart.getTime() + 32 * 86400000);
             const nextKey = nextMonth.toLocaleDateString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).slice(0, 7);
             const monthEnd = new Date(nextKey + '-01T00:00:00+07:00');
-            return Showtime.distinct('movieId', {
+            return Showtime.find({
               cinemaId: cinema._id,
               startTime: { $gte: monthStart, $lt: monthEnd },
               cancelledAt: null,
               isLocked: { $ne: true },
-            }).then((scheduledMovieIds) =>
-              Movie.find({
+            }).select('movieId startTime').lean().then(async (monthlyShowtimes) => {
+              const byMovie = new Map();
+              for (const slot of monthlyShowtimes) {
+                const key = String(slot.movieId);
+                if (!byMovie.has(key)) byMovie.set(key, []);
+                byMovie.get(key).push(slot);
+              }
+              const scheduledMovieIds = [...byMovie.keys()];
+              const monthMovies = await Movie.find({
                 status: { $ne: 'ENDED' },
                 $or: [
                   { releaseDate: { $gte: monthStart, $lt: monthEnd } },
                   { _id: { $in: scheduledMovieIds }, releaseDate: { $lt: monthEnd } },
                 ],
               })
-                .select('title releaseDate')
+                .select('title releaseDate releaseEndDate status')
                 .sort({ releaseDate: 1, title: 1 })
-                .lean()
-            );
+                .lean();
+              return monthMovies.map(movie => ({
+                ...movie,
+                releaseStatus: getMovieReleaseStatus(movie, byMovie.get(String(movie._id)) || [], now),
+              }));
+            });
           })()
         : Promise.resolve(undefined);
 
@@ -333,32 +347,14 @@ export const getCinemaShowtimes = async (req, res) => {
       })
         .sort({ startTime: 1 })
         .select('_id movieId roomId roomName formatFeature startTime endTime cleaningMinutes cleaningEndTime lifecycleStatus price')
-        .populate('movieId', 'title slug ageRating posterUrl poster duration genre releaseDate')
+        .populate('movieId', 'title slug ageRating posterUrl poster duration genre releaseDate releaseEndDate status')
         .populate('roomId', 'name shortName roomType formatFeature totalSeats')
         .lean(),
-      published
-        ? TicketPricingConfig.findOne({ configKey: 'MAIN_PRICING_CONFIG' }).lean()
-        : ensurePricingConfig(),
+      TicketPricingConfig.findOne({ configKey: 'MAIN_PRICING_CONFIG' }).lean(),
       monthQueryPromise,
     ]);
 
-    const now = new Date();
-    const completedUpdateIds = [];
-    const showtimes = rawShowtimes.filter((st) => {
-      const lifecycle = computeShowtimeLifecycle(st, now);
-      if (lifecycle.lifecycleStatus === 'COMPLETED' && st.lifecycleStatus !== 'COMPLETED') {
-        completedUpdateIds.push(st._id);
-      }
-      // Các suất đã qua giờ bắt đầu (NOW_SHOWING, CLEANING, COMPLETED) không còn mở bán vé cho khách hàng
-      return lifecycle.lifecycleStatus === 'UPCOMING';
-    });
-
-    if (completedUpdateIds.length > 0) {
-      Showtime.updateMany(
-        { _id: { $in: completedUpdateIds } },
-        { $set: { lifecycleStatus: 'COMPLETED' } }
-      ).catch(() => {});
-    }
+    const showtimes = rawShowtimes.filter(st => computeShowtimeLifecycle(st, now).lifecycleStatus === 'UPCOMING');
 
     // Gom đếm ghế trống (tính cả HOLDING đã hết hạn) bằng 1 truy vấn aggregate duy nhất thay vì 2*N countDocuments
     const showtimeIds = showtimes.map((st) => st._id);
@@ -415,6 +411,8 @@ export const getCinemaShowtimes = async (req, res) => {
         moviesMap.set(movieIdStr, {
           id: movieIdStr,
           title: movie.title,
+          releaseDate: movie.releaseDate,
+          releaseStatus: getMovieReleaseStatus(movie, [st], now),
           originalTitle: movie.slug || movie.title,
           ageRating: movie.ageRating || 'P',
           poster: movie.posterUrl || movie.poster,
@@ -457,7 +455,9 @@ export const getCinemaShowtimes = async (req, res) => {
       const timeStr = new Date(st.startTime).toLocaleTimeString('vi-VN', {
         hour: '2-digit',
         minute: '2-digit',
+        timeZone: 'Asia/Ho_Chi_Minh',
       });
+      const opensLater = opensMoreThanSevenDaysAhead(st.startTime, now);
 
       movieEntry.roomsMap.get(roomName).showtimes.push({
         id: st._id.toString(),
@@ -468,7 +468,10 @@ export const getCinemaShowtimes = async (req, res) => {
         priceSweetbox: stPrices.priceSweetbox,
         availableSeats: availableSeatsCount,
         totalSeats: totalSeatsCount,
-        seatText: `còn ${availableSeatsCount} chỗ`,
+        opensLater,
+        saleStatus: opensLater ? 'COMING_SOON' : 'OPEN_FOR_SALE',
+        bookingOpenTime: new Date(+st.startTime - BOOKING_WINDOW_MS),
+        seatText: opensLater ? 'Sắp mở bán' : `còn ${availableSeatsCount} chỗ`,
         statusColor: availableSeatsCount <= 10 ? 'text-amber-400' : 'text-emerald-400',
       });
     }
@@ -501,6 +504,8 @@ export const getCinemaShowtimes = async (req, res) => {
       return {
         id: m.id,
         title: m.title,
+        releaseDate: m.releaseDate,
+        releaseStatus: m.releaseStatus,
         originalTitle: m.originalTitle,
         ageRating: m.ageRating,
         poster: m.poster,

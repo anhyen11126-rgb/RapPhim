@@ -8,7 +8,7 @@ import {
   registerEphemeralGuestStream,
   notifyAllStaff,
 } from '../services/supportChatEvents.js';
-import { revokeJwtToken } from '../middleware/cskhChatSecurity.js';
+import { clearMatchingCskhCookie, revokeJwtToken } from '../middleware/cskhChatSecurity.js';
 
 const MAX_MESSAGE_LENGTH = 1000;
 const DEFAULT_PAGE_LIMIT = 30;
@@ -428,12 +428,7 @@ export const logoutCskhSession = async (req, res) => {
   if (req.user?.id) {
     disconnectAuthenticatedUserStreams(req.user.id);
   }
-  res.clearCookie('davenor_session', {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'strict',
-    path: '/',
-  });
+  clearMatchingCskhCookie(req, res, req.rawAuthToken);
   return res.json({ logged_out: true });
 };
 

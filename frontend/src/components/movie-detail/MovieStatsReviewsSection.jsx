@@ -374,7 +374,7 @@ const MovieStatsReviewsSection = ({ movie, onScrollToBooking, onRatingSync }) =>
           <div className="mt-1.5 flex items-center space-x-2">
             <span className="bg-emerald-950/60 text-emerald-400 border border-emerald-500/40 text-[11px] font-semibold px-2.5 py-0.5 rounded-full inline-flex items-center space-x-1">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-              <span>{movie.status === 'COMING_SOON' ? 'Sắp chiếu' : 'Đang chiếu'}</span>
+              <span>{{ COMING_SOON: 'Sắp chiếu', NOW_SHOWING: 'Đang chiếu', ENDED: 'Đã kết thúc phát hành' }[movie.releaseStatus || movie.status]}</span>
             </span>
             <span className="text-xs text-slate-400 font-medium">• Đánh giá & nhận xét từ khán giả</span>
           </div>

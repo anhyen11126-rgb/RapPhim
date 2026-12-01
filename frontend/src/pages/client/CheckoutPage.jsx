@@ -15,22 +15,16 @@ const CheckoutPage = () => {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const savedHold = (() => {
-    try {
-      return JSON.parse(sessionStorage.getItem('davenor_active_hold') || 'null');
-    } catch {
-      return null;
-    }
-  })();
-
   const stateData = location.state || {};
-  const [holdId, setHoldId] = useState(stateData.holdId || savedHold?.holdId || '');
-  const [showtimeId, setShowtimeId] = useState(
-    stateData.showtimeId || stateData.showtime?._id || stateData.showtime?.id || savedHold?.showtimeId || ''
+  const paymentQuery = new URLSearchParams(location.search);
+  const paymentReference = paymentQuery.get('payment');
+  const invalidReturn = paymentQuery.has('paymentError');
+  const [showtimeId] = useState(
+    stateData.showtimeId || stateData.showtime?._id || stateData.showtime?.id || ''
   );
   const [showtime, setShowtime] = useState(stateData.showtime || null);
-  const [selectedSeats, setSelectedSeats] = useState(
-    stateData.selectedSeats?.length > 0 ? stateData.selectedSeats : savedHold?.seatNumbers || []
+  const [selectedSeats] = useState(
+    stateData.selectedSeats || []
   );
   const [seatTotal, setSeatTotal] = useState(
     typeof stateData.seatTotal === 'number' ? stateData.seatTotal : 0
@@ -40,101 +34,89 @@ const CheckoutPage = () => {
   );
   const [priceSyncNotice, setPriceSyncNotice] = useState('');
 
-  // Trạng thái xác thực phiên giữ ghế & đồng hồ đếm ngược 10 phút từ serverTime + expiresAt
-  const [holdStatus, setHoldStatus] = useState('VERIFYING'); // 'VERIFYING' | 'ACTIVE' | 'EXPIRED' | 'INVALID'
-  const [holdErrorMsg, setHoldErrorMsg] = useState('');
-  const [expiresAtMs, setExpiresAtMs] = useState(() =>
-    stateData.expiresAt ? new Date(stateData.expiresAt).getTime() : savedHold?.expiresAt ? new Date(savedHold.expiresAt).getTime() : 0
-  );
-  const [serverOffsetMs, setServerOffsetMs] = useState(() =>
-    stateData.serverTime ? new Date(stateData.serverTime).getTime() - Date.now() : 0
-  );
-  const [remainingSeconds, setRemainingSeconds] = useState(600);
+  const [checkoutReady, setCheckoutReady] = useState(false);
+  const [sandboxMode, setSandboxMode] = useState(Boolean(paymentReference || invalidReturn));
+  const [simulatedMode, setSimulatedMode] = useState(false);
 
-  const verifyHoldFromServer = async (targetHoldId) => {
-    const token = localStorage.getItem('token') || sessionStorage.getItem('token');
-    if (!token) {
-      navigate('/login', { state: { from: '/checkout' } });
+  useEffect(() => {
+    if (invalidReturn) {
+      setPriceSyncNotice('Không xác minh được thông tin chuyển hướng từ VNPay.');
       return;
     }
-    if (!targetHoldId) {
-      setHoldStatus('INVALID');
-      setHoldErrorMsg('Không tìm thấy phiên giữ ghế hợp lệ. Vui lòng chọn ghế trước khi thanh toán.');
-      return;
-    }
-    try {
-      const res = await api.get(`/bookings/hold/${encodeURIComponent(targetHoldId)}`);
-      const data = res.data;
-      if (data?.success) {
-        setHoldId(data.holdId);
-        setShowtimeId(data.showtimeId);
-        if (data.showtime) setShowtime(data.showtime);
-        if (Array.isArray(data.seatNumbers)) setSelectedSeats(data.seatNumbers);
-        if (Array.isArray(data.ticketLines)) setTicketLines(data.ticketLines);
-        if (typeof data.seatTotal === 'number' && data.seatTotal > 0) {
-          if (typeof stateData.seatTotal === 'number' && stateData.seatTotal > 0 && stateData.seatTotal !== data.seatTotal) {
-            setPriceSyncNotice(
-              `Giá vé của suất chiếu vừa được cập nhật theo cấu hình chính thức (${data.seatTotal.toLocaleString('vi-VN')} đ). Vui lòng kiểm tra lại tổng tiền trước khi xác nhận thanh toán.`
-            );
-          }
-          setSeatTotal(data.seatTotal);
+    if (!paymentReference) return;
+    const controller = new AbortController();
+    let timer;
+    let complete = false;
+    async function refresh() {
+      try {
+        const { data } = await api.get('/payments/vnpay/intents/' + encodeURIComponent(paymentReference), { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (data.status === 'ISSUED') {
+          const { data: booking } = await api.get('/bookings/' + encodeURIComponent(data.bookingCode), { signal: controller.signal });
+          if (!controller.signal.aborted) navigate('/booking-success', { state: { booking }, replace: true });
+          complete = true;
+          return;
         }
-        const expMs = new Date(data.expiresAt).getTime();
-        const srvMs = new Date(data.serverTime).getTime();
-        setExpiresAtMs(expMs);
-        setServerOffsetMs(srvMs - Date.now());
-        setRemainingSeconds(Math.max(0, Math.floor((expMs - srvMs) / 1000)));
-        setHoldStatus('ACTIVE');
-        sessionStorage.setItem(
-          'davenor_active_hold',
-          JSON.stringify({
-            holdId: data.holdId,
-            showtimeId: data.showtimeId,
-            seatNumbers: data.seatNumbers,
-            expiresAt: data.expiresAt,
-            serverTime: data.serverTime,
-          })
-        );
+        const refund = data.refunds?.[0]?.status;
+        const messages = {
+          REFUNDED: 'Ghế không còn khả dụng. VNPay đã xác nhận hoàn tiền thử nghiệm.',
+          REFUND_FAILED: 'VNPay từ chối hoàn tiền thử nghiệm. Vui lòng liên hệ hỗ trợ.',
+          CANCELLED: 'Bạn đã hủy giao dịch.',
+          FAILED: 'Thanh toán thất bại.',
+        };
+        setPriceSyncNotice(messages[refund] || messages[data.status] || (data.status === 'REFUND_REQUIRED'
+          ? 'Không thể cấp vé. Đang xử lý hoàn tiền VNPay Sandbox.'
+          : 'Đang xác minh thanh toán VNPay Sandbox.'));
+        complete = ['REFUNDED', 'REFUND_FAILED'].includes(refund) || ['FAILED', 'CANCELLED'].includes(data.status);
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          complete = error.response?.status === 404;
+          setPriceSyncNotice(complete ? 'Không tìm thấy giao dịch của bạn.' : 'Chưa thể kết nối để xác minh thanh toán.');
+        }
+      } finally {
+        if (!complete && !controller.signal.aborted) timer = window.setTimeout(refresh, 4000);
       }
-    } catch (err) {
-      const code = err?.response?.data?.code;
-      const msg = err?.response?.data?.message || 'Phiên giữ ghế không hợp lệ hoặc đã hết hạn.';
-      if (err?.response?.data?.showtimeId) setShowtimeId(err.response.data.showtimeId);
-      sessionStorage.removeItem('davenor_active_hold');
-      setHoldStatus(code === 'HOLD_EXPIRED' ? 'EXPIRED' : 'INVALID');
-      setHoldErrorMsg(msg);
     }
-  };
+    refresh();
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [paymentReference, invalidReturn, navigate]);
 
   useEffect(() => {
-    verifyHoldFromServer(holdId);
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible' && holdId) {
-        verifyHoldFromServer(holdId);
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, []);
-
-  useEffect(() => {
-    if (holdStatus !== 'ACTIVE' || !expiresAtMs) return;
-    const tick = () => {
-      const serverNow = Date.now() + serverOffsetMs;
-      const secs = Math.max(0, Math.floor((expiresAtMs - serverNow) / 1000));
-      setRemainingSeconds(secs);
-      if (secs <= 0) {
-        setHoldStatus('EXPIRED');
-        setHoldErrorMsg('Phiên giữ ghế 10 phút đã hết hạn. Vui lòng quay lại chọn ghế.');
-        sessionStorage.removeItem('davenor_active_hold');
-      }
-    };
-    tick();
-    const timer = setInterval(tick, 1000);
-    return () => clearInterval(timer);
-  }, [holdStatus, expiresAtMs, serverOffsetMs]);
-
-  const formattedCountdown = `${String(Math.floor(remainingSeconds / 60)).padStart(2, '0')}:${String(remainingSeconds % 60).padStart(2, '0')}`;
+    if (!(localStorage.getItem('token') || sessionStorage.getItem('token'))) {
+      navigate('/login', { state: { from: '/checkout' + location.search } });
+      return;
+    }
+    if (paymentReference || invalidReturn) return;
+    if (!showtimeId || !selectedSeats.length) {
+      setPriceSyncNotice('Vui lòng chọn ghế trước khi thanh toán.');
+      return;
+    }
+    const request = new AbortController();
+    api.get('/showtimes/' + encodeURIComponent(showtimeId) + '/seats', { signal: request.signal })
+      .then(({ data }) => {
+        if (request.signal.aborted) return;
+        const seats = new Map((data.seats || []).map(seat => [seat.seatNumber, seat]));
+        const lines = selectedSeats.map(code => seats.get(code));
+        if (data.saleStatus !== 'OPEN_FOR_SALE' || lines.some(seat => !seat || seat.status !== 'AVAILABLE')) {
+          setPriceSyncNotice(data.saleStatus === 'OPEN_FOR_SALE' ? 'Một số ghế đã được đặt. Vui lòng chọn lại.' : data.saleMessage);
+          return;
+        }
+        setShowtime(data.showtime);
+        setSandboxMode(data.checkoutMode === 'SANDBOX');
+        setSimulatedMode(data.checkoutMode === 'SIMULATED');
+        setTicketLines(lines.map(({ seatNumber, price }) => ({ seatNumber, price })));
+        setSeatTotal(lines.reduce((total, seat) => total + seat.price, 0));
+        if (!data.checkoutAvailable) {
+          setPriceSyncNotice('Thanh toán trực tuyến chưa khả dụng. Ghế chưa được đặt.');
+          return;
+        }
+        setCheckoutReady(true);
+      })
+      .catch(() => {
+        if (!request.signal.aborted) setPriceSyncNotice('Không thể xác minh ghế. Vui lòng quay lại chọn ghế.');
+      });
+    return () => request.abort();
+  }, [showtimeId, selectedSeats, navigate, location.search, paymentReference, invalidReturn]);
 
   const goBackToSeats = () => {
     if (showtimeId) {
@@ -142,19 +124,6 @@ const CheckoutPage = () => {
     } else {
       navigate('/theaters', { replace: true });
     }
-  };
-
-  const handleCancelHoldAndBack = async () => {
-    if (holdId && holdStatus === 'ACTIVE') {
-      if (!window.confirm('Bạn có chắc muốn hủy giữ ghế và quay lại chọn lại ghế?')) return;
-      try {
-        await api.delete(`/bookings/hold/${encodeURIComponent(holdId)}`);
-      } catch {
-        // Bỏ qua nếu phiên đã hết hạn trên server
-      }
-    }
-    sessionStorage.removeItem('davenor_active_hold');
-    goBackToSeats();
   };
 
   // Danh sách các vị bắp
@@ -280,15 +249,24 @@ const CheckoutPage = () => {
   };
 
   const handleInitiatePayment = () => {
+    if (!checkoutReady) return;
+    if (sandboxMode) {
+      if (paymentMethod !== 'VNPAY') {
+        setPriceSyncNotice('Vui lòng chọn VNPay để thanh toán thử nghiệm.');
+        return;
+      }
+      executeCheckout();
+      return;
+    }
     setShowQRModal(true);
   };
 
   const executeCheckout = async () => {
+    if (!checkoutReady || isSubmitting) return;
     setIsSubmitting(true);
     setShowQRModal(false);
     try {
       const payload = {
-        holdId,
         showtimeId: String(showtimeId || showtime?._id || showtime?.id || ''),
         seatNumbers: selectedSeats,
         customerName,
@@ -310,8 +288,14 @@ const CheckoutPage = () => {
         const res = await api.post('/bookings/checkout', payload, {
           headers: { 'Idempotency-Key': checkoutRequest.current.key },
         });
+        if (sandboxMode && res.data?.payment?.paymentMode === 'SANDBOX') {
+          const gateway = new URL(res.data.payment.paymentUrl);
+          if (gateway.origin !== 'https://sandbox.vnpayment.vn' || gateway.pathname !== '/paymentv2/vpcpay.html') throw new Error('Invalid payment URL');
+          setPriceSyncNotice('Đang chuyển hướng sang VNPay Sandbox.');
+          window.location.assign(gateway.toString());
+          return;
+        }
         if (res.data?.success && res.data?.booking) {
-          sessionStorage.removeItem('davenor_active_hold');
           navigate('/booking-success', {
             state: { booking: res.data.booking },
           });
@@ -345,9 +329,9 @@ const CheckoutPage = () => {
           <div className="flex items-center space-x-3.5">
             <button
               type="button"
-              onClick={handleCancelHoldAndBack}
+              onClick={goBackToSeats}
               className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[var(--bg-surface)] hover:bg-[var(--bg-card)] border border-slate-700/70 text-slate-200 hover:text-white flex items-center justify-center text-sm transition-all shadow-md shrink-0 cursor-pointer"
-              title="Hủy giữ ghế & quay lại sơ đồ ghế"
+              title="Quay lại sơ đồ ghế"
             >
               ←
             </button>
@@ -363,20 +347,9 @@ const CheckoutPage = () => {
                 <span className="bg-[var(--bg-card)] text-[var(--ice-blue)] font-extrabold text-[10px] px-2.5 py-0.5 rounded-full border border-blue-400/30 uppercase tracking-wider">
                   {resolveCanonicalRoomType(showtime) || 'IMAX Laser'}
                 </span>
-                {holdStatus === 'ACTIVE' && (
-                  <span
-                    className={`font-mono font-black text-xs px-2.5 py-0.5 rounded-full border ${
-                      remainingSeconds < 60
-                        ? 'bg-rose-500/20 text-rose-300 border-rose-500/50 animate-pulse'
-                        : remainingSeconds <= 120
-                        ? 'bg-amber-500/20 text-amber-300 border-amber-500/50'
-                        : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40'
-                    }`}
-                    title="Thời gian giữ ghế còn lại"
-                  >
-                    ⏳ {formattedCountdown}
-                  </span>
-                )}
+                <span className="font-mono font-black text-xs px-2.5 py-0.5 rounded-full border bg-cyan-500/15 text-cyan-300 border-cyan-500/40">
+                  Ghế xác nhận sau thanh toán
+                </span>
               </div>
 
               <div className="flex items-center gap-2 text-[11px] sm:text-xs text-slate-400 mt-0.5 flex-wrap">
@@ -485,9 +458,11 @@ const CheckoutPage = () => {
 
           {/* CỘT PHẢI (4-5 CỘT): TÓM TẮT ĐƠN HÀNG, PHƯƠNG THỨC THANH TOÁN */}
           <div className="lg:col-span-5 xl:col-span-4 space-y-6 lg:sticky lg:top-24">
-            {priceSyncNotice && (
+            {(priceSyncNotice || sandboxMode || simulatedMode) && (
               <div className="p-3.5 rounded-2xl bg-amber-500/15 border border-amber-400/50 text-amber-200 text-xs font-medium leading-relaxed">
-                ⚠️ {priceSyncNotice}
+                {sandboxMode && <div>VNPay Sandbox – Thanh toán thử nghiệm, không sử dụng tiền thật.</div>}
+                {simulatedMode && <div>Thanh toán mô phỏng – Không phát sinh tiền thật.</div>}
+                {priceSyncNotice && <div>{priceSyncNotice}</div>}
               </div>
             )}
             <CheckoutOrderSummary
@@ -514,6 +489,7 @@ const CheckoutPage = () => {
               setCustomerEmail={setCustomerEmail}
               paymentMethod={paymentMethod}
               isSubmitting={isSubmitting}
+              checkoutReady={checkoutReady}
               onInitiatePayment={handleInitiatePayment}
               showQRModal={showQRModal}
               setShowQRModal={setShowQRModal}

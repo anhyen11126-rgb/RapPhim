@@ -22,7 +22,7 @@ const dateMs = (date) => Date.parse(date + 'T00:00:00Z');
 export function scheduleStatus(slot, now) {
   const starts = Date.parse(slot.startTime);
   if (!Number.isFinite(starts) || starts <= now) return { label: 'Đã bắt đầu', disabled: true };
-  if (dateMs(vietnamDate.format(starts)) - dateMs(vietnamDate.format(now)) > 7 * dayMs) return { label: 'Sắp mở bán', disabled: true };
+  if (slot.saleStatus !== 'OPEN_FOR_SALE') return { label: 'Sắp mở bán', disabled: true };
   if (slot.isLocked) return { label: 'Tạm ngừng bán', disabled: true };
   if (slot.availableSeats === 0) return { label: 'Hết vé', disabled: true };
   if (!slot.roomId) return { label: 'Phòng chưa xác định', disabled: true };
@@ -77,7 +77,7 @@ function ScheduleGroup({ format, slots, duration, now, onBook }) {
   );
 }
 
-export default function MovieShowtimesSection({ movie }) {
+export default function MovieShowtimesSection({ movie, onReleaseStatus }) {
   const navigate = useNavigate();
   const [now, setNow] = useState(Date.now);
   const today = vietnamDate.format(now);
@@ -91,7 +91,7 @@ export default function MovieShowtimesSection({ movie }) {
     new Date(monthStart).getUTCFullYear(), new Date(monthStart).getUTCMonth() + 1, 1,
   );
   const lastDate = null;
-  const endedRun = movie.status === 'ENDED';
+  const endedRun = (movie.releaseStatus || movie.status) === 'ENDED';
   const validInitialDate = /^\d{4}-\d{2}-\d{2}$/.test(initialDate ?? '') && Number.isFinite(dateMs(initialDate));
   const [selection, setSelection] = useState(() => ({ day: today, date: validInitialDate ? initialDate : defaultDate }));
   const [result, setResult] = useState(null);
@@ -130,6 +130,7 @@ export default function MovieShowtimesSection({ movie }) {
         });
         if (request.signal.aborted) return;
         setResult({ date, day: today, retry, slots: data.showtimes ?? [] });
+        if (data.releaseStatus) onReleaseStatus?.(data.releaseStatus);
         if (data.cinema) setCinema(data.cinema);
       } catch {
         if (!request.signal.aborted) {
@@ -146,7 +147,7 @@ export default function MovieShowtimesSection({ movie }) {
       request.abort();
       window.clearTimeout(timer);
     };
-  }, [date, endedRun, id, retry, today]);
+  }, [date, endedRun, id, retry, today, onReleaseStatus]);
 
   const noBookableSlots = Boolean(active?.slots && !endedRun
     && active.slots.every(slot => scheduleStatus(slot, now).disabled));
@@ -158,7 +159,6 @@ export default function MovieShowtimesSection({ movie }) {
     async function findNextDay() {
       for (let step = 1; step <= 7; step++) {
         const candidate = dateKey(dateMs(date) + step * dayMs);
-        if (dateMs(candidate) > dateMs(vietnamDate.format(Date.now())) + 7 * dayMs) break;
         const { data } = await api.get('/movies/' + encodeURIComponent(id) + '/schedule', {
           params: { date: candidate }, signal: request.signal,
         });

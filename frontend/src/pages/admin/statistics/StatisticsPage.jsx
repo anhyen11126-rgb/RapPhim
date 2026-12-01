@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import SidebarAdmin from '../../../components/admin/SidebarAdmin';
 import TopbarAdmin from '../../../components/admin/TopbarAdmin';
 import StatisticsHeader from './components/StatisticsHeader';
@@ -18,6 +19,7 @@ const TABS = [
 ];
 
 const StatisticsPage = () => {
+  const navigate = useNavigate();
   // Tab hiện tại
   const [activeTab, setActiveTab] = useState('overview');
   const [efficiency, setEfficiency] = useState('movies');
@@ -69,6 +71,7 @@ const StatisticsPage = () => {
   const requestKey = JSON.stringify([activeReport, filters]);
   const [settledKey, setSettledKey] = useState('');
   const [loadError, setLoadError] = useState('');
+  const [retryConnection, setRetryConnection] = useState(false);
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
@@ -167,6 +170,7 @@ const StatisticsPage = () => {
       const mySeq = ++requestSeqRef.current;
 
       setLoadError('');
+      setRetryConnection(false);
       if (!isManualRefresh) {
         setOverviewData(null);
         setRevenueData(null);
@@ -205,6 +209,15 @@ const StatisticsPage = () => {
           err?.name !== 'CanceledError' &&
           err?.code !== 'ERR_CANCELED'
         ) {
+          if (err?.response?.status === 401) {
+            navigate('/login', {
+              replace: true,
+              state: { from: '/admin/statistics', adminRequired: true, message: err.response.data?.message },
+            });
+            return;
+          }
+          const disconnected = err?.code === 'ERR_NETWORK';
+          setRetryConnection(disconnected);
           const msg =
             err?.response?.data?.message ||
             'Không tải được báo cáo từ máy chủ thống kê. Vui lòng kiểm tra kết nối và thử lại.';
@@ -218,13 +231,50 @@ const StatisticsPage = () => {
         }
       }
     },
-    [activeReport, filters, requestKey]
+    [activeReport, filters, navigate, requestKey]
   );
+
+  const refreshReports = useCallback(() => {
+    setCatalogRevision(value => value + 1);
+    fetchTabData(true);
+  }, [fetchTabData]);
+
+  useEffect(() => {
+    if (!retryConnection || loading || isRefreshing) return;
+    const timer = window.setTimeout(refreshReports, 5000);
+    return () => window.clearTimeout(timer);
+  }, [retryConnection, loading, isRefreshing, refreshReports]);
 
   useEffect(() => {
     fetchTabData();
     return () => requestControllerRef.current?.abort();
   }, [fetchTabData]);
+
+  useEffect(() => {
+    if (activeReport !== 'overview' && activeReport !== 'revenue') return;
+
+    // The API groups booking dates by the Vietnam calendar (UTC+07:00).
+    const dayMs = 86_400_000;
+    const vietnamClock = () => Date.now() + 7 * 3_600_000;
+    let observedDay = Math.floor(vietnamClock() / dayMs);
+    let timeout;
+    const checkDay = () => {
+      clearTimeout(timeout);
+      const now = vietnamClock();
+      const day = Math.floor(now / dayMs);
+      if (day !== observedDay) {
+        observedDay = day;
+        fetchTabData(true);
+      }
+      timeout = setTimeout(checkDay, (day + 1) * dayMs - now + 50);
+    };
+    checkDay();
+    document.addEventListener('visibilitychange', checkDay);
+    return () => {
+      clearTimeout(timeout);
+      document.removeEventListener('visibilitychange', checkDay);
+    };
+  }, [activeReport, fetchTabData]);
 
   // Xử lý xuất báo cáo CSV / Excel
   const handleExportReport = async (exportType = 'revenue') => {
@@ -274,7 +324,7 @@ const StatisticsPage = () => {
           <StatisticsHeader
             lastUpdated={lastUpdated}
             hasError={Boolean(loadError)}
-            onRefresh={() => { setCatalogRevision((value) => value + 1); fetchTabData(true); }}
+            onRefresh={refreshReports}
             onExport={handleExportReport}
             isRefreshing={isRefreshing}
             isExporting={isExporting}
@@ -349,6 +399,7 @@ const StatisticsPage = () => {
                 filters={filters}
                 moviesList={moviesList}
                 roomsList={roomsList}
+                refreshRevision={catalogRevision}
                 onSelectMovie={(id) => setSelectedMovieId(id)}
                 onExpenseMutated={() => fetchTabData(true)}
               />

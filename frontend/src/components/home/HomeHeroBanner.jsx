@@ -56,6 +56,7 @@ const getMovieBackdrop = (m) => {
 
 const HomeHeroBanner = ({
   moviesList,
+  movieStatus,
   heroIndex,
   onPrevHero,
   onNextHero,
@@ -65,29 +66,23 @@ const HomeHeroBanner = ({
   const [isTrailerOpen, setIsTrailerOpen] = useState(false);
   const [activeTrailerMovie, setActiveTrailerMovie] = useState(null);
 
-  const currentHeroMovie = moviesList[heroIndex] || moviesList[0] || {
-    id: 1,
-    title: 'DUNE: HÀNH TINH CÁT 2',
-    genre: 'Khoa Học Viễn Tưởng, Hành Động',
-    duration: 166,
-    ageRating: 'T18',
-    rating: '8.9',
-    techFormat: 'IMAX Laser • Dolby Atmos',
-    description:
-      'Hành trình huyền thoại của Paul Atreides khi anh liên kết cùng Chani và tộc người Fremen để trả thù những kẻ đã tàn sát gia tộc, đối mặt với sự lựa chọn khốc liệt giữa tình yêu và định mệnh vũ trụ.',
-    poster: '/banner-dune.jpg',
-  };
+  const currentHeroMovie = moviesList[heroIndex] || moviesList[0];
   const heroBadge = getAgeBadgeStyle(currentHeroMovie?.ageRating);
+  const releaseStatus = currentHeroMovie?.releaseStatus || currentHeroMovie?.status;
 
   const nextHeroIndex = moviesList.length > 0 ? (heroIndex + 1) % moviesList.length : 0;
-  const nextHeroMovie = moviesList[nextHeroIndex] || currentHeroMovie;
+  const nextHeroMovie = moviesList[nextHeroIndex];
+  const statusMessage = movieStatus === 'loading'
+    ? 'Đang tải danh sách phim…'
+    : movieStatus === 'error'
+      ? 'Không thể kết nối máy chủ để tải phim. Đang thử lại…'
+      : 'Chưa có phim để hiển thị.';
 
   // Preload ảnh banner của phim tiếp theo để chuyển vòng lặp không bị khựng/nháy
   useEffect(() => {
-    const nextUrl = getMovieBackdrop(nextHeroMovie);
-    if (!nextUrl) return;
+    if (!nextHeroMovie) return;
     const img = new Image();
-    img.src = nextUrl;
+    img.src = getMovieBackdrop(nextHeroMovie);
   }, [nextHeroMovie]);
 
   return (
@@ -101,7 +96,7 @@ const HomeHeroBanner = ({
         <div className="absolute inset-0 z-0 overflow-hidden">
           <img
             src={getMovieBackdrop(currentHeroMovie)}
-            alt={currentHeroMovie?.title || 'Banner'}
+            alt={currentHeroMovie?.title || ''}
             fetchPriority="high"
             decoding="async"
             className="w-full h-full object-cover object-center filter brightness-[1.08] contrast-[1.12] saturate-[1.18] transition-all duration-700 ease-in-out scale-100 group-hover/hero:scale-[1.02]"
@@ -114,6 +109,12 @@ const HomeHeroBanner = ({
           <div className="absolute top-0 left-0 right-0 h-20 bg-gradient-to-b from-[#0B1026]/35 to-transparent"></div>
         </div>
 
+        {!currentHeroMovie && (
+          <div className="relative z-10 max-w-[1560px] mx-auto px-6 sm:px-10 lg:px-14 w-full pb-6 text-[#F8F7FF]">
+            <p role="status">{statusMessage}</p>
+          </div>
+        )}
+        {currentHeroMovie && <>
         {/* Nút chuyển phim Trước (‹) và Sau (›) */}
         <button
           type="button"
@@ -140,16 +141,16 @@ const HomeHeroBanner = ({
               <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
                 <span
                   className={`px-2.5 py-0.5 rounded text-[10px] font-black tracking-wider uppercase border ${
-                    currentHeroMovie?.status === 'ENDED'
+                    releaseStatus === 'ENDED'
                       ? 'bg-slate-700/60 text-slate-300 border-slate-500/40'
-                      : currentHeroMovie?.status === 'COMING_SOON'
+                      : releaseStatus === 'COMING_SOON'
                       ? 'bg-amber-500/20 text-amber-400 border-amber-500/40'
                       : 'bg-purple-900/60 text-[#F4A5FF] border-[#A855F7]/50 shadow-[0_0_10px_rgba(168,85,247,0.25)]'
                   }`}
                 >
-                  {currentHeroMovie?.status === 'ENDED'
+                  {releaseStatus === 'ENDED'
                     ? 'PHIM ĐÃ CÔNG CHIẾU'
-                    : currentHeroMovie?.status === 'COMING_SOON'
+                    : releaseStatus === 'COMING_SOON'
                     ? 'SẮP CHIẾU'
                     : 'ĐANG CÔNG CHIẾU TẠI RẠP'}
                 </span>
@@ -196,9 +197,9 @@ const HomeHeroBanner = ({
                 >
                   <span>🎟️</span>
                   <span>
-                    {currentHeroMovie?.status === 'ENDED'
+                    {releaseStatus === 'ENDED'
                       ? 'Xem thông tin phim'
-                      : currentHeroMovie?.status === 'COMING_SOON'
+                      : releaseStatus === 'COMING_SOON'
                       ? 'Đặt trước vé ngay'
                       : 'Đặt vé ngay'}
                   </span>
@@ -281,10 +282,11 @@ const HomeHeroBanner = ({
             </div>
           </div>
         </div>
+        </>}
       </section>
 
       {/* Trailer Modal */}
-      {isTrailerOpen && (
+      {currentHeroMovie && isTrailerOpen && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="bg-[#11152F] border border-[#AA9BFF]/30 rounded-2xl max-w-3xl w-full p-4 relative shadow-[0_0_30px_rgba(168,85,247,0.25)]">
             <button

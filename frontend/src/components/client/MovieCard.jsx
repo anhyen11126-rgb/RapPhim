@@ -135,9 +135,9 @@ const MovieCard = ({ movie }) => {
           >
             <span>🎟️</span>
             <span>
-              {movie?.status === 'ENDED'
+              {(movie?.releaseStatus || movie?.status) === 'ENDED'
                 ? 'Đã công chiếu'
-                : movie?.status === 'COMING_SOON'
+                : (movie?.releaseStatus || movie?.status) === 'COMING_SOON'
                 ? 'Đặt trước vé'
                 : 'Đặt vé ngay'}
             </span>

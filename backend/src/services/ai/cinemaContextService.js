@@ -599,7 +599,7 @@ const fetchStaticMetadataCached = async (bypassCache = false) => {
   }
 
   const [cinemas, rooms, systemFaqs, concessions, promotions, pricingConfig] = await Promise.all([
-    Cinema.find({})
+    Cinema.find({ archivedAt: null })
       .select('name address city district openingHours hotline parking tags isFlagship')
       .lean(),
     Room.find({})

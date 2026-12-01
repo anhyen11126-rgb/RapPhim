@@ -54,7 +54,7 @@ const MovieSidebarInfo = ({ movie, ageBadge, onScrollToBooking }) => {
             <h3 className="text-sm font-black text-white uppercase tracking-wider">Thông số điện ảnh</h3>
           </div>
           <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-            {movie.status === 'COMING_SOON' ? 'Sắp chiếu' : 'Đang chiếu'}
+            {{ COMING_SOON: 'Sắp chiếu', NOW_SHOWING: 'Đang chiếu', ENDED: 'Đã kết thúc phát hành' }[movie.releaseStatus || movie.status]}
           </span>
         </div>
 

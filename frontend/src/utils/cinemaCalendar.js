@@ -7,7 +7,19 @@ export function cinemaDate(value = Date.now()) {
 }
 
 export function releaseMonth(movie) {
-  return cinemaDate(movie?.releaseDate).slice(0, 7);
+  return cinemaDate(movie?.releaseDate ?? null).slice(0, 7);
+}
+
+export function canScheduleMovieInRange(movie, startDate, endDate, today = cinemaDate()) {
+  const release = cinemaDate(movie.releaseDate ?? null);
+  const releaseEnd = cinemaDate(movie.releaseEndDate ?? null);
+  if (!startDate || !endDate || !release || movie.status === 'ENDED'
+    || !(Number(movie.duration) > 0 && Number.isFinite(Number(movie.duration)))
+    || (movie.releaseEndDate != null && !releaseEnd)) return false;
+  const firstEligibleDay = [startDate, today, release].sort().at(-1);
+  return firstEligibleDay <= endDate
+    && firstEligibleDay.slice(0, 7) === releaseMonth(movie)
+    && (!releaseEnd || firstEligibleDay <= releaseEnd);
 }
 
 export function monthLabel(month) {

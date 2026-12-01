@@ -85,11 +85,10 @@ async function createTestShowtime(offsetHours = 48) {
   return st;
 }
 
-function checkoutBody(showtimeId, seatNumbers, holdId, user) {
+function checkoutBody(showtimeId, seatNumbers, user) {
   return {
     showtimeId,
     seatNumbers,
-    holdId,
     paymentMethod: 'MOMO',
     popcornFlavor: 'sweet',
     combos: [],
@@ -100,6 +99,7 @@ function checkoutBody(showtimeId, seatNumbers, holdId, user) {
 }
 
 before(async () => {
+  process.env.PAYMENT_MODE = 'simulated'; process.env.BOOKING_SIMULATION_ENABLED = 'true';
   process.env.JWT_SECRET = 'phase06-acceptance-secret';
   const { MongoMemoryReplSet } = createRequire(import.meta.url)(modulePath);
   mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
@@ -144,7 +144,7 @@ after(async () => {
   if (mongo) await mongo.stop();
 });
 
-test('RC-1: Admin lock showtime concurrently with Customer holdSeats maintains consistent state', async () => {
+test('RC-1: Admin lock showtime concurrently with retired seat hold leaves no state', async () => {
   const st = await createTestShowtime(30);
   const [lockRes, holdRes] = await Promise.all([
     apiReq(`/api/admin/showtimes/${st._id}/toggle-lock`, { account: admin, method: 'PUT' }),
@@ -154,12 +154,12 @@ test('RC-1: Admin lock showtime concurrently with Customer holdSeats maintains c
   assert.equal(lockRes.status, 200);
   const updatedSt = await Showtime.findById(st._id).lean();
   assert.equal(updatedSt.isLocked, true);
-  assert.ok([200, 403, 409].includes(holdRes.status), `Unexpected holdRes status: ${holdRes.status}`);
+  assert.equal(holdRes.status, 410);
   const bookings = await Booking.countDocuments({ showtimeId: st._id });
   assert.equal(bookings, 0, 'Hold must never create a Booking');
 });
 
-test('RC-2: Admin delete showtime concurrently with Customer holdSeats prevents orphan seats/showtime', async () => {
+test('RC-2: Admin delete showtime concurrently with retired seat hold prevents orphan seats/showtime', async () => {
   const st = await createTestShowtime(34);
   const [delRes, holdRes] = await Promise.all([
     apiReq(`/api/admin/showtimes/${st._id}`, { account: admin, method: 'DELETE' }),
@@ -178,12 +178,6 @@ test('RC-2: Admin delete showtime concurrently with Customer holdSeats prevents 
 
 test('RC-3: Admin CANCEL_WITH_REFUND concurrently with Customer checkout leaves zero inconsistent BOOKED seats', async () => {
   const st = await createTestShowtime(38);
-  const hold = await apiReq('/api/bookings/hold', {
-    account: userA,
-    method: 'POST',
-    data: { showtimeId: st._id, seatNumbers: ['C1'] },
-  });
-  assert.equal(hold.status, 200);
 
   const [cancelRes, ckRes] = await Promise.all([
     apiReq(`/api/admin/showtimes/${st._id}`, {
@@ -195,7 +189,7 @@ test('RC-3: Admin CANCEL_WITH_REFUND concurrently with Customer checkout leaves 
       account: userA,
       method: 'POST',
       key: crypto.randomUUID(),
-      data: checkoutBody(st._id, ['C1'], hold.body.holdId, userA),
+      data: checkoutBody(st._id, ['C1'], userA),
     }),
   ]);
 
@@ -210,15 +204,9 @@ test('RC-3: Admin CANCEL_WITH_REFUND concurrently with Customer checkout leaves 
 
 test('RC-4 & RC-5: Two concurrent checkouts with same Idempotency-Key create at most 1 Booking and zero duplicates', async () => {
   const st = await createTestShowtime(42);
-  const hold = await apiReq('/api/bookings/hold', {
-    account: userA,
-    method: 'POST',
-    data: { showtimeId: st._id, seatNumbers: ['D1'] },
-  });
-  assert.equal(hold.status, 200);
 
   const sameKey = crypto.randomUUID();
-  const payload = checkoutBody(st._id, ['D1'], hold.body.holdId, userA);
+  const payload = checkoutBody(st._id, ['D1'], userA);
   const [r1, r2] = await Promise.all([
     apiReq('/api/bookings/checkout', { account: userA, method: 'POST', key: sameKey, data: payload }),
     apiReq('/api/bookings/checkout', { account: userA, method: 'POST', key: sameKey, data: payload }),
@@ -231,16 +219,11 @@ test('RC-4 & RC-5: Two concurrent checkouts with same Idempotency-Key create at 
 
 test('RC-6: Admin CANCEL_WITH_REFUND concurrently with Admin check-in never leaves active QR on cancelled showtime', async () => {
   const st = await createTestShowtime(46);
-  const hold = await apiReq('/api/bookings/hold', {
-    account: userA,
-    method: 'POST',
-    data: { showtimeId: st._id, seatNumbers: ['E1'] },
-  });
   const ck = await apiReq('/api/bookings/checkout', {
     account: userA,
     method: 'POST',
     key: crypto.randomUUID(),
-    data: checkoutBody(st._id, ['E1'], hold.body.holdId, userA),
+    data: checkoutBody(st._id, ['E1'], userA),
   });
   assert.equal(ck.status, 201);
   const qrToken = ck.body.booking.qrToken;
@@ -275,18 +258,13 @@ test('RC-6: Admin CANCEL_WITH_REFUND concurrently with Admin check-in never leav
   }
 });
 
-test('RC-7: Customer exchangeBooking concurrently with another Customer holdSeats on target seat yields single owner', async () => {
+test('RC-7: Customer exchangeBooking concurrently with another customer checkout on target seat yields single owner', async () => {
   const st = await createTestShowtime(50);
-  const holdA = await apiReq('/api/bookings/hold', {
-    account: userA,
-    method: 'POST',
-    data: { showtimeId: st._id, seatNumbers: ['F1'] },
-  });
   const ckA = await apiReq('/api/bookings/checkout', {
     account: userA,
     method: 'POST',
     key: crypto.randomUUID(),
-    data: checkoutBody(st._id, ['F1'], holdA.body.holdId, userA),
+    data: checkoutBody(st._id, ['F1'], userA),
   });
   assert.equal(ckA.status, 201);
 
@@ -297,49 +275,17 @@ test('RC-7: Customer exchangeBooking concurrently with another Customer holdSeat
       method: 'POST',
       data: { newShowtimeId: st._id, newSeats: ['F2'] },
     }),
-    apiReq('/api/bookings/hold', {
+    apiReq('/api/bookings/checkout', {
       account: userB,
       method: 'POST',
-      data: { showtimeId: st._id, seatNumbers: ['F2'] },
+      data: checkoutBody(st._id, ['F2'], userB),
     }),
   ]);
 
-  const successes = [exRes.status === 200, holdBRes.status === 200].filter(Boolean).length;
+  const successes = [exRes.status === 200, holdBRes.status === 201].filter(Boolean).length;
   assert.equal(successes, 1, `Exactly 1 of exchange (${exRes.status}) or hold (${holdBRes.status}) must win F2`);
   const f2 = await ShowtimeSeat.findOne({ showtimeId: st._id, seatNumber: 'F2' }).lean();
-  assert.ok(['BOOKED', 'HOLDING'].includes(f2.status));
-});
-
-test('RC-8: Expired-hold takeover by User B concurrently with old-owner User A checkout rejects User A', async () => {
-  const st = await createTestShowtime(54);
-  const holdA = await apiReq('/api/bookings/hold', {
-    account: userA,
-    method: 'POST',
-    data: { showtimeId: st._id, seatNumbers: ['G1'] },
-  });
-  assert.equal(holdA.status, 200);
-
-  // Force User A's hold to expire
-  await ShowtimeSeat.updateOne(
-    { showtimeId: st._id, seatNumber: 'G1' },
-    { $set: { holdExpiresAt: new Date(Date.now() - 1000) } }
-  );
-
-  const [holdBRes, ckARes] = await Promise.all([
-    apiReq('/api/bookings/hold', { account: userB, method: 'POST', data: { showtimeId: st._id, seatNumbers: ['G1'] } }),
-    apiReq('/api/bookings/checkout', {
-      account: userA,
-      method: 'POST',
-      key: crypto.randomUUID(),
-      data: checkoutBody(st._id, ['G1'], holdA.body.holdId, userA),
-    }),
-  ]);
-
-  assert.equal(holdBRes.status, 200, 'User B should take over expired seat');
-  assert.ok(ckARes.status >= 400, 'Old owner User A must not checkout expired hold');
-  const g1 = await ShowtimeSeat.findOne({ showtimeId: st._id, seatNumber: 'G1' }).lean();
-  assert.equal(g1.status, 'HOLDING');
-  assert.equal(String(g1.holdOwnerId), String(userB._id));
+  assert.equal(f2.status, 'BOOKED');
 });
 
 test('SEC-1: Authentication, Authorization, Ownership isolation & NoSQL injection defense', async () => {
@@ -366,16 +312,11 @@ test('SEC-1: Authentication, Authorization, Ownership isolation & NoSQL injectio
   assert.equal(custAdmin.status, 403);
 
   // Ownership isolation: User B cannot view or cancel User A's booking
-  const holdA = await apiReq('/api/bookings/hold', {
-    account: userA,
-    method: 'POST',
-    data: { showtimeId: st._id, seatNumbers: ['H1'] },
-  });
   const ckA = await apiReq('/api/bookings/checkout', {
     account: userA,
     method: 'POST',
     key: crypto.randomUUID(),
-    data: checkoutBody(st._id, ['H1'], holdA.body.holdId, userA),
+    data: checkoutBody(st._id, ['H1'], userA),
   });
   assert.equal(ckA.status, 201);
 
@@ -388,7 +329,7 @@ test('SEC-1: Authentication, Authorization, Ownership isolation & NoSQL injectio
   assert.ok([403, 404].includes(stealCancel.status));
 
   // NoSQL injection payload rejected -> 400
-  const nosql = await apiReq('/api/bookings/hold', {
+  const nosql = await apiReq('/api/bookings/checkout', {
     account: userA,
     method: 'POST',
     data: { showtimeId: { $ne: '' }, seatNumbers: ['H2'] },

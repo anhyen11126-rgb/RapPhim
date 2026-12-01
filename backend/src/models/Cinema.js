@@ -12,6 +12,8 @@ const cinemaSchema = new mongoose.Schema(
       trim: true,
       unique: true,
     },
+    archivedAt: { type: Date, default: null },
+    canonicalCinemaId: { type: mongoose.Schema.Types.ObjectId, ref: 'Cinema', default: null },
     city: {
       type: String,
       required: [true, 'Tỉnh / Thành phố không được để trống'],

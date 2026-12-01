@@ -160,6 +160,15 @@
 .auth-input:focus-within { border-color: var(--auth-cyan); box-shadow: 0 0 0 2px #85eafb36; }
 .auth-input > svg { flex: none; }
 .auth-input input { min-width: 0; width: 100%; padding: 9px 0; color: #faf7ff; font: inherit; font-size: 14px; outline: none; }
+.auth-input { color-scheme: dark; }
+.auth-input input:autofill {
+  box-shadow: 0 0 0 100px #101426 inset;
+}
+.auth-input input:-webkit-autofill {
+  -webkit-box-shadow: 0 0 0 100px #101426 inset;
+  -webkit-text-fill-color: #faf7ff;
+  caret-color: #faf7ff;
+}
 .auth-input input::placeholder { color: #b3accb; font-weight: 400; }
 .auth-input button { min-width: 33px; min-height: 36px; display: grid; place-items: center; flex: none; }
 .auth-password-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }

@@ -58,14 +58,23 @@ export default function TicketChanges({ booking, onChanged }) {
   async function submit(action) {
     const cancel = action === 'cancel';
     if (pending || (!cancel && (!slotId || !selection.length))) return;
-    if (!window.confirm(cancel ? 'Hủy đơn và giải phóng toàn bộ ghế trong đơn?' : 'Xác nhận đổi suất và ghế đã chọn?')) return;
+    if (cancel && !window.confirm('Hủy đơn và giải phóng toàn bộ ghế trong đơn?')) return;
     setPending(true);
     setMessage('');
     try {
-      const { data } = await api.post(`/bookings/${booking.id}/${action}`, cancel ? {} : {
-        targetShowtimeId: slotId, newSeatNumbers: selection,
-      });
-      setMessage(cancel ? data.message : `Đã đổi vé. Chênh lệch mô phỏng ${money.format(data.priceDiff)}.`);
+      const path = `/bookings/${booking.id}/${action}`;
+      const payload = cancel ? {} : { targetShowtimeId: slotId, newSeatNumbers: selection };
+      if (!cancel) {
+        const { data: quote } = await api.post(path, { ...payload, quote: true });
+        const text = quote.priceDiff > 0 ? `Thanh toán mô phỏng thêm ${money.format(quote.priceDiff)}?`
+          : quote.priceDiff < 0 ? `Đổi vé và nhận hoàn tiền mô phỏng ${money.format(-quote.priceDiff)}?`
+          : 'Xác nhận đổi vé cùng giá?';
+        if (!window.confirm(text)) return;
+        payload.confirmedAmount = quote.priceDiff;
+      }
+      const { data } = await api.post(path, payload);
+      setMessage(cancel ? data.message : data.priceDiff > 0 ? `Đã đổi vé và thanh toán mô phỏng thêm ${money.format(data.priceDiff)}.`
+        : data.priceDiff < 0 ? `Đã đổi vé và hoàn tiền mô phỏng ${money.format(-data.priceDiff)}.` : 'Đã đổi vé cùng giá.');
       setOpen(false);
       onChanged();
     } catch (error) {

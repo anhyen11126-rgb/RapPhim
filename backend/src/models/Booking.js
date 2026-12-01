@@ -9,6 +9,8 @@ const bookingSchema = new mongoose.Schema(
       index: true,
     },
     requestSignature: { type: String, select: false },
+    paymentMode: { type: String, enum: ['SANDBOX', 'PRODUCTION', 'SIMULATED'] },
+    paymentIntentId: { type: mongoose.Schema.Types.ObjectId, ref: 'PaymentIntent' },
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     movieId: { type: mongoose.Schema.Types.ObjectId, ref: 'Movie' },
     roomId: { type: mongoose.Schema.Types.ObjectId, ref: 'Room' },
@@ -52,7 +54,7 @@ const bookingSchema = new mongoose.Schema(
     },
     paymentStatus: {
       type: String,
-      enum: ['PENDING', 'SIMULATED', 'VERIFIED', 'FAILED', 'LEGACY_UNVERIFIED'],
+      enum: ['PENDING', 'SIMULATED', 'SANDBOX', 'VERIFIED', 'FAILED', 'LEGACY_UNVERIFIED'],
       default: 'LEGACY_UNVERIFIED',
     },
     priceSnapshot: {

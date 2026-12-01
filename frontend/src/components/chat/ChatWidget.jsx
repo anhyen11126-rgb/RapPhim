@@ -1,6 +1,8 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
-import api from '../../services/api';
+import { useNavigate, useLocation, useMatch } from 'react-router-dom';
+import api, { invalidateStoredSession } from '../../services/api';
+
+const isCskhCustomer = role => role === 'CUSTOMER' || role === 'VIP';
 
 const getStoredAuth = () => {
   try {
@@ -149,12 +151,15 @@ const PAGE_LIMIT = 30;
 const ChatWidget = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const isSeatSelection = Boolean(useMatch('/booking/seat/:showtimeId'));
 
   const initialAuth = getStoredAuth();
   const [authState, setAuthState] = useState(initialAuth);
   const currentUser = authState.user;
   const authToken = authState.token;
-  const isLoggedIn = Boolean(currentUser && authToken);
+  const isLoggedIn = Boolean(authToken && isCskhCustomer(currentUser?.role));
+  const [verifiedCskhToken, setVerifiedCskhToken] = useState('');
+  const cskhReady = isLoggedIn && verifiedCskhToken === authToken;
 
   const [isOpen, setIsOpen] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
@@ -202,6 +207,7 @@ const ChatWidget = () => {
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
   const prevAuthTokenRef = useRef(initialAuth.token);
+  const prevAuthRoleRef = useRef(initialAuth.user?.role);
   const sseAbortRef = useRef(null);
   const ephemeralSseAbortRef = useRef(null);
   const prependScrollRestoreRef = useRef(null);
@@ -295,18 +301,18 @@ const ChatWidget = () => {
 
   // Đánh dấu đã đọc tin nhắn CSKH trên server
   const markCskhReadNow = useCallback(async () => {
-    if (!isLoggedIn) return;
+    if (!cskhReady) return;
     try {
       await api.post('/chat/cskh/read');
       setUnreadCount(0);
     } catch {
       // Bỏ qua lỗi mạng tạm thời
     }
-  }, [isLoggedIn]);
+  }, [cskhReady]);
 
   // Tải trang đầu tiên (30 tin gần nhất) của thread CSKH duy nhất thuộc khách đang đăng nhập
   const loadInitialCskhHistory = useCallback(async () => {
-    if (!isLoggedIn) return;
+    if (!cskhReady) return;
     try {
       setLoadingHistory(true);
       setHistoryError('');
@@ -331,11 +337,11 @@ const ChatWidget = () => {
     } finally {
       setLoadingHistory(false);
     }
-  }, [isLoggedIn]);
+  }, [cskhReady]);
 
   // Tải thêm 30 tin nhắn cũ hơn khi khách cuộn lên đầu khung chat (Cursor Pagination)
   const loadOlderCskhHistory = useCallback(async () => {
-    if (!isLoggedIn || !hasMoreHistory || !nextCursor || loadingOlder || loadingHistory) return;
+    if (!cskhReady || !hasMoreHistory || !nextCursor || loadingOlder || loadingHistory) return;
     const el = messagesContainerRef.current;
     const prevScrollHeight = el ? el.scrollHeight : 0;
     const prevScrollTop = el ? el.scrollTop : 0;
@@ -361,7 +367,7 @@ const ChatWidget = () => {
     } finally {
       setLoadingOlder(false);
     }
-  }, [isLoggedIn, hasMoreHistory, nextCursor, loadingOlder, loadingHistory]);
+  }, [cskhReady, hasMoreHistory, nextCursor, loadingOlder, loadingHistory]);
 
   const handleMessagesScroll = (e) => {
     if (chatMode !== 'STAFF' || !isLoggedIn) return;
@@ -373,10 +379,10 @@ const ChatWidget = () => {
 
   // Khi mở chế độ CSKH (đã đăng nhập) -> Tự động tải lịch sử thread của khách
   useEffect(() => {
-    if (isOpen && !isMinimized && chatMode === 'STAFF' && isLoggedIn) {
+    if (isOpen && !isMinimized && chatMode === 'STAFF' && cskhReady) {
       loadInitialCskhHistory();
     }
-  }, [isOpen, isMinimized, chatMode, isLoggedIn, loadInitialCskhHistory]);
+  }, [isOpen, isMinimized, chatMode, cskhReady, loadInitialCskhHistory]);
 
   // Tải cấu hình Chatbot & Lắng nghe Đăng nhập / Đăng xuất (Bảo mật Mục 4.3 & 4.8)
   useEffect(() => {
@@ -412,7 +418,7 @@ const ChatWidget = () => {
 
     loadAiConfig();
 
-    const handleAuthSync = () => {
+    const handleAuthSync = (event) => {
       const nextAuth = getStoredAuth();
       const outgoingToken = prevAuthTokenRef.current;
 
@@ -423,12 +429,15 @@ const ChatWidget = () => {
           sseAbortRef.current.abort();
           sseAbortRef.current = null;
         }
-        fetch(`${api.defaults.baseURL}/chat/cskh/logout`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${outgoingToken}` },
-          credentials: 'include',
-        }).catch(() => {});
+        if (!event.detail?.invalidated && isCskhCustomer(prevAuthRoleRef.current)) {
+          fetch(`${api.defaults.baseURL}/chat/cskh/logout`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${outgoingToken}` },
+            credentials: 'include',
+          }).catch(() => {});
+        }
 
+        setVerifiedCskhToken('');
         purgeLegacyChatStorage();
         setCskhMessages([]);
         setEphemeralMessages([]);
@@ -454,6 +463,7 @@ const ChatWidget = () => {
       }
 
       prevAuthTokenRef.current = nextAuth.token;
+      prevAuthRoleRef.current = nextAuth.user?.role;
       setAuthState(nextAuth);
     };
 
@@ -491,18 +501,12 @@ const ChatWidget = () => {
     const abortController = new AbortController();
     sseAbortRef.current = abortController;
 
-    // Tải số tin chưa đọc ban đầu cho badge khi widget đang đóng
-    api
-      .get('/chat/cskh/unread-count')
-      .then((res) => {
-        if (!cancelled && typeof res.data?.unread_count === 'number') {
-          setUnreadCount(res.data.unread_count);
-        }
-      })
-      .catch(() => {});
-
     const connectAuthenticatedStream = async () => {
       try {
+        const { data } = await api.get('/chat/cskh/unread-count', { signal: abortController.signal });
+        if (cancelled || abortController.signal.aborted) return;
+        setUnreadCount(data?.unread_count ?? 0);
+        setVerifiedCskhToken(authToken);
         const response = await fetch(`${api.defaults.baseURL}/chat/cskh/stream`, {
           method: 'GET',
           headers: {
@@ -514,6 +518,8 @@ const ChatWidget = () => {
         });
 
         if (response.status === 401 || response.status === 403) {
+          setVerifiedCskhToken('');
+          if (response.status === 401) invalidateStoredSession(authToken);
           setCskhMessages([]);
           setUnreadCount(0);
           return;
@@ -546,6 +552,7 @@ const ChatWidget = () => {
             try {
               const payload = JSON.parse(dataStr);
               if (eventName === 'session_revoked') {
+                invalidateStoredSession(authToken);
                 setCskhMessages([]);
                 setUnreadCount(0);
                 abortController.abort();
@@ -579,6 +586,10 @@ const ChatWidget = () => {
         }
       } catch (err) {
         if (cancelled || abortController.signal.aborted) return;
+        if ([401, 403].includes(err.response?.status)) {
+          setVerifiedCskhToken('');
+          return;
+        }
         reconnectTimer = setTimeout(connectAuthenticatedStream, 4000);
       }
     };
@@ -676,7 +687,7 @@ const ChatWidget = () => {
   const handleSendCskhMessage = async (e) => {
     if (e) e.preventDefault();
     const cleanText = input.trim();
-    if (!cleanText || sendingCskh) return;
+    if (!cleanText || sendingCskh || (isLoggedIn && !cskhReady)) return;
 
     setInput('');
     setSendingCskh(true);
@@ -1165,7 +1176,9 @@ const ChatWidget = () => {
     <div
       ref={containerRef}
       style={getContainerStyle()}
-      className={`fixed z-50 select-none ${!position ? 'bottom-6 right-6' : ''} ${
+      className={`fixed select-none ${isSeatSelection ? 'z-40' : 'z-50'} ${
+        !position ? (isSeatSelection ? 'bottom-36 right-6' : 'bottom-6 right-6') : ''
+      } ${
         isDragging || isResizing ? 'transition-none' : 'transition-all duration-300 ease-out'
       }`}
     >
@@ -1788,7 +1801,7 @@ const ChatWidget = () => {
 
                   <button
                     type="submit"
-                    disabled={(chatMode === 'STAFF' ? sendingCskh : loadingAi) || !input.trim()}
+                    disabled={(chatMode === 'STAFF' ? sendingCskh || (isLoggedIn && !cskhReady) : loadingAi) || !input.trim()}
                     className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all shadow-md shrink-0 ${
                       chatMode === 'STAFF'
                         ? 'bg-gradient-to-r from-emerald-400 to-cyan-400 text-[#0B1026]'

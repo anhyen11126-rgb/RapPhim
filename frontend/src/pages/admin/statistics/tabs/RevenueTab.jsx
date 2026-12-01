@@ -41,6 +41,7 @@ const RevenueTab = ({
   filters,
   moviesList = [],
   roomsList = [],
+  refreshRevision,
   onSelectMovie,
   onExpenseMutated,
 }) => {
@@ -99,7 +100,7 @@ const RevenueTab = ({
     setExpensesList([]);
     fetchExpensesData();
     return () => expenseController.current?.abort();
-  }, [fetchExpensesData]);
+  }, [fetchExpensesData, refreshRevision]);
 
   // Xử lý mở Modal thêm / sửa chi phí
   const handleOpenAddExpense = () => {

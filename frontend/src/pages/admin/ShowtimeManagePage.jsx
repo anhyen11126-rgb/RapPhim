@@ -18,6 +18,7 @@ import SidebarAdmin from '../../components/admin/SidebarAdmin';
 import TopbarAdmin from '../../components/admin/TopbarAdmin';
 import ShowtimeDetailDrawer from './statistics/drawers/ShowtimeDetailDrawer';
 import api from '../../services/api';
+import { canScheduleMovieInRange } from '../../utils/cinemaCalendar';
 import {
   calculateDynamicPrices,
   loadPricingConfig,
@@ -80,6 +81,7 @@ const ShowtimeManagePage = () => {
   const [batchLoading, setBatchLoading] = useState(false);
   const [isConfirmingBatch, setIsConfirmingBatch] = useState(false);
   const isConfirmingBatchRef = useRef(false);
+  const batchPreviewRequestRef = useRef(null);
   const [batchPreview, setBatchPreview] = useState(null);
   const [showtimeToDelete, setShowtimeToDelete] = useState(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -853,8 +855,25 @@ const ShowtimeManagePage = () => {
   // - Mặc định 0 phim được chọn (selectedMovieIds: [])
   // - Ngày mặc định lấy từ ngày Admin đang xem trên Timeline (viewDate)
   // - Mặc định chọn đủ 9 phòng vật lý
-  const handleOpenBatchModal = () => {
+  const invalidateBatchPreview = () => {
+    if (batchPreviewRequestRef.current) {
+      batchPreviewRequestRef.current.abort();
+      batchPreviewRequestRef.current = null;
+      setBatchLoading(false);
+    }
     setBatchPreview(null);
+  };
+
+  useEffect(() => () => batchPreviewRequestRef.current?.abort(), []);
+
+  const handleCloseBatchModal = () => {
+    if (isConfirmingBatchRef.current) return;
+    invalidateBatchPreview();
+    setIsBatchModalOpen(false);
+  };
+
+  const handleOpenBatchModal = () => {
+    invalidateBatchPreview();
     setBatchMovieSearch('');
     setBatchNewTimeInput('');
     setBatchTimeSlotError('');
@@ -880,8 +899,17 @@ const ShowtimeManagePage = () => {
 
   // Cập nhật trường cấu hình trong popup Xếp lịch hàng loạt -> tự động yêu cầu Preview lại
   const updateBatchField = (updater) => {
-    setBatchPreview(null);
-    setBatchData((prev) => (typeof updater === 'function' ? updater(prev) : { ...prev, ...updater }));
+    if (isConfirmingBatchRef.current) return;
+    invalidateBatchPreview();
+    setBatchData((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : { ...prev, ...updater };
+      if (next.startDate === prev.startDate && next.endDate === prev.endDate) return next;
+      if (!next.startDate || !next.endDate || next.startDate > next.endDate) return next;
+      const eligibleIds = new Set(movies
+        .filter((movie) => canScheduleMovieInRange(movie, next.startDate, next.endDate))
+        .map((movie) => String(movie.id || movie._id)));
+      return { ...next, selectedMovieIds: next.selectedMovieIds.filter((id) => eligibleIds.has(id)) };
+    });
   };
 
   const validateManualTimeSlotValue = (val) => {
@@ -899,8 +927,7 @@ const ShowtimeManagePage = () => {
 
   const handleUpdateBatchTimeSlot = (index, newValue) => {
     const clean = String(newValue || '').trim();
-    setBatchPreview(null);
-    setBatchData((prev) => {
+    updateBatchField((prev) => {
       const next = [...prev.timeSlots];
       next[index] = clean;
       return { ...prev, timeSlots: next };
@@ -920,9 +947,8 @@ const ShowtimeManagePage = () => {
   };
 
   const handleDeleteBatchTimeSlot = (index) => {
-    setBatchPreview(null);
     setBatchTimeSlotError('');
-    setBatchData((prev) => ({
+    updateBatchField((prev) => ({
       ...prev,
       timeSlots: prev.timeSlots.filter((_, i) => i !== index),
     }));
@@ -940,8 +966,7 @@ const ShowtimeManagePage = () => {
     }
     setBatchTimeSlotError('');
     setBatchNewTimeInput('');
-    setBatchPreview(null);
-    setBatchData((prev) => ({
+    updateBatchField((prev) => ({
       ...prev,
       timeSlots: [...prev.timeSlots, check.clean].sort(),
     }));
@@ -950,8 +975,7 @@ const ShowtimeManagePage = () => {
   const handleResetBatchTimeSlots = () => {
     setBatchTimeSlotError('');
     setBatchNewTimeInput('');
-    setBatchPreview(null);
-    setBatchData((prev) => ({
+    updateBatchField((prev) => ({
       ...prev,
       timeSlots: [...DEFAULT_BATCH_MANUAL_SLOTS],
     }));
@@ -989,6 +1013,7 @@ const ShowtimeManagePage = () => {
 
   // Xếp lịch hàng loạt: Xem trước (Preview)
   const handlePreviewBatch = async () => {
+    if (batchPreviewRequestRef.current || isConfirmingBatchRef.current) return;
     if (!batchData.startDate || !batchData.endDate) {
       alert('Vui lòng chọn ngày bắt đầu và kết thúc!');
       return;
@@ -1024,19 +1049,36 @@ const ShowtimeManagePage = () => {
         return;
       }
       setBatchTimeSlotError('');
+    } else {
+      const first = validateManualTimeSlotValue(batchData.firstShowtimeTime);
+      const last = validateManualTimeSlotValue(batchData.latestStartTime);
+      if (!first.valid || !last.valid || first.clean > last.clean) {
+        alert('Giờ suất đầu và giờ bắt đầu muộn nhất phải theo thứ tự trong 08:00–22:30.');
+        return;
+      }
     }
 
+    const controller = new AbortController();
+    batchPreviewRequestRef.current = controller;
+    setBatchPreview(null);
     try {
       setBatchLoading(true);
-      const res = await api.post('/admin/showtimes/schedule-batch', buildBatchSchedulePayload(true));
+      const res = await api.post('/admin/showtimes/schedule-batch', buildBatchSchedulePayload(true), {
+        signal: controller.signal,
+      });
 
-      if (res.data?.preview) {
+      if (!controller.signal.aborted && res.data?.preview) {
         setBatchPreview(res.data);
       }
     } catch (err) {
-      alert('Lỗi xem trước lịch chiếu: ' + (err.response?.data?.message || err.message));
+      if (!controller.signal.aborted) {
+        alert('Lỗi xem trước lịch chiếu: ' + (err.response?.data?.message || err.message));
+      }
     } finally {
-      setBatchLoading(false);
+      if (batchPreviewRequestRef.current === controller) {
+        batchPreviewRequestRef.current = null;
+        setBatchLoading(false);
+      }
     }
   };
 
@@ -3419,6 +3461,7 @@ const ShowtimeManagePage = () => {
               .trim();
 
             const filteredBatchMovies = movies.filter((m) => {
+              if (!canScheduleMovieInRange(m, batchData.startDate, batchData.endDate)) return false;
               if (!normBatchQuery) return true;
               const titleNorm = String(m.title || '')
                 .normalize('NFD')
@@ -3512,7 +3555,7 @@ const ShowtimeManagePage = () => {
                     <button
                       type="button"
                       data-testid="close-batch-modal-btn"
-                      onClick={() => setIsBatchModalOpen(false)}
+                      onClick={handleCloseBatchModal}
                       className="w-8 h-8 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center font-bold text-sm transition-colors cursor-pointer border border-slate-800"
                     >
                       ✕
@@ -3566,9 +3609,13 @@ const ShowtimeManagePage = () => {
                             type="button"
                             data-testid="batch-select-all-movies-btn"
                             onClick={() =>
-                              updateBatchField({
-                                selectedMovieIds: filteredBatchMovies.map((m) => String(m.id || m._id)),
-                              })
+                              updateBatchField(prev => ({
+                                ...prev,
+                                selectedMovieIds: [...new Set([
+                                  ...prev.selectedMovieIds,
+                                  ...filteredBatchMovies.map(m => String(m.id || m._id)),
+                                ])],
+                              }))
                             }
                             className="text-cyan-400 hover:text-cyan-300 cursor-pointer"
                           >
@@ -3659,6 +3706,11 @@ const ShowtimeManagePage = () => {
                             </div>
                           );
                         })}
+                        {filteredBatchMovies.length === 0 && (
+                          <span className="text-[11px] text-slate-400">
+                            {normBatchQuery ? 'Không tìm thấy phim phù hợp.' : 'Không có phim đủ điều kiện phát hành trong khoảng ngày đã chọn.'}
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -4168,7 +4220,7 @@ const ShowtimeManagePage = () => {
                             </span>
                           </div>
                           <div className="bg-amber-950/30 border border-amber-500/30 rounded-xl p-2">
-                            <span className="text-[10px] text-amber-300 block">Thiếu quỹ thời gian</span>
+                            <span className="text-[10px] text-amber-300 block">Chưa bố trí</span>
                             <span className="text-sm font-black text-amber-400 font-mono" data-testid="batch-preview-unallocated-count">
                               {batchPreview.unallocatedCount || 0}
                             </span>
@@ -4180,12 +4232,15 @@ const ShowtimeManagePage = () => {
                           <div
                             data-testid="batch-preview-allocation-summary"
                             className={`rounded-xl px-3.5 py-2.5 text-xs font-semibold flex items-center justify-between gap-2 border ${
-                              (batchPreview.unallocatedCount || 0) > 0
+                              ((batchPreview.unallocatedCount || 0) > 0 || batchPreview.allocationIssues?.length > 0)
                                 ? 'bg-amber-950/30 border-amber-500/40 text-amber-200'
                                 : 'bg-emerald-950/30 border-emerald-500/40 text-emerald-200'
                             }`}
                           >
-                            <span>📌 {batchPreview.allocationSummaryText}</span>
+                            <span>
+                              📌 {batchPreview.allocationSummaryText}
+                              {batchPreview.allocationIssues?.length > 0 && <> {batchPreview.allocationIssues.join(' ')}</>}
+                            </span>
                             {!batchData.optimizeMaxSlots && batchPreview.requestedTotalSlots && (
                               <span className="font-mono text-[11px] shrink-0">
                                 {batchPreview.validCount}/{batchPreview.requestedTotalSlots} suất
@@ -4430,7 +4485,7 @@ const ShowtimeManagePage = () => {
                     <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-800">
                       <button
                         type="button"
-                        onClick={() => setIsBatchModalOpen(false)}
+                        onClick={handleCloseBatchModal}
                         className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-bold cursor-pointer"
                       >
                         Đóng

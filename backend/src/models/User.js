@@ -36,6 +36,8 @@ const userSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    googleSubject: { type: String, select: false, unique: true, sparse: true },
+    facebookSubject: { type: String, select: false, unique: true, sparse: true },
     role: {
       type: String,
       enum: ['CUSTOMER', 'VIP', 'STAFF', 'ADMIN'],

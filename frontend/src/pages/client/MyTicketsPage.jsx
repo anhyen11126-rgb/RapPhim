@@ -229,7 +229,7 @@ const MyTicketsPage = () => {
                               #{b.bookingCode}
                             </span>
                             <span className="text-[10px] font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded">
-                              {b.status === 'PAID' ? (b.paymentStatus === 'SIMULATED' ? 'MÔ PHỎNG' : 'ĐÃ XÁC MINH') : b.status}
+                              {b.status === 'PAID' ? (b.paymentMode === 'SANDBOX' ? 'VNPAY SANDBOX' : b.paymentStatus === 'SIMULATED' ? 'MÔ PHỎNG' : 'ĐÃ XÁC MINH') : b.status}
                             </span>
                           </div>
                           <h3 className="text-sm font-black text-white line-clamp-1">

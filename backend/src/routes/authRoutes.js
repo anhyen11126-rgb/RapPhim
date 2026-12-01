@@ -1,5 +1,6 @@
 import express from 'express';
 import { register, login, getMe, updateAvatar, resetPassword, sendEmailOtp, verifyEmailOtp } from '../controllers/authController.js';
+import { completeSocialLogin, socialCallback, socialStatus, startSocialLogin } from '../controllers/socialAuthController.js';
 
 const router = express.Router();
 
@@ -40,6 +41,14 @@ router.post('/avatar', updateAvatar);
 router.post('/reset-password', otpVerifyLimit, resetPassword);
 router.post('/send-email-otp', otpSendLimit, sendEmailOtp);
 router.post('/verify-email-otp', otpVerifyLimit, verifyEmailOtp);
+router.get('/social/status', socialStatus);
+const socialStartLimit = limitAuthRequests(15, 10 * 60 * 1000);
+router.get('/social/:provider/start', socialStartLimit, startSocialLogin);
+router.get('/social/:provider/callback', socialCallback);
+const socialOtpLimit = limitAuthRequests(5, 10 * 60 * 1000);
+const socialCompleteLimit = limitAuthRequests(30, 10 * 60 * 1000);
+router.post('/social/complete', (req, res, next) =>
+  (req.body?.action === 'send-otp' ? socialOtpLimit : socialCompleteLimit)(req, res, next), completeSocialLogin);
 
 export default router;
 

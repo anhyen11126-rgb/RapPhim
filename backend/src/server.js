@@ -13,6 +13,9 @@ import movieRoutes from './routes/movieRoutes.js';
 import showtimeRoutes from './routes/showtimeRoutes.js';
 import concessionRoutes from './routes/concessionRoutes.js';
 import bookingRoutes from './routes/bookingRoutes.js';
+import vnpayRoutes from './routes/vnpayRoutes.js';
+import { ensureSandboxIndexes, processSandboxPayments } from './services/payment/sandboxBooking.js';
+import { sandboxAvailable } from './services/payment/vnpay.js';
 import adminRoutes from './routes/adminRoutes.js';
 import aiRoutes from './routes/aiRoutes.js';
 import cinemaRoutes from './routes/cinemaRoutes.js';
@@ -24,14 +27,11 @@ import roomRoutes from './routes/roomRoutes.js';
 import pricingRoutes from './routes/pricingRoutes.js';
 import statisticsRoutes from './routes/statisticsRoutes.js';
 import connectDB from './config/db.js';
+import { getActiveDbMode } from './config/db.js';
+import { checkoutMode } from './services/payment/paymentMode.js';
 import { startShowtimeLifecycleScheduler } from './services/showtimeLifecycleService.js';
 
 dotenv.config();
-
-// Khởi chạy kết nối MongoDB và bộ lập lịch tự động hoàn thành suất chiếu đã kết thúc
-connectDB().then(() => {
-  startShowtimeLifecycleScheduler(60000);
-});
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -51,6 +51,7 @@ app.use('/api/movies', movieRoutes);
 app.use('/api/showtimes', showtimeRoutes);
 app.use('/api/concessions', concessionRoutes);
 app.use('/api/bookings', bookingRoutes);
+app.use('/api/payments/vnpay', vnpayRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/cinemas', cinemaRoutes);
@@ -80,12 +81,16 @@ app.get('/api/health', async (req, res) => {
 
     res.json({
       status: isConnected ? 'OK' : 'DISCONNECTED',
+      dbMode: getActiveDbMode(),
+      paymentMode: process.env.PAYMENT_MODE || null,
+      checkoutMode: isConnected ? checkoutMode() : null,
       message: isConnected
         ? "D'AVENOR CINEMA Backend API (MongoDB Atlas) đang hoạt động bình thường"
         : 'Chưa kết nối được tới MongoDB Database',
       database: {
         type: 'MongoDB Atlas',
         connected: isConnected,
+        name: isConnected ? mongoose.connection.name : null,
         movies: movieCount,
         showtimes: showtimeCount,
         bookings: bookingCount,
@@ -96,10 +101,66 @@ app.get('/api/health', async (req, res) => {
   }
 });
 
-// Khởi chạy Server
-app.listen(PORT, () => {
+let stopping = false;
+const server = app.listen(PORT, async () => {
+  let mongo;
+  try {
+    ({ connection: mongo } = await connectDB());
+    if (stopping) return;
+    if (process.env.PAUSE_SHOWTIME_LIFECYCLE_WRITES !== 'true') {
+      startShowtimeLifecycleScheduler(60000);
+    }
+    if (sandboxAvailable()) {
+      await ensureSandboxIndexes();
+      if (stopping) return;
+      let busy = false;
+      setInterval(async () => {
+        if (busy || stopping) return;
+        busy = true;
+        try { await processSandboxPayments(); }
+        catch { console.warn('Sandbox reconciliation will retry.'); }
+        finally { busy = false; }
+      }, 15000).unref();
+    }
+  } catch {
+    if (!stopping) {
+      console.error('Database startup failed.');
+      void shutdown(1);
+    }
+    return;
+  }
+
   console.log(`🚀 D'AVENOR CINEMA Backend chạy thành công tại http://localhost:${PORT}`);
   console.log(`🎬 API Phim: http://localhost:${PORT}/api/movies`);
   console.log(`🍿 API Bắp nước: http://localhost:${PORT}/api/concessions`);
   console.log(`🤖 API Trợ lý ảo AI: http://localhost:${PORT}/api/ai/chat`);
+  console.log(`🍃 [MongoDB - ${getActiveDbMode()} MODE] Đã kết nối thành công: ${mongo.host}/${mongo.name}`);
 });
+
+async function shutdown(exitCode = 0) {
+  if (stopping) return;
+  stopping = true;
+  process.exitCode = exitCode;
+  const deadline = setTimeout(() => process.exit(exitCode), 5000).unref();
+  try {
+    await new Promise(resolve => server.close(resolve));
+    await mongoose.disconnect();
+  } catch {
+    console.error('Backend shutdown failed.');
+    process.exitCode = 1;
+  } finally {
+    clearTimeout(deadline);
+  }
+}
+
+server.on('error', error => {
+  if (error.code === 'EADDRINUSE') {
+    console.error(`Cổng ${PORT} đang được sử dụng (EADDRINUSE). Kiểm tra tiến trình đang nghe cổng; nếu đó là backend của dự án, dừng nó trước khi chạy lại npm run dev.`);
+  } else {
+    console.error(`Không thể mở cổng ${PORT}: ${error.message}`);
+  }
+  void shutdown(1);
+});
+
+process.once('SIGINT', () => void shutdown());
+process.once('SIGTERM', () => void shutdown());

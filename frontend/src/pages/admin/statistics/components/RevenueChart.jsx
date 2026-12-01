@@ -1,4 +1,4 @@
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { formatExactCurrency, formatNumber } from '../utils/statisticsFormatter';
 
 /**
@@ -81,7 +81,7 @@ function formatYAxisLabel(val) {
     return `${String(m).replace('.', ',')} triệu`;
   }
   if (num >= 1000) {
-    return `${Math.round(num / 1000)}k ₫`;
+    return `${Number((num / 1000).toFixed(2)).toLocaleString('vi-VN')}k ₫`;
   }
   return `${num} đ`;
 }
@@ -90,8 +90,9 @@ function formatYAxisLabel(val) {
  * Tự động tính giới hạn trục Y và danh sách 5 mốc chia đẹp (ví dụ 0, 5tr, 10tr, 15tr, 20tr)
  */
 function computeYAxisScale(maxDataValue) {
-  const rawMax = Math.max(Number(maxDataValue || 0), 1000000);
+  const rawMax = Math.max(Number(maxDataValue || 0), 4);
   const niceSteps = [
+    1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000,
     250000,
     500000,
     1000000,
@@ -113,58 +114,84 @@ function computeYAxisScale(maxDataValue) {
   return { maxDomain, ticks };
 }
 
-/**
- * Chọn các chỉ số ngày hiển thị nhãn trên trục X để không bị tràn chữ:
- * - Với tháng 30-31 ngày (ví dụ Tháng 10: 01/10, 05/10, 10/10, 15/10, 20/10, 25/10, 31/10)
- * - Với tháng 26 ngày (ví dụ Tháng 11: 01/11, 05/11, 10/11, 15/11, 20/11, 26/11)
- * - Với khoảng <= 10 ngày: hiển thị tất cả các ngày
- */
-function resolveXAxisTickIndices(data) {
-  const n = data.length;
-  if (n === 0) return [];
-  if (n <= 10) return data.map((_, idx) => idx);
-
-  const selected = new Set([0, n - 1]);
-  const targetDays = new Set([1, 5, 10, 15, 20, 25]);
-
-  data.forEach((item, idx) => {
-    const dayNum = Number(String(item.date || '').split('/')[0]);
-    if (targetDays.has(dayNum)) {
-      // Nếu mốc 25 quá sát ngày cuối (ví dụ ngày cuối là 26/11), ưu tiên hiển thị 26/11 để không chồng nhãn
-      if (dayNum === 25 && n - 1 - idx <= 1) return;
-      selected.add(idx);
+function buildSeries(points, baseline) {
+  const segments = [];
+  let current = [];
+  for (const point of [...points, null]) {
+    if (point) {
+      current.push(point);
+    } else if (current.length) {
+      segments.push(current);
+      current = [];
     }
-  });
-
-  if (selected.size <= 2) {
-    const step = Math.max(1, Math.floor((n - 1) / 6));
-    for (let i = 0; i < n; i += step) selected.add(i);
-    selected.add(n - 1);
   }
-
-  return Array.from(selected).sort((a, b) => a - b);
+  const lines = segments.map(buildMonotonePath);
+  return {
+    line: lines.join(' '),
+    area: segments.map((segment, index) =>
+      `${lines[index]} L ${segment.at(-1).x} ${baseline} L ${segment[0].x} ${baseline} Z`
+    ).join(' '),
+  };
 }
+
+const dayKey = (day) => day.fullDate || day.date;
+const hasValue = (amount) => typeof amount === 'number' && Number.isFinite(amount);
+const formatAmount = (amount) => hasValue(amount) ? formatExactCurrency(amount) : 'Chưa có dữ liệu';
 
 const hasExpensePoint = (day) =>
   day.status !== 'FUTURE' && (day.hasExpenseData ?? day.expense != null);
 
 const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }) => {
   const [hoverIndex, setHoverIndex] = useState(null);
+  const [width, setWidth] = useState(0);
+  const [firstDay, setFirstDay] = useState(null);
   const svgRef = useRef(null);
+  const viewportRef = useRef(null);
+  const dragRef = useRef(null);
+  const gradientId = useId();
+  const isFuturePeriod = data.length > 0 && data.every((day) => day.status === 'FUTURE');
+  const showChart = !loading && data.length > 0 && !isFuturePeriod;
+  const visibleCount = Math.max(4, Math.floor((Math.min(width || 600, 760) - 60) / 35));
+  const maxStart = Math.max(0, data.length - visibleCount);
+  const storedStart = firstDay == null ? -1 : data.findIndex((day) => dayKey(day) === firstDay);
+  const start = storedStart < 0 ? maxStart : Math.min(storedStart, maxStart);
+  const visibleData = data.slice(start, start + visibleCount);
 
-  const hasAnyValue = useMemo(
-    () =>
-      Array.isArray(data) &&
-      data.some(
-        (d) =>
-          (d.netRevenue || 0) > 0 ||
-          (d.ticketRevenue || 0) > 0 ||
-          (d.concessionRevenue || 0) > 0 ||
-          (d.tickets || 0) > 0 ||
-          (showExpenseOverlay && hasExpensePoint(d))
-      ),
-    [data, showExpenseOverlay]
-  );
+  const moveTo = (index) => {
+    const next = Math.max(0, Math.min(maxStart, index));
+    setFirstDay(next === maxStart ? null : dayKey(data[next]));
+    setHoverIndex(null);
+  };
+
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!showChart || !viewport) return;
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [showChart]);
+
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport || !maxStart) return;
+    let scroll = 0;
+    const onWheel = (event) => {
+      if (event.ctrlKey || (!event.shiftKey && Math.abs(event.deltaX) <= Math.abs(event.deltaY))) return;
+      event.preventDefault();
+      scroll += (event.deltaX || event.deltaY) * (event.deltaMode === 1 ? 16 : 1);
+      const days = Math.trunc(scroll / 25);
+      if (!days) return;
+      scroll -= days * 25;
+      setFirstDay((current) => {
+        const previous = current == null ? -1 : data.findIndex((day) => dayKey(day) === current);
+        const next = Math.max(0, Math.min(maxStart, (previous < 0 ? maxStart : previous) + days));
+        return next === maxStart ? null : dayKey(data[next]);
+      });
+      setHoverIndex(null);
+    };
+    viewport.addEventListener('wheel', onWheel, { passive: false });
+    return () => viewport.removeEventListener('wheel', onWheel);
+  }, [data, maxStart, showChart]);
 
   if (loading) {
     return (
@@ -174,7 +201,7 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
     );
   }
 
-  if (!data || data.length === 0 || !hasAnyValue) {
+  if (!showChart) {
     return (
       <div className="min-h-24 flex flex-col items-center justify-center bg-[var(--bg-secondary)]/60 rounded-2xl border border-[var(--border-default)] text-slate-400 text-xs">
         <svg className="w-8 h-8 text-slate-600 mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -185,9 +212,9 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
             d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
           />
         </svg>
-        <span>{data?.[0]?.status === 'FUTURE'
+        <span>{isFuturePeriod
           ? 'Kỳ báo cáo chưa đến'
-          : 'Chưa có phát sinh doanh thu trong khoảng thời gian đã chọn'}</span>
+          : 'Chưa có dữ liệu doanh thu trong kỳ'}</span>
       </div>
     );
   }
@@ -203,84 +230,92 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
   const PLOT_HEIGHT = SVG_HEIGHT - PAD_TOP - PAD_BOTTOM;
   const BASE_Y = PAD_TOP + PLOT_HEIGHT;
 
-  const maxDataVal = Math.max(
-    ...data.map((d) =>
-      Math.max(Number(d.ticketRevenue || 0), Number(d.concessionRevenue || 0), Number(d.netRevenue || 0) * 0.85, showExpenseOverlay ? Number(d.expense ?? 0) : 0)
-    ),
-    1000000
-  );
+  const maxDataVal = data.reduce((max, day) => Math.max(
+    max, day.ticketRevenue ?? 0, day.concessionRevenue ?? 0, (day.netRevenue ?? 0) * 0.85,
+    showExpenseOverlay && hasExpensePoint(day) ? day.expense : 0
+  ), 0);
   const { maxDomain, ticks: yTicks } = computeYAxisScale(maxDataVal);
 
-  const getX = (idx) => {
-    if (data.length <= 1) return PAD_LEFT + PLOT_WIDTH / 2;
-    return PAD_LEFT + (idx / (data.length - 1)) * PLOT_WIDTH;
-  };
+  const getX = (idx) => visibleData.length <= 1
+    ? PAD_LEFT + PLOT_WIDTH / 2
+    : PAD_LEFT + (idx / (visibleData.length - 1)) * PLOT_WIDTH;
 
   const getY = (val) => {
     const clamped = Math.max(0, Math.min(maxDomain, Number(val || 0)));
     return PAD_TOP + PLOT_HEIGHT - (clamped / maxDomain) * PLOT_HEIGHT;
   };
 
-  const ticketPoints = data.map((d, idx) => ({
-    x: getX(idx),
-    y: getY(d.ticketRevenue || 0),
-    val: Number(d.ticketRevenue || 0),
-  }));
+  const getPoints = (field) => visibleData.map((day, index) =>
+    day.status !== 'FUTURE' && hasValue(day[field])
+      ? { x: getX(index), y: getY(day[field]) }
+      : null);
+  const ticketPoints = getPoints('ticketRevenue');
+  const comboPoints = getPoints('concessionRevenue');
+  const ticket = buildSeries(ticketPoints, BASE_Y);
+  const combo = buildSeries(comboPoints, BASE_Y);
+  const tickStep = Math.max(1, Math.ceil(visibleData.length / Math.max(3, Math.floor((width || 600) / 48))));
+  const xTickIndices = visibleData.map((_, index) => index).filter((index) =>
+    index === visibleData.length - 1 ||
+    (index % tickStep === 0 && index <= visibleData.length - 1 - tickStep));
 
-  const comboPoints = data.map((d, idx) => ({
-    x: getX(idx),
-    y: getY(d.concessionRevenue || 0),
-    val: Number(d.concessionRevenue || 0),
-  }));
-
-  const ticketLinePath = buildMonotonePath(ticketPoints);
-  const ticketAreaPath =
-    ticketPoints.length > 0
-      ? `${ticketLinePath} L ${ticketPoints[ticketPoints.length - 1].x.toFixed(2)} ${BASE_Y.toFixed(2)} L ${ticketPoints[0].x.toFixed(2)} ${BASE_Y.toFixed(2)} Z`
-      : '';
-
-  const comboLinePath = buildMonotonePath(comboPoints);
-  const comboAreaPath =
-    comboPoints.length > 0
-      ? `${comboLinePath} L ${comboPoints[comboPoints.length - 1].x.toFixed(2)} ${BASE_Y.toFixed(2)} L ${comboPoints[0].x.toFixed(2)} ${BASE_Y.toFixed(2)} Z`
-      : '';
-
-  const xTickIndices = resolveXAxisTickIndices(data);
-
-  const handleMouseMove = (e) => {
-    if (!svgRef.current || data.length === 0) return;
+  const handlePointerMove = (event) => {
+    const drag = dragRef.current;
+    if (drag?.id === event.pointerId) {
+      const distance = event.clientX - drag.x;
+      if (!drag.active && Math.abs(distance) < 5) return;
+      drag.active = true;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      moveTo(drag.start - Math.round(distance / 35));
+      return;
+    }
+    if (event.pointerType === 'touch') return;
     const rect = svgRef.current.getBoundingClientRect();
-    const relX = ((e.clientX - rect.left) / rect.width) * SVG_WIDTH;
-    const clampedX = Math.max(PAD_LEFT, Math.min(PAD_LEFT + PLOT_WIDTH, relX));
-    const ratio = data.length > 1 ? (clampedX - PAD_LEFT) / PLOT_WIDTH : 0;
-    const nearestIdx = Math.max(0, Math.min(data.length - 1, Math.round(ratio * (data.length - 1))));
-    setHoverIndex(nearestIdx);
+    const scale = Math.min(rect.width / SVG_WIDTH, rect.height / SVG_HEIGHT);
+    const inset = (rect.width - SVG_WIDTH * scale) / 2;
+    const position = (event.clientX - rect.left - inset) / scale;
+    const ratio = Math.max(0, Math.min(1, (position - PAD_LEFT) / PLOT_WIDTH));
+    setHoverIndex(Math.round(ratio * (visibleData.length - 1)));
   };
 
-  const hoveredItem = hoverIndex !== null && data[hoverIndex] ? data[hoverIndex] : null;
-  const hoveredTicketPt = hoverIndex !== null ? ticketPoints[hoverIndex] : null;
+  const endDrag = (event) => {
+    if (dragRef.current?.id === event.pointerId) dragRef.current = null;
+  };
+
+  const hoveredItem = hoverIndex == null ? null : visibleData[hoverIndex];
+  const hoveredX = hoveredItem ? getX(hoverIndex) : null;
 
   return (
-    <div className="space-y-3 select-none" data-expense-overlay={showExpenseOverlay ? 'true' : 'false'}>
+    <div className="space-y-1 select-none" data-expense-overlay={showExpenseOverlay ? 'true' : 'false'}>
       {/* Vùng Biểu đồ Area + Line SVG */}
-      <div className="relative w-full overflow-hidden">
+      <div ref={viewportRef} className="relative w-full overflow-hidden">
         <svg
           ref={svgRef}
           viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-          className="w-full h-64 sm:h-72 overflow-visible block cursor-crosshair"
-          onMouseMove={handleMouseMove}
-          onMouseLeave={() => setHoverIndex(null)}
+          className={`block h-64 w-full touch-pan-y overflow-visible sm:h-72 ${maxStart ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair'}`}
+          onPointerDown={(event) => {
+            if (maxStart && event.isPrimary && event.button === 0) {
+              dragRef.current = { id: event.pointerId, x: event.clientX, start, active: false };
+            }
+          }}
+          onPointerMove={handlePointerMove}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          onLostPointerCapture={endDrag}
+          onPointerLeave={(event) => {
+            if (!dragRef.current?.active) endDrag(event);
+            setHoverIndex(null);
+          }}
         >
           <defs>
             {/* Vùng Gradient nhẹ phía dưới đường Doanh thu vé (Tím Holographic) */}
-            <linearGradient id="ticketAreaGrad" x1="0" y1="0" x2="0" y2="1">
+            <linearGradient id={`${gradientId}-ticket`} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#A855F7" stopOpacity="0.34" />
               <stop offset="65%" stopColor="#7C3AED" stopOpacity="0.10" />
               <stop offset="100%" stopColor="#7C3AED" stopOpacity="0.0" />
             </linearGradient>
 
             {/* Vùng Gradient rất nhẹ phía dưới đường Doanh thu Combo (Vàng Gold) */}
-            <linearGradient id="comboAreaGrad" x1="0" y1="0" x2="0" y2="1">
+            <linearGradient id={`${gradientId}-combo`} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#F59E0B" stopOpacity="0.16" />
               <stop offset="100%" stopColor="#F59E0B" stopOpacity="0.0" />
             </linearGradient>
@@ -315,15 +350,15 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
           })}
 
           {/* Vùng Area dưới đường Doanh thu vé */}
-          {ticketAreaPath && <path d={ticketAreaPath} fill="url(#ticketAreaGrad)" />}
+          {ticket.area && <path d={ticket.area} fill={`url(#${gradientId}-ticket)`} />}
 
           {/* Vùng Area nhẹ dưới đường Doanh thu combo */}
-          {comboAreaPath && <path d={comboAreaPath} fill="url(#comboAreaGrad)" />}
+          {combo.area && <path d={combo.area} fill={`url(#${gradientId}-combo)`} />}
 
           {/* Đường Line Doanh thu Bắp nước & Combo (Màu vàng gold #F59E0B) */}
-          {comboLinePath && (
+          {combo.line && (
             <path
-              d={comboLinePath}
+              d={combo.line}
               fill="none"
               stroke="#F59E0B"
               strokeWidth="2.2"
@@ -333,9 +368,9 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
           )}
 
           {/* Đường Line Doanh thu Vé xem phim (Màu tím holographic #A855F7) */}
-          {ticketLinePath && (
+          {ticket.line && (
             <path
-              d={ticketLinePath}
+              d={ticket.line}
               fill="none"
               stroke="#A855F7"
               strokeWidth="2.8"
@@ -344,12 +379,12 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
             />
           )}
 
-          {showExpenseOverlay && data.map((day, index) => hasExpensePoint(day) && (
+          {showExpenseOverlay && visibleData.map((day, index) => hasExpensePoint(day) && (
             <rect key={day.fullDate || day.date} x={getX(index) - 3} y={getY(day.expense) - 3}
               width="6" height="6" rx="1" fill="#94A3B8" />
           ))}
           {/* Các điểm chấm nhỏ trên đường biểu đồ */}
-          {ticketPoints.map((pt, idx) => (
+          {ticketPoints.map((pt, idx) => pt && (
             <circle
               key={`tk-${idx}`}
               cx={pt.x}
@@ -361,7 +396,7 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
             />
           ))}
 
-          {comboPoints.map((pt, idx) => (
+          {comboPoints.map((pt, idx) => pt && (
             <circle
               key={`cb-${idx}`}
               cx={pt.x}
@@ -374,11 +409,11 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
           ))}
 
           {/* Đường gióng dọc khi Hover */}
-          {hoverIndex !== null && hoveredTicketPt && (
+          {hoveredItem && (
             <line
-              x1={hoveredTicketPt.x}
+              x1={hoveredX}
               y1={PAD_TOP}
-              x2={hoveredTicketPt.x}
+              x2={hoveredX}
               y2={BASE_Y}
               stroke="#A855F7"
               strokeWidth="1.2"
@@ -389,11 +424,11 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
 
           {/* Nhãn ngày trên Trục X (Đã lọc thông minh để không bao giờ tràn khung) */}
           {xTickIndices.map((idx) => {
-            const item = data[idx];
+            const item = visibleData[idx];
             if (!item) return null;
             const xPos = getX(idx);
             const isFirst = idx === 0;
-            const isLast = idx === data.length - 1;
+            const isLast = idx === visibleData.length - 1;
             const anchor = isFirst ? 'start' : isLast ? 'end' : 'middle';
             const adjustedX = isFirst ? Math.max(PAD_LEFT - 4, xPos - 6) : isLast ? Math.min(SVG_WIDTH - 4, xPos + 4) : xPos;
 
@@ -423,17 +458,18 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
         </svg>
 
         {/* Tooltip Doanh thu khi di chuột vào 1 ngày bất kỳ (Mục 5) */}
-        {hoveredItem && hoveredTicketPt && (
+        {hoveredItem && (
           <div
             style={{
-              left: `${Math.min(72, Math.max(8, (hoveredTicketPt.x / SVG_WIDTH) * 100 - 14))}%`,
+              left: `clamp(4px, ${(hoveredX / SVG_WIDTH) * 100 - 25}%, calc(100% - min(17rem, 95%) - 4px))`,
               top: '10px',
             }}
-            className="absolute z-30 pointer-events-none bg-[#090D24]/95 border border-purple-500/40 rounded-2xl px-3.5 py-2.5 text-xs text-white shadow-2xl backdrop-blur-md min-w-[215px] space-y-1.5"
+            className="absolute z-30 pointer-events-none bg-[#090D24]/95 border border-purple-500/40 rounded-2xl px-3.5 py-2.5 text-xs text-white shadow-2xl backdrop-blur-md w-max max-w-[min(17rem,95%)] space-y-1.5"
           >
             <div className="font-bold text-purple-300 border-b border-slate-800 pb-1 flex items-center justify-between">
-              <span>Ngày: {hoveredItem.fullDate || hoveredItem.date}</span>
+              <span>Ngày: {dayKey(hoveredItem)}</span>
             </div>
+            {hoveredItem.status === 'FUTURE' ? <p>Ngày chưa đến</p> : (
             <div className="space-y-1 text-[11px]">
               <div className="flex items-center justify-between gap-4">
                 <span className="text-slate-300 flex items-center gap-1.5">
@@ -441,7 +477,7 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
                   <span>Doanh thu vé:</span>
                 </span>
                 <strong className="text-purple-300 font-bold">
-                  {formatExactCurrency(hoveredItem.ticketRevenue || 0)}
+                  {formatAmount(hoveredItem.ticketRevenue)}
                 </strong>
               </div>
               <div className="flex items-center justify-between gap-4">
@@ -450,26 +486,41 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
                   <span>Doanh thu combo:</span>
                 </span>
                 <strong className="text-amber-300 font-bold">
-                  {formatExactCurrency(hoveredItem.concessionRevenue || 0)}
+                  {formatAmount(hoveredItem.concessionRevenue)}
                 </strong>
               </div>
               <div className="flex items-center justify-between gap-4 pt-1 border-t border-slate-800/90">
                 <span className="text-slate-200 font-semibold">Tổng doanh thu:</span>
                 <strong className="text-emerald-400 font-black">
-                  {formatExactCurrency(hoveredItem.netRevenue || 0)}
+                  {formatAmount(hoveredItem.netRevenue)}
                 </strong>
               </div>
-              <div className="flex items-center justify-between gap-4 text-slate-400 pt-0.5">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-0.5 text-slate-400">
                 {showExpenseOverlay && <span>Chi phí: <strong className="text-white">
                   {hasExpensePoint(hoveredItem) ? formatExactCurrency(hoveredItem.expense) : 'Chưa ghi nhận chứng từ'}
                 </strong></span>}
-                <span>Số vé đã bán: <strong className="text-cyan-300">{formatNumber(hoveredItem.tickets || 0)} vé</strong></span>
-                <span>Số đơn hợp lệ: <strong className="text-white">{formatNumber(hoveredItem.orders || 0)} đơn</strong></span>
+                <span>Số vé đã bán: <strong className="text-cyan-300">{hasValue(hoveredItem.tickets) ? `${formatNumber(hoveredItem.tickets)} vé` : '—'}</strong></span>
+                <span>Số đơn hợp lệ: <strong className="text-white">{hasValue(hoveredItem.orders) ? `${formatNumber(hoveredItem.orders)} đơn` : '—'}</strong></span>
               </div>
             </div>
+            )}
           </div>
         )}
       </div>
+
+      {maxStart > 0 && (
+        <div className="group flex items-center gap-1 px-2 text-slate-500 hover:text-purple-300 focus-within:text-purple-300">
+          <button type="button" aria-label="Xem ngày cũ hơn" disabled={start === 0} onClick={() => moveTo(start - 1)}
+            className="grid h-4 w-4 place-items-center rounded text-sm leading-none disabled:opacity-30">‹</button>
+          <input type="range" min={0} max={maxStart} value={start}
+            aria-label="Di chuyển biểu đồ theo ngày"
+            aria-valuetext={`${dayKey(visibleData[0])} – ${dayKey(visibleData.at(-1))}`}
+            onChange={(event) => moveTo(Number(event.target.value))}
+            className="h-4 min-w-0 flex-1 cursor-pointer appearance-none bg-transparent outline-none focus-visible:ring-1 focus-visible:ring-violet-400/60 [&::-webkit-slider-runnable-track]:h-1 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-slate-800 [&::-webkit-slider-thumb]:h-1 [&::-webkit-slider-thumb]:w-8 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-violet-400/45 group-hover:[&::-webkit-slider-thumb]:bg-violet-300/80 [&::-moz-range-track]:h-1 [&::-moz-range-track]:rounded-full [&::-moz-range-track]:bg-slate-800 [&::-moz-range-thumb]:h-1 [&::-moz-range-thumb]:w-8 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-violet-400/45 group-hover:[&::-moz-range-thumb]:bg-violet-300/80" />
+          <button type="button" aria-label="Xem ngày mới hơn" disabled={start === maxStart} onClick={() => moveTo(start + 1)}
+            className="grid h-4 w-4 place-items-center rounded text-sm leading-none disabled:opacity-30">›</button>
+        </div>
+      )}
 
       {/* Legend Chú giải */}
       <div className="flex flex-wrap items-center justify-between text-xs text-slate-400 pt-3 border-t border-[var(--border-default)]/80">

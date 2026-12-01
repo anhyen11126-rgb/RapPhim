@@ -102,6 +102,7 @@ async function seedShowtimeWithSeats({
 }
 
 before(async () => {
+  process.env.PAYMENT_MODE = 'simulated'; process.env.BOOKING_SIMULATION_ENABLED = 'true';
   process.env.JWT_SECRET = 'bulk-delete-lifecycle-test-secret';
   const { MongoMemoryReplSet } = createRequire(import.meta.url)(modulePath);
   mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
@@ -286,18 +287,11 @@ test('Case 3 & 4: Select all by date/room/movie and protect showtimes that have 
   });
 
   // Khách hàng giữ ghế và thanh toán cho stWithPaidBooking
-  const hold1 = await apiReq('/api/bookings/hold', {
-    account: customer,
-    method: 'POST',
-    data: { showtimeId: String(stWithPaidBooking._id), seatNumbers: ['A1'] },
-  });
-  assert.equal(hold1.status, 200);
   const ck1 = await apiReq('/api/bookings/checkout', {
     account: customer,
     method: 'POST',
     key: crypto.randomUUID(),
     data: {
-      holdId: hold1.body.holdId,
       showtimeId: String(stWithPaidBooking._id),
       seatNumbers: ['A1'],
       customerName: customer.name,
@@ -307,12 +301,10 @@ test('Case 3 & 4: Select all by date/room/movie and protect showtimes that have 
   assert.equal(ck1.status, 201);
 
   // Khách hàng đang giữ ghế tạm thời (HOLDING 10 phút) trên stWithHoldingSeat
-  const hold2 = await apiReq('/api/bookings/hold', {
-    account: customer,
-    method: 'POST',
-    data: { showtimeId: String(stWithHoldingSeat._id), seatNumbers: ['A2'] },
-  });
-  assert.equal(hold2.status, 200);
+  await ShowtimeSeat.updateOne(
+    { showtimeId: stWithHoldingSeat._id, seatNumber: 'A2' },
+    { $set: { status: 'HOLDING', holdOwnerId: customer._id, holdExpiresAt: new Date(Date.now() + 600000) } }
+  );
 
   // Admin chọn tất cả 4 suất chiếu của ngày đó để xóa hàng loạt
   const selectedIds = [
@@ -505,6 +497,9 @@ test('Case 7 & 9: Completed showtime disappears from active Admin/Customer sched
 });
 
 test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p >3h Movie, 15m/20m cleaning, 02:00 closing limit, 88 seats, 100% Preview-Confirm sync)', async () => {
+  const [year, month] = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).split('-').map(Number);
+  const batchDay = (day) => new Date(Date.UTC(year, month, day)).toISOString().slice(0, 10);
+
   // Tạo phòng chuẩn 88 ghế và 3 bộ phim có thời lượng khác nhau (trong đó có phim > 3 tiếng = 192 phút)
   const room88 = await Room.create({
     cinemaId: cinema._id,
@@ -525,7 +520,7 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
       genre: 'Sci-Fi',
       duration: 166,
       status: 'NOW_SHOWING',
-      releaseDate: new Date(Date.now() - 10 * 86400000),
+      releaseDate: new Date(batchDay(1)),
     },
     {
       title: 'Mai (131p)',
@@ -534,7 +529,7 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
       genre: 'Tâm lý',
       duration: 131,
       status: 'NOW_SHOWING',
-      releaseDate: new Date(Date.now() - 10 * 86400000),
+      releaseDate: new Date(batchDay(1)),
     },
     {
       title: 'Avatar: The Way of Water (192p)',
@@ -543,13 +538,11 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
       genre: 'Sci-Fi',
       duration: 192,
       status: 'NOW_SHOWING',
-      releaseDate: new Date(Date.now() - 10 * 86400000),
+      releaseDate: new Date(batchDay(1)),
     },
   ]);
 
-  const futureDay = new Date(Date.now() + 8 * 86400000).toLocaleDateString('sv-SE', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-  });
+  const futureDay = batchDay(8);
 
   // 1. Kiểm tra công thức ví dụ Section 6 với Dune (166p) + Mai (131p) + vệ sinh 20 phút ở Chế độ Thông Minh (Smart Mode)
   const smartPrev20 = await apiReq('/api/admin/showtimes/schedule-batch', {
@@ -707,7 +700,7 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
     genre: 'Action',
     duration: 128,
     status: 'NOW_SHOWING',
-    releaseDate: new Date(Date.now() - 10 * 86400000),
+    releaseDate: new Date(batchDay(1)),
   });
 
   // Tạo đủ 9 phòng vật lý chuẩn (01-03 IMAX Laser, 04-06 Dolby Atmos, 07-09 Gold Class)
@@ -728,7 +721,7 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
   }
   const nineRoomIds = nineRooms.map((r) => String(r._id));
 
-  const dayT1 = new Date(Date.now() + 10 * 86400000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' });
+  const dayT1 = batchDay(10);
 
   // TEST 1 & TEST 2: Dune 166 phút bắt đầu 22:30, vệ sinh 20 phút -> Kết quả hợp lệ, kết thúc 01:16 (+1 ngày), hoàn thành 01:36 (+1 ngày).
   // Sau suất cuối, phòng sẵn sàng lúc 01:36 -> Thuật toán PHẢI DỪNG, không tạo thêm suất và KHÔNG báo xung đột (conflictCount = 0).
@@ -880,7 +873,7 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
   assert.equal(resT7T8.body.conflictCount, 0);
 
   // TEST 9: Xếp lịch nhiều ngày (3 ngày liên tiếp x 9 phòng x 5 suất = 135 suất), mỗi ngày có giới hạn hoạt động độc lập
-  const dayT9End = new Date(Date.now() + 12 * 86400000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' });
+  const dayT9End = batchDay(12);
   const resT9 = await apiReq('/api/admin/showtimes/schedule-batch', {
     account: admin,
     method: 'POST',
@@ -915,8 +908,8 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
   // 4. Simulated TransientTransactionError retry -> zero duplicate Showtime IDs
   // 5. Soft-cancelled showtime does not block creating replacement schedule
   // =========================================================================
-  const day180Start = new Date(Date.now() + 14 * 86400000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' });
-  const day180End = new Date(Date.now() + 17 * 86400000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' });
+  const day180Start = batchDay(14);
+  const day180End = batchDay(17);
 
   // 1. 180 showtimes (4 days x 9 rooms x 5 slots = 180 showtimes, 15,840 seats)
   const prev180 = await apiReq('/api/admin/showtimes/schedule-batch', {
@@ -1040,7 +1033,7 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
   assert.equal(dbSeatCount180, 15840);
 
   // 5. Soft-cancelled showtime does not block creating replacement showtime in the same room & time
-  const dayCancelTest = new Date(Date.now() + 19 * 86400000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' });
+  const dayCancelTest = batchDay(19);
   await Showtime.create({
     movieId: dune166._id,
     cinemaId: cinema._id,

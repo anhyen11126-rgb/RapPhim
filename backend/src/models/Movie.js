@@ -47,6 +47,9 @@ const movieSchema = new mongoose.Schema(
       type: Date,
       default: Date.now,
     },
+    releaseEndDate: {
+      type: Date,
+    },
     status: {
       type: String,
       enum: ['NOW_SHOWING', 'COMING_SOON', 'ENDED'],

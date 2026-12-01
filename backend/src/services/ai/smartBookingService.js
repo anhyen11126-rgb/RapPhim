@@ -1,13 +1,8 @@
 import mongoose from 'mongoose';
-import { createHash, randomBytes } from 'node:crypto';
-import Showtime from '../../models/Showtime.js';
 import ShowtimeSeat from '../../models/ShowtimeSeat.js';
-import Room from '../../models/Room.js';
-import Booking from '../../models/Booking.js';
 import SupportTicket from '../../models/SupportTicket.js';
-import { ensurePricingConfig, calculatePricesFromConfig } from '../pricingConfigService.js';
 import { resolveVoucher } from '../../controllers/promotionController.js';
-import { opensMoreThanSevenDaysAhead } from '../bookingPolicy.js';
+import { checkoutMode } from '../payment/paymentMode.js';
 import { INTENTS, removeVietnameseTones } from './intentService.js';
 import { isSeatAvailableAt, findContiguousAvailableSeats } from './cinemaContextService.js';
 import { buildInteractiveMovieCards, buildSafeMovieCard, filterShowtimesByEntities } from './responseBuilder.js';
@@ -124,7 +119,7 @@ const formatSeatMapSummary = (seats = [], selectedSeats = [], reqQty = 2, nowDat
 };
 
 /**
- * Thực thi đặt vé nguyên tử (Atomic Transaction) thật vào MongoDB — chỉ chạy khi khách đã XÁC NHẬN ở Bước 6.
+ * Runs fixture executors for chatbot tests. Customers confirm payment on checkout.
  */
 const executeAtomicBookingInDb = async ({
   showtimeId,
@@ -150,156 +145,7 @@ const executeAtomicBookingInDb = async ({
     });
   }
 
-  if (mongoose.connection.readyState !== 1 || !mongoose.Types.ObjectId.isValid(String(showtimeId))) {
-    return { ok: false, reason: 'DB_UNAVAILABLE' };
-  }
-
-  const normalizedSeats = [...new Set(selectedSeats.map(normalizeSeatCodeLocal))];
-  const targetShowtime = await Showtime.findById(showtimeId).lean();
-  if (!targetShowtime || targetShowtime.isLocked || targetShowtime.cancelledAt) {
-    return { ok: false, reason: 'SHOWTIME_UNAVAILABLE' };
-  }
-
-  const start = new Date(targetShowtime.startTime);
-  if (start.getTime() <= nowDate.getTime() || opensMoreThanSevenDaysAhead(start, nowDate)) {
-    return { ok: false, reason: 'SHOWTIME_CLOSED' };
-  }
-
-  if (!targetShowtime.roomId || !(await Room.exists({ _id: targetShowtime.roomId, status: 'ACTIVE' }))) {
-    return { ok: false, reason: 'ROOM_UNCONFIRMED' };
-  }
-
-  const [seatDocs, pricingConfig] = await Promise.all([
-    ShowtimeSeat.find({ showtimeId: targetShowtime._id, seatNumber: { $in: normalizedSeats } }).lean(),
-    ensurePricingConfig(),
-  ]);
-
-  if (seatDocs.length !== normalizedSeats.length) {
-    return { ok: false, reason: 'INVALID_SEATS' };
-  }
-
-  const unavailable = seatDocs.filter((s) => !isSeatAvailableAt(s, nowDate));
-  if (unavailable.length > 0) {
-    return {
-      ok: false,
-      reason: 'SEAT_TAKEN',
-      takenSeats: unavailable.map((s) => normalizeSeatCodeLocal(s.seatNumber)),
-    };
-  }
-
-  const prices = calculatePricesFromConfig(targetShowtime, pricingConfig);
-  const ticketPrices = {
-    STANDARD: prices.priceStandard,
-    VIP: prices.priceVip,
-    SWEETBOX: prices.priceSweetbox,
-  };
-  const ticketLines = seatDocs.map((seat) => ({
-    seatNumber: normalizeSeatCodeLocal(seat.seatNumber),
-    price: ticketPrices[seat.type] || prices.priceStandard,
-  }));
-  const subtotal = ticketLines.reduce((sum, t) => sum + t.price, 0);
-  const appliedVoucher = voucherCode ? await resolveVoucher(voucherCode, subtotal, nowDate) : null;
-  const discount = appliedVoucher?.discountAmount ?? 0;
-  const finalAmount = Math.max(0, subtotal - discount);
-
-  const tempBookingId = new mongoose.Types.ObjectId();
-  const bookingCode = `DAV-${randomBytes(4).toString('hex').toUpperCase()}`;
-  const rawQrToken = randomBytes(24).toString('hex');
-  const qrTokenHash = createHash('sha256').update(rawQrToken).digest('hex');
-
-  try {
-    await mongoose.connection.transaction(async (session) => {
-      const stUpdate = await Showtime.updateOne(
-        {
-          _id: targetShowtime._id,
-          startTime: { $gt: new Date() },
-          roomId: targetShowtime.roomId,
-          isLocked: { $ne: true },
-          cancelledAt: null,
-        },
-        { $inc: { bookingRevision: 1 } },
-        { session }
-      );
-      if (stUpdate.modifiedCount !== 1) {
-        throw new Error('SHOWTIME_CHANGED');
-      }
-
-      // Giải phóng ghế HOLDING đã hết hạn trước khi khóa ghế
-      await ShowtimeSeat.updateMany(
-        {
-          showtimeId: targetShowtime._id,
-          seatNumber: { $in: normalizedSeats },
-          status: 'HOLDING',
-          holdExpiresAt: { $lt: new Date() },
-        },
-        { $set: { status: 'AVAILABLE', holdExpiresAt: null } },
-        { session }
-      );
-
-      const claimed = await ShowtimeSeat.updateMany(
-        {
-          showtimeId: targetShowtime._id,
-          seatNumber: { $in: normalizedSeats },
-          status: 'AVAILABLE',
-        },
-        {
-          $set: {
-            status: 'BOOKED',
-            bookingId: tempBookingId,
-            holdExpiresAt: null,
-          },
-        },
-        { session }
-      );
-
-      if (claimed.modifiedCount !== normalizedSeats.length) {
-        throw new Error('SEAT_CONFLICT');
-      }
-
-      await Booking.create(
-        [
-          {
-            _id: tempBookingId,
-            bookingCode,
-            qrToken: qrTokenHash,
-            userId:
-              authUser?.id && mongoose.Types.ObjectId.isValid(authUser.id)
-                ? new mongoose.Types.ObjectId(authUser.id)
-                : null,
-            showtimeId: targetShowtime._id,
-            customerName: customerName.trim(),
-            customerPhone: customerPhone.trim(),
-            customerEmail: (customerEmail || '').trim(),
-            seats: normalizedSeats.join(', '),
-            ticketLines,
-            comboLines: [],
-            concessions: '',
-            voucherCode: appliedVoucher ? appliedVoucher.voucher.code : '',
-            discountAmount: discount,
-            totalAmount: finalAmount,
-            paymentMethod: 'VNPAY',
-            status: 'PAID',
-            paymentStatus: 'SIMULATED',
-          },
-        ],
-        { session }
-      );
-    });
-
-    return {
-      ok: true,
-      bookingCode,
-      totalAmount: finalAmount,
-      discountAmount: discount,
-      appliedVoucherCode: appliedVoucher ? appliedVoucher.voucher.code : null,
-      seats: normalizedSeats,
-    };
-  } catch (err) {
-    if (err.message === 'SEAT_CONFLICT') {
-      return { ok: false, reason: 'SEAT_TAKEN', takenSeats: normalizedSeats };
-    }
-    return { ok: false, reason: 'TRANSACTION_FAILED' };
-  }
+  return { ok: false, reason: 'PAYMENT_PROVIDER_UNAVAILABLE' };
 };
 
 /**
@@ -894,6 +740,20 @@ export const handleSmartBookingTurn = async ({
   // BƯỚC 6: HOÀN TẤT KHI KHÁCH XÁC NHẬN ĐẶT VÉ
   // =========================================================================
   if (prevFlow.step === 'CONFIRM' && (entities.isConfirmAction || Boolean(phoneInMsg && prevFlow.waitingContact))) {
+    if (!mockBookingExecutor) {
+      return {
+        reply: checkoutMode()
+          ? (isEn ? '[Open checkout to confirm payment](' + chosenShowtime.bookingLink + ')'
+            : '[Mở trang thanh toán để xác nhận](' + chosenShowtime.bookingLink + ')')
+          : (isEn ? 'Online payment is currently unavailable. No ticket was issued.'
+            : 'Thanh toán trực tuyến chưa khả dụng. Ghế chưa được đặt.'),
+        intent: INTENTS.BOOKING_GUIDE,
+        movieCard: null,
+        movieCards: [],
+        quickReplies: [],
+        bookingFlow: prevFlow,
+      };
+    }
     const finalName = authUser?.name || prevFlow.customerName || 'Khách hàng';
     const finalPhone = authUser?.phone || prevFlow.customerPhone || '';
     const finalEmail = authUser?.email || '';

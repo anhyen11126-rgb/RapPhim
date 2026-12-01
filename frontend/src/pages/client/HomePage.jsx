@@ -34,6 +34,7 @@ const formatAndSortMovies = (rawMovies = []) => {
     trailerUrl: m.trailerUrl || '',
     description: m.description || '',
     status: m.status || 'NOW_SHOWING',
+    releaseStatus: m.releaseStatus,
     releaseDate: m.releaseDate,
     firstShowtimeId: m.firstShowtimeId,
     showtimes: Array.isArray(m.showtimes) ? m.showtimes : [],
@@ -56,7 +57,7 @@ const HomePage = () => {
 
   const [moviesList, setMoviesList] = useState(initialSortedMovies);
   const [cinemas, setCinemas] = useState(initialCachedCinemas ? [resolveCanonicalCinema(initialCachedCinemas)] : []);
-  const [loading, setLoading] = useState(initialSortedMovies.length === 0);
+  const [movieStatus, setMovieStatus] = useState(initialCachedMovies ? 'ready' : 'loading');
 
   // Hero Banner Slider State
   const [heroIndex, setHeroIndex] = useState(0);
@@ -72,34 +73,37 @@ const HomePage = () => {
 
   useEffect(() => {
     let isMounted = true;
-    const fetchInitialData = async () => {
+    let timer;
+    const fetchMovies = async () => {
+      let nextDelay = 60000;
       try {
-        if (initialSortedMovies.length === 0) setLoading(true);
-        const [rawMovies, rawCinemas] = await Promise.all([
-          getMoviesCached(),
-          getCinemasCached(),
-        ]);
+        const rawMovies = await getMoviesCached();
         if (!isMounted) return;
-
-        if (Array.isArray(rawMovies)) {
-          const sortedMovies = formatAndSortMovies(rawMovies);
-          setMoviesList(sortedMovies);
-          if (sortedMovies.length > 0) {
-            setSelectedMovieId((prev) => prev || String(sortedMovies[0].id));
-          }
+        const sortedMovies = formatAndSortMovies(rawMovies);
+        setMoviesList(sortedMovies);
+        setHeroIndex(index => index < sortedMovies.length ? index : 0);
+        setMovieStatus('ready');
+        if (sortedMovies.length > 0) {
+          setSelectedMovieId(prev => prev || String(sortedMovies[0].id));
         }
-
-        const canonical = resolveCanonicalCinema(rawCinemas);
-        setCinemas([canonical]);
-        setSelectedTheater(canonical.name);
-      } catch (err) {
-        console.warn('Lỗi tải dữ liệu trang chủ từ máy chủ:', err.message);
+      } catch {
+        nextDelay = 5000;
+        if (isMounted) setMovieStatus('error');
       } finally {
-        if (isMounted) setLoading(false);
+        if (isMounted) timer = window.setTimeout(fetchMovies, nextDelay);
       }
     };
-    fetchInitialData();
-    return () => { isMounted = false; };
+    fetchMovies();
+    getCinemasCached().then(rawCinemas => {
+      if (!isMounted) return;
+      const canonical = resolveCanonicalCinema(rawCinemas);
+      setCinemas([canonical]);
+      setSelectedTheater(canonical.name);
+    }).catch(err => console.warn('Lỗi tải dữ liệu rạp từ máy chủ:', err.message));
+    return () => {
+      isMounted = false;
+      window.clearTimeout(timer);
+    };
   }, []);
 
   // Tự động chuyển phim trên banner sau mỗi 6 giây (Tạm dừng khi di chuột)
@@ -130,6 +134,7 @@ const HomePage = () => {
       {/* 1. HERO SECTION: CINEMATIC BILLBOARD BANNER WITH CAROUSEL */}
       <HomeHeroBanner
         moviesList={moviesList}
+        movieStatus={movieStatus}
         heroIndex={heroIndex}
         onPrevHero={handlePrevHero}
         onNextHero={handleNextHero}

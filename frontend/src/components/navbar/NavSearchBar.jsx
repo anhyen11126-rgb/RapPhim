@@ -218,7 +218,7 @@ const NavSearchBar = () => {
               </div>
             ) : (
               movieSearchResults.map((m) => {
-                const isComingSoon = m.status === 'COMING_SOON';
+                const isComingSoon = (m.releaseStatus || m.status) === 'COMING_SOON';
                 const displayRating = m.rating;
                 return (
                   <div

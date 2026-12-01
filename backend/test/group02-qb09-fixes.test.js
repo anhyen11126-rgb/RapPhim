@@ -99,12 +99,31 @@ after(async () => {
 });
 
 test('QB-02: GET /api/cinemas deduplicates duplicate cinema records and returns canonical flagship cinema', async () => {
+  await Cinema.updateOne({ _id: cinema._id }, { $set: { image: '' } });
+  const before = await Cinema.find().sort({ _id: 1 }).lean();
   const res = await fetch(`${url}/api/cinemas`);
   assert.equal(res.status, 200);
   const data = await res.json();
   assert.equal(data.length, 1, 'Must return only 1 deduplicated cinema');
   assert.equal(data[0].id, '6aecb03919dd0ede75638b6e');
   assert.equal(data[0].isFlagship, true);
+  const alias = before.find(item => !item.isFlagship);
+  const schedule = await fetch(`${url}/api/cinemas/${alias._id}/showtimes?view=published`);
+  assert.equal(schedule.status, 200);
+  assert.equal((await schedule.json()).cinema.id, String(cinema._id));
+  assert.deepEqual(await Cinema.find().sort({ _id: 1 }).lean(), before);
+  await Cinema.updateOne({ _id: alias._id }, {
+    $set: { archivedAt: new Date(), canonicalCinemaId: cinema._id },
+  });
+  try {
+    const archivedAlias = await fetch(`${url}/api/cinemas/${alias.slug}/showtimes?view=published`);
+    assert.equal(archivedAlias.status, 200);
+    assert.equal((await archivedAlias.json()).cinema.id, String(cinema._id));
+    const listing = await (await fetch(`${url}/api/cinemas`)).json();
+    assert.deepEqual(listing.map(item => item.id), [String(cinema._id)]);
+  } finally {
+    await Cinema.updateOne({ _id: alias._id }, { $unset: { archivedAt: '', canonicalCinemaId: '' } });
+  }
 });
 
 test('QB-09: getMovieSchedule accurately reports AVAILABLE, 88 BOOKED, 88 active HOLDING, and 88 expired HOLDING', async () => {
