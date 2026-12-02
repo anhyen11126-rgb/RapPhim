@@ -59,7 +59,7 @@ const bookingSchema = new mongoose.Schema(
     },
     priceSnapshot: {
       tickets: [{ _id: false, seatNumber: String, price: Number }],
-      combos: [{ _id: false, concessionId: mongoose.Schema.Types.ObjectId, name: String, flavor: String, quantity: Number, price: Number }],
+      combos: [{ _id: false, concessionId: mongoose.Schema.Types.ObjectId, name: String, flavor: String, quantity: Number, price: Number, stockTracked: Boolean }],
       voucherCode: String,
       discount: Number,
     },

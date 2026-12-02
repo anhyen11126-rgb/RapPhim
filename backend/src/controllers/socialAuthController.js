@@ -4,7 +4,8 @@ import jwt from 'jsonwebtoken';
 import AdminUser from '../models/AdminUser.js';
 import User from '../models/User.js';
 import SocialLoginGrant from '../models/SocialLoginGrant.js';
-import { consumeDeliveredOtp, generateAndSendEmailOtp, phoneVariants, resolveUserTier } from './authController.js';
+import { phoneVariants, resolveUserTier } from './authController.js';
+import { consumeDeliveredOtp, generateAndSendEmailOtp, respondOtpSendError } from '../services/emailOtpService.js';
 import { authorizationUrl, providerConfig, providers, verifiedIdentity } from '../services/socialOAuth.js';
 
 const audience = 'davenor-social-oauth-state';
@@ -136,8 +137,12 @@ export async function completeSocialLogin(req, res) {
     }
     if (action === 'inspect') return res.json({ step: 'enroll', email: grant.email });
     if (action === 'send-otp') {
-      const { emailSent, otpRecord } = await generateAndSendEmailOtp({ email: grant.email, type: 'social_register' });
-      return emailSent && otpRecord ? res.json({ sent: true }) : res.status(503).json({ message: 'Không thể gửi mã xác minh email.' });
+      try {
+        await generateAndSendEmailOtp({ email: grant.email, type: 'social_register' });
+        return res.json({ sent: true });
+      } catch (error) {
+        return respondOtpSendError(res, error);
+      }
     }
     if (action !== 'enroll') return expired();
     const phones = typeof phone === 'string' && phone.length <= 32 ? phoneVariants(phone) : [];

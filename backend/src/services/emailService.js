@@ -1,0 +1,70 @@
+import nodemailer from 'nodemailer';
+
+export async function sendOtpEmail({ email, type, code: otpCode, user, pass }) {
+  const subject =
+    type === 'reset_password'
+      ? "[D'AVENOR CINEMA] Mã OTP Khôi phục mật khẩu tài khoản"
+      : "[D'AVENOR CINEMA] Mã OTP Xác thực kích hoạt tài khoản";
+
+  const title =
+    type === 'reset_password'
+      ? 'Khôi phục mật khẩu tài khoản'
+      : 'Xác thực kích hoạt tài khoản';
+
+  const introText =
+    type === 'reset_password'
+      ? "Bạn vừa gửi yêu cầu đặt lại mật khẩu cho tài khoản tại D'AVENOR CINEMA."
+      : "Chào mừng bạn gia nhập D'AVENOR CINEMA! Để hoàn tất kích hoạt tài khoản hội viên:";
+
+  const htmlBody = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background-color: #0b0f19; color: #e2e8f0; padding: 32px 24px; border-radius: 20px; border: 1px solid #1e293b;">
+      <div style="text-align: center; margin-bottom: 24px;">
+        <h1 style="color: #3b82f6; font-size: 22px; margin: 0; font-weight: 900; letter-spacing: 2px;">D'AVENOR CINEMA</h1>
+        <p style="color: #94a3b8; font-size: 11px; margin: 4px 0 0; text-transform: uppercase; letter-spacing: 1px;">Hệ thống rạp chiếu phim kỹ thuật số</p>
+      </div>
+
+      <div style="background-color: #111827; padding: 26px 20px; border-radius: 16px; border: 1px solid #1f293d; text-align: center;">
+        <h2 style="color: #ffffff; font-size: 18px; margin-top: 0; font-weight: 800;">${title}</h2>
+        <p style="color: #cbd5e1; font-size: 13px; line-height: 1.6; margin: 8px 0 20px;">
+          ${introText}<br/>Vui lòng sử dụng mã xác thực OTP 6 chữ số dưới đây:
+        </p>
+
+        <div style="margin: 20px auto; max-width: 280px; background: linear-gradient(135deg, rgba(37,99,235,0.15), rgba(245,158,11,0.1)); border: 1px dashed #3b82f6; padding: 16px; border-radius: 12px;">
+          <span style="font-size: 10px; color: #93c5fd; text-transform: uppercase; font-weight: bold; display: block; margin-bottom: 6px;">Mã OTP của bạn (Hiệu lực 5 phút):</span>
+          <div style="font-size: 36px; font-weight: 900; letter-spacing: 8px; color: #fbbf24; font-family: monospace;">
+            ${otpCode}
+          </div>
+        </div>
+
+        <p style="color: #94a3b8; font-size: 11px; line-height: 1.5; margin: 16px 0 0; border-top: 1px solid #1e293b; padding-top: 12px;">
+          ⚠️ <em>Lưu ý: Tuyệt đối không chia sẻ mã này cho bất kỳ ai. Nhân viên D'AVENOR CINEMA không bao giờ yêu cầu cung cấp mã OTP của bạn.</em>
+        </p>
+      </div>
+
+      <div style="text-align: center; margin-top: 24px; color: #64748b; font-size: 11px; line-height: 1.5;">
+        Nếu bạn không thực hiện yêu cầu này, vui lòng bỏ qua email.<br/>
+        © 2026 D'AVENOR CINEMA Entertainment Group.
+      </div>
+    </div>
+  `;
+
+
+  const transport = nodemailer.createTransport({
+    host: 'smtp.gmail.com',
+    port: 465,
+    secure: true,
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
+    auth: { user, pass },
+  });
+  const info = await transport.sendMail({
+    from: { name: "D'AVENOR CINEMA", address: user },
+    to: { address: email, name: '' },
+    subject,
+    html: htmlBody,
+  });
+  if (!info.accepted.includes(email)) {
+    throw Object.assign(new Error('SMTP recipient rejected'), { code: 'EENVELOPE' });
+  }
+}

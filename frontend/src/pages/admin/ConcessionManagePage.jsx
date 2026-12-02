@@ -5,7 +5,6 @@ import api from '../../services/api';
 import {
   resolveConcessionImage,
   resolveConcessionBadge,
-  deduplicateConcessions,
 } from '../../utils/visualResolver';
 
 const IMAGE_PRESETS = [
@@ -16,17 +15,16 @@ const IMAGE_PRESETS = [
   { label: '🧊 Nước Ngọt Coca / Fanta / Sprite', url: '/images/combos/soda-drinks.png' },
 ];
 
+const emptyForm = { name: '', price: 89000, description: '', category: 'COMBO',
+  image: '/images/combos/combo-solo.png', stock: '', isActive: true };
+
 const ConcessionManagePage = () => {
   const [concessions, setConcessions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
 
-  const [formData, setFormData] = useState({
-    name: '',
-    price: 89000,
-    description: '',
-    image: '/images/combos/combo-solo.png',
-  });
+  const [formData, setFormData] = useState(emptyForm);
+  const [editing, setEditing] = useState(null);
 
   useEffect(() => {
     fetchConcessions();
@@ -36,12 +34,7 @@ const ConcessionManagePage = () => {
     try {
       setLoading(true);
       const res = await api.get('/admin/concessions');
-      const cleaned = deduplicateConcessions(res.data || []).map((c) => ({
-        ...c,
-        image: resolveConcessionImage(c),
-        badge: resolveConcessionBadge(c),
-      }));
-      setConcessions(cleaned);
+      setConcessions(res.data || []);
     } catch (err) {
       console.error('Lỗi khi tải bắp nước:', err);
     } finally {
@@ -49,26 +42,33 @@ const ConcessionManagePage = () => {
     }
   };
 
-  const handleCreate = async (e) => {
+  const openForm = (item = null) => {
+    setEditing(item);
+    setFormData(item ? { ...item, stock: item.stock ?? '' } : emptyForm);
+    setIsModalOpen(true);
+  };
+
+  const handleSave = async (e) => {
     e.preventDefault();
     try {
-      const finalImg = resolveConcessionImage(formData);
-      await api.post('/admin/concessions', {
+      const payload = {
         ...formData,
-        image: finalImg,
-        imageUrl: finalImg,
-      });
-      alert('Thêm gói bắp nước mới thành công!');
+        stock: formData.stock === '' ? null : Number(formData.stock),
+      };
+      if (editing) {
+        await api.put(`/admin/concessions/${editing.id}`, { ...payload, expectedStock: editing.stock });
+      } else {
+        await api.post('/admin/concessions', payload);
+      }
+      alert(editing ? 'Đã cập nhật món bắp nước.' : 'Thêm gói bắp nước mới thành công!');
       setIsModalOpen(false);
-      setFormData({
-        name: '',
-        price: 89000,
-        description: '',
-        image: '/images/combos/combo-solo.png',
-      });
       fetchConcessions();
     } catch (err) {
-      alert('Lỗi tạo bắp nước: ' + (err.response?.data?.message || err.message));
+      alert(err.response?.data?.message || 'Không thể lưu món bắp nước.');
+      if (err.response?.status === 409) {
+        setIsModalOpen(false);
+        fetchConcessions();
+      }
     }
   };
 
@@ -102,7 +102,7 @@ const ConcessionManagePage = () => {
               </p>
             </div>
             <button
-              onClick={() => setIsModalOpen(true)}
+              onClick={() => openForm()}
               className="bg-red-600 hover:bg-red-700 text-white font-bold px-4 py-2.5 rounded-xl text-xs sm:text-sm flex items-center space-x-2 transition-all shadow-lg shadow-red-600/20 cursor-pointer"
             >
               <span>➕</span>
@@ -118,7 +118,7 @@ const ConcessionManagePage = () => {
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
               {concessions.map((c) => {
-                const imgSrc = resolveConcessionImage(c);
+                const imgSrc = c.image || resolveConcessionImage(c);
                 const badgeText = resolveConcessionBadge(c);
                 return (
                   <div
@@ -148,9 +148,17 @@ const ConcessionManagePage = () => {
                         <p className="text-xs text-slate-400 mt-1 line-clamp-2 leading-relaxed">
                           {c.description || 'Combo bắp nước chuẩn vị rạp chiếu phim.'}
                         </p>
+                        <p className="text-xs text-slate-400 mt-1">
+                          {c.isActive ? (c.stock === 0 ? 'Hết hàng' : 'Đang bán') : 'Ngừng bán'}
+                          {c.stock != null ? ` · Tồn kho ${c.stock}` : ' · Không theo dõi tồn kho'}
+                        </p>
                       </div>
 
-                      <div className="pt-3 border-t border-slate-800/80 flex items-center justify-end">
+                      <div className="pt-3 border-t border-slate-800/80 flex items-center justify-end gap-2">
+                        <button type="button" onClick={() => openForm(c)}
+                          className="text-xs text-slate-300 px-3 py-1.5 rounded-lg border border-slate-700 cursor-pointer">
+                          Chỉnh sửa
+                        </button>
                         <button
                           onClick={() => handleDelete(c.id || c._id, c.name)}
                           className="text-xs text-red-400 hover:text-red-300 px-3 py-1.5 rounded-lg hover:bg-red-950/40 border border-red-500/20 transition-all font-semibold cursor-pointer"
@@ -170,7 +178,7 @@ const ConcessionManagePage = () => {
             <div className="fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
               <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full p-6 shadow-2xl text-white">
                 <div className="flex items-center justify-between pb-4 border-b border-slate-800 mb-4">
-                  <h3 className="text-lg font-bold text-white">Thêm Combo Bắp Nước Mới</h3>
+                  <h3 className="text-lg font-bold text-white">{editing ? 'Chỉnh sửa Combo Bắp Nước' : 'Thêm Combo Bắp Nước Mới'}</h3>
                   <button
                     onClick={() => setIsModalOpen(false)}
                     className="text-slate-400 hover:text-white text-lg font-bold cursor-pointer"
@@ -179,7 +187,30 @@ const ConcessionManagePage = () => {
                   </button>
                 </div>
 
-                <form onSubmit={handleCreate} className="space-y-4 text-xs">
+                <form onSubmit={handleSave} className="space-y-4 text-xs">
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="block text-slate-300 font-semibold">
+                      Loại món
+                      <select value={formData.category} onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                        className="mt-1 w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2">
+                        <option value="COMBO">Combo</option>
+                        <option value="POPCORN">Bắp rang</option>
+                        <option value="DRINK">Nước uống</option>
+                      </select>
+                    </label>
+                    <label className="block text-slate-300 font-semibold">
+                      Tồn kho
+                      <input type="number" min="0" step="1" placeholder="Không theo dõi" value={formData.stock}
+                        onChange={(e) => setFormData({ ...formData, stock: e.target.value })}
+                        className="mt-1 w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2" />
+                    </label>
+                    <label className="flex items-center gap-2 text-slate-300 font-semibold">
+                      <input type="checkbox" checked={formData.isActive}
+                        onChange={(e) => setFormData({ ...formData, isActive: e.target.checked })} />
+                      Đang bán
+                    </label>
+                  </div>
+
                   <div>
                     <label className="block text-slate-300 font-semibold mb-1">Tên món / Combo *</label>
                     <input
@@ -196,7 +227,7 @@ const ConcessionManagePage = () => {
                     <label className="block text-slate-300 font-semibold mb-1">Giá bán (VNĐ) *</label>
                     <input
                       type="number"
-                      step="5000"
+                      step="1"
                       min="10000"
                       required
                       value={formData.price}
@@ -252,7 +283,7 @@ const ConcessionManagePage = () => {
                       type="submit"
                       className="px-5 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold shadow-lg shadow-red-600/30 cursor-pointer"
                     >
-                      Thêm vào thực đơn
+                      {editing ? 'Lưu thay đổi' : 'Thêm vào thực đơn'}
                     </button>
                   </div>
                 </form>

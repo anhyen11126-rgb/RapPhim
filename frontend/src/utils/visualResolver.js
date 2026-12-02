@@ -39,24 +39,6 @@ export const resolveConcessionBadge = (c = {}) => {
   return 'SNACK GIÒN TAN';
 };
 
-export const deduplicateConcessions = (items = []) => {
-  if (!Array.isArray(items) || items.length <= 5) return items;
-  const names = items.map((x) => x.name || x.title || '');
-  return items.filter((item) => {
-    const n = item.name || item.title || '';
-    if (n === 'Combo Couple (1 Bắp Lớn + 2 Nước)' && names.includes('Combo Đôi Cinema (2 Người)')) {
-      return false;
-    }
-    if (n === 'Bắp Rang Bơ (Ngọt/Phô Mai)' && names.includes('Bắp Rang Bơ (Ngọt / Phô Mai / Caramel)')) {
-      return false;
-    }
-    if (n === 'Nước Ngọt Coca-Cola (L)' && names.includes('Nước Ngọt Coca-Cola / Sprite / Fanta (Size L)')) {
-      return false;
-    }
-    return true;
-  });
-};
-
 export const resolvePromotionVisuals = (p = {}) => {
   const title = (p.title || '').toLowerCase();
   const rawImg = p.image || '';

@@ -14,6 +14,7 @@ import authRoutes from '../src/routes/authRoutes.js';
 import movieRoutes from '../src/routes/movieRoutes.js';
 import showtimeRoutes from '../src/routes/showtimeRoutes.js';
 import cinemaRoutes from '../src/routes/cinemaRoutes.js';
+import concessionRoutes from '../src/routes/concessionRoutes.js';
 import AdminUser from '../src/models/AdminUser.js';
 import Booking from '../src/models/Booking.js';
 import Cinema from '../src/models/Cinema.js';
@@ -135,6 +136,7 @@ before(async () => {
   app.use('/movies', movieRoutes);
   app.use('/showtimes', showtimeRoutes);
   app.use('/cinemas', cinemaRoutes);
+  app.use('/concessions', concessionRoutes);
   server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   url = 'http://127.0.0.1:' + server.address().port;
@@ -440,6 +442,81 @@ async function checkout(slot, account, seatNumbers, overrides = {}, key) {
     },
   });
 }
+
+test('global concession catalog and tracked inventory work across nine rooms', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-03T09:00:00+07:00') });
+  const config = { name: 'Current Admin combo', price: 89000, category: 'COMBO', stock: 10, isActive: true,
+    image: '/images/combos/combo-family.png' };
+  const create = fields => request('/admin/concessions', { account: admin, method: 'POST', data: { ...config, ...fields } });
+  const current = await create();
+  assert.equal(current.status, 201);
+  const inactive = await create({ name: 'Stopped combo', isActive: false });
+  const empty = await create({ name: 'Sold-out combo', stock: 0 });
+  const roomTypes = ['IMAX Laser', 'Dolby Atmos', 'Gold Class'];
+  const rooms = await Room.create(Array.from({ length: 9 }, (_, index) => ({
+    name: 'Concessions fixture room ' + index, cinemaId: cinema._id, roomNumber: index + 1,
+    roomType: roomTypes[Math.floor(index / 3)],
+  })));
+  const slots = await Showtime.create(rooms.map(room => ({
+    movieId: movie._id, cinemaId: cinema._id, roomId: room._id, roomName: room.name,
+    startTime: new Date(Date.now() + 48 * 3600000), price: 130000,
+  })));
+  const slotIds = slots.map(slot => slot._id);
+  try {
+    await ShowtimeSeat.insertMany(slots.flatMap(slot => [1, 2].map(col => ({
+      showtimeId: slot._id, roomId: slot.roomId, row: 'A', col, seatNumber: 'A' + col, type: 'STANDARD',
+    }))));
+    const edit = {
+      ...config, name: 'Updated Admin combo', image: '/images/combos/combo-solo.png', price: 91000, expectedStock: 10,
+    };
+    const url = '/admin/concessions/' + current.data.id;
+    assert.equal((await request(url, { account: first, method: 'PUT', data: edit })).status, 403);
+    assert.equal((await request(url, { account: admin, method: 'PUT', data: edit })).status, 200);
+    const stopped = new Set([inactive.data.id, empty.data.id]);
+    const adminMenu = await request('/admin/concessions', { account: admin });
+    assert.equal(adminMenu.data.filter(item => stopped.has(item.id)).length, 2);
+    let lastOrder;
+    for (const [index, slot] of slots.entries()) {
+      const menu = await request('/concessions?showtimeId=' + slot.id);
+      assert.equal(menu.status, 200);
+      assert.ok(menu.data.every(item => !stopped.has(item.id)));
+      const item = menu.data.find(item => item.id === current.data.id);
+      assert.equal(item.name, edit.name);
+      assert.equal(item.image, edit.image);
+      assert.equal(item.price, edit.price);
+      assert.equal(item.stock, index === 0 ? 10 : 9 - index);
+      const options = { combos: [{ id: item.id, quantity: index === 0 ? 2 : 1 }], popcornFlavor: 'caramel' };
+      const key = randomUUID();
+      const result = await checkout(slot, first, ['A1'], options, key);
+      assert.equal(result.status, 201, JSON.stringify(result.data));
+      const { booking } = result.data;
+      const line = booking.priceSnapshot.combos[0];
+      assert.deepEqual([line.price, line.flavor, line.quantity], [96000, 'caramel', options.combos[0].quantity]);
+      assert.equal(booking.totalAmount, booking.priceSnapshot.tickets[0].price + line.price * line.quantity);
+      lastOrder = { booking, key, options };
+    }
+    const lastSlot = slots.at(-1);
+    const stockConflict = await checkout(lastSlot, second, ['A2'], lastOrder.options);
+    assert.equal(stockConflict.status, 409);
+    assert.equal(stockConflict.data.code, 'CONCESSION_UNAVAILABLE');
+    assert.equal(await ShowtimeSeat.exists({ showtimeId: lastSlot._id, seatNumber: 'A2', status: 'AVAILABLE' }).then(Boolean), true);
+    assert.equal((await request('/concessions')).data.some(item => item.id === current.data.id), false);
+    const replay = await checkout(lastSlot, first, ['A1'], lastOrder.options, lastOrder.key);
+    assert.equal(replay.data.booking.id, lastOrder.booking.id);
+    const cancelled = await request('/bookings/' + lastOrder.booking.id + '/cancel', { account: first, method: 'POST' });
+    assert.equal(cancelled.status, 200);
+    assert.equal((await request('/concessions')).data.find(item => item.id === current.data.id).stock, 1);
+    assert.equal((await request(url, { account: admin, method: 'PUT', data: edit })).status, 409);
+  } finally {
+    await Promise.all([
+      Booking.deleteMany({ showtimeId: { $in: slotIds } }),
+      ShowtimeSeat.deleteMany({ showtimeId: { $in: slotIds } }),
+      Showtime.deleteMany({ _id: { $in: slotIds } }),
+      Room.deleteMany({ _id: { $in: rooms.map(room => room._id) } }),
+      Concession.deleteMany({ _id: { $in: [current.data.id, inactive.data.id, empty.data.id] } }),
+    ]);
+  }
+});
 
 test('admin routes require a valid admin account and reject expired tokens', { skip }, async () => {
   const route = '/admin/bookings';

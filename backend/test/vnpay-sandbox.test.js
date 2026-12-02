@@ -9,6 +9,7 @@ import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import Booking from '../src/models/Booking.js';
 import AdminUser from '../src/models/AdminUser.js';
 import Cinema from '../src/models/Cinema.js';
+import Concession from '../src/models/Concession.js';
 import Movie from '../src/models/Movie.js';
 import Room from '../src/models/Room.js';
 import Showtime from '../src/models/Showtime.js';
@@ -74,11 +75,11 @@ async function createSlot(startTime = new Date(Date.now() + 2 * 86400000)) {
   })));
   return slot;
 }
-async function start(slot, account = user, key = randomUUID()) {
+async function start(slot, account = user, key = randomUUID(), combos = []) {
   const response = await http(url + '/bookings/checkout', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: auth(account), 'Idempotency-Key': key },
     body: JSON.stringify({ showtimeId: slot.id, seatNumbers: ['A1'], customerName: account.name,
-      customerPhone: account.phone, paymentMethod: 'VNPAY' }),
+      customerPhone: account.phone, paymentMethod: 'VNPAY', combos }),
   });
   if (response.status !== 202) return { code: response.status };
   const { payment } = await response.json();
@@ -96,6 +97,24 @@ function callback(intent, transaction, overrides = {}) {
   return params;
 }
 const ipn = params => http(url + '/payments/vnpay/ipn?' + params).then(response => response.json());
+
+test('Sandbox claims combo stock only after verification and refunds a paid order with no stock', async () => {
+  const item = await Concession.create({ name: 'Sandbox stock fixture', price: 40000, stock: 1 });
+  const firstSlot = await createSlot();
+  const secondSlot = await createSlot();
+  const combos = [{ id: item.id, quantity: 1 }];
+  const winner = await start(firstSlot, user, randomUUID(), combos);
+  const rivalIntent = await start(secondSlot, rival, randomUUID(), combos);
+  assert.equal((await Concession.findById(item.id)).stock, 1);
+  await ipn(callback(winner, '901'));
+  assert.equal((await PaymentIntent.findById(winner.id)).status, 'ISSUED');
+  assert.equal((await Concession.findById(item.id)).stock, 0);
+  await ipn(callback(rivalIntent, '902'));
+  assert.equal((await PaymentIntent.findById(rivalIntent.id)).status, 'REFUND_REQUIRED');
+  assert.equal(await Booking.countDocuments({ showtimeId: secondSlot.id }), 0);
+  assert.equal((await PaymentRefund.findOne({ intentId: rivalIntent.id })).amount, rivalIntent.amount);
+  await PaymentRefund.deleteMany({ intentId: rivalIntent.id });
+});
 
 test('PAY-01/05/06/07/08/09/10/12/17/20: signed callbacks, no holds, concurrency and verified issuance', async () => {
   const slot = await createSlot();

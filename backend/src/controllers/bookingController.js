@@ -5,6 +5,7 @@ import { checkoutMode, simulatePayment } from '../services/payment/paymentMode.j
 import { getCancellationRefundUpdate } from '../services/bookingRefundService.js';
 import Room from '../models/Room.js';
 import Concession from '../models/Concession.js';
+import { claimConcessions, ConcessionUnavailable, releaseConcessions } from '../services/concessionInventory.js';
 import { calculatePricesFromConfig, ensurePricingConfig } from '../services/pricingConfigService.js';
 import { resolveVoucher } from './promotionController.js';
 import { businessDate, isMovieInReleaseWindow, startsAfterSalesMonth } from '../services/bookingPolicy.js';
@@ -78,6 +79,10 @@ async function releaseSeats(booking, session) {
 }
 
 function bookingWriteError(res, error) {
+  if (error instanceof ConcessionUnavailable) {
+    return res.status(409).json({ success: false, code: 'CONCESSION_UNAVAILABLE',
+      message: 'Combo đã hết hàng hoặc ngừng bán. Vui lòng cập nhật lựa chọn.' });
+  }
   if (error.code === 'SIMULATED_PAYMENT_DECLINED') {
     return res.status(402).json({ success: false, code: error.code, message: error.message });
   }
@@ -115,7 +120,7 @@ export const checkoutBooking = async (req, res) => {
       !Array.isArray(combos) ||
       !combos.every(combo => mongoose.isObjectIdOrHexString(combo?.id) &&
         Number.isSafeInteger(combo.quantity) && combo.quantity > 0) ||
-      new Set(combos.map(combo => combo.id)).size !== combos.length
+      new Set(combos.map(combo => String(combo.id).toLowerCase())).size !== combos.length
     ) {
       return res.status(400).json({
         success: false,
@@ -189,9 +194,11 @@ export const checkoutBooking = async (req, res) => {
       Concession.find({ _id: { $in: combos.map(combo => combo.id) } }).lean(),
       ensurePricingConfig(),
     ]);
-    if (seatDocs.length !== normalizedSeats.length || comboDocs.length !== combos.length) {
-      return res.status(400).json({ success: false, message: 'Ghế hoặc combo không hợp lệ.' });
+    if (seatDocs.length !== normalizedSeats.length) {
+      return res.status(400).json({ success: false, message: 'Ghế không hợp lệ.' });
     }
+    if (comboDocs.length !== combos.length) throw new ConcessionUnavailable();
+    const quantities = new Map(combos.map(combo => [String(combo.id).toLowerCase(), combo.quantity]));
     const prices = calculatePricesFromConfig(
       { ...targetShowtime.toObject(), room: activeRoom, roomType: activeRoom.roomType },
       pricingConfig
@@ -203,7 +210,7 @@ export const checkoutBooking = async (req, res) => {
       return {
         concessionId: combo._id, name: combo.name, flavor,
         price: combo.price + (flavor === 'caramel' ? 5000 : 0),
-        quantity: combos.find(selection => selection.id === String(combo._id)).quantity,
+        quantity: quantities.get(String(combo._id)),
       };
     });
     const subtotal = ticketLines.reduce((sum, ticket) => sum + ticket.price, 0)
@@ -249,6 +256,8 @@ export const checkoutBooking = async (req, res) => {
       isCheckedIn: false,
     };
     if (sandbox) {
+      if (comboDocs.some(combo => combo.isActive === false
+        || (combo.stock != null && combo.stock < quantities.get(String(combo._id))))) throw new ConcessionUnavailable();
       if (paymentMethod !== 'VNPAY' || !requestKey || ticket.totalAmount <= 0) return res.sendStatus(400);
       if (targetShowtime.cancelledAt || seatDocs.some(seat => String(seat.roomId) !== String(targetShowtime.roomId) || (seat.status !== 'AVAILABLE' && !(seat.status === 'HOLDING' && seat.holdExpiresAt && seat.holdExpiresAt <= now)))) return res.sendStatus(409);
       const payment = await createIntent({
@@ -268,8 +277,10 @@ export const checkoutBooking = async (req, res) => {
       }
       await assertSellableShowtime(targetShowtime, session);
       const payment = simulatePayment(ticket.totalAmount);
+      const claimedCombos = await claimConcessions(comboLines, session);
       await claimSeats(stId, targetShowtime.roomId, normalizedSeats, tempBookingId, session);
-      const [created] = await Booking.create([{ ...ticket, _id: tempBookingId, bookingCode, requestSignature, qrToken, ...payment }], { session });
+      const priceSnapshot = { ...ticket.priceSnapshot, combos: claimedCombos };
+      const [created] = await Booking.create([{ ...ticket, priceSnapshot, _id: tempBookingId, bookingCode, requestSignature, qrToken, ...payment }], { session });
       return created;
     });
 
@@ -441,6 +452,7 @@ export const cancelBooking = async (req, res) => {
         : getCancellationRefundUpdate(current);
       await Booking.updateOne(match, { $set: { status: 'CANCELLED', qrToken: null, ...refund } }, { session });
       await releaseSeats(current, session);
+      await releaseConcessions(current.priceSnapshot?.combos ?? [], session);
       return {
         refundAmount: Object.hasOwn(refund, 'refundAmount') ? refund.refundAmount : current.refundAmount ?? null,
         refundStatus: refund.refundStatus ?? current.refundStatus,

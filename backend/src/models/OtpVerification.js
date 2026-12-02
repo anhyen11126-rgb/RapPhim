@@ -5,6 +5,7 @@ const otpVerificationSchema = new mongoose.Schema(
     email: {
       type: String,
       required: true,
+      select: false,
       lowercase: true,
       trim: true,
       index: true,
@@ -20,13 +21,15 @@ const otpVerificationSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['PENDING', 'VERIFIED', 'EXPIRED'],
+      enum: ['PENDING', 'VERIFIED', 'EXPIRED', 'USED'],
       default: 'PENDING',
     },
     emailSent: {
       type: Boolean,
       default: false,
     },
+    generation: { type: String },
+    attempts: { type: Number, default: 0 },
     senderEmail: {
       type: String,
       default: 'rapphim265@gmail.com',

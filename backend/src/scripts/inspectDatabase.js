@@ -111,11 +111,8 @@ async function inspectDb() {
     console.log('\n');
 
     // 11. Mã OTP (otpverifications)
-    const otps = await db.collection('otpverifications').find({}).toArray();
-    console.log(`--- CHI TIẾT [otpverifications] (${otps.length} bản ghi OTP) ---`);
-    otps.forEach((o, i) => {
-      console.log(`  ${i + 1}. Email: ${o.email} | OTP: ${o.otp} | Mục đích: ${o.purpose} | Hết hạn: ${o.expiresAt} | Đã dùng: ${o.isUsed}`);
-    });
+    const otpCount = await db.collection('otpverifications').countDocuments();
+    console.log(`--- [otpverifications] (${otpCount} bản ghi OTP) ---`);
     console.log('\n');
 
     // 12. Cấu hình bảng giá (ticketpricingconfigs)

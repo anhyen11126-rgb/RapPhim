@@ -4,11 +4,7 @@ import api from '../../services/api';
 import CheckoutCombos from '../../components/checkout/CheckoutCombos';
 import CheckoutPaymentMethods from '../../components/checkout/CheckoutPaymentMethods';
 import CheckoutOrderSummary from '../../components/checkout/CheckoutOrderSummary';
-import {
-  resolveConcessionImage,
-  resolveConcessionBadge,
-  deduplicateConcessions,
-} from '../../utils/visualResolver';
+import { resolveConcessionImage, resolveConcessionBadge } from '../../utils/visualResolver';
 import { resolveCanonicalRoomType } from '../../utils/pricing';
 
 const CheckoutPage = () => {
@@ -138,6 +134,9 @@ const CheckoutPage = () => {
   // Danh mục bắp nước tải từ Database
   const [concessions, setConcessions] = useState([]);
   const [comboQuantities, setComboQuantities] = useState({});
+  const [catalogStatus, setCatalogStatus] = useState('loading');
+  const [catalogRefresh, setCatalogRefresh] = useState(0);
+  const refreshCatalog = () => setCatalogRefresh(value => value + 1);
 
   // Mã giảm giá voucher
   const [voucherCode, setVoucherCode] = useState('');
@@ -177,35 +176,52 @@ const CheckoutPage = () => {
   const [showQRModal, setShowQRModal] = useState(false);
 
   useEffect(() => {
-    fetchConcessions();
-  }, []);
-
-  const fetchConcessions = async () => {
-    try {
-      const res = await api.get('/concessions');
-      if (res.data && Array.isArray(res.data) && res.data.length > 0) {
-        const cleaned = deduplicateConcessions(res.data);
-        const mapped = cleaned.map((c) => ({
+    const request = new AbortController();
+    let loading = false;
+    async function load() {
+      if (loading) return;
+      loading = true;
+      try {
+        const { data } = await api.get('/concessions', { signal: request.signal });
+        if (request.signal.aborted) return;
+        if (!Array.isArray(data)) throw new Error('Invalid concessions response');
+        const mapped = data.map((c) => ({
           id: c.id || c._id,
           title: c.name,
           category: c.category,
           badge: resolveConcessionBadge(c),
           desc: c.description || "Sản phẩm phục vụ nóng giòn tại quầy D'AVENOR Express.",
           price: c.price,
-          oldPrice: Math.round(c.price * 1.25),
-          image: resolveConcessionImage(c),
+          image: c.image || c.imageUrl || resolveConcessionImage(c),
+          stock: c.stock,
         }));
         setConcessions(mapped);
+        setComboQuantities(previous => Object.fromEntries(mapped
+          .map(item => [item.id, Math.min(previous[item.id] || 0, item.stock ?? Infinity)])
+          .filter(([, quantity]) => quantity > 0)));
+        setCatalogStatus('ready');
+      } catch {
+        if (!request.signal.aborted) setCatalogStatus('error');
+      } finally {
+        loading = false;
       }
-    } catch (err) {
-      console.warn('Lỗi tải danh mục bắp nước từ DB:', err);
     }
-  };
+    load();
+    const timer = window.setInterval(load, 15000);
+    window.addEventListener('focus', load);
+    return () => {
+      request.abort();
+      window.clearInterval(timer);
+      window.removeEventListener('focus', load);
+    };
+  }, [catalogRefresh]);
 
   const handleQuantityChange = (id, delta) => {
+    const item = concessions.find(combo => combo.id === id);
+    if (!item) return;
     setComboQuantities((prev) => {
       const current = prev[id] || 0;
-      const nextVal = Math.max(0, current + delta);
+      const nextVal = Math.max(0, Math.min(current + delta, item.stock ?? Infinity));
       return { ...prev, [id]: nextVal };
     });
   };
@@ -310,7 +326,9 @@ const CheckoutPage = () => {
 
         // Nếu ghế bị xung đột do khách khác vừa mua trước (HTTP 409 Conflict)
         // Đưa khách quay lại trang chọn ghế để cập nhật lại sơ đồ ghế mới nhất
-        if (apiErr.response?.status === 409) {
+        if (apiErr.response?.data?.code === 'CONCESSION_UNAVAILABLE') {
+          refreshCatalog();
+        } else if (apiErr.response?.status === 409) {
           goBackToSeats();
         }
         return;
@@ -453,6 +471,8 @@ const CheckoutPage = () => {
               concessions={concessions}
               comboQuantities={comboQuantities}
               onQuantityChange={handleQuantityChange}
+              catalogStatus={catalogStatus}
+              onReload={refreshCatalog}
             />
           </div>
 

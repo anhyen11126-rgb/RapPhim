@@ -32,10 +32,10 @@ import {
   resolveCanonicalRoomType,
   resolvePricingFormatKey,
 } from '../utils/roomLayoutConfig.js';
-import { ensureCleanConcessions, resolveConcessionVisuals } from './concessionController.js';
+import { serializeConcession } from './concessionController.js';
 import { ensureCleanPromotions, resolvePromotionVisuals } from './promotionController.js';
 import { resolveCinemaImage, DEFAULT_CINEMA_BANNER } from './cinemaController.js';
-import { generateAndSendEmailOtp } from './authController.js';
+import { generateAndSendEmailOtp, isOtpEmail, respondOtpSendError } from '../services/emailOtpService.js';
 import {
   computeShowtimeLifecycle,
   DEFAULT_CLEANING_MINUTES,
@@ -2289,41 +2289,56 @@ export const deleteAdminUser = async (req, res) => {
 };
 
 // ==================== QUẢN LÝ BẮP NƯỚC ====================
-export const getAdminConcessions = async (req, res) => {
+export const getAdminConcessions = async (_req, res) => {
   try {
-    await ensureCleanConcessions();
-    const concessions = await Concession.find().sort({ price: 1 }).lean();
-    res.json(
-      concessions.map((c) => {
-        const visuals = resolveConcessionVisuals(c);
-        return {
-          ...c,
-          ...visuals,
-          id: c._id.toString(),
-        };
-      })
-    );
-  } catch (error) {
-    res.status(500).json({ message: 'Lỗi lấy bắp nước', error: error.message });
+    const items = await Concession.find().sort({ price: 1, _id: 1 }).lean();
+    res.json(items.map(serializeConcession));
+  } catch {
+    res.status(500).json({ message: 'Lỗi lấy bắp nước' });
   }
 };
 
+function concessionFields(body) {
+  const { name, price, stock = null, isActive = true, category = 'COMBO', description = '', badge = '' } = body;
+  const image = body.image ?? body.imageUrl ?? '';
+  if (typeof name !== 'string' || !name.trim() || !['COMBO', 'POPCORN', 'DRINK'].includes(category)
+    || !['number', 'string'].includes(typeof price) || !Number.isSafeInteger(Number(price)) || Number(price) <= 0
+    || (stock !== null && (!Number.isSafeInteger(stock) || stock < 0))
+    || typeof isActive !== 'boolean' || ![image, description, badge].every(value => typeof value === 'string')) return null;
+  return { name: name.trim(), price: Number(price), stock, isActive, category, description, badge, image, imageUrl: image };
+}
+
 export const createConcession = async (req, res) => {
+  const fields = concessionFields(req.body || {});
+  if (!fields) return res.status(400).json({ message: 'Thông tin bắp nước không hợp lệ.' });
   try {
-    const { name, price, description, image, category, badge } = req.body;
-    const visuals = resolveConcessionVisuals({ name, image, category, badge });
-    const c = await Concession.create({
-      name,
-      price: parseFloat(price) || 50000,
-      description: description || '',
-      category: visuals.category,
-      badge: visuals.badge,
-      image: visuals.image,
-      imageUrl: visuals.imageUrl,
-    });
-    res.status(201).json({ ...c.toObject(), id: c._id.toString() });
-  } catch (error) {
-    res.status(500).json({ message: 'Lỗi tạo bắp nước', error: error.message });
+    const item = await Concession.create(fields);
+    res.status(201).json(serializeConcession(item.toObject()));
+  } catch {
+    res.status(500).json({ message: 'Lỗi tạo bắp nước' });
+  }
+};
+
+export const updateConcession = async (req, res) => {
+  const fields = concessionFields(req.body || {});
+  const expectedStock = req.body?.expectedStock;
+  if (!mongoose.isObjectIdOrHexString(req.params.id) || !fields
+    || (expectedStock != null && (!Number.isSafeInteger(expectedStock) || expectedStock < 0))) {
+    return res.status(400).json({ message: 'Thông tin bắp nước không hợp lệ.' });
+  }
+  try {
+    const filter = { _id: req.params.id, ...(expectedStock === undefined ? {} : { stock: expectedStock }) };
+    const item = await Concession.findOneAndUpdate(filter, { $set: fields },
+      { returnDocument: 'after', runValidators: true }).lean();
+    if (!item) {
+      if (await Concession.exists({ _id: req.params.id })) {
+        return res.status(409).json({ message: 'Tồn kho vừa thay đổi. Vui lòng tải lại món trước khi cập nhật.' });
+      }
+      return res.status(404).json({ message: 'Không tìm thấy món bắp nước.' });
+    }
+    res.json(serializeConcession(item));
+  } catch {
+    res.status(500).json({ message: 'Lỗi cập nhật bắp nước' });
   }
 };
 
@@ -2412,33 +2427,22 @@ export const getAdminOtps = async (req, res) => {
 export const sendAdminTestOtp = async (req, res) => {
   try {
     const { email, type } = req.body;
-    if (!email || !email.trim()) {
+    if (!isOtpEmail(email)) {
       return res.status(400).json({ message: 'Vui lòng nhập địa chỉ Email nhận mã OTP' });
     }
 
-    const cleanEmail = email.toLowerCase().trim();
-
-    // Dọn dẹp các mã OTP đã hết hạn hoặc mã cũ của email này để Database luôn nhẹ
-    await OtpVerification.deleteMany({
-      $or: [
-        { expiresAt: { $lt: new Date() } },
-        { email: cleanEmail, status: 'PENDING' },
-        { status: 'EXPIRED' },
-      ],
-    });
-
-    const result = await generateAndSendEmailOtp({
-      email: cleanEmail,
+    await generateAndSendEmailOtp({
+      email,
       type: type === 'reset_password' ? 'reset_password' : 'register',
     });
 
     res.status(201).json({
       success: true,
-      message: result.emailSent ? 'Đã gửi email OTP.' : 'Không gửi được email OTP.',
-      emailSent: result.emailSent,
+      message: 'Đã gửi email OTP.',
+      emailSent: true,
     });
   } catch (error) {
-    res.status(500).json({ message: 'Lỗi tạo và gửi mã OTP', error: error.message });
+    return respondOtpSendError(res, error);
   }
 };
 
@@ -2458,7 +2462,7 @@ export const clearExpiredAdminOtps = async (req, res) => {
     const result = await OtpVerification.deleteMany({
       $or: [
         { expiresAt: { $lt: now } },
-        { status: { $in: ['EXPIRED', 'VERIFIED'] } },
+        { status: { $in: ['EXPIRED', 'USED'] } },
       ],
     });
     res.json({

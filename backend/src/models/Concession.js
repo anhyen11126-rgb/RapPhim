@@ -31,6 +31,8 @@ const concessionSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    isActive: { type: Boolean, default: true },
+    stock: { type: Number, default: null, min: 0, validate: value => value === null || Number.isSafeInteger(value) },
   },
   {
     timestamps: true,

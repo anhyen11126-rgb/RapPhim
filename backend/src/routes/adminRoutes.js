@@ -36,6 +36,7 @@ import {
   deleteAdminUser,
   getAdminConcessions,
   createConcession,
+  updateConcession,
   deleteConcession,
   getAdminPromotions,
   createPromotion,
@@ -128,6 +129,7 @@ router.delete('/users/:id', authenticateAdmin, deleteAdminUser);
 // Quản lý Bắp nước
 router.get('/concessions', authenticateAdmin, getAdminConcessions);
 router.post('/concessions', authenticateAdmin, createConcession);
+router.put('/concessions/:id', authenticateAdmin, updateConcession);
 router.delete('/concessions/:id', authenticateAdmin, deleteConcession);
 
 // Quản lý Khuyến mãi & Voucher

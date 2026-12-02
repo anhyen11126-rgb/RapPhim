@@ -7,6 +7,8 @@ const CheckoutCombos = ({
   concessions,
   comboQuantities,
   onQuantityChange,
+  catalogStatus,
+  onReload,
 }) => {
   return (
     <div className="space-y-6">
@@ -64,6 +66,16 @@ const CheckoutCombos = ({
 
       {/* DANH SÁCH THẺ COMBO & BẮP NƯỚC TỪ DATABASE */}
       <div className="space-y-4">
+        {catalogStatus === 'loading' && <p role="status" className="text-sm text-slate-400">Đang tải thực đơn bắp nước…</p>}
+        {catalogStatus === 'ready' && concessions.length === 0 && (
+          <p role="status" className="text-sm text-slate-400">Hiện chưa có combo bắp nước đang bán.</p>
+        )}
+        {catalogStatus === 'error' && (
+          <div role="status" className="flex items-center gap-3 text-sm text-slate-400">
+            <span>Chưa tải được thực đơn bắp nước.</span>
+            <button type="button" onClick={onReload} className="text-cyan-300 underline cursor-pointer">Tải lại</button>
+          </div>
+        )}
         {concessions.map((combo) => {
           const qty = comboQuantities[combo.id] || 0;
           const isAdded = qty > 0;
@@ -106,9 +118,6 @@ const CheckoutCombos = ({
                   <span className="text-base font-black text-[var(--cyan)]">
                     {combo.price.toLocaleString('vi-VN')} đ
                   </span>
-                  <span className="text-xs text-slate-500 line-through">
-                    {combo.oldPrice.toLocaleString('vi-VN')} đ
-                  </span>
                 </div>
               </div>
 
@@ -129,7 +138,8 @@ const CheckoutCombos = ({
                     <button
                       type="button"
                       onClick={() => onQuantityChange(combo.id, 1)}
-                      className="w-7 h-7 rounded-lg cinema-action text-white flex items-center justify-center font-bold text-sm transition-colors cursor-pointer"
+                      disabled={combo.stock != null && qty >= combo.stock}
+                      className="w-7 h-7 rounded-lg cinema-action text-white flex items-center justify-center font-bold text-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       +
                     </button>
