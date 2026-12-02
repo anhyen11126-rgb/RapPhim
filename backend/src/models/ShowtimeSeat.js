@@ -43,13 +43,11 @@ const showtimeSeatSchema = new mongoose.Schema(
     holdId: {
       type: String,
       default: null,
-      index: true,
     },
     holdOwnerId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       default: null,
-      index: true,
     },
     holdCreatedAt: {
       type: Date,
