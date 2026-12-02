@@ -98,7 +98,7 @@ const MoviesTab = ({
   };
 
   const renderProfitBadge = (m) => {
-    if (!m.hasExpenseData || m.profitStatus === 'INSUFFICIENT_DATA') {
+    if (m.profit == null) {
       return (
         <span className="inline-block whitespace-nowrap text-[10px] font-bold px-2 py-0.5 rounded-full border bg-amber-950/70 text-amber-300 border-amber-500/40">
           Chưa đủ dữ liệu tính lợi nhuận
@@ -286,7 +286,7 @@ const MoviesTab = ({
           </div>
           {!moviesData?.hasExpenseData ? (
             <div>
-              <span className="text-xs font-bold text-amber-300">Chưa đủ dữ liệu</span>
+              <span className="text-xs font-bold text-amber-300">Lợi nhuận tạm tính</span>
               <p className="text-[10px] text-slate-500 mt-1">Chưa ghi nhận chi phí kỳ này</p>
             </div>
           ) : rankings.topLoss ? (
@@ -374,7 +374,6 @@ const MoviesTab = ({
                 const widthRatio = Math.max(15, Math.round(((m.totalSellableSeats || 0) / maxActiveSellable) * 100));
                 const segments = [
                   { label: 'Đã bán', seats: m.showtimeBookedSeats, color: 'bg-cyan-400' },
-                  { label: 'Đang giữ', seats: m.holdingSeats, color: 'bg-amber-500' },
                   { label: 'Đóng bán', seats: m.closedUnsoldSeats, color: 'bg-slate-600' },
                   { label: 'Còn đặt được', seats: m.upcomingAvailableSeats, color: 'bg-emerald-500/50' },
                 ];
@@ -772,11 +771,11 @@ const MoviesTab = ({
                         </td>
 
                         <td className="py-3 px-2 text-center font-bold">
-                          {m.hasExpenseData && m.profitMargin != null ? `${m.profitMargin}%` : '—'}
+                          {m.profitMargin != null ? `${m.profitMargin}%` : '—'}
                         </td>
 
                         <td className="py-3 px-2 text-center font-bold">
-                          {m.hasExpenseData && m.roi != null ? `${m.roi}%` : '—'}
+                          {m.roi != null ? `${m.roi}%` : '—'}
                         </td>
 
                         <td className="py-3 px-3 text-center">{renderProfitBadge(m)}</td>

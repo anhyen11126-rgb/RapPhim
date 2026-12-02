@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import api from '../../services/api';
+import { invalidateMoviesCache } from '../../services/clientDataCache';
 
 // Các module thành phần con được tách biệt rõ ràng (tránh conflict khi nhóm cùng làm)
 import MovieHeroTrailer from '../../components/movie-detail/MovieHeroTrailer';
@@ -51,6 +52,15 @@ const MovieDetailPage = () => {
 
   const [movie, setMovie] = useState(null);
   const updateReleaseStatus = useCallback((releaseStatus) => {
+    if (releaseStatus === 'ENDED') {
+      setMovie(null);
+      setErrorState({
+        type: 'NOT_FOUND',
+        title: 'Không tìm thấy thông tin bộ phim này',
+        message: 'Phim đã kết thúc đợt chiếu.',
+      });
+      return;
+    }
     setMovie(current => current && current.releaseStatus !== releaseStatus ? { ...current, releaseStatus } : current);
   }, []);
   const [loading, setLoading] = useState(true);
@@ -213,18 +223,20 @@ const MovieDetailPage = () => {
               key={movie.id || movie._id || id}
               movie={movie}
               onScrollToBooking={scrollToBooking}
-              onRatingSync={(data) =>
+              onRatingSync={(data) => {
+                invalidateMoviesCache();
                 setMovie((prev) =>
                   prev
                     ? {
                         ...prev,
                         rating: data.rating,
                         ratingCount: data.ratingCount,
+                        verifiedRatingCount: data.verifiedRatingCount,
                         ratingBreakdown: data.ratingBreakdown,
                       }
                     : prev
-                )
-              }
+                );
+              }}
             />
           </div>
         </div>

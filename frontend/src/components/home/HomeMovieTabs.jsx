@@ -28,9 +28,9 @@ const LaurelRight = () => (
 const getMovieReleaseMonth = (movie) => monthLabel(releaseMonth(movie));
 
 const HomeMovieTabs = ({ moviesList }) => {
-  const [activeTab, setActiveTab] = useState('NOW_SHOWING');
+  const [selectedTab, setActiveTab] = useState(null);
   // Carousel State cho Phim Đang Chiếu (0: Dune 2, 1: Mai, 2: Deadpool)
-  const [activeNowShowingIndex, setActiveNowShowingIndex] = useState(1);
+  const [activeNowShowingIndex, setActiveNowShowingIndex] = useState(0);
 
   // Vòng lặp vô tận (Infinite Seamless Loop): Động theo số lượng phim thực tế (Set 1 ở chính giữa)
   const [comingSoonVirtualIndex, setComingSoonVirtualIndex] = useState(0);
@@ -56,10 +56,11 @@ const HomeMovieTabs = ({ moviesList }) => {
   const autoScrollTimerRef = useRef(null);
   const initialPositionedRef = useRef(false);
 
-  const nowShowingMovies = moviesList.filter(movie => (movie.releaseStatus || movie.status) === 'NOW_SHOWING');
+  const nowShowingMovies = moviesList.filter(movie => (movie.releaseStatus || movie.status) === 'NOW_SHOWING' && movie.saleStatus === 'OPEN_FOR_SALE');
   const comingSoonMovies = useMemo(() => moviesList
-    .filter(movie => (movie.releaseStatus || movie.status) === 'COMING_SOON')
+    .filter(movie => movie.saleStatus === 'COMING_SOON')
     .sort((a, b) => cinemaDate(a.releaseDate).localeCompare(cinemaDate(b.releaseDate))), [moviesList]);
+  const activeTab = selectedTab ?? (nowShowingMovies.length || !comingSoonMovies.length ? 'NOW_SHOWING' : 'COMING_SOON');
 
   // Vòng lặp vô tận: 3 chu kỳ lặp liên tục (Set 0, Set 1, Set 2) để cuộn không bao giờ bị đứt quãng
   const loopedMovies = useMemo(() => {
@@ -502,8 +503,8 @@ const HomeMovieTabs = ({ moviesList }) => {
           </div>
 
           {/* 3 BỘ PHIM ĐANG CHIẾU SONG SONG - CÂN ĐỐI HOÀN HẢO */}
-          <div className="relative z-10 max-w-6xl mx-auto flex flex-col md:flex-row items-center justify-center gap-4 sm:gap-5 lg:gap-6 pt-2 sm:pt-3 pb-5 sm:pb-6">
-            {nowShowingMovies.slice(0, 3).map((movie, idx) => {
+          <div className="relative z-10 max-w-6xl mx-auto flex flex-col md:flex-row flex-wrap items-center justify-center gap-4 sm:gap-5 lg:gap-6 pt-2 sm:pt-3 pb-5 sm:pb-6">
+            {nowShowingMovies.map((movie, idx) => {
               const isActive = Math.min(activeNowShowingIndex, nowShowingMovies.length - 1) === idx;
               const badge = getAgeHotBadge(movie);
               const ratingDisplay = getRatingDisplay(movie);
@@ -556,12 +557,14 @@ const HomeMovieTabs = ({ moviesList }) => {
                   </div>
 
                   {/* Huy hiệu Rating cao chuẩn bom tấn */}
-                  <div className="absolute top-3.5 right-3.5 z-20">
-                    <span className="bg-[#0B1026]/90 backdrop-blur-md px-2.5 py-0.5 rounded-full border border-[#42DFFF]/40 text-xs font-bold text-[#42DFFF] flex items-center space-x-1 shadow">
-                      <span>★</span>
-                      <span className="text-white">{ratingDisplay}</span>
-                    </span>
-                  </div>
+                  {ratingDisplay !== null && (
+                    <div className="absolute top-3.5 right-3.5 z-20">
+                      <span className="bg-[#0B1026]/90 backdrop-blur-md px-2.5 py-0.5 rounded-full border border-[#42DFFF]/40 text-xs font-bold text-[#42DFFF] flex items-center space-x-1 shadow">
+                        <span>★</span>
+                        <span className="text-white">{ratingDisplay} · {movie.ratingCount}</span>
+                      </span>
+                    </div>
+                  )}
 
                   {/* Thông tin phim */}
                   <div className="absolute bottom-3.5 sm:bottom-4 inset-x-3 sm:inset-x-4 text-center z-10">
@@ -644,7 +647,7 @@ const HomeMovieTabs = ({ moviesList }) => {
               <LaurelRight />
             </div>
             <p className="mt-0.5 text-xs sm:text-sm text-[#BEC5E5] font-medium tracking-wide">
-              Cuộn lướt xem toàn bộ 15 bom tấn sắp ra mắt (Tháng 12/2026 – Tháng 04/2027)
+              Cuộn lướt xem toàn bộ {comingSoonMovies.length} phim sắp ra mắt
             </p>
           </div>
 
@@ -662,7 +665,6 @@ const HomeMovieTabs = ({ moviesList }) => {
               const isActive = comingSoonVirtualIndex === idx;
               const distance = Math.abs(idx - comingSoonVirtualIndex);
               const badge = getAgeHotBadge(movie);
-              const ratingDisplay = getRatingDisplay(movie);
 
               return (
                 <div
@@ -720,14 +722,6 @@ const HomeMovieTabs = ({ moviesList }) => {
                     </span>
                   </div>
 
-                  {/* Huy hiệu Rating */}
-                  <div className="absolute top-3.5 right-3.5 z-20">
-                    <span className="bg-[#0B1026]/90 backdrop-blur-md px-2.5 py-0.5 rounded-full border border-[#42DFFF]/40 text-xs font-bold text-[#42DFFF] flex items-center space-x-1 shadow">
-                      <span>★</span>
-                      <span className="text-white">{ratingDisplay}</span>
-                    </span>
-                  </div>
-
                   {/* Thông tin phim */}
                   <div className="absolute bottom-3.5 sm:bottom-4 inset-x-3 sm:inset-x-4 text-center z-10">
                     <div className="text-[11px] sm:text-xs text-[#BEC5E5] font-medium tracking-wide mb-0.5 line-clamp-1">
@@ -761,7 +755,7 @@ const HomeMovieTabs = ({ moviesList }) => {
                           className="w-full inline-flex items-center justify-center space-x-2 font-black py-2 px-5 rounded-full text-xs transition-all cursor-pointer shadow-lg bg-gradient-to-r from-[#F9B8FF] via-[#D99BFF] via-[#86DEFF] to-[#B4F7FF] hover:brightness-108 text-[#0B1026] shadow-[0_0_8px_rgba(255,255,255,0.25),0_0_20px_rgba(204,130,255,0.35),0_0_30px_rgba(80,220,255,0.22)] hover:scale-[1.03] active:scale-95"
                         >
                           <span className="text-xs">▶</span>
-                          <span>Đặt trước vé</span>
+                          <span>Chưa mở bán vé</span>
                         </Link>
                       ) : (
                         <button
@@ -773,7 +767,7 @@ const HomeMovieTabs = ({ moviesList }) => {
                           className="w-full inline-flex items-center justify-center space-x-2 font-black py-2 px-5 rounded-full text-xs transition-all cursor-pointer shadow-lg bg-[#171936]/90 hover:bg-[#20204B] text-[#E9B5FF] hover:text-white border border-[#AA9BFF]/35 hover:border-[#72E8FF]"
                         >
                           <span className="text-xs">▶</span>
-                          <span>Đặt trước vé</span>
+                          <span>Chưa mở bán vé</span>
                         </button>
                       )}
                     </div>

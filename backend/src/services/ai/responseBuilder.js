@@ -20,7 +20,7 @@ export const buildSafeMovieCard = (showtime, movie, nowDate = new Date()) => {
     movieId: movie._id ? String(movie._id) : null,
     title: movie.title,
     ageRating: movie.ageRating || 'P',
-    rating: String(movie.rating || 4.8),
+    rating: movie.rating ?? null,
     poster: movie.posterUrl || '',
     showtimeId: String(showtime.showtimeId || showtime._id),
     time: showtime.time,
@@ -200,7 +200,7 @@ export const buildInteractiveMovieCards = (movieGroups = [], nowDate = new Date(
       title: movie.title,
       ageRating: movie.ageRating || 'P',
       genre: movie.genre || '',
-      rating: String(movie.rating || 4.8),
+      rating: movie.rating ?? null,
       poster: movie.posterUrl || '',
       showtimeId: String(primarySlot.showtimeId || primarySlot._id),
       time: primarySlot.time,
@@ -317,19 +317,20 @@ const buildAdvisoryReason = (movie, entities = {}, isEn = false) => {
       ? 'Exciting pacing and entertainment value, great for watching with friends.'
       : 'Nhịp phim sôi động, giải trí cao, rất hợp để thưởng thức cùng hội bạn bè.';
   }
+  const score = movie.rating == null ? '' : ` (⭐ ${movie.rating}/5)`;
   if (gNoTone.includes('hanh dong') || gNoTone.includes('vien tuong')) {
     return isEn
-      ? `High-impact visuals and thrilling pace (rated ⭐ ${movie.rating}/5).`
-      : `Kỹ xảo hoành tráng, nhịp phim kịch tính, đạt điểm đánh giá ⭐ ${movie.rating}/5.`;
+      ? `High-impact visuals and thrilling pace${score}.`
+      : `Kỹ xảo hoành tráng, nhịp phim kịch tính${score}.`;
   }
   if (gNoTone.includes('tam ly') || gNoTone.includes('tinh cam')) {
     return isEn
-      ? `Deep emotional storyline and strong acting performances (⭐ ${movie.rating}/5).`
-      : `Cốt truyện giàu chiều sâu cảm xúc, diễn xuất ấn tượng (⭐ ${movie.rating}/5).`;
+      ? `Deep emotional storyline and strong acting performances${score}.`
+      : `Cốt truyện giàu chiều sâu cảm xúc, diễn xuất ấn tượng${score}.`;
   }
   return isEn
-    ? `Well-rated ${movie.genre} release currently showing (⭐ ${movie.rating}/5).`
-    : `Tác phẩm nổi bật thuộc dòng phim ${movie.genre} đang được khán giả đánh giá cao (⭐ ${movie.rating}/5).`;
+    ? `${movie.genre} release${score}.`
+    : `Tác phẩm thuộc dòng phim ${movie.genre}${score}.`;
 };
 
 const trimDescription = (desc = '', maxLen = 180, isEn = false) => {
@@ -1116,8 +1117,8 @@ export const buildVerifiedDatabaseResponse = ({
 
       return {
         reply: isEn
-          ? `🎟️ **${fmtLabel} Ticket Prices at ${cinemaName}**${qty > 1 ? ` (for ${qty} tickets: ×${qty})` : ''}:\n• **Standard:** **${fmtRange(stdPrices)} / ticket**\n• **VIP (Rows E–G):** **${fmtRange(vipPrices)} / ticket**\n• **Sweetbox Couple (Row H):** **${fmtRange(sweetPrices)} / pair**`
-          : `🎟️ **Giá vé phòng chiếu ${fmtLabel} thực tế tại ${cinemaName}**${qty > 1 ? ` (nếu đặt ${qty} vé sẽ nhân tương ứng theo hạng ghế)` : ''}:\n• **Ghế Thường (Standard):** **${fmtRange(stdPrices)} / vé**\n• **Ghế VIP (Trung tâm E–G):** **${fmtRange(vipPrices)} / vé**\n• **Ghế Đôi Sweetbox (Hàng H):** **${fmtRange(sweetPrices)} / cặp**`,
+          ? `🎟️ **${fmtLabel} Ticket Prices at ${cinemaName}**${qty > 1 ? ` (for ${qty} tickets: ×${qty})` : ''}:\n• **Standard:** **${fmtRange(stdPrices)} / ticket**\n• **VIP (Rows E–H):** **${fmtRange(vipPrices)} / ticket**`
+          : `🎟️ **Giá vé phòng chiếu ${fmtLabel} thực tế tại ${cinemaName}**${qty > 1 ? ` (nếu đặt ${qty} vé sẽ nhân tương ứng theo hạng ghế)` : ''}:\n• **Ghế Thường (Standard):** **${fmtRange(stdPrices)} / vé**\n• **Ghế VIP (Hàng E–H):** **${fmtRange(vipPrices)} / vé**`,
         movieCard: null,
         movieCards: [],
         quickReplies: [],
@@ -1128,7 +1129,6 @@ export const buildVerifiedDatabaseResponse = ({
     if (targetMovie && targetShowtime) {
       const quoteStandard = calculateTicketQuote(targetShowtime, qty, 'STANDARD');
       const quoteVip = calculateTicketQuote(targetShowtime, qty, 'VIP');
-      const quoteSweetbox = calculateTicketQuote(targetShowtime, qty, 'SWEETBOX');
 
       const requestedTier = entities.seatType || 'STANDARD';
       const primaryQuote = calculateTicketQuote(targetShowtime, qty, requestedTier);
@@ -1146,8 +1146,8 @@ export const buildVerifiedDatabaseResponse = ({
       if (qty > 1 || entities.seatType) {
         return {
           reply: isEn
-            ? `🎟️ **Quote for ${qty} ticket(s) — ${targetMovie.title}** (**${targetShowtime.time}**, ${targetShowtime.date}, **${targetShowtime.roomName} - ${targetShowtime.format}**):\n\n• **Standard:** ${qty} × ${quoteStandard.unitPriceFormatted} = **${quoteStandard.totalPriceFormatted}**\n• **VIP (Rows E–G):** ${qty} × ${quoteVip.unitPriceFormatted} = **${quoteVip.totalPriceFormatted}**\n• **Sweetbox Couple (Row H):** ${qty} × ${quoteSweetbox.unitPriceFormatted} = **${quoteSweetbox.totalPriceFormatted}**${linkPart}`
-            : `🎟️ **Báo giá ${qty} vé cho phim ${targetMovie.title}** — Suất **${targetShowtime.time}** (${targetShowtime.relativeDayLabel}, **${targetShowtime.roomName} - ${targetShowtime.format}**):\n\n• **${primaryQuote.seatTypeLabel}:** ${qty} vé × ${primaryQuote.unitPriceFormatted} = **${primaryQuote.totalPriceFormatted}**\n\n📋 *Chi tiết theo từng hạng ghế cho ${qty} vé:*\n• Ghế Thường (Standard): ${qty} × ${quoteStandard.unitPriceFormatted} = **${quoteStandard.totalPriceFormatted}**\n• Ghế VIP (Hàng E–G): ${qty} × ${quoteVip.unitPriceFormatted} = **${quoteVip.totalPriceFormatted}**\n• Ghế Đôi (Sweetbox): ${qty} × ${quoteSweetbox.unitPriceFormatted} = **${quoteSweetbox.totalPriceFormatted}**${linkPart}`,
+            ? `🎟️ **Quote for ${qty} ticket(s) — ${targetMovie.title}** (**${targetShowtime.time}**, ${targetShowtime.date}, **${targetShowtime.roomName} - ${targetShowtime.format}**):\n\n• **Standard:** ${qty} × ${quoteStandard.unitPriceFormatted} = **${quoteStandard.totalPriceFormatted}**\n• **VIP (Rows E–H):** ${qty} × ${quoteVip.unitPriceFormatted} = **${quoteVip.totalPriceFormatted}**${linkPart}`
+            : `🎟️ **Báo giá ${qty} vé cho phim ${targetMovie.title}** — Suất **${targetShowtime.time}** (${targetShowtime.relativeDayLabel}, **${targetShowtime.roomName} - ${targetShowtime.format}**):\n\n• **${primaryQuote.seatTypeLabel}:** ${qty} vé × ${primaryQuote.unitPriceFormatted} = **${primaryQuote.totalPriceFormatted}**\n\n📋 *Chi tiết theo từng hạng ghế cho ${qty} vé:*\n• Ghế Thường (Standard): ${qty} × ${quoteStandard.unitPriceFormatted} = **${quoteStandard.totalPriceFormatted}**\n• Ghế VIP (Hàng E–H): ${qty} × ${quoteVip.unitPriceFormatted} = **${quoteVip.totalPriceFormatted}**${linkPart}`,
           movieCard: buildSafeMovieCard(targetShowtime, targetMovie, nowDate),
           movieCards: [],
           quickReplies: [],
@@ -1157,8 +1157,8 @@ export const buildVerifiedDatabaseResponse = ({
 
       return {
         reply: isEn
-          ? `🎟️ **Ticket Prices — ${targetMovie.title}** (**${targetShowtime.time}**, ${targetShowtime.date}, **${targetShowtime.roomName} - ${targetShowtime.format}**):\n\n• **Standard:** **${targetShowtime.priceFormatted} / ticket**\n• **VIP (Rows E–G):** **${targetShowtime.priceVipFormatted} / ticket**\n• **Sweetbox Couple (Row H):** **${targetShowtime.priceSweetboxFormatted} / pair**\n• **Available seats:** ${targetShowtime.availableSeats > 0 ? `**${targetShowtime.availableSeats}** left` : '**SOLD OUT (0)**'}${linkPart}`
-          : `🎟️ **Bảng giá vé thực tế phim ${targetMovie.title}** — Suất **${targetShowtime.time}** (${targetShowtime.relativeDayLabel}, **${targetShowtime.roomName} - ${targetShowtime.format}**):\n\n• **Ghế Thường (Standard):** **${targetShowtime.priceFormatted} / vé**\n• **Ghế VIP (Trung tâm E–G):** **${targetShowtime.priceVipFormatted} / vé**\n• **Ghế Đôi Sweetbox (Hàng H):** **${targetShowtime.priceSweetboxFormatted} / cặp**\n• **Số ghế trống hiện tại:** ${targetShowtime.availableSeats > 0 ? `Còn **${targetShowtime.availableSeats}** ghế` : '**HẾT GHẾ (0 ghế)**'}${linkPart}`,
+          ? `🎟️ **Ticket Prices — ${targetMovie.title}** (**${targetShowtime.time}**, ${targetShowtime.date}, **${targetShowtime.roomName} - ${targetShowtime.format}**):\n\n• **Standard:** **${targetShowtime.priceFormatted} / ticket**\n• **VIP (Rows E–H):** **${targetShowtime.priceVipFormatted} / ticket**\n• **Available seats:** ${targetShowtime.availableSeats > 0 ? `**${targetShowtime.availableSeats}** left` : '**SOLD OUT (0)**'}${linkPart}`
+          : `🎟️ **Bảng giá vé thực tế phim ${targetMovie.title}** — Suất **${targetShowtime.time}** (${targetShowtime.relativeDayLabel}, **${targetShowtime.roomName} - ${targetShowtime.format}**):\n\n• **Ghế Thường (Standard):** **${targetShowtime.priceFormatted} / vé**\n• **Ghế VIP (Hàng E–H):** **${targetShowtime.priceVipFormatted} / vé**\n• **Số ghế trống hiện tại:** ${targetShowtime.availableSeats > 0 ? `Còn **${targetShowtime.availableSeats}** ghế` : '**HẾT GHẾ (0 ghế)**'}${linkPart}`,
         movieCard: buildSafeMovieCard(targetShowtime, targetMovie, nowDate),
         movieCards: [],
         quickReplies: [],

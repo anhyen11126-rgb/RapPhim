@@ -100,6 +100,13 @@ const Footer = () => {
           </div>
         </div>
 
+        <section aria-label="Nguồn dữ liệu" className="flex flex-wrap items-center gap-3 pb-4 text-[11px] text-[#BEC5E5]">
+          <a href="https://www.themoviedb.org" aria-label="The Movie Database">
+            <img src="/tmdb-approved-logo.svg" alt="TMDB" width="72" height="10" />
+          </a>
+          <p lang="en">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+        </section>
+
         {/* Bản quyền */}
         <div className="border-t border-[#AA9BFF]/15 pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-[11px] text-[#BEC5E5]/60">
           <p>© 2026 D'AVENOR CINEMA Vietnam Corporation. Tất cả quyền được bảo lưu.</p>

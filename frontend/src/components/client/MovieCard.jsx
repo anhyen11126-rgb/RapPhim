@@ -92,10 +92,10 @@ const MovieCard = ({ movie }) => {
         </div>
 
         {/* Rating Badge (đồng bộ 100% từ điểm đánh giá thật) */}
-        {movie?.rating != null && Number.isFinite(Number(movie.rating)) && (
+        {(movie?.releaseStatus || movie?.status) !== 'COMING_SOON' && Number(movie?.rating) > 0 && Number(movie?.ratingCount) > 0 && (
           <div className="absolute top-3 right-3 bg-slate-950/80 backdrop-blur-md px-2 py-0.5 rounded-full border border-amber-500/30 flex items-center space-x-1 shadow whitespace-nowrap">
             <span className="text-amber-400 text-xs">★</span>
-            <span className="text-white text-xs font-bold">{Number(movie.rating).toFixed(1)}</span>
+            <span className="text-white text-xs font-bold">{Number(movie.rating).toFixed(1)} · {movie.ratingCount}</span>
           </div>
         )}
       </Link>
@@ -138,8 +138,8 @@ const MovieCard = ({ movie }) => {
               {(movie?.releaseStatus || movie?.status) === 'ENDED'
                 ? 'Đã công chiếu'
                 : (movie?.releaseStatus || movie?.status) === 'COMING_SOON'
-                ? 'Đặt trước vé'
-                : 'Đặt vé ngay'}
+                ? 'Chưa mở bán vé'
+                : movie.saleStatus === 'OPEN_FOR_SALE' ? 'Đặt vé ngay' : 'Đang cập nhật lịch chiếu'}
             </span>
           </Link>
         </div>

@@ -217,6 +217,9 @@ const ShowtimesTab = ({
                         />
                         <div className="min-w-0">
                           <strong className="text-white block truncate">{st.movieTitle}</strong>
+                          {st.movieStatus && <span className="block text-[10px] text-slate-400">
+                            Phim: {{ NOW_SHOWING: 'Đang chiếu', COMING_SOON: 'Sắp chiếu', ENDED: 'Ngừng chiếu' }[st.movieStatus]}
+                          </span>}
                           {(st.missingRoom || (!st.hasSeatRecords && st.lifecycleStatus !== 'CANCELLED')) &&
                             <span className="text-amber-300 text-[11px]">{st.missingRoom ? 'Thiếu phòng chiếu' : 'Thiếu dữ liệu ghế'}</span>}
                           <span className="text-[10px] text-slate-400">{st.cinemaName}</span>
@@ -269,7 +272,7 @@ const ShowtimesTab = ({
                     <td className="py-3 px-2.5 text-center text-emerald-400 font-semibold">
                       <span>{st.availableSeats ?? '—'}</span>
                       <span className="block text-[10px] text-slate-400">
-                        Giữ: {st.holdingSeats} • Đóng: {st.closedUnsoldSeats} • Đặt được: {st.bookableAvailableSeats}
+                        Đóng: {st.closedUnsoldSeats} • Đặt được: {st.bookableAvailableSeats} • Chưa mở: {st.unopenedSeats ?? 0}
                       </span>
                     </td>
 
@@ -299,7 +302,12 @@ const ShowtimesTab = ({
                     </td>
 
                     {/* Trạng thái */}
-                    <td className="py-3 px-3 text-center">{renderLifecycleBadge(st)}</td>
+                    <td className="py-3 px-3 text-center">
+                      {renderLifecycleBadge(st)}
+                      {st.saleStatus && <span className="block text-[10px] text-slate-400 mt-1">
+                        Vé: {{ CLOSED: 'Đã đóng bán', UNAVAILABLE: 'Không mở bán', NOT_OPEN: 'Chưa mở bán', OPEN: 'Đang mở bán', SOLD_OUT: 'Hết vé' }[st.saleStatus]}
+                      </span>}
+                    </td>
 
                     {/* Thao tác */}
                     <td className="py-3 px-3 text-right">

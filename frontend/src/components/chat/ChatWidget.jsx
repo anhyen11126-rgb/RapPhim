@@ -1662,10 +1662,10 @@ const ChatWidget = () => {
                                                       {card.ageRating}
                                                     </span>
                                                   )}
-                                                  <div className="inline-flex items-center space-x-0.5 bg-cyan-500/15 border border-[#42DFFF]/30 px-1.5 py-0.2 rounded text-[10px] text-[#42DFFF] font-bold">
+                                                  {card.rating != null && <div className="inline-flex items-center space-x-0.5 bg-cyan-500/15 border border-[#42DFFF]/30 px-1.5 py-0.2 rounded text-[10px] text-[#42DFFF] font-bold">
                                                     <span>★</span>
                                                     <span>{card.rating}</span>
-                                                  </div>
+                                                  </div>}
                                                 </div>
                                               </div>
                                             </div>

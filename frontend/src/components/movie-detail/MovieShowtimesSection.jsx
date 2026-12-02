@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Armchair, AudioLines, CalendarDays, ChevronLeft, ChevronRight, Clapperboard, Crown, MapPin, Monitor } from 'lucide-react';
+import { Armchair, AudioLines, CalendarDays, ChevronLeft, ChevronRight, Clapperboard, Crown, Monitor } from 'lucide-react';
 import api from '../../services/api';
 import { cinemaDate, monthLabel, releaseMonth } from '../../utils/cinemaCalendar';
 import './movieSchedule.css';
@@ -36,7 +36,7 @@ export function scheduleStatus(slot, now) {
 
 function ScheduleGroup({ format, slots, duration, now, onBook }) {
   const { name, icon: Icon, tone } = format;
-  const prices = slots.map(slot => slot.price).filter(Number.isFinite);
+  const prices = slots.flatMap(slot => [slot.priceMin ?? slot.price, slot.priceMax ?? slot.price]).filter(Number.isFinite);
   const min = Math.min(...prices);
   const max = Math.max(...prices);
   const features = [...new Set(slots.map(slot => slot.roomFeature).filter(Boolean))];
@@ -57,7 +57,6 @@ function ScheduleGroup({ format, slots, duration, now, onBook }) {
               <button type="button" className="sc-slot" key={slot.id} disabled={status.disabled} data-low={status.low || undefined}
                 onClick={() => onBook(slot)} title={slot.roomName}>
                 <span className="sc-hours"><strong>{vietnamTime.format(start)}</strong>{Number.isFinite(end) && <span>~ {vietnamTime.format(end)}</span>}</span>
-                {Number.isFinite(slot.price) && <span className="sc-price">{currency.format(slot.price)}</span>}
                 <span className="sc-inventory" data-available={slot.availableSeats > 0 && !status.disabled || undefined}>
                   <Armchair size={15} aria-hidden="true" />
                   {slot.availableSeats == null ? 'Chưa có số ghế'
@@ -132,8 +131,12 @@ export default function MovieShowtimesSection({ movie, onReleaseStatus }) {
         setResult({ date, day: today, retry, slots: data.showtimes ?? [] });
         if (data.releaseStatus) onReleaseStatus?.(data.releaseStatus);
         if (data.cinema) setCinema(data.cinema);
-      } catch {
+      } catch (error) {
         if (!request.signal.aborted) {
+          if (error.response?.status === 404) {
+            onReleaseStatus?.('ENDED');
+            return;
+          }
           setResult(current => current?.date === date && current.day === today && current.retry === retry && current.slots
             ? { ...current, stale: true } : { date, day: today, retry, error: true });
         }
@@ -255,9 +258,6 @@ export default function MovieShowtimesSection({ movie, onReleaseStatus }) {
 
       <div className="sc-context">
         {movieMonth && <span className="sc-release">{monthLabel(movieMonth)}</span>}
-        {cinema && <Link to={'/theaters?date=' + date} className="sc-location" title={cinema.address} aria-label={cinema.address ? cinema.name + ', ' + cinema.address : cinema.name}>
-          <MapPin size={19} aria-hidden="true" />{cinema.name}
-        </Link>}
         <div className="sc-legend" aria-label="Loại phòng chiếu">
           {formats.map(({ name, tone }) => <span key={name} data-tone={tone}>{name}</span>)}
         </div>

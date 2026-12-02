@@ -26,6 +26,7 @@ const adminUserSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    avatarImage: { mime: String, bytes: { type: Buffer, select: false } },
   },
   {
     timestamps: true,

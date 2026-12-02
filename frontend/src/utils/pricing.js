@@ -9,37 +9,72 @@ export const DEFAULT_PRICING_CONFIG = {
     '2D': {
       label: '2D Dolby Atmos / Tiêu chuẩn',
       roomTypeLabel: '2D Dolby Atmos',
-      vipSurcharge: 20000,
-      sweetboxExtra: 30000,
-      weekday: { before17: 45000, goldenHour: 55000, lateNight: 45000 },
-      weekend: { before17: 55000, goldenHour: 65000, lateNight: 55000 },
+      weekday: {
+        before17: { standard: 45000, vip: 65000 },
+        goldenHour: { standard: 55000, vip: 75000 },
+        lateNight: { standard: 45000, vip: 65000 },
+      },
+      weekend: {
+        before17: { standard: 55000, vip: 75000 },
+        goldenHour: { standard: 65000, vip: 85000 },
+        lateNight: { standard: 55000, vip: 75000 },
+      },
     },
     '3D': {
       label: 'RealD 3D High Frame Rate',
       roomTypeLabel: 'Phòng chiếu RealD 3D',
-      vipSurcharge: 20000,
-      sweetboxExtra: 30000,
-      weekday: { before17: 65000, goldenHour: 80000, lateNight: 65000 },
-      weekend: { before17: 80000, goldenHour: 95000, lateNight: 80000 },
+      weekday: {
+        before17: { standard: 65000, vip: 85000 },
+        goldenHour: { standard: 80000, vip: 100000 },
+        lateNight: { standard: 65000, vip: 85000 },
+      },
+      weekend: {
+        before17: { standard: 80000, vip: 100000 },
+        goldenHour: { standard: 95000, vip: 115000 },
+        lateNight: { standard: 80000, vip: 100000 },
+      },
     },
     IMAX: {
       label: 'IMAX Laser Grand Hall',
       roomTypeLabel: 'IMAX Laser Grand Hall',
-      vipSurcharge: 25000,
-      sweetboxExtra: 30000,
-      weekday: { before17: 130000, goldenHour: 150000, lateNight: 130000 },
-      weekend: { before17: 150000, goldenHour: 170000, lateNight: 140000 },
+      weekday: {
+        before17: { standard: 130000, vip: 155000 },
+        goldenHour: { standard: 150000, vip: 175000 },
+        lateNight: { standard: 130000, vip: 155000 },
+      },
+      weekend: {
+        before17: { standard: 150000, vip: 175000 },
+        goldenHour: { standard: 170000, vip: 195000 },
+        lateNight: { standard: 140000, vip: 165000 },
+      },
     },
     GOLD_CLASS: {
       label: 'VIP Gold Class Lounge',
       roomTypeLabel: 'VIP Gold Class Lounge',
-      vipSurcharge: 30000,
-      sweetboxExtra: 30000,
-      weekday: { before17: 190000, goldenHour: 210000, lateNight: 190000 },
-      weekend: { before17: 210000, goldenHour: 230000, lateNight: 210000 },
+      weekday: {
+        before17: { standard: 190000, vip: 220000 },
+        goldenHour: { standard: 210000, vip: 240000 },
+        lateNight: { standard: 190000, vip: 220000 },
+      },
+      weekend: {
+        before17: { standard: 210000, vip: 240000 },
+        goldenHour: { standard: 230000, vip: 260000 },
+        lateNight: { standard: 210000, vip: 240000 },
+      },
     },
   },
   holidaySurcharge: 15000,
+};
+
+export const resolveSlotPrices = (slotValue, fallbackVipSurcharge = 20000) => {
+  if (slotValue && typeof slotValue === 'object') {
+    const standard = Math.round(Number(slotValue.standard) || 55000);
+    const vip = Math.round(Number(slotValue.vip) || (standard + Number(fallbackVipSurcharge || 0)));
+    return { standard, vip };
+  }
+  const standard = Math.round(Number(slotValue) || 55000);
+  const vip = standard + Math.round(Number(fallbackVipSurcharge) || 0);
+  return { standard, vip };
 };
 
 let cachedPricingConfig = null;
@@ -289,18 +324,21 @@ export const getRoomPriceRange = (format, isWeekend, customConfig = null) => {
   const rule = activeConfig.formats?.[formatKey] || DEFAULT_PRICING_CONFIG.formats[formatKey];
   const dayRates = isWeekend ? rule.weekend : rule.weekday;
 
-  const baseVals = [dayRates.before17, dayRates.goldenHour, dayRates.lateNight].filter(
-    (v) => Number.isFinite(Number(v)) && Number(v) > 0
-  );
-  const minVal = baseVals.length > 0 ? Math.min(...baseVals) : 45000;
-  const maxBase = baseVals.length > 0 ? Math.max(...baseVals) : 65000;
-  const maxSweetbox = maxBase * 2 + Number(rule.sweetboxExtra ?? 30000);
+  const slotPairs = [dayRates.before17, dayRates.goldenHour, dayRates.lateNight]
+    .filter(Boolean)
+    .map((slotVal) => resolveSlotPrices(slotVal, rule.vipSurcharge ?? 20000));
+  const stdVals = slotPairs.map((s) => s.standard).filter((v) => Number.isFinite(v) && v > 0);
+  const vipVals = slotPairs.map((s) => s.vip).filter((v) => Number.isFinite(v) && v > 0);
+
+  const minVal = stdVals.length > 0 ? Math.min(...stdVals) : 45000;
+  const maxBase = stdVals.length > 0 ? Math.max(...stdVals) : 65000;
+  const maxVip = vipVals.length > 0 ? Math.max(...vipVals) : maxBase + 20000;
 
   return {
     min: minVal,
-    max: maxSweetbox,
+    max: maxVip,
     maxStandard: maxBase,
-    label: `${minVal.toLocaleString('vi-VN')}đ ~ ${maxSweetbox.toLocaleString('vi-VN')}đ`,
+    label: `${minVal.toLocaleString('vi-VN')}đ ~ ${maxVip.toLocaleString('vi-VN')}đ`,
     standardRangeLabel: `${minVal.toLocaleString('vi-VN')}đ - ${maxBase.toLocaleString('vi-VN')}đ`,
   };
 };
@@ -344,22 +382,17 @@ export const calculateDynamicPrices = (showtime, customConfig = null) => {
   const dayKey = isWeekend ? 'weekend' : 'weekday';
   const slotKey = isLateNight ? 'lateNight' : isBefore17 ? 'before17' : 'goldenHour';
 
-  let ruleBasePrice = Number(rule?.[dayKey]?.[slotKey]) || 55000;
-  if (showtime?.isHoliday) {
-    ruleBasePrice += Number(activeConfig.holidaySurcharge ?? 15000);
-  }
+  const slotPrices = resolveSlotPrices(rule?.[dayKey]?.[slotKey], rule?.vipSurcharge ?? (formatKey === 'IMAX' ? 25000 : 20000));
+  const holidayAdd = showtime?.isHoliday ? Number(activeConfig.holidaySurcharge ?? 15000) : 0;
 
   // Nếu suất chiếu từ DB có gắn giá riêng (và không yêu cầu xem ma trận chuẩn) thì ưu tiên dùng giá thực tế của suất đó
   const explicitDbPrice = Number(showtime?.price);
   const useExplicitPrice =
     !showtime?.useConfigMatrix && Number.isFinite(explicitDbPrice) && explicitDbPrice > 0;
 
-  const priceStandard = useExplicitPrice ? Math.round(explicitDbPrice) : Math.round(ruleBasePrice);
-  const vipSurcharge = Number(rule?.vipSurcharge ?? (formatKey === 'IMAX' ? 25000 : 20000));
-  const sweetboxExtra = Number(rule?.sweetboxExtra ?? 30000);
-
-  const priceVip = priceStandard + vipSurcharge;
-  const priceSweetbox = priceStandard * 2 + sweetboxExtra;
+  const priceStandard = useExplicitPrice ? Math.round(explicitDbPrice) : slotPrices.standard + holidayAdd;
+  const vipSurcharge = Math.max(0, slotPrices.vip - slotPrices.standard);
+  const priceVip = useExplicitPrice ? priceStandard + vipSurcharge : slotPrices.vip + holidayAdd;
 
   const timeSlotLabel = showtime?.isHoliday
     ? 'Ngày Lễ / Tết'
@@ -377,7 +410,6 @@ export const calculateDynamicPrices = (showtime, customConfig = null) => {
     formatKey,
     priceStandard,
     priceVip,
-    priceSweetbox,
     roomTypeLabel: rule?.roomTypeLabel || rule?.label || formatKey,
     timeSlotLabel,
     dayLabel: isWeekend ? 'Thứ 6 - Chủ Nhật' : 'Thứ 2 - Thứ 5',

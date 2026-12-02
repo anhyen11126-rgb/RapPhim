@@ -214,7 +214,10 @@ const connectDB = async () => {
   configureOptionalDnsServers();
   const mode = getActiveDbMode();
   const dbName = mode === 'SANDBOX' ? 'movietix_sandbox_db' : 'movietix_db';
-  const conn = await mongoose.connect(resolveMongoUri(), { dbName, serverSelectionTimeoutMS: 15000 });
+  const buildIndexes = process.env.MONGODB_BUILD_INDEXES !== 'false';
+  const conn = await mongoose.connect(resolveMongoUri(), {
+    dbName, serverSelectionTimeoutMS: 15000, autoIndex: buildIndexes, autoCreate: buildIndexes,
+  });
   if (conn.connection.name !== dbName) {
     await mongoose.disconnect();
     throw new Error('Unexpected MongoDB database.');

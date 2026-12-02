@@ -33,28 +33,16 @@ const MovieOverviewHighlights = ({ movie, ageBadge, isFavorite, onToggleFavorite
         <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-b border-[var(--border-default)]/80 pb-5">
           <div className="flex flex-wrap items-center gap-6">
             {/* Rating MovieTix (đồng bộ trực tiếp từ điểm đánh giá khách hàng) */}
+            {(movie.releaseStatus || movie.status) !== 'COMING_SOON' && movie.rating != null && (
             <div className="flex items-center space-x-2">
-              <span className="text-2xl font-black text-[#fbbf24]">
-                ★ {movie.rating != null && Number.isFinite(Number(movie.rating)) ? Number(movie.rating).toFixed(1) : '—'}
-              </span>
+              <span className="text-2xl font-black text-[#fbbf24]">★ {Number(movie.rating).toFixed(1)}</span>
               <span className="text-xs text-slate-400 font-medium">
                 / 5.0
                 <br />
-                <span className="text-[10px] text-slate-500">{movie.ratingCount || '0 lượt đánh giá'}</span>
+                <span className="text-[10px] text-slate-500">{movie.ratingCount}</span>
               </span>
             </div>
-
-            {/* Rotten Tomatoes */}
-            <div className="flex items-center space-x-2 border-l border-[var(--border-default)] pl-6">
-              <span className="text-2xl">🍅</span>
-              <div>
-                <span className="text-base font-black text-white">{movie.rottenTomatoes || '94%'}</span>
-                <span className="text-xs text-slate-400 ml-1">Rotten Tomatoes</span>
-                <p className="text-[10px] text-slate-500">
-                  {movie.rottenTomatoesLabel || 'Chứng nhận cà chua tươi (Certified Fresh)'}
-                </p>
-              </div>
-            </div>
+            )}
           </div>
 
           {/* Các nút: Yêu thích & Trợ lý AI */}

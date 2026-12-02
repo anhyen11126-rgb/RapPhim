@@ -100,12 +100,13 @@ export const buildSelectivePromptContext = (contextData, intent, entities = {}) 
                 const seatStatus =
                   s.availableSeats == null ? 'Chưa xác nhận số ghế' : s.availableSeats > 0 ? `Còn ${s.availableSeats} ghế trống` : 'HẾT GHẾ (0 ghế trống)';
                 const linkPart = s.bookingLink ? ` | Link đặt vé: ${s.bookingLink}` : ' | Không mở link đặt vé';
-                return `  + Suất ${s.time} (${s.relativeDayLabel} - ${s.date}) | Định dạng: ${s.format} | Phòng: ${s.roomName} (${s.cinemaName}) | Giá ghế thường: ${s.priceFormatted}, VIP: ${s.priceVipFormatted}, Sweetbox: ${s.priceSweetboxFormatted} | ${seatStatus}${linkPart}`;
+                return `  + Suất ${s.time} (${s.relativeDayLabel} - ${s.date}) | Định dạng: ${s.format} | Phòng: ${s.roomName} (${s.cinemaName}) | Giá ghế thường: ${s.priceFormatted}, VIP: ${s.priceVipFormatted} | ${seatStatus}${linkPart}`;
               })
               .join('\n')
           : '  + Không có suất chiếu phù hợp trong hệ thống.';
 
-      return `• Phim: "${m.title}" | Thể loại: ${m.genre} | Thời lượng: ${m.duration} phút | Đánh giá: ${m.rating}/5 | Độ tuổi: ${m.ageRating} | Định dạng hỗ trợ: ${m.supportedFormats.join(', ') || 'Chưa có lịch'}\n${slotLines}`;
+      const rating = m.rating == null ? '' : ` | Đánh giá: ${m.rating}/5`;
+      return `• Phim: "${m.title}" | Thể loại: ${m.genre} | Thời lượng: ${m.duration} phút${rating} | Độ tuổi: ${m.ageRating} | Định dạng hỗ trợ: ${m.supportedFormats.join(', ') || 'Chưa có lịch'}\n${slotLines}`;
     });
 
     sections.push(

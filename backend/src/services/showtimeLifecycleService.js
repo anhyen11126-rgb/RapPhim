@@ -146,14 +146,26 @@ export const syncShowtimeLifecycleStatuses = async (nowInput = new Date()) => {
 
 let lifecycleTimer = null;
 
-export const startShowtimeLifecycleScheduler = (intervalMs = 60000) => {
+export const startShowtimeLifecycleScheduler = (intervalMs = 60000, { writes = true } = {}) => {
   if (lifecycleTimer) return lifecycleTimer;
+  let busy = false;
+  let previousWarning = '';
 
   const runTick = async () => {
+    if (busy || mongoose.connection.readyState !== 1) return;
+    busy = true;
     try {
-      await syncShowtimeLifecycleStatuses(new Date());
+      if (writes) await syncShowtimeLifecycleStatuses(new Date());
+      const { evaluateReleaseCoverage } = await import('../controllers/adminController.js');
+      const months = await evaluateReleaseCoverage();
+      const warning = months.filter(month => month.movieCount < 3 || month.moviesWithoutShowtimes || month.daysWithoutShowtimes.length)
+        .map(month => `${month.month} · ${month.movieCount} phim · ${month.moviesWithoutShowtimes} phim chưa có suất · ${month.daysWithoutShowtimes.length} ngày chưa có suất`).join(' | ');
+      if (warning && warning !== previousWarning) console.warn('[Lịch phát hành] ' + warning);
+      previousWarning = warning;
     } catch (err) {
       console.warn('⚠️ [ShowtimeLifecycleScheduler] Lỗi cập nhật trạng thái suất chiếu:', err.message);
+    } finally {
+      busy = false;
     }
   };
 

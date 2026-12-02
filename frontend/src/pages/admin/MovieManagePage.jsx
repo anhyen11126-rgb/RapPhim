@@ -3,13 +3,17 @@ import AdminSectionTabs from '../../components/admin/AdminSectionTabs';
 import SidebarAdmin from '../../components/admin/SidebarAdmin';
 import TopbarAdmin from '../../components/admin/TopbarAdmin';
 import MovieModal from '../../components/admin/MovieModal';
+import MovieDetailDrawer from './statistics/drawers/MovieDetailDrawer';
 import api from '../../services/api';
+import { releaseMonths } from '../../utils/cinemaCalendar';
 
-const MovieManagePage = () => {
+const MovieManagePage = ({ archiveOnly = false }) => {
   const [rooms, setRooms] = useState([]);
   const [movies, setMovies] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+  const [historyMonth, setHistoryMonth] = useState('');
+  const [historyMovieId, setHistoryMovieId] = useState(null);
   const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'NOW_SHOWING' | 'COMING_SOON' | 'ENDED'
 
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -27,17 +31,21 @@ const MovieManagePage = () => {
     api.get('/admin/rooms')
       .then(({ data }) => setRooms(Array.isArray(data) ? data : []))
       .catch(() => setRooms([]));
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') fetchMovies(false);
+    }, 60000);
+    return () => window.clearInterval(timer);
   }, []);
 
-  const fetchMovies = async () => {
+  const fetchMovies = async (showLoading = true) => {
     try {
-      setLoading(true);
-      const res = await api.get('/movies');
+      if (showLoading) setLoading(true);
+      const res = await api.get('/admin/movies');
       setMovies(Array.isArray(res.data) ? res.data : []);
     } catch (err) {
       console.error('Lỗi khi tải danh sách phim:', err);
     } finally {
-      setLoading(false);
+      if (showLoading) setLoading(false);
     }
   };
 
@@ -60,6 +68,7 @@ const MovieManagePage = () => {
       fetchMovies();
     } catch (err) {
       console.error('Lỗi lưu phim:', err);
+      if (err.response?.data?.fields) return err.response.data.fields;
       alert('Không thể lưu phim: ' + (err.response?.data?.message || err.message));
     }
   };
@@ -72,6 +81,19 @@ const MovieManagePage = () => {
   const handleOpenEditModal = (movie) => {
     setEditingMovie(movie);
     setIsModalOpen(true);
+  };
+
+  const handleChangeRelease = async (movie, month, postponeFrom) => {
+    try {
+      await api.post(`/admin/movies/${movie.id || movie._id}/release-months`, {
+        month, ...(postponeFrom && { postponeFrom }),
+      });
+      setEditingMovie(null);
+      setIsModalOpen(false);
+      await fetchMovies();
+    } catch (error) {
+      alert(error.response?.data?.message || 'Không cập nhật được đợt chiếu.');
+    }
   };
 
   const handleDeleteMovie = async (id, title) => {
@@ -119,12 +141,14 @@ const MovieManagePage = () => {
       const matchSearch = !q || title.includes(q) || genre.includes(q);
 
       let matchStatus = true;
-      if (statusFilter !== 'ALL') {
-        matchStatus = m.status === statusFilter;
+      if (archiveOnly) {
+        matchStatus = (m.releaseStatus || m.status) === 'ENDED';
+      } else if (statusFilter !== 'ALL') {
+        matchStatus = (m.releaseStatus || m.status) === statusFilter;
       }
-      return matchSearch && matchStatus;
+      return matchSearch && matchStatus && (!historyMonth || releaseMonths(m).includes(historyMonth));
     });
-  }, [movies, searchTerm, statusFilter]);
+  }, [movies, searchTerm, statusFilter, historyMonth, archiveOnly]);
 
   return (
     <div className="flex min-h-screen bg-slate-950 text-white">
@@ -144,20 +168,20 @@ const MovieManagePage = () => {
               </div>
               <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight flex items-center space-x-2">
                 <span>🎬</span>
-                <span>Quản lý phim</span>
+                <span>{archiveOnly ? 'Kho lịch sử phim' : 'Quản lý phim'}</span>
               </h1>
               <p className="text-xs text-slate-400 mt-1">
-                Danh sách phim chiếu rạp D'AVENOR CINEMA và cấu hình định dạng phát hành.
+                {archiveOnly ? 'Tra cứu các phim đã ngừng chiếu và lịch sử suất, vé, doanh thu, chi phí, đánh giá.' : "Danh sách phim chiếu rạp D'AVENOR CINEMA và cấu hình định dạng phát hành."}
               </p>
             </div>
-            <button
+            {!archiveOnly && <button
               type="button"
               onClick={handleOpenCreateModal}
               className="bg-cyan-600 hover:bg-cyan-500 text-white px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all shadow-lg shadow-cyan-600/30 flex items-center gap-2 cursor-pointer active:scale-95 shrink-0"
             >
               <span>➕</span>
               <span>Thêm Phim Mới</span>
-            </button>
+            </button>}
           </div>
 
           {/* Thanh tìm kiếm & Bộ lọc trạng thái */}
@@ -184,19 +208,22 @@ const MovieManagePage = () => {
             </div>
 
             {/* Bộ lọc trạng thái */}
-            <div className="flex items-center gap-1.5 text-xs">
-              {[
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <input type="month" aria-label="Lọc theo tháng và năm phát hành" value={historyMonth}
+                onChange={event => setHistoryMonth(event.target.value)}
+                className="rounded-xl border border-slate-800 bg-slate-950 px-2 py-1.5 text-slate-300" />
+              {(archiveOnly ? [{ key: 'ENDED', label: 'Ngừng chiếu' }] : [
                 { key: 'ALL', label: 'Tất cả' },
                 { key: 'NOW_SHOWING', label: 'Đang chiếu' },
                 { key: 'COMING_SOON', label: 'Sắp chiếu' },
                 { key: 'ENDED', label: 'Ngừng chiếu' },
-              ].map((tab) => (
+              ]).map((tab) => (
                 <button
                   key={tab.key}
                   type="button"
                   onClick={() => setStatusFilter(tab.key)}
                   className={`px-3.5 py-1.5 rounded-xl font-bold transition-all cursor-pointer ${
-                    statusFilter === tab.key
+                    (archiveOnly || statusFilter === tab.key)
                       ? 'bg-cyan-600 text-white shadow-md shadow-cyan-600/30'
                       : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
                   }`}
@@ -243,10 +270,11 @@ const MovieManagePage = () => {
                     const hasRating = m.rating != null && Number(m.rating) > 0;
                     const ratingScore = hasRating ? Number(m.rating).toFixed(1) : null;
 
+                    const releaseStatus = m.releaseStatus || m.status;
                     const statusBadge =
-                      m.status === 'NOW_SHOWING'
+                      releaseStatus === 'NOW_SHOWING'
                         ? { label: 'Đang chiếu', style: 'bg-emerald-950/80 text-emerald-300 border-emerald-500/40' }
-                        : m.status === 'COMING_SOON'
+                        : releaseStatus === 'COMING_SOON'
                         ? { label: 'Sắp chiếu', style: 'bg-cyan-950/80 text-cyan-300 border-cyan-500/40' }
                         : { label: 'Ngừng chiếu', style: 'bg-slate-800 text-slate-400 border-slate-700' };
 
@@ -302,13 +330,21 @@ const MovieManagePage = () => {
                           </span>
                         </td>
                         <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
-                          <button
+                          {!archiveOnly && <button
                             type="button"
                             onClick={() => handleOpenEditModal(m)}
                             className="text-xs bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white px-2.5 py-1.5 rounded-lg transition-colors font-medium cursor-pointer"
                           >
                             ✏️ Sửa
+                          </button>}
+                          <button
+                            type="button"
+                            onClick={() => setHistoryMovieId(m.id || m._id)}
+                            className="text-xs bg-slate-800 text-slate-200 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg font-medium"
+                          >
+                            Xem lịch sử
                           </button>
+                          {!archiveOnly && <>
                           <button
                             type="button"
                             onClick={() => {
@@ -333,6 +369,7 @@ const MovieManagePage = () => {
                           >
                             Ngừng chiếu
                           </button>
+                          </>}
                         </td>
                       </tr>
                     );
@@ -352,8 +389,10 @@ const MovieManagePage = () => {
           setEditingMovie(null);
         }}
         onSave={handleSaveMovie}
+        onChangeRelease={handleChangeRelease}
         initialData={editingMovie}
       />
+      {historyMovieId && <MovieDetailDrawer movieId={historyMovieId} onClose={() => setHistoryMovieId(null)} />}
 
       {/* Modal Xếp Lịch Chiếu Phim Nhanh */}
       {selectedMovieForShowtime && (

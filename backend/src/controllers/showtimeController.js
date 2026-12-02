@@ -1,4 +1,4 @@
-import { BOOKING_WINDOW_MS, opensMoreThanSevenDaysAhead } from '../services/bookingPolicy.js';
+import { monthlyBookingOpenTime, getMovieReleaseStatus, isMoviePublic, startsAfterPublicMonth, startsAfterSalesMonth } from '../services/bookingPolicy.js';
 import { checkoutMode } from '../services/payment/paymentMode.js';
 import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
@@ -33,6 +33,9 @@ export const getStoredShowtimeSeats = showtimeId =>
     .sort({ row: 1, col: 1 })
     .lean();
 
+const isPublicSlot = slot => slot && !startsAfterPublicMonth(slot.startTime)
+  && (!slot.movieId || isMoviePublic(slot.movieId, getMovieReleaseStatus(slot.movieId, [slot])));
+
 // Lấy thông tin 1 suất chiếu
 export const getShowtimeById = async (req, res) => {
   try {
@@ -43,12 +46,12 @@ export const getShowtimeById = async (req, res) => {
     }
 
     const showtime = await Showtime.findById(id)
-      .populate('movieId')
+      .populate('movieId', 'title slug posterUrl poster duration genre ageRating releaseDate releaseEndDate releaseMonths status formats techFormat')
       .populate('cinemaId')
       .populate('roomId')
       .lean();
 
-    if (!showtime) {
+    if (!isPublicSlot(showtime)) {
       return res.status(404).json({ message: 'Không tìm thấy suất chiếu' });
     }
 
@@ -74,16 +77,17 @@ export const getShowtimeSeats = async (req, res) => {
 
     const targetShowtime = isLite
       ? await Showtime.findById(id)
-          .select('_id startTime isLocked cancelledAt roomId')
+          .select('_id startTime endTime cleaningMinutes isLocked cancelledAt roomId movieId')
+          .populate('movieId', 'duration releaseDate releaseEndDate releaseMonths status')
           .populate('roomId', 'status')
           .lean()
       : await Showtime.findById(id)
-          .populate('movieId', 'title slug posterUrl duration genre ageRating rating releaseDate status')
+          .populate('movieId', 'title slug posterUrl duration genre ageRating releaseDate releaseEndDate releaseMonths status')
           .populate('cinemaId', 'name address city')
           .populate('roomId', 'name shortName roomType formatFeature totalSeats status')
           .lean();
 
-    if (!targetShowtime) {
+    if (!isPublicSlot(targetShowtime)) {
       return res.status(404).json({ message: 'Không tìm thấy suất chiếu yêu cầu' });
     }
 
@@ -118,7 +122,7 @@ export const getShowtimeSeats = async (req, res) => {
     }
     const occupancyRate = ((totalSeats ? bookedSeatsCount / totalSeats : 0) * 100).toFixed(1) + '%';
 
-    // Xác định trạng thái mở bán (Quy tắc 7 ngày & giờ chiếu)
+    // Xác định trạng thái mở bán (Tháng hiện tại và giờ chiếu)
     const stStart = new Date(targetShowtime.startTime);
     const diffMs = stStart.getTime() - now.getTime();
 
@@ -131,9 +135,9 @@ export const getShowtimeSeats = async (req, res) => {
     } else if (diffMs <= 0) {
       saleStatus = 'STARTED';
       saleMessage = 'Suất chiếu đã bắt đầu hoặc đã kết thúc';
-    } else if (opensMoreThanSevenDaysAhead(stStart, now)) {
+    } else if (startsAfterSalesMonth(stStart, now)) {
       saleStatus = 'COMING_SOON';
-      saleMessage = 'Chưa mở bán. Hệ thống chỉ mở bán vé trước tối đa 7 ngày.';
+      saleMessage = 'Chưa mở bán vé.';
     } else if (targetShowtime.isLocked || targetShowtime.roomId?.status === 'MAINTENANCE' || !rawSeats.length) {
       saleStatus = 'LOCKED';
       saleMessage = 'Suất chiếu chưa khả dụng để đặt vé.';
@@ -175,7 +179,7 @@ export const getShowtimeSeats = async (req, res) => {
         availableSeatsCount,
         occupancyRate,
         saleStatus,
-        bookingOpenTime: new Date(+stStart - BOOKING_WINDOW_MS),
+        bookingOpenTime: monthlyBookingOpenTime(stStart),
         saleMessage,
         seats: liteSeats,
       });
@@ -196,7 +200,6 @@ export const getShowtimeSeats = async (req, res) => {
     const priceByType = {
       STANDARD: calculatedPrices.priceStandard,
       VIP: calculatedPrices.priceVip,
-      SWEETBOX: calculatedPrices.priceSweetbox,
     };
 
     const seats = rawSeats.map((s) => {
@@ -221,9 +224,7 @@ export const getShowtimeSeats = async (req, res) => {
     const ticketPrices = {
       standard: calculatedPrices.priceStandard,
       vip: calculatedPrices.priceVip,
-      sweetbox: calculatedPrices.priceSweetbox,
       vipSurcharge: calculatedPrices.vipSurcharge,
-      sweetboxExtra: calculatedPrices.sweetboxExtra,
       formatKey: calculatedPrices.format,
       roomTypeLabel: calculatedPrices.roomTypeLabel,
     };
@@ -239,7 +240,7 @@ export const getShowtimeSeats = async (req, res) => {
       availableSeatsCount,
       occupancyRate,
       saleStatus,
-      bookingOpenTime: new Date(+stStart - BOOKING_WINDOW_MS),
+      bookingOpenTime: monthlyBookingOpenTime(stStart),
       saleMessage,
       ticketPrices,
       checkoutAvailable: Boolean(checkoutMode()),
@@ -282,9 +283,10 @@ export const recommendSeats = async (req, res) => {
     const preference = (req.query.preference || 'CENTER').toUpperCase(); // 'CENTER' | 'VIP' | 'NEAR_SCREEN' | 'FAR_SCREEN'
 
     if (!mongoose.isObjectIdOrHexString(id)) return res.sendStatus(400);
-    const targetShowtime = await Showtime.findById(id);
+    const targetShowtime = await Showtime.findById(id)
+      .populate('movieId', 'duration releaseDate releaseEndDate releaseMonths status');
 
-    if (!targetShowtime) {
+    if (!isPublicSlot(targetShowtime) || startsAfterSalesMonth(targetShowtime.startTime)) {
       return res.status(404).json({ success: false, message: 'Không tìm thấy suất chiếu' });
     }
 
@@ -365,7 +367,6 @@ export const recommendSeats = async (req, res) => {
             if (avgCol >= 3.5 && avgCol <= 9.5) score += 20;
           } else if (preference === 'VIP') {
             if (dominantType === 'VIP') score += 40;
-            if (dominantType === 'SWEETBOX') score += 38;
           } else if (preference === 'NEAR_SCREEN') {
             if (['B', 'C', 'D'].includes(rowLabel)) score += 45;
             if (rowLabel === 'A') score -= 15;
@@ -377,7 +378,7 @@ export const recommendSeats = async (req, res) => {
           let label = `${count} ghế liền kề hàng ${rowLabel} (${sideName})`;
           if (['E', 'F'].includes(rowLabel) && avgCol >= 4 && avgCol <= 9) {
             label = `Điểm ngọt vàng hàng ${rowLabel} - Góc nhìn chuẩn điện ảnh`;
-          } else if (dominantType === 'VIP' || dominantType === 'SWEETBOX') {
+          } else if (dominantType === 'VIP') {
             label = `Khu vực VIP hàng ${rowLabel} cao cấp`;
           }
 

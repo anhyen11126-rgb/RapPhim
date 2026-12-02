@@ -1,4 +1,5 @@
-import { opensMoreThanSevenDaysAhead } from '../bookingPolicy.js';
+import { businessDate, getEffectiveReleaseDate, getMovieReleaseStatus, isMovieInReleaseWindow, isMoviePublic, startsAfterPublicMonth, startsAfterSalesMonth } from '../bookingPolicy.js';
+import { summarizeReviews, verifyMovieReviewAttendance } from '../reviewSummary.js';
 import mongoose from 'mongoose';
 import Movie from '../../models/Movie.js';
 import Showtime from '../../models/Showtime.js';
@@ -163,7 +164,7 @@ export const isValidShowtimeForBooking = (showtime, movieId = null, nowDate = ne
   // Kiểm tra thời gian chiếu chưa qua
   if (showtime.startTime) {
     const start = new Date(showtime.startTime);
-    if (Number.isNaN(start.getTime()) || start.getTime() <= nowDate.getTime() || opensMoreThanSevenDaysAhead(start, nowDate)) {
+    if (Number.isNaN(start.getTime()) || start.getTime() <= nowDate.getTime() || startsAfterSalesMonth(start, nowDate)) {
       return false;
     }
   }
@@ -297,7 +298,7 @@ export const buildNormalizedCinemaContext = ({
     let totalSeats = roomTotalSeats;
     let seatsInitialized = false;
     let rawSeats = [];
-    let availableByTier = { STANDARD: 0, VIP: 0, SWEETBOX: 0 };
+    let availableByTier = { STANDARD: 0, VIP: 0 };
 
     if (seatInfo) {
       if (Array.isArray(seatInfo)) {
@@ -335,7 +336,6 @@ export const buildNormalizedCinemaContext = ({
           availableByTier = {
             STANDARD: Number(seatInfo.availableStandard) || 0,
             VIP: Number(seatInfo.availableVip) || 0,
-            SWEETBOX: Number(seatInfo.availableSweetbox) || 0,
           };
         } else {
           availableSeats = Math.max(0, totalSeats - bookedFallbackCount);
@@ -394,10 +394,8 @@ export const buildNormalizedCinemaContext = ({
       price: pricing.priceStandard,
       priceStandard: pricing.priceStandard,
       priceVip: pricing.priceVip,
-      priceSweetbox: pricing.priceSweetbox,
       priceFormatted: formatVND(pricing.priceStandard),
       priceVipFormatted: formatVND(pricing.priceVip),
-      priceSweetboxFormatted: formatVND(pricing.priceSweetbox),
       availableSeats,
       bookedSeats,
       holdingSeats,
@@ -424,22 +422,27 @@ export const buildNormalizedCinemaContext = ({
     .filter((m) => m && String(m.status || 'NOW_SHOWING').toUpperCase() !== 'ENDED')
     .map((m) => {
     const movieIdStr = String(m._id || m.id || '');
-    const movieShowtimes = (showtimesByMovieId.get(movieIdStr) || []).sort(
+    const movieShowtimes = (showtimesByMovieId.get(movieIdStr) || []).filter(slot =>
+      !startsAfterPublicMonth(slot.startTime, nowDate)
+      && isMovieInReleaseWindow(m, businessDate(new Date(slot.startTime)))).sort(
       (a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime()
     );
 
     const supportedFormats = [...new Set(movieShowtimes.map((s) => s.format))];
 
-    const releaseParts = m.releaseDate ? getVNDateParts(m.releaseDate) : null;
+    const releaseDate = getEffectiveReleaseDate(m, nowDate);
+    const releaseParts = releaseDate ? getVNDateParts(releaseDate) : null;
+    const releaseStatus = getMovieReleaseStatus(m, movieShowtimes, nowDate);
+    if (!isMoviePublic(m, releaseStatus, nowDate)) return null;
 
     return {
       _id: movieIdStr,
       title: m.title,
       genre: m.genre || 'Đang cập nhật',
       duration: m.duration || 120,
-      rating: m.rating || 4.5,
+      rating: summarizeReviews(m.reviews, null, releaseStatus !== 'COMING_SOON').rating,
       ageRating: m.ageRating || 'P',
-      status: m.status || 'NOW_SHOWING',
+      status: releaseStatus,
       releaseDate: releaseParts ? releaseParts.displayDate : '',
       releaseMonth: releaseParts ? releaseParts.month : null,
       releaseYear: releaseParts ? releaseParts.year : null,
@@ -452,7 +455,7 @@ export const buildNormalizedCinemaContext = ({
       hasIMAX: supportedFormats.includes('IMAX'),
       showtimes: movieShowtimes,
     };
-  });
+  }).filter(Boolean);
 
   // Lọc danh sách khuyến mãi thực sự còn hạn và đang active
   const validPromotions = promotions
@@ -670,10 +673,10 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
     // 1. Đọc song song Movies (realtime) + Metadata ít đổi (cached 45s)
     const [movies, { cinemas, rooms, systemFaqs, concessions, promotions, pricingConfig }] = await Promise.all([
       Movie.find(movieQuery)
-        .select('title genre duration rating releaseDate status ageRating posterUrl description director cast')
-        .sort({ rating: -1 })
+        .select('title genre duration reviews releaseDate releaseEndDate releaseMonths status ageRating posterUrl description director cast')
+        .sort({ releaseDate: 1, _id: 1 })
         .limit(60)
-        .lean(),
+        .lean().then(verifyMovieReviewAttendance),
       fetchStaticMetadataCached(bypassCache),
     ]);
 
@@ -762,11 +765,6 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
               availableVip: {
                 $sum: {
                   $cond: [{ $and: [{ $eq: ['$type', 'VIP'] }, { $eq: ['$isAvailable', 1] }] }, 1, 0],
-                },
-              },
-              availableSweetbox: {
-                $sum: {
-                  $cond: [{ $and: [{ $eq: ['$type', 'SWEETBOX'] }, { $eq: ['$isAvailable', 1] }] }, 1, 0],
                 },
               },
             },

@@ -6,7 +6,7 @@ import Room from '../../models/Room.js';
 import ShowtimeSeat from '../../models/ShowtimeSeat.js';
 import PaymentIntent from '../../models/PaymentIntent.js';
 import PaymentRefund from '../../models/PaymentRefund.js';
-import { opensMoreThanSevenDaysAhead } from '../bookingPolicy.js';
+import { startsAfterSalesMonth } from '../bookingPolicy.js';
 import { gatewayDate, merchantRequest, paymentUrl, reference, requireSandbox, sandboxAvailable } from './vnpay.js';
 
 class InventoryConflict extends Error {}
@@ -70,7 +70,7 @@ export async function finalizePayment(id) {
         _id: ticket.showtimeId, roomId: ticket.roomId, movieId: ticket.movieId, isLocked: { $ne: true },
         cancelledAt: null, startTime: { $eq: ticket.showtimeStart, $gt: now },
       }, { $inc: { bookingRevision: 1 } }, { session });
-      if (!slot || opensMoreThanSevenDaysAhead(slot.startTime, now)
+      if (!slot || startsAfterSalesMonth(slot.startTime, now)
         || !(await Room.exists({ _id: ticket.roomId, status: 'ACTIVE' }).session(session))) throw new InventoryConflict();
       const bookingId = new mongoose.Types.ObjectId();
       const changed = await ShowtimeSeat.updateMany({

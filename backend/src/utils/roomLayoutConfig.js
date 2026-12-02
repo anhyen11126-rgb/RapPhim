@@ -26,7 +26,7 @@ export const SEAT_GRID_CONFIG = Object.freeze({
   rowHCols: 4,
   rowHAisleAfterCol: 2,
   totalSeats: 88,
-  tierCounts: Object.freeze({ STANDARD: 48, VIP: 36, SWEETBOX: 4 }),
+  tierCounts: Object.freeze({ STANDARD: 48, VIP: 40 }),
   rowBaseScores: Object.freeze({
     A: 35,
     B: 60,
@@ -45,7 +45,7 @@ export const getRowSeatCount = (rowLabel) =>
 export const buildStandard88SeatTemplates = () => {
   const templates = [];
   for (const r of SEAT_GRID_CONFIG.rows) {
-    const type = ['E', 'F', 'G'].includes(r) ? 'VIP' : r === 'H' ? 'SWEETBOX' : 'STANDARD';
+    const type = ['E', 'F', 'G', 'H'].includes(r) ? 'VIP' : 'STANDARD';
     const cols = getRowSeatCount(r);
     for (let c = 1; c <= cols; c++) {
       templates.push({ row: r, col: c, seatNumber: `${r}${c}`, type });

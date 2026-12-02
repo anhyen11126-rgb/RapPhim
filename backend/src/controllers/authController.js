@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs';
-import { randomInt } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import dotenv from 'dotenv';
 import path from 'node:path';
@@ -9,6 +9,7 @@ import mongoose from 'mongoose';
 import User from '../models/User.js';
 import AdminUser from '../models/AdminUser.js';
 import OtpVerification from '../models/OtpVerification.js';
+import { parseAvatar } from '../services/avatarImage.js';
 
 const __authFilename = fileURLToPath(import.meta.url);
 const __authDirname = path.dirname(__authFilename);
@@ -365,6 +366,23 @@ export const getMe = async (req, res) => {
 };
 
 // 4. Cập nhật ảnh đại diện (Avatar) cho người dùng hoặc Ban Quản Trị
+export const getAvatarImage = async (req, res, next) => {
+  const { account, id, version } = req.params;
+  if (!['user', 'admin'].includes(account) || !mongoose.isObjectIdOrHexString(id)
+    || !/^[a-f0-9-]{36}$/.test(version)) return res.sendStatus(404);
+  try {
+    const model = account === 'admin' ? AdminUser : User;
+    const avatar = `/auth/avatar/image/${account}/${id}/${version}`;
+    const record = await model.findOne({ _id: id, avatar }).select('avatarImage.mime +avatarImage.bytes');
+    if (!record?.avatarImage?.bytes) return res.sendStatus(404);
+    return res.set('X-Content-Type-Options', 'nosniff')
+      .set('Cache-Control', 'private, max-age=3600')
+      .type(record.avatarImage.mime).send(record.avatarImage.bytes);
+  } catch (error) {
+    return next(error);
+  }
+};
+
 export const updateAvatar = async (req, res) => {
   try {
     const { avatar } = req.body;
@@ -382,12 +400,20 @@ export const updateAvatar = async (req, res) => {
     }
     if (!mongoose.isObjectIdOrHexString(identity?.id)) return res.sendStatus(401);
 
-    const cleanAvatar = avatar.trim();
-    const update = { $set: { avatar: cleanAvatar } };
+    let parsed;
+    try {
+      parsed = parseAvatar(avatar);
+    } catch (error) {
+      return res.status(400).json({ message: error.message });
+    }
+
+    const updateFor = account => parsed.image
+      ? { $set: { avatar: `/auth/avatar/image/${account}/${identity.id}/${randomUUID()}`, avatarImage: parsed.image } }
+      : { $set: { avatar: parsed.avatar }, $unset: { avatarImage: 1 } };
     const options = { returnDocument: 'after' };
-    let user = await User.findByIdAndUpdate(identity.id, update, options);
+    let user = await User.findOneAndUpdate({ _id: identity.id, role: identity.role }, updateFor('user'), options);
     const isAdminAccount = !user;
-    if (!user) user = await AdminUser.findByIdAndUpdate(identity.id, update, options);
+    if (!user && identity.role === 'ADMIN') user = await AdminUser.findByIdAndUpdate(identity.id, updateFor('admin'), options);
 
     if (!user) {
       return res.status(404).json({ message: 'Không tìm thấy tài khoản người dùng để đổi avatar' });
@@ -395,7 +421,7 @@ export const updateAvatar = async (req, res) => {
 
     res.json({
       success: true,
-      message: cleanAvatar ? 'Cập nhật ảnh đại diện thành công!' : 'Đã đưa ảnh đại diện về mặc định!',
+      message: user.avatar ? 'Cập nhật ảnh đại diện thành công!' : 'Đã đưa ảnh đại diện về mặc định!',
       user: {
         id: user._id.toString(),
         name: user.name,

@@ -1,5 +1,6 @@
 import React, { useState, useRef } from 'react';
-import api from '../../services/api';
+import { createPortal } from 'react-dom';
+import api, { avatarSrc } from '../../services/api';
 
 const PRESET_AVATARS = [
   {
@@ -68,7 +69,7 @@ const NavAvatarModal = ({ isOpen, onClose, currentUser, setCurrentUser }) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith('image/')) {
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
       setAvatarMessage({
         type: 'error',
         text: 'Vui lòng chọn file hình ảnh hợp lệ (PNG, JPG, WEBP, JPEG)!',
@@ -76,10 +77,10 @@ const NavAvatarModal = ({ isOpen, onClose, currentUser, setCurrentUser }) => {
       return;
     }
 
-    if (file.size > 5 * 1024 * 1024) {
+    if (file.size > 2 * 1024 * 1024) {
       setAvatarMessage({
         type: 'error',
-        text: 'Kích thước file ảnh không được vượt quá 5MB!',
+        text: 'Kích thước file ảnh không được vượt quá 2 MB!',
       });
       return;
     }
@@ -96,35 +97,26 @@ const NavAvatarModal = ({ isOpen, onClose, currentUser, setCurrentUser }) => {
   };
 
   const handleSaveAvatar = async () => {
+    if (selectedAvatarUrl === (currentUser?.avatar || '')) {
+      onClose();
+      return;
+    }
     try {
       setIsUpdatingAvatar(true);
       setAvatarMessage({ type: '', text: '' });
 
       const newAvatar = selectedAvatarUrl ? selectedAvatarUrl.trim() : '';
-      const token = localStorage.getItem('token');
-      const payload = {
-        avatar: newAvatar,
-        userId: currentUser?.id || currentUser?._id,
-        email: currentUser?.email,
-      };
-
-      const res = await api.put('/auth/avatar', payload, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
+      const res = await api.put('/auth/avatar', { avatar: newAvatar });
 
       const updatedUser = {
         ...currentUser,
-        avatar: newAvatar,
+        avatar: res.data.user.avatar,
       };
-      localStorage.setItem('user', JSON.stringify(updatedUser));
-      if (localStorage.getItem('adminUser')) {
-        localStorage.setItem('adminUser', JSON.stringify(updatedUser));
-      }
-      if (sessionStorage.getItem('user')) {
-        sessionStorage.setItem('user', JSON.stringify(updatedUser));
-      }
-      if (sessionStorage.getItem('adminUser')) {
-        sessionStorage.setItem('adminUser', JSON.stringify(updatedUser));
+      for (const storage of [localStorage, sessionStorage]) {
+        if (!storage.getItem('token')) continue;
+        for (const key of ['user', 'adminUser']) {
+          if (storage.getItem(key)) storage.setItem(key, JSON.stringify(updatedUser));
+        }
       }
       setCurrentUser(updatedUser);
       window.dispatchEvent(new Event('authChange'));
@@ -134,11 +126,8 @@ const NavAvatarModal = ({ isOpen, onClose, currentUser, setCurrentUser }) => {
         text: res.data?.message || 'Cập nhật ảnh đại diện thành công!',
       });
 
-      setTimeout(() => {
-        onClose();
-      }, 900);
+      onClose();
     } catch (err) {
-      console.error('Lỗi cập nhật ảnh đại diện:', err);
       setAvatarMessage({
         type: 'error',
         text: err.response?.data?.message || 'Không thể cập nhật ảnh đại diện. Vui lòng thử lại!',
@@ -157,10 +146,14 @@ const NavAvatarModal = ({ isOpen, onClose, currentUser, setCurrentUser }) => {
     });
   };
 
-  return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-200">
+  return createPortal(
+    <div className="fixed inset-0 z-[100] grid place-items-center p-3 sm:p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-200">
       <div
-        className="w-full max-w-lg bg-[#0e1424] border border-slate-800 rounded-3xl shadow-2xl overflow-hidden p-6 space-y-5 animate-in zoom-in-95 duration-200"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="avatar-dialog-title"
+        onKeyDown={event => { if (event.key === 'Escape' && !isUpdatingAvatar) onClose(); }}
+        className="w-full max-w-lg max-h-[calc(100dvh-1.5rem)] overflow-y-auto bg-[#0e1424] border border-slate-800 rounded-3xl shadow-2xl p-4 sm:p-6 space-y-5 animate-in zoom-in-95 duration-200"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header Modal */}
@@ -168,7 +161,7 @@ const NavAvatarModal = ({ isOpen, onClose, currentUser, setCurrentUser }) => {
           <div className="flex items-center space-x-2.5">
             <span className="text-xl">🖼️</span>
             <div>
-              <h3 className="text-base font-black text-white uppercase tracking-wider">
+              <h3 id="avatar-dialog-title" className="text-base font-black text-white uppercase tracking-wider">
                 Đổi Ảnh Đại Diện
               </h3>
               <p className="text-[11px] text-slate-400">
@@ -190,7 +183,8 @@ const NavAvatarModal = ({ isOpen, onClose, currentUser, setCurrentUser }) => {
           <div className="relative group w-20 h-20 rounded-full overflow-hidden bg-gradient-to-tr from-slate-800 to-slate-700 border-2 border-blue-500 shadow-lg shadow-blue-500/20 shrink-0 flex items-center justify-center">
             {selectedAvatarUrl ? (
               <img
-                src={selectedAvatarUrl}
+                src={avatarSrc(selectedAvatarUrl)}
+                referrerPolicy="no-referrer"
                 alt="Preview Avatar"
                 className="w-full h-full object-cover"
               />
@@ -331,18 +325,18 @@ const NavAvatarModal = ({ isOpen, onClose, currentUser, setCurrentUser }) => {
             <input
               type="file"
               ref={fileInputRef}
-              accept="image/*"
+              accept="image/png,image/jpeg,image/webp"
               onChange={handleFileUpload}
               className="hidden"
             />
-            <div
+            <button type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="border-2 border-dashed border-slate-700 hover:border-blue-500 rounded-2xl p-6 text-center cursor-pointer bg-[#131929] hover:bg-[#182136] transition-colors"
+              className="w-full border-2 border-dashed border-slate-700 hover:border-blue-500 rounded-2xl p-6 text-center cursor-pointer bg-[#131929] hover:bg-[#182136] transition-colors"
             >
               <span className="text-3xl block mb-2">📁</span>
               <p className="text-xs font-bold text-white">Bấm vào đây để chọn ảnh từ thiết bị</p>
-              <p className="text-[11px] text-slate-400 mt-1">Hỗ trợ PNG, JPG, WEBP dung lượng tối đa 5MB</p>
-            </div>
+              <p className="text-[11px] text-slate-400 mt-1">Hỗ trợ PNG, JPEG, WebP dung lượng tối đa 2 MB</p>
+            </button>
           </div>
         )}
 
@@ -354,22 +348,25 @@ const NavAvatarModal = ({ isOpen, onClose, currentUser, setCurrentUser }) => {
             </label>
             <div className="flex gap-2">
               <input
-                type="text"
+                type="url"
+                aria-label="URL ảnh HTTPS"
                 value={customAvatarInput}
                 onChange={(e) => setCustomAvatarInput(e.target.value)}
                 placeholder="https://example.com/my-photo.jpg"
-                className="flex-1 bg-[#13192a] border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                className="min-w-0 flex-1 bg-[#13192a] border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
               />
               <button
                 type="button"
                 onClick={() => {
-                  if (customAvatarInput.trim()) {
-                    setSelectedAvatarUrl(customAvatarInput.trim());
+                  let url;
+                  try { url = new URL(customAvatarInput.trim()); } catch { /* Invalid input */ }
+                  if (url?.protocol === 'https:' && !url.username && !url.password) {
+                    setSelectedAvatarUrl(url.href);
                     setAvatarMessage({
                       type: 'info',
                       text: 'Đã tải link xem trước! Bấm "Lưu Thay Đổi" để cập nhật.',
                     });
-                  }
+                  } else setAvatarMessage({ type: 'error', text: 'Chỉ nhận URL ảnh HTTPS không chứa thông tin đăng nhập.' });
                 }}
                 className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
               >
@@ -401,7 +398,8 @@ const NavAvatarModal = ({ isOpen, onClose, currentUser, setCurrentUser }) => {
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 

@@ -1,8 +1,9 @@
 import { countSeatsFromString } from '../utils/statisticsUtils.js';
 import crypto from 'node:crypto';
+import { finishBatchJob, queueBatchSchedule } from '../services/batchScheduleJobs.js';
 import statisticsService from '../services/statisticsService.js';
 import Room from '../models/Room.js';
-import { businessDate } from '../services/bookingPolicy.js';
+import { businessDate, getReleaseMonthBounds, isMovieInReleaseWindow, isReleaseMonth } from '../services/bookingPolicy.js';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -29,6 +30,7 @@ import {
   SEAT_GRID_CONFIG,
   buildStandard88SeatTemplates,
   resolveCanonicalRoomType,
+  resolvePricingFormatKey,
 } from '../utils/roomLayoutConfig.js';
 import { ensureCleanConcessions, resolveConcessionVisuals } from './concessionController.js';
 import { ensureCleanPromotions, resolvePromotionVisuals } from './promotionController.js';
@@ -158,19 +160,37 @@ export const createMovie = async (req, res) => {
       title,
       posterUrl,
       poster,
+      bannerUrl,
       trailerUrl,
+      director,
+      cast,
+      tmdbId,
+      rightsConfirmed,
       description,
       genre,
       duration,
       ageRating,
       techFormat,
       formats,
-      rating,
       releaseDate,
-      releaseEndDate,
-      status,
+      releaseMonth,
       price,
     } = req.body;
+    const month = releaseMonth || (typeof releaseDate === 'string' ? releaseDate.slice(0, 7) : '');
+    if (!isReleaseMonth(month) || month < businessDate(new Date()).slice(0, 7)) {
+      return res.status(400).json({ message: 'Chọn tháng phát hành hiện tại hoặc tương lai.' });
+    }
+    const window = getReleaseMonthBounds(month);
+    if (tmdbId != null) {
+      const fields = {};
+      if (!Number.isSafeInteger(tmdbId) || tmdbId <= 0) fields.tmdbId = 'ID nguồn TMDB không hợp lệ.';
+      if (rightsConfirmed !== true) fields.rightsConfirmed = 'Hãy xác nhận quyền chiếu.';
+      if (!['P', 'T11', 'T13', 'T16', 'T18'].includes(ageRating)) fields.ageRating = 'Hãy chọn phân loại độ tuổi.';
+      if (![poster, posterUrl].some(value => typeof value === 'string' && value.trim())) fields.poster = 'Hãy bổ sung poster.';
+      if (typeof genre !== 'string' || !genre.trim()) fields.genre = 'Hãy nhập thể loại.';
+      if (!Number.isInteger(Number(duration)) || Number(duration) <= 0) fields.duration = 'Hãy nhập thời lượng hợp lệ.';
+      if (Object.keys(fields).length) return res.status(400).json({ message: 'Kiểm tra các trường được đánh dấu.', fields });
+    }
 
     const slug =
       title
@@ -202,17 +222,21 @@ export const createMovie = async (req, res) => {
       slug,
       posterUrl: resolvedPoster,
       poster: resolvedPoster,
+      bannerUrl,
       trailerUrl: trailerUrl || '',
+      director,
+      cast,
+      ...(tmdbId != null && { tmdbId, rightsConfirmed }),
       description: description || '',
       genre: genre || 'Chưa phân loại',
       duration: parseInt(duration, 10) || 120,
       ageRating: ageRating || 'T16',
       techFormat: techFormat || parsedFormats[parsedFormats.length - 1] || 'IMAX',
       formats: parsedFormats,
-      rating: rating ? String(rating) : '4.8',
-      releaseDate: releaseDate ? new Date(releaseDate) : new Date(),
-      releaseEndDate,
-      status: status || 'NOW_SHOWING',
+      releaseMonths: [month],
+      releaseDate: new Date(window.start + 'T00:00:00+07:00'),
+      releaseEndDate: new Date(window.end + 'T23:59:59.999+07:00'),
+      status: 'COMING_SOON',
       price: parseFloat(price) || 95000,
     });
 
@@ -221,6 +245,9 @@ export const createMovie = async (req, res) => {
       id: movie._id.toString(),
     });
   } catch (error) {
+    if (error.code === 11000 && error.keyPattern?.tmdbId) {
+      return res.status(409).json({ message: 'Phim từ nguồn TMDB này đã có. Hãy chỉnh sửa hoặc thêm đợt chiếu cho phim hiện có.' });
+    }
     res.status(500).json({ message: 'Lỗi tạo phim mới', error: error.message });
   }
 };
@@ -232,7 +259,12 @@ export const updateMovie = async (req, res) => {
     const data = { ...req.body };
 
     if (data.duration) data.duration = parseInt(data.duration, 10);
-    if (data.releaseDate) data.releaseDate = new Date(data.releaseDate);
+    delete data.releaseDate;
+    delete data.releaseEndDate;
+    delete data.releaseMonths;
+    delete data.releaseScheduleRevision;
+    delete data.tmdbId;
+    delete data.status;
     if (data.posterUrl && !data.poster) data.poster = data.posterUrl;
     if (data.poster && !data.posterUrl) data.posterUrl = data.poster;
     if (data.formats !== undefined) {
@@ -245,11 +277,12 @@ export const updateMovie = async (req, res) => {
             .filter(Boolean)
           : ['2D', '3D', data.techFormat || 'IMAX'];
     }
-    if (data.rating !== undefined) {
-      data.rating = String(data.rating);
-    }
+    delete data.rating;
+    delete data.ratingCount;
+    delete data.ratingBreakdown;
+    delete data.reviews;
 
-    const updated = await Movie.findByIdAndUpdate(id, data, { new: true }).lean();
+    const updated = await Movie.findByIdAndUpdate(id, { $set: data }, { new: true }).lean();
 
     if (!updated) {
       return res.status(404).json({ message: 'Không tìm thấy phim để cập nhật' });
@@ -264,6 +297,87 @@ export const updateMovie = async (req, res) => {
   }
 };
 
+export const changeMovieReleaseMonth = async (req, res) => {
+  const { id } = req.params;
+  const { month, postponeFrom } = req.body;
+  const thisMonth = businessDate(new Date()).slice(0, 7);
+  if (!mongoose.isObjectIdOrHexString(id) || !isReleaseMonth(month) || month < thisMonth
+    || (postponeFrom != null && (!isReleaseMonth(postponeFrom) || postponeFrom <= thisMonth || month <= postponeFrom))) {
+    return res.status(400).json({ message: 'Chọn tháng hợp lệ. Đợt hoãn phải ở tương lai và chuyển sang tháng muộn hơn.' });
+  }
+  const session = await mongoose.startSession();
+  try {
+    const updated = await session.withTransaction(async () => {
+      const movie = await Movie.findById(id).session(session);
+      if (!movie) return null;
+      const months = movie.releaseMonths ?? (movie.releaseDate ? [businessDate(movie.releaseDate).slice(0, 7)] : []);
+      if (postponeFrom) {
+        if (!months.includes(postponeFrom)) throw new ScheduleConflict('Không tìm thấy đợt cần hoãn.');
+        if (months.includes(month)) throw new ScheduleConflict('Tháng đích đã có đợt chiếu.');
+        const { start, end } = getReleaseMonthBounds(postponeFrom);
+        const slots = await Showtime.find({ movieId: id, startTime: {
+          $gte: new Date(start + 'T00:00:00+07:00'), $lte: new Date(end + 'T23:59:59.999+07:00'),
+        } }).select('_id cancelledAt').session(session).lean();
+        if (slots.some(slot => !slot.cancelledAt) || await Booking.exists({ showtimeId: { $in: slots.map(slot => slot._id) } }).session(session)) {
+          throw new ScheduleConflict('Đợt này đã có suất hoặc lịch sử vé. Hãy xử lý các suất liên quan trước.');
+        }
+      } else if (months.includes(month)) {
+        throw new ScheduleConflict('Tháng này đã có đợt chiếu.');
+      }
+      movie.releaseMonths = [...months.filter(value => value !== postponeFrom), month].sort();
+      if (movie.status === 'ENDED') movie.status = 'COMING_SOON';
+      await movie.save({ session });
+      return movie;
+    });
+    return updated ? res.json(updated) : res.sendStatus(404);
+  } catch (error) {
+    if (error instanceof ScheduleConflict) return res.status(409).json({ message: error.message });
+    return res.status(500).json({ message: 'Không cập nhật được đợt chiếu.' });
+  } finally {
+    await session.endSession();
+  }
+};
+
+export async function evaluateReleaseCoverage(now = new Date()) {
+    const today = businessDate(now);
+    const month = today.slice(0, 7);
+    const followingMonth = businessDate(new Date(+new Date(month + '-01T12:00:00+07:00') + 32 * 86400000)).slice(0, 7);
+    const end = getReleaseMonthBounds(followingMonth).end;
+    const [movies, slots] = await Promise.all([
+      Movie.find({ status: { $ne: 'ENDED' } }).select('releaseDate releaseEndDate releaseMonths').lean(),
+      Showtime.find({ cancelledAt: null, isLocked: { $ne: true }, startTime: {
+        $gte: new Date(today + 'T00:00:00+07:00'), $lte: new Date(end + 'T23:59:59.999+07:00'),
+      } }).select('movieId startTime').lean(),
+    ]);
+    const byId = new Map(movies.map(movie => [String(movie._id), movie]));
+    const daysWithSlots = new Set();
+    const filmsWithSlots = new Set();
+    for (const slot of slots) {
+      const movie = byId.get(String(slot.movieId));
+      const day = businessDate(slot.startTime);
+      if (!movie || !isMovieInReleaseWindow(movie, day)) continue;
+      daysWithSlots.add(day);
+      filmsWithSlots.add(day.slice(0, 7) + '/' + slot.movieId);
+    }
+    return [month, followingMonth].map(key => {
+      const bounds = getReleaseMonthBounds(key);
+      const days = Array.from({ length: Number(bounds.end.slice(-2)) }, (_, i) =>
+        key + '-' + String(i + 1).padStart(2, '0')).filter(day => day >= today);
+      const planned = movies.filter(movie => days.some(day => isMovieInReleaseWindow(movie, day)));
+      return {
+        month: key,
+        movieCount: planned.length,
+        moviesWithoutShowtimes: planned.filter(movie => !filmsWithSlots.has(key + '/' + movie._id)).length,
+        daysWithoutShowtimes: days.filter(day => !daysWithSlots.has(day)),
+      };
+    });
+}
+
+export const getReleaseCoverage = async (req, res, next) => {
+  try { res.json(await evaluateReleaseCoverage()); }
+  catch (error) { next(error); }
+};
+
 // Quản lý Phim: Xóa phim
 export const deleteMovie = async (req, res) => {
   if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.sendStatus(400);
@@ -274,7 +388,14 @@ export const deleteMovie = async (req, res) => {
 
 class ScheduleConflict extends Error {}
 
-const VALID_SEAT_TYPES = new Set(['STANDARD', 'VIP', 'SWEETBOX']);
+async function lockMovieSchedule(movieId, session) {
+  const movie = await Movie.findByIdAndUpdate(movieId, { $inc: { releaseScheduleRevision: 1 } },
+    { session, returnDocument: 'after' }).lean();
+  if (!movie) throw new ScheduleConflict('Phim không còn tồn tại.');
+  return movie;
+}
+
+const VALID_SEAT_TYPES = new Set(['STANDARD', 'VIP']);
 
 /**
  * Kiểm tra tính hợp lệ của mẫu ghế theo cấu hình phòng:
@@ -423,8 +544,9 @@ async function scheduleInRoom({ room, movie, start, price, pricing, session, for
   const cleaningMinutes = normalizeCleaningMinutes(customCleaning, DEFAULT_CLEANING_MINUTES);
   if (!Number.isFinite(duration) || duration <= 0) throw new ScheduleConflict('Phim chưa có thời lượng hợp lệ.');
   if (movie.status === 'ENDED') throw new ScheduleConflict('Phim đã ngừng chiếu, không thể xếp lịch.');
-  if (movie.releaseDate && businessDate(start) < businessDate(movie.releaseDate)) {
-    throw new ScheduleConflict('Suất chiếu sớm hơn ngày khởi chiếu.');
+  if (movie.releaseMonths ? !isMovieInReleaseWindow(movie, businessDate(start))
+    : movie.releaseDate && businessDate(start) < businessDate(movie.releaseDate)) {
+    throw new ScheduleConflict('Suất chiếu nằm ngoài đợt phát hành.');
   }
   const cleanFmt = (typeof fmtOverride === 'string' && fmtOverride.trim()) ? fmtOverride.trim() : undefined;
   if (cleanFmt && !isFormatCompatibleWithRoom(cleanFmt, room)) {
@@ -524,7 +646,7 @@ export const createShowtime = async (req, res) => {
       }
       return scheduleInRoom({
         room,
-        movie,
+        movie: await lockMovieSchedule(movie._id, session),
         start,
         price: price == null ? undefined : Number(price),
         pricing,
@@ -1084,6 +1206,7 @@ function buildPreferredDayAnchors(desiredCount, firstStartMin, userLatestStartMi
 function batchMovieIssue(movie, date) {
   const duration = Number(movie.duration);
   if (!Number.isFinite(duration) || duration <= 0) return 'thiếu dữ liệu thời lượng hợp lệ';
+  if (movie.releaseMonths) return isMovieInReleaseWindow(movie, date) ? null : 'không có đợt phát hành trong tháng đã chọn';
   const release = movie.releaseDate == null ? null : new Date(movie.releaseDate);
   const releaseEnd = movie.releaseEndDate == null ? null : new Date(movie.releaseEndDate);
   if ((release && !Number.isFinite(+release)) || (releaseEnd && !Number.isFinite(+releaseEnd))) {
@@ -1329,7 +1452,6 @@ function planBatchSchedule({
             price: calculatedPrices.priceStandard,
             priceStandard: calculatedPrices.priceStandard,
             priceVip: calculatedPrices.priceVip,
-            priceSweetbox: calculatedPrices.priceSweetbox,
             totalSeats: roomTotalSeats,
           };
 
@@ -1576,7 +1698,6 @@ function planBatchSchedule({
             price: calculatedPrices.priceStandard,
             priceStandard: calculatedPrices.priceStandard,
             priceVip: calculatedPrices.priceVip,
-            priceSweetbox: calculatedPrices.priceSweetbox,
             totalSeats: roomTotalSeats,
             status: 'VALID',
             reason: null,
@@ -1627,7 +1748,7 @@ function planBatchSchedule({
   const validSignature = validSlots
     .map(s => [
       s.roomId, s.movieId, s.startTime, s.endTime, s.cleaningMinutes,
-      s.totalSeats, s.priceStandard, s.priceVip, s.priceSweetbox,
+      s.totalSeats, s.priceStandard, s.priceVip,
     ].join('|'))
     .join(';');
 
@@ -1679,6 +1800,9 @@ function planBatchSchedule({
 // Xếp lịch chiếu phim hàng loạt thông minh (Smart & Manual) cho Admin
 export const batchScheduleShowtimes = async (req, res) => {
   try {
+    if (!req.body.preview && req.body.requestId !== undefined) {
+      return await queueBatchSchedule(req, res, batchScheduleShowtimes);
+    }
     const {
       roomIds,
       startDate,
@@ -1883,7 +2007,8 @@ export const batchScheduleShowtimes = async (req, res) => {
 
       const txNow = new Date();
       const pricing = await getPricingConfigReadOnly(session);
-      const txMovies = await Movie.find({ _id: { $in: uniqueMovieIds } }).session(session).lean();
+      const txMovies = [];
+      for (const id of [...uniqueMovieIds].sort()) txMovies.push(await lockMovieSchedule(id, session));
       const txMoviesById = new Map(txMovies.map((movie) => [String(movie._id), movie]));
       if (txMoviesById.size !== uniqueMovieIds.length) throw new ScheduleConflict('Một số phim đã chọn không còn tồn tại.');
       const txPlan = planBatchSchedule({
@@ -2027,7 +2152,7 @@ export const batchScheduleShowtimes = async (req, res) => {
         });
 
         if (!seatTemplatesByRoomId.has(rKey)) {
-          const expectedTotal = Number(roomDoc.totalSeats) || SEAT_GRID_CONFIG.totalSeats;
+          const expectedTotal = SEAT_GRID_CONFIG.totalSeats;
           const templates = await resolveSeatTemplatesForRoom(roomDoc, session);
           if (!isValidRoomSeatTemplate(templates, expectedTotal)) {
             throw new ScheduleConflict(`Cấu hình mẫu ghế của phòng "${roomDoc.name}" không hợp lệ (yêu cầu đúng ${expectedTotal} ghế, không trùng mã/tọa độ).`);
@@ -2068,19 +2193,26 @@ export const batchScheduleShowtimes = async (req, res) => {
       // Bước 3: Ghi toàn bộ Showtime hợp lệ bằng 1 lệnh Showtime.insertMany trong cùng Transaction session
       await Showtime.insertMany(showtimeDocsToInsert, { session, ordered: true });
 
-      // Bước 4: Ghi toàn bộ ShowtimeSeat theo từng nhóm 3.520 ghế (40 suất x 88 ghế) tuần tự trong cùng Transaction session
-      const SEAT_BATCH_CHUNK_SIZE = 3520;
-      for (let offset = 0; offset < allSeatDocsToInsert.length; offset += SEAT_BATCH_CHUNK_SIZE) {
-        const chunk = allSeatDocsToInsert.slice(offset, offset + SEAT_BATCH_CHUNK_SIZE);
-        await ShowtimeSeat.insertMany(chunk, { session, ordered: true });
+      // Seat templates were validated once per room. Use the native driver to avoid
+      // hydrating and validating the identical template for every screening.
+      for (const seat of allSeatDocsToInsert) {
+        Object.assign(seat, { createdAt: txNow, updatedAt: txNow, holdId: null,
+          holdOwnerId: null, holdExpiresAt: null, holdCreatedAt: null, bookingId: null, __v: 0 });
+      }
+      const seats = await ShowtimeSeat.collection.insertMany(allSeatDocsToInsert, { session, ordered: true });
+      if (seats.insertedCount !== showtimeDocsToInsert.length * SEAT_GRID_CONFIG.totalSeats) {
+        throw new Error('Batch seat inventory is incomplete');
       }
 
-      return {
+      const result = {
+        success: true, batchId, scheduleMode, cleaningMinutes,
         totalCreatedShowtimes: showtimeDocsToInsert.length,
         totalCreatedSeats: allSeatDocsToInsert.length,
         createdSlotIds: txCreatedSlotIds,
         createdShowtimes: txCreatedShowtimes,
       };
+      await finishBatchJob(req.batchJob, result, session);
+      return result;
     });
 
     return res.json({
@@ -2104,8 +2236,7 @@ export const batchScheduleShowtimes = async (req, res) => {
     }
     console.error('Batch scheduling failed:', error.name, error.message);
     return res.status(500).json({
-      message: 'Chưa thể tạo lịch chiếu hàng loạt. Toàn bộ giao dịch đã được rollback an toàn, vui lòng thử lại.',
-      rolledBack: true,
+      message: 'Chưa thể xác nhận kết quả tạo lịch. Hãy đối soát trạng thái trước khi thực hiện lại.',
     });
   }
 };
@@ -2531,8 +2662,14 @@ export const updateShowtime = async (req, res) => {
 
 export const getAdminPricingConfig = async (req, res) => {
   try {
-    const config = await ensurePricingConfig();
-    res.json({ success: true, config });
+    const [config, rooms, upcoming] = await Promise.all([
+      ensurePricingConfig(),
+      Room.find({ status: 'ACTIVE' }).select('name roomType formatFeature totalSeats').lean(),
+      Showtime.find({ startTime: { $gte: new Date() }, cancelledAt: null })
+        .select('roomId roomName formatFeature').populate('roomId', 'name roomType formatFeature').lean(),
+    ]);
+    const activeFormats = [...new Set([...rooms, ...upcoming].map(resolvePricingFormatKey))];
+    res.json({ success: true, config, activeFormats });
   } catch (error) {
     res.status(500).json({ message: 'Lỗi tải cấu hình bảng giá vé', error: error.message });
   }
@@ -2543,20 +2680,30 @@ const sanitizeFormatPricingRule = (incomingRule = {}, fallbackRule = {}) => {
     const n = Number(val);
     return Number.isFinite(n) && n >= 0 ? Math.round(n) : def;
   };
+  const fallbackVipSurcharge = toValidInt(incomingRule.vipSurcharge, toValidInt(fallbackRule.vipSurcharge, 20000));
+  const sanitizeSlot = (slotIn, slotFallback) => {
+    const fbStd = typeof slotFallback === 'object' ? toValidInt(slotFallback.standard, 55000) : toValidInt(slotFallback, 55000);
+    const fbVip = typeof slotFallback === 'object' ? toValidInt(slotFallback.vip, fbStd + fallbackVipSurcharge) : fbStd + fallbackVipSurcharge;
+    if (slotIn && typeof slotIn === 'object') {
+      const standard = toValidInt(slotIn.standard, fbStd);
+      const vip = toValidInt(slotIn.vip, fbVip);
+      return { standard, vip };
+    }
+    const standard = toValidInt(slotIn, fbStd);
+    return { standard, vip: standard + fallbackVipSurcharge };
+  };
   return {
     label: incomingRule.label || fallbackRule.label,
     roomTypeLabel: incomingRule.roomTypeLabel || fallbackRule.roomTypeLabel,
-    vipSurcharge: toValidInt(incomingRule.vipSurcharge, fallbackRule.vipSurcharge),
-    sweetboxExtra: toValidInt(incomingRule.sweetboxExtra, fallbackRule.sweetboxExtra),
     weekday: {
-      before17: toValidInt(incomingRule.weekday?.before17, fallbackRule.weekday.before17),
-      goldenHour: toValidInt(incomingRule.weekday?.goldenHour, fallbackRule.weekday.goldenHour),
-      lateNight: toValidInt(incomingRule.weekday?.lateNight, fallbackRule.weekday.lateNight),
+      before17: sanitizeSlot(incomingRule.weekday?.before17, fallbackRule.weekday?.before17),
+      goldenHour: sanitizeSlot(incomingRule.weekday?.goldenHour, fallbackRule.weekday?.goldenHour),
+      lateNight: sanitizeSlot(incomingRule.weekday?.lateNight, fallbackRule.weekday?.lateNight),
     },
     weekend: {
-      before17: toValidInt(incomingRule.weekend?.before17, fallbackRule.weekend.before17),
-      goldenHour: toValidInt(incomingRule.weekend?.goldenHour, fallbackRule.weekend.goldenHour),
-      lateNight: toValidInt(incomingRule.weekend?.lateNight, fallbackRule.weekend.lateNight),
+      before17: sanitizeSlot(incomingRule.weekend?.before17, fallbackRule.weekend?.before17),
+      goldenHour: sanitizeSlot(incomingRule.weekend?.goldenHour, fallbackRule.weekend?.goldenHour),
+      lateNight: sanitizeSlot(incomingRule.weekend?.lateNight, fallbackRule.weekend?.lateNight),
     },
   };
 };
@@ -2852,7 +2999,7 @@ export const getShowtimeOccupancyAnalytics = async (req, res) => {
         col: s.col,
         type: s.type,
         status: s.status,
-        price: s.type === 'VIP' ? (st.price + 20000) : s.type === 'SWEETBOX' ? (st.price * 2) : st.price,
+        price: s.type === 'VIP' ? (st.price + 20000) : st.price,
         customerName: s.customerName || (s.status === 'BOOKED' ? 'Khách đã mua' : ''),
       }));
 
@@ -3240,7 +3387,7 @@ function buildRecurringPlan({ params, movie, room, existingShowtimes, pricing, n
 
       let conflictReason = null;
 
-      if (localRelease && dateStr < localRelease) {
+      if (movie.releaseMonths ? !isMovieInReleaseWindow(movie, dateStr) : localRelease && dateStr < localRelease) {
         conflictReason = `Trước ngày khởi chiếu phim (${localRelease}).`;
       } else if (slotStart <= nowMs) {
         conflictReason = 'Thời gian chiếu đã qua (nằm trong quá khứ).';
@@ -3784,6 +3931,7 @@ export const commitRecurringShowtimes = async (req, res) => {
     await mongoose.connection.transaction(async (session) => {
       // Lock the target physical room (increments scheduleRevision, serializes concurrent commits)
       const room = await lockRoom(initialRoom._id, session);
+      const lockedMovie = await lockMovieSchedule(movie._id, session);
       const now = new Date();
       const nowMs = now.getTime();
 
@@ -3847,7 +3995,8 @@ export const commitRecurringShowtimes = async (req, res) => {
         const cleanEndMin = endMin + cleaningMinutes;
 
         let reason = null;
-        if (localRelease && cand.date < localRelease) {
+        if (lockedMovie.releaseMonths ? !isMovieInReleaseWindow(lockedMovie, cand.date)
+          : localRelease && cand.date < localRelease) {
           reason = `Trước ngày khởi chiếu phim (${localRelease}).`;
         } else if (slotStart <= nowMs) {
           reason = 'Thời gian chiếu đã qua (nằm trong quá khứ).';

@@ -2,7 +2,7 @@ import React from 'react';
 
 // Hàm chuyển đổi link YouTube sang link iframe embed tự động phát
 export const getEmbedTrailerUrl = (url) => {
-  if (!url) return 'https://www.youtube.com/embed/Way9Dexny3w?autoplay=1';
+  if (!url) return '';
   if (url.includes('embed')) return url.includes('autoplay') ? url : `${url}?autoplay=1`;
   const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|\&v=)([^#\&\?]*).*/;
   const match = url.match(regExp);
@@ -47,6 +47,8 @@ const MovieHeroTrailer = ({
           <button
             type="button"
             onClick={onOpenTrailer}
+            disabled={!movie.trailerUrl}
+            aria-label={movie.trailerUrl ? 'Xem trailer chính thức' : 'Chưa có trailer'}
             className="w-20 h-20 sm:w-24 sm:h-24 rounded-full cinema-action text-white flex items-center justify-center shadow-[0_0_50px_rgba(167,111,255,0.42)] hover:shadow-[0_0_70px_rgba(114,232,255,0.42)] hover:scale-110 active:scale-95 transition-all cursor-pointer group/btn my-1"
             title="Nhấn để xem Trailer chính thức"
           >
@@ -66,7 +68,7 @@ const MovieHeroTrailer = ({
       </section>
 
       {/* 2. MODAL XEM TRAILER POPUP ĐỈNH CAO */}
-      {isTrailerModalOpen && (
+      {isTrailerModalOpen && movie.trailerUrl && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="bg-[var(--bg-secondary)] border border-slate-700/80 rounded-2xl max-w-4xl w-full p-4 relative shadow-2xl">
             <button
@@ -98,7 +100,7 @@ const MovieHeroTrailer = ({
                 className="cinema-action text-white font-bold px-4 py-2 rounded-lg text-xs transition-colors flex items-center gap-1 shadow cursor-pointer"
               >
                 <span>🎟️</span>
-                <span>Đặt vé ngay</span>
+                <span>{movie.saleStatus === 'OPEN_FOR_SALE' ? 'Đặt vé ngay' : movie.saleStatus === 'COMING_SOON' ? 'Chưa mở bán vé' : 'Đang cập nhật lịch chiếu'}</span>
               </button>
             </div>
           </div>

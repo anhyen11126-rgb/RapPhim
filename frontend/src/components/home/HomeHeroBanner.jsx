@@ -37,7 +37,7 @@ const getAgeBadgeStyle = (ageRating) => {
 };
 
 const getEmbedTrailerUrl = (url) => {
-  if (!url) return 'https://www.youtube.com/embed/Way9Dexny3w?autoplay=1';
+  if (!url) return '';
   if (url.includes('embed')) return url.includes('autoplay') ? url : `${url}?autoplay=1`;
   const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|\&v=)([^#\&\?]*).*/;
   const match = url.match(regExp);
@@ -48,10 +48,10 @@ const getEmbedTrailerUrl = (url) => {
 };
 
 const getMovieBackdrop = (m) => {
-  if (!m) return '/banner-dune.jpg';
+  if (!m) return '/logo-cinema.png';
   if (m.bannerUrl) return m.bannerUrl;
   if (m.backdrop) return m.backdrop;
-  return m.posterUrl || m.poster || '/banner-dune.jpg';
+  return m.posterUrl || m.poster || '/logo-cinema.png';
 };
 
 const HomeHeroBanner = ({
@@ -101,7 +101,7 @@ const HomeHeroBanner = ({
             decoding="async"
             className="w-full h-full object-cover object-center filter brightness-[1.08] contrast-[1.12] saturate-[1.18] transition-all duration-700 ease-in-out scale-100 group-hover/hero:scale-[1.02]"
             onError={(e) => {
-              e.target.src = '/banner-dune.jpg';
+              e.target.src = '/logo-cinema.png';
             }}
           />
           <div className="absolute inset-0 bg-gradient-to-t from-[#0B1026] via-[#0B1026]/15 to-transparent"></div>
@@ -157,7 +157,7 @@ const HomeHeroBanner = ({
                 <span className="bg-[#20204B] text-[#83F5FF] border border-[#42DFFF]/40 px-2 py-0.5 rounded text-[10px] font-black tracking-wider uppercase shadow-[0_0_10px_rgba(66,223,255,0.2)]">
                   IMAX
                 </span>
-                {currentHeroMovie?.rating != null && Number.isFinite(Number(currentHeroMovie.rating)) && (
+                {releaseStatus !== 'COMING_SOON' && currentHeroMovie?.rating != null && Number.isFinite(Number(currentHeroMovie.rating)) && (
                   <span className="bg-[#20204B] text-[#83F5FF] border border-[#AA9BFF]/30 px-2 py-0.5 rounded text-[11px] font-black flex items-center space-x-1 shadow-[0_0_10px_rgba(66,223,255,0.15)]">
                     <span className="text-amber-400">★</span>
                     <span>
@@ -197,16 +197,14 @@ const HomeHeroBanner = ({
                 >
                   <span>🎟️</span>
                   <span>
-                    {releaseStatus === 'ENDED'
-                      ? 'Xem thông tin phim'
-                      : releaseStatus === 'COMING_SOON'
-                      ? 'Đặt trước vé ngay'
-                      : 'Đặt vé ngay'}
+                    {currentHeroMovie?.saleStatus === 'OPEN_FOR_SALE' ? 'Đặt vé ngay'
+                      : currentHeroMovie?.saleStatus === 'NO_SCHEDULE' ? 'Đang cập nhật lịch chiếu' : 'Chưa mở bán vé'}
                   </span>
                 </Link>
 
                 <button
                   type="button"
+                  disabled={!currentHeroMovie?.trailerUrl}
                   onClick={() => {
                     setActiveTrailerMovie(currentHeroMovie);
                     setIsTrailerOpen(true);
@@ -214,7 +212,7 @@ const HomeHeroBanner = ({
                   className="bg-[#171936]/90 hover:bg-[#20204B] text-[#E9B5FF] hover:text-white border border-[#E9B5FF]/35 hover:border-[#72E8FF] font-semibold text-xs px-4 py-2.5 rounded-xl flex items-center space-x-2 transition-colors cursor-pointer active:scale-95"
                 >
                   <span className="text-[#72E8FF]">▶</span>
-                  <span>Xem trailer</span>
+                  <span>{currentHeroMovie?.trailerUrl ? 'Xem trailer' : 'Chưa có trailer'}</span>
                 </button>
 
                 <span className="flex items-center space-x-1.5 text-xs text-[#72E8FF] font-medium ml-1">
@@ -252,11 +250,11 @@ const HomeHeroBanner = ({
                 title="Bấm để chuyển sang phim tiếp theo"
               >
                 <img
-                  src={nextHeroMovie?.poster || nextHeroMovie?.posterUrl || '/banner-dune.jpg'}
+                  src={nextHeroMovie?.poster || nextHeroMovie?.posterUrl || '/logo-cinema.png'}
                   alt={nextHeroMovie?.title || 'Phim tiếp theo'}
                   className="w-12 h-14 object-cover rounded-md shadow group-hover:scale-105 transition-transform shrink-0"
                   onError={(e) => {
-                    e.target.src = '/banner-dune.jpg';
+                    e.target.src = '/logo-cinema.png';
                   }}
                 />
                 <div className="flex-1 min-w-0">

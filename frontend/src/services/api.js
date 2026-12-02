@@ -3,10 +3,17 @@ import axios from 'axios';
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5000/api',
   withCredentials: true,
+  timeout: 12000,
   headers: {
     'Content-Type': 'application/json',
   },
 });
+
+export function avatarSrc(value) {
+  return value?.startsWith('/auth/avatar/image/')
+    ? api.defaults.baseURL.replace(/\/$/, '') + value
+    : value;
+}
 
 export function invalidateStoredSession(token) {
   if (!token) return;
@@ -59,7 +66,8 @@ api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const config = error.config;
-    if (error.code === 'ERR_NETWORK' && config?.method === 'get' && !config.retriedAfterReconnect
+    const offline = ['ERR_NETWORK', 'ECONNABORTED'].includes(error.code) || error.response?.data?.code === 'DATABASE_UNAVAILABLE';
+    if (offline && config?.method === 'get' && !config.retriedAfterReconnect
       && !config.signal?.aborted && await waitForApi(config.baseURL) && !config.signal?.aborted) {
       return api.request({ ...config, retriedAfterReconnect: true });
     }

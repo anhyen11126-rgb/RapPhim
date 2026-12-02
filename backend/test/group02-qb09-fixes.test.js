@@ -80,7 +80,7 @@ before(async () => {
     genre: 'Sci-Fi',
     duration: 120,
     status: 'NOW_SHOWING',
-    releaseDate: new Date(Date.now() - 86400000),
+    releaseDate: new Date(Date.now() + 86400000),
   });
 
   const app = express();
@@ -127,8 +127,7 @@ test('QB-02: GET /api/cinemas deduplicates duplicate cinema records and returns 
 });
 
 test('QB-09: getMovieSchedule accurately reports AVAILABLE, 88 BOOKED, 88 active HOLDING, and 88 expired HOLDING', async () => {
-  const tomorrow = new Date(Date.now() + 24 * 3600 * 1000);
-  const dateStr = tomorrow.toLocaleDateString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' });
+  const dateStr = movie.releaseDate.toLocaleDateString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' });
   const base = new Date(`${dateStr}T10:00:00+07:00`);
 
   const [stAvail, stBooked, stHoldingActive, stHoldingExpired] = await Showtime.create([

@@ -92,6 +92,7 @@ function App() {
           <Route path="/admin" element={<Navigate to="/admin/statistics" replace />} />
           <Route path="/admin/statistics" element={<StatisticsPage />} />
           <Route path="/admin/movies" element={<MovieManagePage />} />
+          <Route path="/admin/movies/history" element={<MovieManagePage archiveOnly />} />
           <Route path="/admin/rooms" element={<RoomManagePage />} />
           <Route path="/admin/seats" element={<SeatManagePage />} />
           <Route path="/admin/support-chat" element={<SupportChatManagePage />} />

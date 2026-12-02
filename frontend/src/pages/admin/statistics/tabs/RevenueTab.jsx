@@ -305,10 +305,10 @@ const RevenueTab = ({
         <div className="p-4 rounded-2xl bg-amber-950/30 border border-amber-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
           <div className="space-y-0.5">
             <strong className="text-amber-300 block">
-              ⚠️ Chưa đủ dữ liệu tính lợi nhuận cho kỳ {data.timeRangeLabel}
+              ⚠️ Lợi nhuận tạm tính theo chi phí đã ghi nhận trong kỳ {data.timeRangeLabel}
             </strong>
             <span className="text-slate-300">
-              Hệ thống hiện chưa có khoản chi phí bản quyền phim hoặc chi phí vận hành nào trong kỳ này. Để không ghi nhận lợi nhuận 100% sai lệch, vui lòng nhập chi phí thực tế.
+              Hệ thống hiện chưa có khoản chi phí bản quyền phim hoặc chi phí vận hành nào trong kỳ này. Số hiển thị là tạm tính. Hãy nhập chi phí thực tế để hoàn thiện báo cáo.
             </span>
           </div>
           <button
@@ -335,10 +335,11 @@ const RevenueTab = ({
 
         <StatisticCard
           title="Tổng Chi Phí"
-          value={keepCurrencyUnit(metrics.expensesFormatted) || '0 đ'}
+          value={metrics.hasExpenseData ? keepCurrencyUnit(metrics.expensesFormatted) || '0 đ' : '—'}
           exactValue={
             metrics.hasExpenseData
-              ? `Trực tiếp phim: ${formatCurrency(metrics.directMovieExpenses || 0)} | Vận hành: ${formatCurrency(metrics.sharedOperationalExpenses || 0)}`
+              ? metrics.totalExpenses === 0 ? 'Đã ghi nhận chứng từ chi phí 0đ'
+                : `Trực tiếp phim: ${formatCurrency(metrics.directMovieExpenses || 0)} | Vận hành: ${formatCurrency(metrics.sharedOperationalExpenses || 0)}`
               : 'Chưa có chứng từ chi phí'
           }
           tooltip="Tổng chi phí trực tiếp (bản quyền phim, marketing) + chi phí vận hành rạp (điện nước, nhân sự, bảo trì)"
@@ -348,8 +349,8 @@ const RevenueTab = ({
         />
 
         <StatisticCard
-          title="Lợi nhuận theo chi phí đã ghi nhận"
-          value={metrics.hasExpenseData ? keepCurrencyUnit(metrics.profitFormatted) : 'Chưa đủ dữ liệu'}
+          title="Lợi nhuận tạm tính"
+          value={keepCurrencyUnit(metrics.profitFormatted)}
           valueColor={
             !metrics.hasExpenseData
               ? 'text-amber-300'
@@ -358,11 +359,9 @@ const RevenueTab = ({
               : 'text-emerald-400'
           }
           subtitle={
-            metrics.hasExpenseData
-              ? `${metrics.profitStatusLabel} • Biên LN: ${metrics.profitMargin == null ? '—' : `${metrics.profitMargin}%`} • ROI: ${metrics.roi == null ? '—' : `${metrics.roi}%`}`
-              : 'Chưa đủ dữ liệu tính lợi nhuận'
+            `${metrics.profitStatusLabel} • Biên LN: ${metrics.profitMargin == null ? '—' : `${metrics.profitMargin}%`} • ROI: ${metrics.roi == null ? '—' : `${metrics.roi}%`}`
           }
-          tooltip="Lợi nhuận = Doanh thu thuần - Tổng chi phí"
+          tooltip="Lợi nhuận = Doanh thu thuần trừ chi phí đã ghi nhận. Số liệu có thể thay đổi nếu kỳ còn thiếu chứng từ."
           loading={loading}
           icon={metrics.profitStatus === 'LOSS' ? '⚠️' : '💰'}
           iconBg={metrics.profitStatus === 'LOSS' ? 'bg-rose-500/10 text-rose-400' : 'bg-emerald-500/10 text-emerald-400'}
@@ -705,13 +704,13 @@ const RevenueTab = ({
                             : 'text-rose-400'
                         }`}
                       >
-                        {mv.hasExpenseData ? formatCurrency(mv.profit) : 'Chưa đủ dữ liệu'}
+                        {formatCurrency(mv.profit)}
                       </td>
                       <td className="py-3 px-2 text-center font-bold">
-                        {mv.hasExpenseData && mv.profitMargin != null ? `${mv.profitMargin}%` : '—'}
+                        {mv.profitMargin != null ? `${mv.profitMargin}%` : '—'}
                       </td>
                       <td className="py-3 px-2 text-center font-bold">
-                        {mv.hasExpenseData && mv.roi != null ? `${mv.roi}%` : '—'}
+                        {mv.roi != null ? `${mv.roi}%` : '—'}
                       </td>
                       <td className="py-3 px-3 text-center">
                         {renderStatusBadge(mv.profitStatus, mv.statusLabel)}
@@ -865,7 +864,7 @@ const RevenueTab = ({
                         {m.formattedProfit}
                       </td>
                       <td className="py-3.5 px-3 text-center font-bold text-slate-300">
-                        {m.hasExpenseData && m.profitMargin != null ? `${m.profitMargin}%` : '—'}
+                        {m.profitMargin != null ? `${m.profitMargin}%` : '—'}
                       </td>
                       <td className="py-3.5 px-3 text-center">
                         {renderStatusBadge(m.profitStatus, m.statusLabel)}

@@ -397,9 +397,15 @@ test('Case 5, 6, 7 & 8: Lifecycle transitions (NOW_SHOWING, CLEANING, COMPLETED)
   assert.equal(at0135.isActiveSchedule, false);
 });
 
-test('Case 7 & 9: Completed showtime disappears from active Admin/Customer schedules on read even before scheduler runs, while preserving bookings and revenue stats', async () => {
+test('Case 7 & 9: Completed showtime disappears from active Admin/Customer schedules on read even before scheduler runs, while preserving bookings and revenue stats', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-15T18:00:00+07:00') });
   const now = Date.now();
   const todayStr = new Date(now).toLocaleDateString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' });
+  const previousMonths = movieB.releaseMonths;
+  await Movie.updateOne({ _id: movieB._id }, { $set: { releaseMonths: [todayStr.slice(0, 7)] } });
+  t.after(() => Movie.updateOne({ _id: movieB._id }, previousMonths === undefined
+    ? { $unset: { releaseMonths: 1 } }
+    : { $set: { releaseMonths: previousMonths } }));
 
   // 1. Tạo 1 suất đã kết thúc cả phim + 20 phút dọn phòng (startTime = now - 4 giờ, phim 131p + 20p = 151p < 240p)
   // Cố tình để lifecycleStatus trong DB là 'UPCOMING' để mô phỏng server vừa khởi động lại chưa chạy job nền!
@@ -932,15 +938,15 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
   assert.equal(prev180.status, 200);
   assert.equal(prev180.body.validCount, 180);
 
-  // 3. Simulate mid-transaction failure during ShowtimeSeat.insertMany -> verify 100% rollback
-  const origInsertMany = ShowtimeSeat.insertMany;
-  let callCounter = 0;
-  ShowtimeSeat.insertMany = async function (...args) {
-    callCounter++;
-    if (callCounter === 2) {
-      throw new Error('Simulated mid-transaction seat write failure on chunk 2');
-    }
-    return origInsertMany.apply(this, args);
+  // Write one showtime's seats in the real transaction before simulating a failure.
+  const seatCountBeforeFailure = await ShowtimeSeat.countDocuments();
+  const seatCollection = ShowtimeSeat.collection;
+  const origInsertMany = seatCollection.insertMany;
+  let insertedBeforeFailure = 0;
+  seatCollection.insertMany = async function (seats, options) {
+    const partialWrite = await origInsertMany.call(this, seats.slice(0, 88), options);
+    insertedBeforeFailure = partialWrite.insertedCount;
+    throw new Error('Simulated mid-transaction seat write failure after the first showtime');
   };
   try {
     const failedConfirm = await apiReq('/api/admin/showtimes/schedule-batch', {
@@ -963,9 +969,10 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
       },
     });
     assert.equal(failedConfirm.status, 500);
-    assert.equal(failedConfirm.body.rolledBack, true);
+    assert.match(failedConfirm.body.message, /đối soát trạng thái/);
+    assert.equal(insertedBeforeFailure, 88);
   } finally {
-    ShowtimeSeat.insertMany = origInsertMany;
+    seatCollection.insertMany = origInsertMany;
   }
 
   // Verify 0 orphan Showtimes and 0 orphan ShowtimeSeats were left behind after mid-transaction failure
@@ -976,6 +983,8 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
     0,
     'Mid-transaction failure must rollback 100% of Showtimes'
   );
+  assert.equal(await ShowtimeSeat.countDocuments(), seatCountBeforeFailure,
+    'Mid-transaction failure must rollback every inserted seat');
 
   // 2 & 4. Two concurrent Admin Confirm requests on the same 180-slot schedule:
   // Exactly 1 must succeed (200) and 1 must be rejected (409) or aborted without duplicate showtimes!

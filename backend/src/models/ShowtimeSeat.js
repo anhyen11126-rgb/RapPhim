@@ -27,7 +27,7 @@ const showtimeSeatSchema = new mongoose.Schema(
     },
     type: {
       type: String,
-      enum: ['STANDARD', 'VIP', 'SWEETBOX'],
+      enum: ['STANDARD', 'VIP'],
       default: 'STANDARD',
     },
     status: {

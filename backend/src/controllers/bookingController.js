@@ -7,7 +7,8 @@ import Room from '../models/Room.js';
 import Concession from '../models/Concession.js';
 import { calculatePricesFromConfig, ensurePricingConfig } from '../services/pricingConfigService.js';
 import { resolveVoucher } from './promotionController.js';
-import { opensMoreThanSevenDaysAhead } from '../services/bookingPolicy.js';
+import { businessDate, isMovieInReleaseWindow, startsAfterSalesMonth } from '../services/bookingPolicy.js';
+import Movie from '../models/Movie.js';
 import mongoose from 'mongoose';
 import { createHash, randomBytes } from 'node:crypto';
 import Booking from '../models/Booking.js';
@@ -142,14 +143,18 @@ export const checkoutBooking = async (req, res) => {
       });
     }
 
-    // Kiểm tra quy tắc mở bán: Tối đa 7 ngày trước ngày chiếu & chưa bắt đầu
+    // Kiểm tra quy tắc mở bán: Thuộc tháng hiện tại và chưa bắt đầu
     const now = new Date();
     const showtimeStart = new Date(targetShowtime.startTime);
+    const saleMovie = await Movie.findById(targetShowtime.movieId).select('releaseMonths status').lean();
+    if (saleMovie?.status === 'ENDED' || (saleMovie?.releaseMonths && !isMovieInReleaseWindow(saleMovie, businessDate(showtimeStart)))) {
+      return res.status(409).json({ success: false, message: 'Suất chiếu nằm ngoài đợt phát hành.' });
+    }
 
-    if (opensMoreThanSevenDaysAhead(showtimeStart, now)) {
+    if (startsAfterSalesMonth(showtimeStart, now)) {
       return res.status(400).json({
         success: false,
-        message: 'Suất chiếu này chưa mở bán. Rạp chỉ mở bán vé trước tối đa 7 ngày theo quy định!',
+        message: 'Chưa mở bán vé. Rạp chỉ bán suất chiếu thuộc tháng hiện tại.',
       });
     }
 
@@ -191,7 +196,7 @@ export const checkoutBooking = async (req, res) => {
       { ...targetShowtime.toObject(), room: activeRoom, roomType: activeRoom.roomType },
       pricingConfig
     );
-    const ticketPrices = { STANDARD: prices.priceStandard, VIP: prices.priceVip, SWEETBOX: prices.priceSweetbox };
+    const ticketPrices = { STANDARD: prices.priceStandard, VIP: prices.priceVip };
     const ticketLines = seatDocs.map(seat => ({ seatNumber: seat.seatNumber, price: ticketPrices[seat.type] }));
     const comboLines = comboDocs.map(combo => {
       const flavor = ['COMBO', 'POPCORN'].includes(combo.category) ? popcornFlavor : undefined;
@@ -514,11 +519,15 @@ export const exchangeBooking = async (req, res) => {
     }
 
     const newStart = new Date(targetShowtime.startTime);
+    const saleMovie = targetShowtime.movieId;
+    if (saleMovie?.status === 'ENDED' || (saleMovie?.releaseMonths && !isMovieInReleaseWindow(saleMovie, businessDate(newStart)))) {
+      return res.status(409).json({ success: false, message: 'Suất chiếu mới nằm ngoài đợt phát hành.' });
+    }
     if (newStart.getTime() <= now.getTime()) {
       return res.status(400).json({ success: false, message: 'Suất chiếu mới đã bắt đầu hoặc đã qua.' });
     }
-    if (opensMoreThanSevenDaysAhead(newStart, now)) {
-      return res.status(400).json({ success: false, message: 'Suất chiếu mới chưa mở bán (vượt quá 7 ngày).' });
+    if (startsAfterSalesMonth(newStart, now)) {
+      return res.status(400).json({ success: false, message: 'Suất chiếu mới chưa mở bán trong tháng hiện tại.' });
     }
 
     // Chuẩn hóa danh sách ghế mới
@@ -528,7 +537,7 @@ export const exchangeBooking = async (req, res) => {
       { ...targetShowtime.toObject(), room: activeTargetRoom, roomType: activeTargetRoom.roomType },
       await ensurePricingConfig()
     );
-    const ticketPrices = { STANDARD: prices.priceStandard, VIP: prices.priceVip, SWEETBOX: prices.priceSweetbox };
+    const ticketPrices = { STANDARD: prices.priceStandard, VIP: prices.priceVip };
     const newSeats = await ShowtimeSeat.find({
       showtimeId: targetShowtime._id, seatNumber: { $in: normalizedNewSeats },
     }).lean();

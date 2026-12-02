@@ -91,7 +91,7 @@ export const getCustomers = async (req, res) => {
 
 export const getReviews = async (req, res) => {
   try {
-    const data = await statisticsService.getReviewsStats();
+    const data = await statisticsService.getReviewsStats(req.query);
     res.json({ success: true, data });
   } catch (error) {
     return handleStatsError(res, error, 'Lỗi lấy dữ liệu đánh giá');

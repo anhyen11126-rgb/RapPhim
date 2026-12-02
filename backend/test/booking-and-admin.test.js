@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { performance } from 'node:perf_hooks';
 import { createRequire } from 'node:module';
@@ -11,6 +12,7 @@ import bookingRoutes from '../src/routes/bookingRoutes.js';
 import adminRoutes from '../src/routes/adminRoutes.js';
 import authRoutes from '../src/routes/authRoutes.js';
 import movieRoutes from '../src/routes/movieRoutes.js';
+import showtimeRoutes from '../src/routes/showtimeRoutes.js';
 import cinemaRoutes from '../src/routes/cinemaRoutes.js';
 import AdminUser from '../src/models/AdminUser.js';
 import Booking from '../src/models/Booking.js';
@@ -24,10 +26,11 @@ import ShowtimeSeat from '../src/models/ShowtimeSeat.js';
 import User from '../src/models/User.js';
 import TicketPricingConfig from '../src/models/TicketPricingConfig.js';
 import { ensurePricingConfig } from '../src/services/pricingConfigService.js';
-import { getMovieReleaseStatus, opensMoreThanSevenDaysAhead } from '../src/services/bookingPolicy.js';
+import { businessDate, getMovieReleaseStatus, getReleaseMonthBounds, isMovieInReleaseWindow, monthlyBookingOpenTime, startsAfterSalesMonth } from '../src/services/bookingPolicy.js';
 import { canScheduleMovieInRange } from '../../frontend/src/utils/cinemaCalendar.js';
 
 let server;
+let app;
 let mongo;
 let url;
 let movie;
@@ -40,12 +43,13 @@ let admin;
 const modulePath = process.env.DAVENOR_TEST_MONGO_MODULE || 'mongodb-memory-server';
 const skip = false;
 
-test('sales open at exactly 168 hours, including across New Year', () => {
-  const start = new Date('2027-01-07T23:30:00+07:00');
-  const open = +new Date('2026-12-31T23:30:00+07:00');
-  assert.equal(opensMoreThanSevenDaysAhead(start, new Date(open - 1)), true);
-  assert.equal(opensMoreThanSevenDaysAhead(start, new Date(open)), false);
-  assert.equal(opensMoreThanSevenDaysAhead(start, new Date(open + 1)), false);
+test('sales open at Vietnam month start, including across New Year', () => {
+  const start = new Date('2027-01-28T23:30:00+07:00');
+  const open = +monthlyBookingOpenTime(start);
+  assert.equal(open, +new Date('2027-01-01T00:00:00+07:00'));
+  assert.equal(startsAfterSalesMonth(start, new Date(open - 1)), true);
+  assert.equal(startsAfterSalesMonth(start, new Date(open)), false);
+  assert.equal(startsAfterSalesMonth(start, new Date(open + 1)), false);
 });
 
 test('film release status follows Vietnam dates and published schedules', () => {
@@ -56,6 +60,29 @@ test('film release status follows Vietnam dates and published schedules', () => 
   assert.equal(getMovieReleaseStatus(movie, [{ ...showtime, isLocked: true }], movie.releaseDate), 'COMING_SOON');
   assert.equal(getMovieReleaseStatus(movie, [showtime], movie.releaseDate), 'NOW_SHOWING');
   assert.equal(getMovieReleaseStatus(movie, [showtime], new Date('2027-05-01T00:00:00+07:00')), 'ENDED');
+  const december = { status: 'COMING_SOON', duration: 100, releaseDate: new Date('2026-12-15T00:00:00+07:00') };
+  const beforeRelease = { startTime: new Date('2026-12-14T19:30:00+07:00') };
+  const nextMonth = { startTime: new Date('2027-01-01T08:00:00+07:00') };
+  assert.equal(getMovieReleaseStatus(december, [beforeRelease, nextMonth], december.releaseDate), 'COMING_SOON');
+  assert.equal(canScheduleMovieInRange(december, '2026-12-01', '2026-12-31', '2026-12-01'), true);
+  assert.equal(canScheduleMovieInRange(december, '2027-01-01', '2027-01-31', '2026-12-01'), false);
+});
+
+test('whole calendar campaigns cover six initial months, leap years and late cleanup', () => {
+  const months = ['2026-11', '2026-12', ...Array.from({ length: 12 }, (_, i) => '2027-' + String(i + 1).padStart(2, '0'))];
+  const movie = { releaseMonths: months, duration: 110, status: 'COMING_SOON' };
+  for (const month of months) {
+    const { start, end } = getReleaseMonthBounds(month);
+    assert.ok(isMovieInReleaseWindow(movie, start));
+    assert.ok(isMovieInReleaseWindow(movie, end));
+    assert.ok(canScheduleMovieInRange(movie, start, end, start));
+  }
+  assert.equal(getReleaseMonthBounds('2028-02').end, '2028-02-29');
+  assert.equal(getReleaseMonthBounds('2100-02').end, '2100-02-28');
+  const slot = { startTime: new Date('2027-12-31T22:30:00+07:00'), endTime: new Date('2028-01-01T01:40:00+07:00') };
+  assert.equal(getMovieReleaseStatus(movie, [slot], new Date('2028-01-01T01:59:59+07:00')), 'NOW_SHOWING');
+  assert.equal(getMovieReleaseStatus(movie, [slot], new Date('2028-01-01T02:00:00+07:00')), 'ENDED');
+  assert.equal(getMovieReleaseStatus(movie, [], new Date('2028-01-01T02:00:00+07:00')), 'ENDED');
 });
 
 before(async () => {
@@ -85,12 +112,28 @@ before(async () => {
   combo = await Concession.create({ name: 'Isolated combo', price: 40000 });
   await Promotion.create({ title: 'Isolated voucher', code: 'TEST20', type: 'VOUCHER', discountValue: '20K', expiryDate: '31/12/2099' });
 
-  const app = express();
+  app = express();
   app.use(express.json());
+  app.use((req, res, next) => {
+    const failure = req.get('x-test-drop-batch-response');
+    if (failure) {
+      const reply = res.json.bind(res);
+      res.json = body => {
+        if (res.statusCode === 202) {
+          if (failure === 'timeout') setTimeout(() => res.destroy(), 1000);
+          else res.destroy();
+          return res;
+        }
+        return reply(body);
+      };
+    }
+    next();
+  });
   app.use('/bookings', bookingRoutes);
   app.use('/auth', authRoutes);
   app.use('/admin', adminRoutes);
   app.use('/movies', movieRoutes);
+  app.use('/showtimes', showtimeRoutes);
   app.use('/cinemas', cinemaRoutes);
   server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -127,6 +170,262 @@ async function makeShowtime(hours) {
   })));
   return slot;
 }
+
+test('monthly catalog prioritizes the current program and retains archived records', async () => {
+  const currentMonth = businessDate(new Date()).slice(0, 7);
+  const currentStart = new Date(currentMonth + '-01T00:00:00+07:00');
+  const previousDay = new Date(+currentStart - 86400000);
+  const fixture = { genre: 'Rotation fixture', duration: 100, posterUrl: '/rotation.jpg', status: 'COMING_SOON' };
+  const [archived, ...current] = await Movie.create([
+    { ...fixture, title: 'Rotation archive', releaseDate: previousDay },
+    ...Array.from({ length: 4 }, (_, index) => ({
+      ...fixture, title: 'Rotation current ' + index, releaseDate: currentStart,
+    })),
+  ]);
+  const wrongMonth = await Showtime.create({
+    movieId: archived._id, cinemaId: cinema._id, roomId: room._id, roomName: room.name,
+    startTime: new Date(+currentStart + 12 * 3600000), price: 130000,
+  });
+  try {
+    const catalog = await request('/movies?genre=Rotation%20fixture');
+    assert.equal(catalog.status, 200);
+    assert.deepEqual(new Set(catalog.data.slice(0, 4).map(item => item.id)), new Set(current.map(item => String(item._id))));
+    assert.equal(catalog.data.length, 4);
+    const archive = await request('/admin/movies?status=ENDED&genre=Rotation%20fixture', { account: admin });
+    assert.deepEqual(archive.data.map(item => item.id), [String(archived._id)]);
+    assert.ok([401, 403].includes((await request('/admin/movies', { account: first })).status));
+    const schedule = await request('/movies/' + archived._id + '/schedule?date=' + currentMonth + '-01');
+    assert.equal(schedule.status, 404);
+    assert.equal(await Showtime.exists({ _id: wrongMonth._id }).then(Boolean), true);
+    assert.equal((await Movie.findById(archived._id)).status, 'COMING_SOON');
+  } finally {
+    await Showtime.deleteOne({ _id: wrongMonth._id });
+    await Movie.deleteMany({ _id: { $in: [archived, ...current].map(item => item._id) } });
+  }
+});
+
+test('Admin can extend, postpone and re-release on the same movie ID', async () => {
+  const now = new Date();
+  const key = index => businessDate(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + index, 15))).slice(0, 7);
+  const created = await request('/admin/movies', { method: 'POST', account: admin, data: { title: 'Independent release fixture', releaseMonth: key(2) } });
+  assert.equal(created.status, 201);
+  const id = created.data.id;
+  const route = '/admin/movies/' + id + '/release-months';
+  const change = data => request(route, { method: 'POST', account: admin, data });
+  assert.equal((await change({ month: key(3) })).status, 200);
+  assert.equal((await change({ month: key(3) })).status, 409);
+  assert.equal((await change({ month: key(5), postponeFrom: key(3) })).status, 200);
+  const slot = await Showtime.create({
+    movieId: id, cinemaId: cinema._id, roomId: room._id, roomName: room.name,
+    startTime: new Date(key(5) + '-03T12:00:00+07:00'),
+  });
+  try {
+    const unplanned = await Showtime.create({
+      movieId: id, cinemaId: cinema._id, roomId: room._id, roomName: room.name,
+      startTime: new Date(Date.now() + 3600000),
+    });
+    try {
+      assert.equal((await checkout(unplanned, first, ['A1'])).status, 409);
+    } finally {
+      await Showtime.deleteOne({ _id: unplanned._id });
+    }
+    assert.equal((await change({ month: key(6), postponeFrom: key(5) })).status, 409);
+    await Movie.updateOne({ _id: id }, { $set: { status: 'ENDED' } });
+    assert.equal((await request('/movies/' + id)).status, 404);
+    assert.equal((await change({ month: key(0) })).status, 200);
+    assert.equal((await request('/movies/' + id)).status, 200);
+    assert.deepEqual((await Movie.findById(id)).releaseMonths, [key(0), key(2), key(5)]);
+    assert.ok(await Showtime.exists({ _id: slot._id, movieId: id }));
+  } finally {
+    await Showtime.deleteOne({ _id: slot._id });
+    await Movie.deleteOne({ _id: id });
+  }
+});
+
+test('monthly catalog keeps 100 planned films after restarting HTTP and MongoDB connection', async () => {
+  const now = new Date();
+  const month = businessDate(new Date(+now + 62 * 86400000)).slice(0, 7);
+  const movies = await Movie.insertMany(Array.from({ length: 100 }, (_, index) => ({
+    title: `Scale film ${index + 1}`, slug: `scale-film-${index + 1}`,
+    genre: 'Scale fixture', duration: 100, posterUrl: '/test.jpg',
+    releaseMonths: [month], releaseDate: new Date(month + '-01T00:00:00+07:00'),
+  })));
+  try {
+    await new Promise(resolve => server.close(resolve));
+    await mongoose.disconnect();
+    await mongoose.connect(mongo.getUri('davenor_integration'));
+    server = app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    url = 'http://127.0.0.1:' + server.address().port;
+    const publicCatalog = await request('/movies?genre=Scale%20fixture');
+    assert.equal(publicCatalog.status, 200);
+    assert.equal(publicCatalog.data.length, 100);
+    const adminCatalog = await request('/admin/movies?genre=Scale%20fixture', { account: admin });
+    assert.equal(adminCatalog.data.length, 100);
+    for (const index of [19, 36, 100]) assert.ok(adminCatalog.data.some(movie => movie.slug === `scale-film-${index}`));
+    assert.equal(await Showtime.countDocuments({ movieId: { $in: movies.map(movie => movie._id) } }), 0);
+  } finally {
+    await Movie.deleteMany({ _id: { $in: movies.map(movie => movie._id) } });
+  }
+});
+
+test('Admin metadata import handles missing credentials and rejects duplicate source IDs', async () => {
+  const previousToken = process.env.TMDB_READ_TOKEN;
+  const fetchDefault = globalThis.fetch;
+  try {
+    delete process.env.TMDB_READ_TOKEN;
+    const search = '/admin/movie-metadata?q=fixture';
+    assert.equal((await request(search, { account: admin })).status, 503);
+    assert.ok([401, 403].includes((await request(search, { account: first })).status));
+    process.env.TMDB_READ_TOKEN = 'isolated-metadata-fixture';
+    globalThis.fetch = (input, options) => {
+      const target = new URL(input);
+      if (target.hostname !== 'api.themoviedb.org') return fetchDefault(input, options);
+      if (target.pathname.endsWith('/search/movie')) return Promise.resolve(Response.json({
+        results: [{ id: 123456987, title: 'Metadata fixture', release_date: '2020-01-01' }],
+      }));
+      return Promise.resolve(Response.json({
+        title: 'Metadata fixture', overview: 'Fixture', poster_path: '/poster.jpg', backdrop_path: '/backdrop.jpg',
+        runtime: 111, genres: [{ name: 'Drama' }], videos: { results: [] }, credits: { crew: [], cast: [] },
+      }));
+    };
+    const result = await request(search, { account: admin });
+    assert.equal(result.data[0].id, 123456987);
+    const metadata = await request('/admin/movie-metadata/123456987', { account: admin });
+    assert.equal(metadata.data.trailerUrl, '');
+    assert.equal(metadata.data.rating, undefined);
+    const submit = data => request('/admin/movies', { method: 'POST', account: admin, data });
+    const payload = { ...metadata.data, ageRating: 'T13', releaseMonth: businessDate(new Date()).slice(0, 7) };
+    const denied = await submit({ ...payload, ageRating: '', poster: '', genre: '', duration: '' });
+    assert.equal(denied.status, 400);
+    assert.deepEqual(Object.keys(denied.data.fields).sort(), ['ageRating', 'duration', 'genre', 'poster', 'rightsConfirmed']);
+    assert.equal((await submit({ ...payload, rightsConfirmed: true })).status, 201);
+    assert.equal((await submit({ ...payload, rightsConfirmed: true })).status, 409);
+  } finally {
+    globalThis.fetch = fetchDefault;
+    if (previousToken === undefined) delete process.env.TMDB_READ_TOKEN;
+    else process.env.TMDB_READ_TOKEN = previousToken;
+    await Movie.deleteMany({ tmdbId: 123456987 });
+  }
+});
+
+test('showtime statistics paginates beyond 300 without dropping rows', async () => {
+  const base = Date.parse('2035-07-01T10:00:00+07:00');
+  await Showtime.insertMany(Array.from({ length: 301 }, (_, index) => ({
+    movieId: movie._id, roomId: room._id, cinemaId: cinema._id, roomName: room.name,
+    startTime: new Date(base + index * 60000),
+  })));
+  const route = '/admin/statistics/showtimes?timeRange=by_month&month=7&year=2035&limit=300';
+  const firstPage = (await request(route, { account: admin })).data.data;
+  const lastPage = (await request(route + '&page=999', { account: admin })).data.data;
+  assert.equal(firstPage.total, 301);
+  assert.equal(firstPage.items.length, 300);
+  assert.equal(lastPage.page, 2);
+  assert.equal(lastPage.items.length, 1);
+  assert.ok(!firstPage.items.some(item => item.id === lastPage.items[0].id));
+});
+
+test('imported movie flows from monthly planning to simulated sale and private archive', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2030-12-01T10:00:00+07:00') });
+  const releaseMonth = '2031-01';
+  const date = releaseMonth + '-02';
+  const created = await request('/admin/movies', { method: 'POST', account: admin, data: {
+    title: 'Monthly imported fixture', tmdbId: 82625153, releaseMonth,
+    rightsConfirmed: true, ageRating: 'T13', genre: 'Imported fixture', duration: 110,
+    poster: '/fixture-poster.jpg', bannerUrl: '/fixture-banner.jpg',
+    trailerUrl: 'https://www.youtube.com/watch?v=Way9Dexny3w', description: 'Acceptance fixture',
+  } });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const id = created.data.id;
+  const persisted = await Movie.findById(id).lean();
+  assert.deepEqual(persisted.releaseMonths, [releaseMonth]);
+  assert.equal(businessDate(persisted.releaseEndDate), '2031-01-31');
+  const catalog = async () => (await request('/movies?genre=Imported%20fixture')).data[0];
+  const futureFilm = await catalog();
+  assert.equal(futureFilm.saleStatus, 'COMING_SOON');
+  for (const key of ['poster', 'bannerUrl', 'trailerUrl']) assert.equal(futureFilm[key], persisted[key]);
+  const screeningRoom = await Room.create({
+    cinemaId: cinema._id, name: 'Imported fixture IMAX', roomType: 'IMAX Laser', totalSeats: 88,
+  });
+  const config = { movieIds: [id], roomIds: [String(screeningRoom._id)], startDate: date, endDate: date,
+    scheduleMode: 'smart', targetSlotsPerRoom: 1, cleaningMinutes: 20, staggerRooms: false };
+  const schedule = data => request('/admin/showtimes/schedule-batch', { method: 'POST', account: admin, data });
+  const preview = await schedule({ ...config, preview: true });
+  assert.equal(preview.status, 200);
+  const committed = await schedule({ ...config, previewToken: preview.data.previewToken });
+  assert.equal(committed.status, 200, JSON.stringify(committed.data));
+  const showtime = await Showtime.findById(committed.data.createdSlotIds[0]);
+  assert.equal((await checkout(showtime, first, ['A1'])).status, 400);
+  t.mock.timers.setTime(Date.parse('2031-01-01T00:00:00+07:00'));
+  assert.equal((await catalog()).saleStatus, 'OPEN_FOR_SALE');
+  const bought = await checkout(showtime, first, ['A1']);
+  assert.equal(bought.status, 201, JSON.stringify(bought.data));
+  assert.equal(bought.data.booking.paymentStatus, 'SIMULATED');
+  t.mock.timers.setTime(Date.parse('2031-02-01T02:00:00+07:00'));
+  assert.equal(await catalog(), undefined);
+  assert.equal((await request('/movies/' + id)).status, 404);
+  const archive = await request('/admin/movies?status=ENDED&genre=Imported%20fixture', { account: admin });
+  assert.equal(archive.data[0].id, id);
+  const stats = await request('/admin/statistics/movies/' + id + '?timeRange=by_month&month=1&year=2031', { account: admin });
+  assert.equal(stats.status, 200);
+  assert.equal(stats.data.data.stats.transactionTicketsSold, 1);
+  assert.equal(await Booking.countDocuments({ showtimeId: showtime._id, paymentStatus: 'SIMULATED' }), 1);
+});
+
+test('durable batch confirmation recovers lost replies in smart and manual mode up to 31 days', async t => {
+  const releaseMonth = '2031-01';
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2030-12-01T10:00:00+07:00') });
+  const film = await Movie.create({ title: 'Durable batch fixture', genre: 'Batch', posterUrl: '/fixture.jpg',
+    duration: 100, releaseMonths: [releaseMonth], releaseDate: new Date(releaseMonth + '-01T00:00:00+07:00') });
+  const path = '/admin/showtimes/schedule-batch';
+  for (const days of [1, 3, 7, 31]) {
+    for (const scheduleMode of ['smart', 'manual']) {
+      await t.test(`${days} days · ${scheduleMode}`, async () => {
+        const rooms = await Room.create(Array.from({length: days === 31 ? 9 : 1}, (_, index) => ({
+          name: `Durable IMAX ${days} ${scheduleMode} ${index}`,
+          cinemaId: cinema._id, roomType: 'IMAX Laser', totalSeats: 88,
+        })));
+        const roomIds = rooms.map(room => String(room._id));
+        const expected = days * rooms.length;
+        const plan = { movieIds: [String(film._id)], roomIds,
+          startDate: releaseMonth + '-01', endDate: releaseMonth + '-' + String(days).padStart(2, '0'),
+          scheduleMode, targetSlotsPerRoom: 1, timeSlots: ['09:30'] };
+        const submit = data => request(path, { method: 'POST', account: admin, data });
+        const preview = await submit({ ...plan, preview: true });
+        assert.equal(preview.data.validCount, expected, JSON.stringify(preview.data));
+        const payload = { ...plan, expectedValidCount: expected, expectedSignature: preview.data.validSignature, requestId: randomUUID() };
+        const simulateTimeout = days === 1 && scheduleMode === 'smart';
+        const dropped = fetch(url + path, { method: 'POST', headers: {
+          authorization: 'Bearer ' + token(admin), 'content-type': 'application/json',
+          'x-test-drop-batch-response': simulateTimeout ? 'timeout' : 'disconnect',
+        }, body: JSON.stringify(payload), signal: AbortSignal.timeout(simulateTimeout ? 300 : 4000) });
+        const [duplicate] = await Promise.all([submit(payload), assert.rejects(dropped, simulateTimeout ? { name: 'TimeoutError' } : undefined)]);
+        assert.equal(duplicate.status, 202);
+        // Recover without using either POST response as proof of success.
+        const statusPath = path + '/' + payload.requestId;
+        let status;
+        for (let attempt = 0; attempt < 100; attempt++) {
+          status = (await request(statusPath, { account: admin })).data;
+          if (status.state !== 'PROCESSING') break;
+          await new Promise(resolve => setTimeout(resolve, 60));
+        }
+        assert.equal(status.state, 'COMMITTED', JSON.stringify(status));
+        assert.equal(status.result.totalCreatedShowtimes, expected);
+        assert.equal(status.result.totalCreatedSeats, expected * 88);
+        assert.equal((await submit(payload)).data.result.batchId, status.result.batchId);
+        assert.equal((await submit({ ...payload, cleaningMinutes: 15 })).status, 409);
+        const saved = await Showtime.find({ roomId: { $in: roomIds } }).select('_id').lean();
+        assert.equal(saved.length, expected);
+        const counts = await ShowtimeSeat.aggregate([
+          { $match: { showtimeId: { $in: saved.map(slot => slot._id) } } },
+          { $group: { _id: '$showtimeId', count: { $sum: 1 }, seats: { $addToSet: '$seatNumber' } } },
+        ]);
+        assert.equal(counts.length, expected);
+        assert.ok(counts.every(entry => entry.count === 88 && entry.seats.length === 88));
+      });
+    }
+  }
+});
 
 async function checkout(slot, account, seatNumbers, overrides = {}, key) {
   return request('/bookings/checkout', {
@@ -336,6 +635,9 @@ test('a failed booking insert aborts claimed seats', { skip }, async () => {
 test('checkout rejects a past or unopened showtime and cancellation inside 24 hours', { skip }, async () => {
   const past = await makeShowtime(-1);
   const future = await makeShowtime(9 * 24);
+  const month = monthlyBookingOpenTime(new Date());
+  month.setUTCDate(month.getUTCDate() + 32);
+  await Showtime.updateOne({ _id: future._id }, { $set: { startTime: monthlyBookingOpenTime(month) } });
   const imminent = await makeShowtime(23);
   assert.equal((await checkout(past, first, ['A1'])).status, 400);
   assert.equal((await checkout(future, first, ['A1'])).status, 400);
@@ -357,17 +659,41 @@ test('website availability agrees with Admin and distinguishes simulated vs veri
   assert.equal(dashboardAfter.data.stats.simulatedRevenue - dashboardBefore.data.stats.simulatedRevenue, 130000);
   const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).format(slot.startTime);
   await Movie.updateOne({ _id: movie._id }, { $set: { releaseDate: new Date(day + 'T00:00:00+07:00') } });
-  const website = await request('/movies/' + movie._id + '/schedule?date=' + day);
+  let website;
+  try {
+    website = await request('/movies/' + movie._id + '/schedule?date=' + day);
+  } finally {
+    await Movie.updateOne({ _id: movie._id }, { $set: { releaseDate: movie.releaseDate } });
+  }
   const adminView = await request('/admin/statistics/showtimes/' + slot._id, { account: admin });
   assert.equal(website.status, 200, JSON.stringify(website.data));
   assert.equal(adminView.status, 200, JSON.stringify(adminView.data));
   const listed = website.data.showtimes.find(item => item.id === String(slot._id));
+  assert.equal(listed.priceMin, 130000);
+  assert.equal(listed.priceMax, listed.priceMin);
   assert.equal(listed.availableSeats, 2);
   assert.equal(adminView.data.data.stats.availableCount, listed.availableSeats);
   // Thanh toán mô phỏng được tính vào tổng doanh thu trình diễn (simulatedRevenue), nhưng doanh thu thực đã xác minh (verifiedRevenue) vẫn bằng 0
   assert.equal(adminView.data.data.stats.verifiedRevenue, 0);
   assert.equal(adminView.data.data.stats.simulatedRevenue, 130000);
   assert.equal(adminView.data.data.stats.totalRevenue, 130000);
+
+  await ShowtimeSeat.updateOne({ showtimeId: slot._id, seatNumber: 'A2' }, { $set: { type: 'VIP' } });
+  await Movie.updateOne({ _id: movie._id }, { $set: { releaseDate: new Date(day + 'T00:00:00+07:00') } });
+  try {
+    const updated = await request('/movies/' + movie._id + '/schedule?date=' + day);
+    const updatedSlot = updated.data.showtimes.find(item => item.id === String(slot._id));
+    const seatView = await request('/showtimes/' + slot._id + '/seats');
+    assert.equal(seatView.status, 200, JSON.stringify(seatView.data));
+    assert.equal(updatedSlot.priceMin, seatView.data.ticketPrices.standard);
+    assert.equal(updatedSlot.priceMax, seatView.data.ticketPrices.vip);
+    assert.ok(updatedSlot.priceMax > updatedSlot.priceMin);
+    const vipPurchase = await checkout(slot, second, ['A2']);
+    assert.equal(vipPurchase.status, 201);
+    assert.equal(vipPurchase.data.booking.totalAmount, updatedSlot.priceMax);
+  } finally {
+    await Movie.updateOne({ _id: movie._id }, { $set: { releaseDate: movie.releaseDate } });
+  }
 });
 
 test('review identity comes from the verified account and stored demo votes are ignored', { skip }, async () => {
@@ -376,7 +702,11 @@ test('review identity comes from the verified account and stored demo votes are 
   assert.equal(purchase.status, 201);
   await Showtime.updateOne({ _id: slot._id }, { $set: { startTime: new Date(Date.now() - 3600000) } });
   await Movie.updateOne({ _id: movie._id }, { $push: { reviews: { userName: 'Unverified demo', rating: 1, comment: 'demo' } } });
-  await request('/bookings/check-in', { method: 'POST', account: admin, data: { qrToken: purchase.data.booking.qrToken } });
+  const checkedIn = await request('/bookings/check-in', { method: 'POST', account: admin, data: { qrToken: purchase.data.booking.qrToken } });
+  assert.equal(checkedIn.status, 200);
+  await Showtime.updateOne({ _id: slot._id }, { $set: {
+    startTime: new Date(Date.now() - 3 * 3600000), endTime: new Date(Date.now() - 3600000),
+  } });
   const route = '/movies/' + movie._id + '/reviews';
   const payload = { userId: String(second._id), userName: second.name, comment: 'Verified customer', rating: 5 };
   assert.equal((await request(route, { method: 'POST', data: payload })).status, 401);
@@ -499,10 +829,12 @@ test('smart batch schedules by release window, independently of booking and show
       ...single, preview: true, scheduleMode: 'manual', timeSlots: ['22:31'],
     })).status, 400);
     const pricing = await ensurePricingConfig();
-    const surcharge = pricing.formats.IMAX.vipSurcharge;
+    const originalVipRates = Object.fromEntries(['weekday', 'weekend'].flatMap(day =>
+      Object.entries(pricing.formats.IMAX[day]).map(([slot, rates]) =>
+        [`formats.IMAX.${day}.${slot}.vip`, rates.vip])));
     try {
       await TicketPricingConfig.updateOne({ _id: pricing._id }, {
-        $set: { 'formats.IMAX.vipSurcharge': surcharge + 1000 },
+        $inc: Object.fromEntries(Object.keys(originalVipRates).map(path => [path, 1000])),
       });
       const refreshed = await call({ ...single, preview: true });
       assert.equal(refreshed.data.validSlots[0].priceVip, singlePreview.data.validSlots[0].priceVip + 1000);
@@ -511,7 +843,7 @@ test('smart batch schedules by release window, independently of booking and show
       assert.equal(await Showtime.countDocuments({ movieId: firstRelease._id }), 0);
     } finally {
       await TicketPricingConfig.updateOne({ _id: pricing._id }, {
-        $set: { 'formats.IMAX.vipSurcharge': surcharge },
+        $set: originalVipRates,
       });
     }
   });
@@ -668,6 +1000,7 @@ test('deactivating a movie preserves its showtimes, seats, and bookings', { skip
   assert.equal((await Showtime.findById(slot._id)).isLocked, true);
   assert.equal(await ShowtimeSeat.countDocuments({ showtimeId: slot._id }), 3);
   assert.ok(await Booking.exists({ _id: data.booking.id }));
+  await Movie.findByIdAndUpdate(movie._id, { status: 'NOW_SHOWING' });
 });
 
 test('Group B protection: direct DELETE returns 409 and CANCEL_WITH_REFUND preserves history, invalidates QR, updates stats and is idempotent', { skip }, async () => {
@@ -795,9 +1128,10 @@ test('STAT-T01..T06 and T08: historical periods, revenue, refunds, seat scope, e
   ]);
 
   const noCost = await statistics.getRevenueStats(nov);
-  assert.equal(noCost.metrics.profitKnown, false);
-  assert.equal(noCost.metrics.profit, null);
-  assert.equal(noCost.metrics.profitMargin, null);
+  assert.equal(noCost.metrics.hasExpenseData, false);
+  assert.equal(noCost.metrics.profitKnown, true);
+  assert.equal(noCost.metrics.profit, 200);
+  assert.equal(noCost.metrics.profitMargin, 100);
   assert.equal(noCost.metrics.roi, null);
   const octoberRevenue = await statistics.getRevenueStats(oct);
   assert.equal(octoberRevenue.metrics.netRevenue, 100);
@@ -942,7 +1276,7 @@ test('STAT-T01..T06 and T08: historical periods, revenue, refunds, seat scope, e
   assert.match(overviewCsv.content, /Doanh thu thực đã xác minh,200\nDoanh thu mô phỏng,0/);
   assert.ok(movieCsv.content.includes(`,25%,25%,0%,200,200,0,${movies.items[0].directExpenses},${movies.items[0].allocatedExpenses},${movies.items[0].totalExpenses},`));
   assert.ok(showtimeCsv.content.includes('"Dolby Atmos"'));
-  assert.ok(showtimeCsv.content.includes(',4,2,1,1,2,2,0,25%,300,200,100,"FINISHED"'));
+  assert.ok(showtimeCsv.content.includes(',4,2,1,0,2,2,0,25%,300,200,100,"FINISHED"'));
   assert.ok(customerCsv.content.includes('"Phase 02 customer","09****1111",1,1,200'));
   const wrongType = await statistics.getRevenueStats({ ...scope, roomType: 'Gold Class' });
   assert.equal(wrongType.metrics.netRevenue, 0);
@@ -954,9 +1288,10 @@ test('STAT-T01..T06 and T08: historical periods, revenue, refunds, seat scope, e
   assert.equal(denied.status, 403);
 });
 
-test('STAT Phase 02: lifecycle, missing Room, bookability and chatbot on isolated MongoDB', async () => {
+test('STAT Phase 02: lifecycle, missing Room, bookability and chatbot on isolated MongoDB', async t => {
   const { default: statistics } = await import('../src/services/statisticsService.js');
   const { generateChatResponse } = await import('../src/services/aiService.js');
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2030-12-01T12:00:00+07:00') });
   const now = Date.now();
   const minute = 60000;
   const date = (offset) => new Date(now + offset * minute);
@@ -970,7 +1305,8 @@ test('STAT Phase 02: lifecycle, missing Room, bookability and chatbot on isolate
     { name: 'closed', start: -140, end: -40, expected: 'COMPLETED' },
     { name: 'locked', start: 60, end: 160, isLocked: true, expected: 'UPCOMING' },
     { name: 'cancelled', start: 120, end: 220, cancelledAt: new Date(now), expected: 'CANCELLED' },
-    { name: 'early', start: 8 * 1440, end: 8 * 1440 + 100, expected: 'UPCOMING' },
+    { name: 'early', start: 32 * 1440, end: 32 * 1440 + 100, expected: 'UPCOMING' },
+    { name: 'open-later-in-month', start: 8 * 1440, end: 8 * 1440 + 100, expected: 'UPCOMING', bookable: 1 },
     { name: 'open', start: 180, end: 280, expected: 'UPCOMING', bookable: 1 },
     { name: 'orphan', start: 240, end: 340, roomId: missingRoomId, expected: 'UPCOMING' },
   ];

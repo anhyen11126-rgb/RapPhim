@@ -2,9 +2,9 @@ import mongoose from 'mongoose';
 
 const dayRatesSchema = new mongoose.Schema(
   {
-    before17: { type: Number, required: true, min: 0 },
-    goldenHour: { type: Number, required: true, min: 0 },
-    lateNight: { type: Number, required: true, min: 0 },
+    before17: { type: mongoose.Schema.Types.Mixed, required: true },
+    goldenHour: { type: mongoose.Schema.Types.Mixed, required: true },
+    lateNight: { type: mongoose.Schema.Types.Mixed, required: true },
   },
   { _id: false }
 );
@@ -13,8 +13,7 @@ const formatPricingRuleSchema = new mongoose.Schema(
   {
     label: { type: String, required: true },
     roomTypeLabel: { type: String, required: true },
-    vipSurcharge: { type: Number, required: true, min: 0 },
-    sweetboxExtra: { type: Number, required: true, min: 0 },
+    vipSurcharge: { type: Number, min: 0 },
     weekday: { type: dayRatesSchema, required: true },
     weekend: { type: dayRatesSchema, required: true },
   },
@@ -25,65 +24,57 @@ export const INITIAL_PRICING_FORMATS = {
   '2D': {
     label: '2D Dolby Atmos / Tiêu chuẩn',
     roomTypeLabel: '2D Dolby Tiêu Chuẩn',
-    vipSurcharge: 20000,
-    sweetboxExtra: 30000,
     weekday: {
-      before17: 45000,
-      goldenHour: 55000,
-      lateNight: 45000,
+      before17: { standard: 45000, vip: 65000 },
+      goldenHour: { standard: 55000, vip: 75000 },
+      lateNight: { standard: 45000, vip: 65000 },
     },
     weekend: {
-      before17: 55000,
-      goldenHour: 65000,
-      lateNight: 55000,
+      before17: { standard: 55000, vip: 75000 },
+      goldenHour: { standard: 65000, vip: 85000 },
+      lateNight: { standard: 55000, vip: 75000 },
     },
   },
   '3D': {
     label: 'RealD 3D High Frame Rate',
     roomTypeLabel: 'Phòng chiếu RealD 3D',
-    vipSurcharge: 20000,
-    sweetboxExtra: 30000,
     weekday: {
-      before17: 65000,
-      goldenHour: 80000,
-      lateNight: 65000,
+      before17: { standard: 65000, vip: 85000 },
+      goldenHour: { standard: 80000, vip: 100000 },
+      lateNight: { standard: 65000, vip: 85000 },
     },
     weekend: {
-      before17: 80000,
-      goldenHour: 95000,
-      lateNight: 80000,
+      before17: { standard: 80000, vip: 100000 },
+      goldenHour: { standard: 95000, vip: 115000 },
+      lateNight: { standard: 80000, vip: 100000 },
     },
   },
   IMAX: {
     label: 'IMAX Laser Grand Hall',
     roomTypeLabel: 'IMAX Laser Grand Hall',
-    vipSurcharge: 25000,
-    sweetboxExtra: 30000,
     weekday: {
-      before17: 130000,
-      goldenHour: 150000,
-      lateNight: 130000,
+      before17: { standard: 130000, vip: 155000 },
+      goldenHour: { standard: 150000, vip: 175000 },
+      lateNight: { standard: 130000, vip: 155000 },
     },
     weekend: {
-      before17: 150000,
-      goldenHour: 170000,
-      lateNight: 140000,
+      before17: { standard: 150000, vip: 175000 },
+      goldenHour: { standard: 170000, vip: 195000 },
+      lateNight: { standard: 140000, vip: 165000 },
     },
   },
   GOLD_CLASS: {
     label: 'VIP Gold Class Lounge',
     roomTypeLabel: 'VIP Gold Class Lounge',
-    vipSurcharge: 30000,
-    sweetboxExtra: 30000,
     weekday: {
-      before17: 190000,
-      goldenHour: 210000,
-      lateNight: 190000,
+      before17: { standard: 190000, vip: 220000 },
+      goldenHour: { standard: 210000, vip: 240000 },
+      lateNight: { standard: 190000, vip: 220000 },
     },
     weekend: {
-      before17: 210000,
-      goldenHour: 230000,
-      lateNight: 210000,
+      before17: { standard: 210000, vip: 240000 },
+      goldenHour: { standard: 230000, vip: 260000 },
+      lateNight: { standard: 210000, vip: 240000 },
     },
   },
 };

@@ -1,3 +1,7 @@
+import Booking from '../models/Booking.js';
+import Showtime from '../models/Showtime.js';
+import { computeShowtimeLifecycle } from './showtimeLifecycleService.js';
+
 const STAR_KEYS = ['oneStar', 'twoStar', 'threeStar', 'fourStar', 'fiveStar'];
 
 const toIdString = (val) => (val ? String(val) : null);
@@ -30,77 +34,102 @@ const formatReply = (reply, currentUserIdStr) => {
   };
 };
 
-const formatReviewItem = (item, source, currentUserIdStr) => {
-  const { likesCount, likedByCurrentUser } = normalizeLikes(item, currentUserIdStr);
-  const validRating = Number.isInteger(item?.rating) && item.rating >= 1 && item.rating <= 5
-    ? item.rating
-    : (source === 'DEMO' && Number.isFinite(Number(item?.rating)) && Number(item.rating) >= 1 && Number(item.rating) <= 5
-        ? Number(item.rating)
-        : null);
-  const replies = Array.isArray(item?.replies)
-    ? item.replies.map((r) => formatReply(r, currentUserIdStr))
-    : [];
-  const isDemo = source === 'DEMO';
+export const isPublicReview = review => Boolean(review?.userId && !review.isDemo && !review.deletedAt);
 
-  return {
-    _id: item._id,
-    userId: item.userId || null,
-    userName: item.userName || 'Khán giả',
-    rating: validRating,
-    comment: item.comment || '',
-    createdAt: item.createdAt || null,
-    updatedAt: item.updatedAt || null,
-    source,
-    isDemo,
-    verifiedAttendance: Boolean(item.verifiedAttendance && !isDemo),
-    hasBookedTicket: Boolean((item.hasBookedTicket || item.verifiedAttendance) && !isDemo),
-    likesCount,
-    likedByCurrentUser,
-    replies,
-    repliesCount: replies.length,
-  };
-};
+export const isVerifiedRating = review =>
+  isPublicReview(review) && review.verifiedAttendance === true
+  && Number.isInteger(review.rating) && Boolean(STAR_KEYS[review.rating - 1]);
 
-export function summarizeReviews(reviews = [], currentUserId = null) {
+export async function verifyMovieReviewAttendance(movies) {
+  const candidates = movies.flatMap(movie => (movie.reviews || []).filter(isVerifiedRating));
+  if (!candidates.length) return movies;
+  const tickets = await Booking.find({
+    userId: { $in: [...new Set(candidates.map(review => String(review.userId)))] },
+    status: 'PAID',
+    paymentStatus: { $in: ['VERIFIED', 'SIMULATED'] },
+    isCheckedIn: true,
+  }).select('userId showtimeId checkedInAt').lean();
+  const slots = await Showtime.find({
+    _id: { $in: tickets.map(ticket => ticket.showtimeId) },
+    movieId: { $in: movies.map(movie => movie._id) },
+    cancelledAt: null,
+  }).select('movieId startTime endTime').lean();
+  const slotById = new Map(slots.map(slot => [String(slot._id), slot]));
+  const byViewerAndMovie = new Map();
+  for (const ticket of tickets) {
+    const slot = slotById.get(String(ticket.showtimeId));
+    if (!slot) continue;
+    const key = `${slot.movieId}/${ticket.userId}`;
+    const entries = byViewerAndMovie.get(key) || [];
+    entries.push({ slot, checkedInAt: ticket.checkedInAt });
+    byViewerAndMovie.set(key, entries);
+  }
+  return movies.map(movie => ({
+    ...(movie.toObject?.() ?? movie),
+    reviews: (movie.reviews || []).map(review => {
+      if (!isVerifiedRating(review)) return review;
+      const ratedAt = +new Date(review.ratingVerifiedAt || review.createdAt || 0);
+      const matches = byViewerAndMovie.get(`${movie._id}/${review.userId}`) || [];
+      const verified = matches.some(({ slot, checkedInAt }) =>
+        (!checkedInAt || +new Date(checkedInAt) <= ratedAt)
+        && +computeShowtimeLifecycle({ ...slot, movieDuration: movie.duration }, ratedAt).endTime <= ratedAt
+      );
+      return verified ? review : { ...(review.toObject?.() ?? review), verifiedAttendance: false };
+    }),
+  }));
+}
+
+export async function summarizeMovieReviews(movie, currentUserId = null, showRatings = true) {
+  const [verifiedMovie] = await verifyMovieReviewAttendance([movie]);
+  return summarizeReviews(verifiedMovie.reviews, currentUserId, showRatings);
+}
+
+export function summarizeReviews(reviews = [], currentUserId = null, showRatings = true) {
   const currentUserIdStr = toIdString(currentUserId);
-  const ratingBreakdown = Object.fromEntries(STAR_KEYS.map((key) => [key, 0]));
-
-  // Chỉ tính điểm trung bình và biểu đồ sao từ đánh giá có sao (1-5) của khách hàng thật (đã xác minh hoặc đánh giá khách hàng thật có userId, loại trừ hoàn toàn demo/chưa có userId)
-  const verifiedRatings = reviews.filter(
-    (review) =>
-      !review?.isDemo &&
-      (Boolean(review?.verifiedAttendance) || Boolean(review?.userId)) &&
-      Number.isInteger(review?.rating) &&
-      Boolean(STAR_KEYS[review.rating - 1])
-  );
-
+  const ratingBreakdown = Object.fromEntries(STAR_KEYS.map(key => [key, 0]));
+  const customerItems = reviews.filter(isPublicReview);
+  const ratedByUser = new Map();
+  if (showRatings) {
+    for (const review of customerItems.filter(isVerifiedRating)) {
+      const key = String(review.userId);
+      const previous = ratedByUser.get(key);
+      if (!previous || +new Date(review.updatedAt || review.createdAt || 0) > +new Date(previous.updatedAt || previous.createdAt || 0)) {
+        ratedByUser.set(key, review);
+      }
+    }
+  }
+  const verifiedRatings = [...ratedByUser.values()];
+  const counted = new Set(verifiedRatings);
+  let total = 0;
   for (const review of verifiedRatings) {
     ratingBreakdown[STAR_KEYS[review.rating - 1]]++;
+    total += review.rating;
   }
-  const total = verifiedRatings.reduce((sum, review) => sum + review.rating, 0);
-
-  // Danh sách bình luận/đánh giá thật của khách hàng (có userId, không phải demo)
-  const customerItems = reviews.filter((review) => !review?.isDemo && Boolean(review?.userId));
-
-  // Bảo toàn các đánh giá / bình luận cũ hoặc mẫu (DEMO) tách biệt hoàn toàn khỏi điểm xác minh
-  const demoItems = reviews.filter((review) => Boolean(review?.isDemo) || (!review?.verifiedAttendance && !review?.userId));
-  const demoRated = demoItems.filter(
-    (review) => Number.isFinite(Number(review?.rating)) && Number(review.rating) >= 1 && Number(review.rating) <= 5
-  );
-  const demoTotal = demoRated.reduce((sum, review) => sum + Number(review.rating), 0);
-
-  const formattedCustomer = customerItems.map((item) => formatReviewItem(item, 'CUSTOMER', currentUserIdStr));
-  const formattedDemo = demoItems.map((item) => formatReviewItem(item, 'DEMO', currentUserIdStr));
-
+  const formatted = customerItems.map(item => {
+    const replies = (item.replies || []).filter(isPublicReview).map(reply => formatReply(reply, currentUserIdStr));
+    return {
+      _id: item._id,
+      userId: item.userId,
+      userName: item.userName || 'Khán giả',
+      rating: counted.has(item) ? item.rating : null,
+      comment: item.comment || '',
+      createdAt: item.createdAt || null,
+      updatedAt: item.updatedAt || null,
+      source: 'CUSTOMER',
+      isDemo: false,
+      verifiedAttendance: Boolean(item.verifiedAttendance),
+      hasBookedTicket: Boolean(item.hasBookedTicket || item.verifiedAttendance),
+      ...normalizeLikes(item, currentUserIdStr),
+      replies,
+      repliesCount: replies.length,
+    };
+  });
   return {
     rating: verifiedRatings.length ? Number((total / verifiedRatings.length).toFixed(1)) : null,
     ratingCount: `${verifiedRatings.length} lượt đánh giá`,
     verifiedRatingCount: verifiedRatings.length,
-    commentCount: formattedCustomer.length + formattedDemo.length,
+    commentCount: formatted.length,
     ratingBreakdown,
-    reviews: formattedCustomer,
-    demoRating: demoRated.length ? Number((demoTotal / demoRated.length).toFixed(1)) : null,
-    demoReviewsCount: formattedDemo.length,
-    demoReviews: formattedDemo,
+    reviews: formatted,
   };
 }

@@ -182,7 +182,7 @@ const NavUserMenu = ({ currentUser, setCurrentUser, onOpenAvatarModal }) => {
               {currentUser.name}
             </span>
             <span className={`text-[10px] font-semibold block leading-none ${tierInfo.color}`}>
-              {tierInfo.label} • {currentUser.points ?? 0} điểm
+              {tierInfo.label}{Number(currentUser.points) > 0 && ` • ${currentUser.points} điểm`}
             </span>
           </div>
           <span className="text-[#BEC5E5] text-[9px]">▼</span>
@@ -231,7 +231,7 @@ const NavUserMenu = ({ currentUser, setCurrentUser, onOpenAvatarModal }) => {
                 <strong className="text-xs text-[#F8F7FF] block truncate">{currentUser.name}</strong>
                 <span className="text-[11px] text-[#929ABD] block truncate">{currentUser.email}</span>
                 <span className={`text-[10px] font-bold block mt-0.5 ${tierInfo.color}`}>
-                  {tierInfo.label} • {isAdmin ? 'Admin' : `${currentUser.points ?? 0} điểm`}
+                  {tierInfo.label}{isAdmin ? ' • Admin' : Number(currentUser.points) > 0 ? ` • ${currentUser.points} điểm` : ''}
                 </span>
               </div>
             </div>
@@ -271,14 +271,7 @@ const NavUserMenu = ({ currentUser, setCurrentUser, onOpenAvatarModal }) => {
                   <span>Vé của tôi & Lịch sử</span>
                 </Link>
 
-                <Link
-                  to="/promotions"
-                  onClick={() => setIsDropdownOpen(false)}
-                  className="flex items-center space-x-2 px-4 py-2 text-xs text-[#BEC5E5] hover:text-[#F8F7FF] hover:bg-[#20204B] transition-colors"
-                >
-                  <span>🎁</span>
-                  <span>Kho Voucher đổi thưởng</span>
-                </Link>
+
 
                 <button
                   type="button"

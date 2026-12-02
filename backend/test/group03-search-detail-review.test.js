@@ -14,6 +14,7 @@ import Room from '../src/models/Room.js';
 import Showtime from '../src/models/Showtime.js';
 import User from '../src/models/User.js';
 import { seedDemoReviews } from '../scripts/seedDemoReviews.js';
+import statisticsService from '../src/services/statisticsService.js';
 
 let server;
 let mongo;
@@ -74,6 +75,7 @@ before(async () => {
       posterUrl: '/mai.jpg',
       duration: 131,
       status: 'NOW_SHOWING',
+      releaseDate: new Date(Date.now() - 4 * 3600000),
       rating: 4.8,
       reviews: [{ userName: 'Đánh giá cũ 1', rating: 5, comment: 'Phim rất cảm động', verifiedAttendance: false }],
     },
@@ -84,6 +86,7 @@ before(async () => {
       posterUrl: '/bogia.jpg',
       duration: 128,
       status: 'NOW_SHOWING',
+      releaseDate: new Date(Date.now() - 4 * 3600000),
       rating: 4.7,
     },
     {
@@ -106,11 +109,11 @@ before(async () => {
     },
   ]);
 
-  // Future showtime for Mai (proving REVIEW-03: checked-in customer can review even before startTime!)
+  // Mai starts with a future showtime and Bố Già has a completed screening.
   const futureStart = new Date(Date.now() + 2 * 3600 * 1000);
   const [stMai, stBoGia] = await Showtime.create([
     { movieId: movieMai._id, cinemaId: cinema._id, roomId: room._id, roomName: room.name, startTime: futureStart, endTime: new Date(futureStart.getTime() + 131 * 60000), price: 120000 },
-    { movieId: movieBoGia._id, cinemaId: cinema._id, roomId: room._id, roomName: room.name, startTime: futureStart, endTime: new Date(futureStart.getTime() + 128 * 60000), price: 120000 },
+    { movieId: movieBoGia._id, cinemaId: cinema._id, roomId: room._id, roomName: room.name, startTime: new Date(Date.now() - 4 * 3600000), endTime: new Date(Date.now() - 2 * 3600000), price: 120000 },
   ]);
 
   await Booking.create([
@@ -174,13 +177,22 @@ test('SEARCH-07: Genre filter works standalone and combined with search keyword'
   assert.equal(combined[0].title, 'Bố Già');
 });
 
-test('DETAIL-08, DETAIL-11 & REVIEW-01: Preserves externalRating & demoReviews, handles 404 cleanly, seedDemoReviews is idempotent', async () => {
+test('DETAIL-08, DETAIL-11 & REVIEW-01: Legacy ratings and demo reviews stay out of public data', async () => {
   const res = await fetch(`${url}/api/movies/${movieMai._id}`);
   assert.equal(res.status, 200);
   const data = await res.json();
-  assert.equal(data.externalRating, 4.8);
+  assert.equal(data.externalRating, undefined);
   assert.equal(data.rating, null, 'Verified customer rating starts null until verified review posted');
-  assert.equal(data.demoReviews.length, 1, 'Existing legacy review preserved in demoReviews');
+  assert.equal(data.demoReviews, undefined);
+  assert.equal(data.reviews.length, 0);
+  assert.equal((await Movie.findById(movieMai._id)).reviews.length, 1);
+  await Movie.updateOne({ _id: movieLatMat._id }, { $push: { reviews: {
+    userId: userNoTicket._id, verifiedAttendance: true, rating: 5, comment: 'Legacy vote without ticket',
+  } } });
+  const legacy = await (await fetch(`${url}/api/movies/${movieLatMat._id}`)).json();
+  assert.equal(legacy.rating, null);
+  assert.equal(legacy.reviews[0].rating, null);
+  assert.equal(legacy.reviews[0].verifiedAttendance, false);
 
   // Non-existent movie ID -> 404 (not 500)
   const notFound = await fetch(`${url}/api/movies/600000000000000000000000`);
@@ -195,7 +207,7 @@ test('DETAIL-08, DETAIL-11 & REVIEW-01: Preserves externalRating & demoReviews, 
   assert.equal(run2.reviewsAdded, 0, 'Running seedDemoReviews twice must not create duplicates');
 });
 
-test('REVIEW-03..08: Checked-in customer (including SIMULATED & pre-startTime) can review & update; unauthorized/unchecked/other-movie/cancelled blocked; XSS sanitized', async () => {
+test('REVIEW-03..08: Rating requires a completed screening and valid checked-in ticket', async () => {
   const postReview = async (user, body) => {
     const headers = { 'Content-Type': 'application/json' };
     if (user) headers.Authorization = `Bearer ${makeToken(user)}`;
@@ -219,7 +231,16 @@ test('REVIEW-03..08: Checked-in customer (including SIMULATED & pre-startTime) c
   assert.equal((await postReview(userCheckedIn, { rating: 6, comment: 'Test' })).status, 400);
   assert.equal((await postReview(userCheckedIn, { rating: 5, comment: '   ' })).status, 400);
 
-  // Valid checked-in customer (SIMULATED payment, future startTime) + XSS sanitization -> 201
+  assert.equal((await postReview(userCheckedIn, { rating: 5, comment: 'Too early' })).status, 403);
+  const slot = await Showtime.findOne({ movieId: movieMai._id });
+  await Showtime.updateOne({ _id: slot._id }, { $set: {
+    startTime: new Date(Date.now() - 3600000), endTime: new Date(Date.now() + 3600000),
+  } });
+  assert.equal((await postReview(userCheckedIn, { rating: 5, comment: 'Still screening' })).status, 403);
+  await Showtime.updateOne({ _id: slot._id }, { $set: {
+    startTime: new Date(Date.now() - 4 * 3600000), endTime: new Date(Date.now() - 2 * 3600000),
+  } });
+
   const created = await postReview(userCheckedIn, { rating: 5, comment: '<script>alert(1)</script>Phim rất hay!' });
   assert.equal(created.status, 201);
   assert.equal(created.body.rating, 5);
@@ -387,6 +408,22 @@ test('DISCUSSION UPGRADE: Comment vs Star Rating permissions, likes, replies, ed
   assert.equal(verifiedRate.body.ratingBreakdown.fiveStar, 1);
   assert.equal(verifiedRate.body.ratingBreakdown.oneStar, 0);
 
+  const reviewId = verifiedRate.body.review._id;
+  const editedRate = await apiCall(`/api/movies/${movieBoGia._id}/reviews/${reviewId}`, {
+    method: 'PATCH', user: userOtherMovie, body: { rating: 4, comment: 'Cập nhật nhận xét' },
+  });
+  assert.equal(editedRate.status, 200);
+  assert.equal(editedRate.body.ratingBreakdown.fourStar, 1);
+  const detail = await apiCall(`/api/movies/${movieBoGia._id}`);
+  assert.equal(detail.body.rating, 4);
+  assert.equal(detail.body.verifiedRatingCount, 1);
+  const catalog = await apiCall('/api/movies');
+  assert.equal(catalog.body.find(item => item.id === String(movieBoGia._id)).rating, 4);
+  const monthlyStats = await statisticsService.getReviewsStats({ timeRange: 'this_month' });
+  const stat = monthlyStats.movies.find(item => String(item.id) === String(movieBoGia._id));
+  assert.equal(stat.totalReviews, 1);
+  assert.equal(stat.rating, 4);
+
   // 8. Deleting verified star rating resets movie average back to null
   const deletedRate = await apiCall(`/api/movies/${movieBoGia._id}/reviews/${verifiedRate.body.review._id}`, {
     method: 'DELETE',
@@ -396,4 +433,10 @@ test('DISCUSSION UPGRADE: Comment vs Star Rating permissions, likes, replies, ed
   assert.equal(deletedRate.body.rating, null);
   assert.equal(deletedRate.body.verifiedRatingCount, 0);
   assert.equal(deletedRate.body.ratingBreakdown.fiveStar, 0);
+  const archived = (await Movie.findById(movieBoGia._id)).reviews.id(verifiedRate.body.review._id);
+  assert.ok(archived.deletedAt);
+  assert.equal(archived.rating, 4);
+  const refreshedDetail = await apiCall(`/api/movies/${movieBoGia._id}`);
+  assert.equal(refreshedDetail.body.rating, null);
+  assert.ok(!refreshedDetail.body.reviews.some(review => review._id === reviewId));
 });

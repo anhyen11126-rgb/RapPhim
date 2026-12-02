@@ -9,7 +9,7 @@ import {
   DEFAULT_PRICING_CONFIG,
 } from '../../utils/pricing';
 
-const ROOM_TYPES = ['IMAX Laser', 'Dolby Atmos', 'Gold Class', 'RealD 3D', '2D Tiêu chuẩn', '4DX Sound'];
+const ROOM_TYPES = ['IMAX Laser', 'Dolby Atmos', 'Gold Class'];
 
 const computeFullRoomRangeLabel = (roomType, cfg) => {
   const wd = getRoomPriceRange(roomType, false, cfg);
@@ -74,7 +74,7 @@ const RoomManagePage = () => {
         shortName: room.shortName || '',
         roomType: rType,
         formatFeature: room.formatFeature || '',
-        priceRange: room.priceRange || computeFullRoomRangeLabel(rType, pricingConfig),
+        priceRange: computeFullRoomRangeLabel(rType, pricingConfig),
         defaultSlots:
           room.defaultSlots ||
           (rType === 'IMAX Laser'
@@ -89,11 +89,11 @@ const RoomManagePage = () => {
       setEditingRoom(null);
       const nextNum = rooms.length + 1;
       setFormData({
-        name: `Phòng ${nextNum < 10 ? '0' + nextNum : nextNum} - RealD 3D`,
-        shortName: `Phòng ${nextNum} (3D)`,
-        roomType: 'RealD 3D',
-        formatFeature: '3D Phụ Đề • RealD 3D High Frame Rate • Kính 3D siêu nhẹ',
-        priceRange: computeFullRoomRangeLabel('RealD 3D', pricingConfig),
+        name: `Phòng ${nextNum < 10 ? '0' + nextNum : nextNum} - IMAX Laser`,
+        shortName: `Phòng ${nextNum} (IMAX)`,
+        roomType: 'IMAX Laser',
+        formatFeature: '',
+        priceRange: computeFullRoomRangeLabel('IMAX Laser', pricingConfig),
         defaultSlots: '18:30 • 20:00 • 21:15 • 22:15',
         totalSeats: 88,
         status: 'ACTIVE',
@@ -104,12 +104,13 @@ const RoomManagePage = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    const { priceRange, ...payload } = formData;
     try {
       if (editingRoom) {
-        await api.put(`/admin/rooms/${editingRoom.id || editingRoom._id}`, formData);
+        await api.put(`/admin/rooms/${editingRoom.id || editingRoom._id}`, payload);
         alert('Cập nhật thông tin phòng chiếu thành công!');
       } else {
-        await api.post('/admin/rooms', formData);
+        await api.post('/admin/rooms', payload);
         alert('Thêm phòng chiếu mới thành công!');
       }
       setIsModalOpen(false);
@@ -271,9 +272,7 @@ const RoomManagePage = () => {
                           : room.roomType === 'RealD 3D'
                           ? '18:30 • 20:00 • 21:15 • 22:15'
                           : '18:00 • 19:45 • 21:15 • 23:00');
-                      const priceRange =
-                        room.priceRange ||
-                        computeFullRoomRangeLabel(room.roomType || '2D Tiêu chuẩn', pricingConfig);
+                      const priceRange = room.priceRange || computeFullRoomRangeLabel(room.roomType || '2D Tiêu chuẩn', pricingConfig);
 
                       return (
                         <tr key={room.id || room._id} className="hover:bg-slate-800/40 transition-colors">
@@ -305,7 +304,7 @@ const RoomManagePage = () => {
                             </span>
                           </td>
                           <td className="py-3.5 px-4 font-mono text-xs text-slate-200 whitespace-nowrap">
-                            {defaultSlots}
+                            {(defaultSlots.match(/\b\d{2}:\d{2}\b/g) || []).filter(time => time >= '08:00' && time <= '22:30').join(' • ') || '08:00–22:30'}
                           </td>
                           <td className="py-3.5 px-4 font-mono font-bold text-emerald-400 whitespace-nowrap">
                             {priceRange}

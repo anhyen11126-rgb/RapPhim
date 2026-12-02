@@ -1,7 +1,7 @@
 import { NavLink, useLocation } from 'react-router-dom';
 
 const groups = [
-  [['/admin/movies', 'Danh sách phim'], ['/admin/showtimes', 'Lịch chiếu'], ['/admin/pricing', 'Bảng giá']],
+  [['/admin/movies', 'Danh sách phim'], ['/admin/movies/history', 'Kho lịch sử phim'], ['/admin/showtimes', 'Lịch chiếu'], ['/admin/pricing', 'Bảng giá']],
   [['/admin/bookings', 'Đơn đặt vé'], ['/admin/check-in', 'Soát vé QR'], ['/admin/users', 'Khách hàng']],
 ];
 

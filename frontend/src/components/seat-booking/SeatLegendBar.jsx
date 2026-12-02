@@ -36,8 +36,8 @@ const SeatLegendBar = ({
 
   const isAvailable = ({ seatNumber }) =>
     !bookedSeats.includes(seatNumber) && !holdingSeats.includes(seatNumber) && !selectedSeats.includes(seatNumber);
-  const availableVipCount = seats.filter((seat) => seat.type !== 'STANDARD' && isAvailable(seat)).length;
-  const availableStandardCount = availableCount - availableVipCount;
+  const availableVipCount = seats.filter((seat) => seat.type === 'VIP' && isAvailable(seat)).length;
+  const availableStandardCount = seats.filter((seat) => seat.type === 'STANDARD' && isAvailable(seat)).length;
 
   // Cấu hình viền, nền và màu nút bấm Tiếp tục theo từng phòng
   const barConfig = isGold
@@ -113,7 +113,7 @@ const SeatLegendBar = ({
                 <rect x="11" y="12" width="22" height="22" rx="3.5" fill="#17110A" stroke="rgba(255,209,138,0.85)" strokeWidth="1" />
               </svg>
               <span className="text-[#FFD18A] font-bold">
-                Ghế VIP Premium{priceVip > 0 ? ` (${priceVip.toLocaleString('vi-VN')}đ)` : ''}
+                Ghế VIP Prime{priceVip > 0 ? ` (${priceVip.toLocaleString('vi-VN')}đ)` : ''}
               </span>
               <span className="px-1.5 py-0.2 rounded-full bg-amber-500/20 border border-[#FFD18A]/50 text-[#FFD18A] font-black text-[10px] leading-tight shadow-[0_0_8px_rgba(255,209,138,0.25)]">
                 {availableVipCount}
@@ -128,7 +128,7 @@ const SeatLegendBar = ({
                 <rect x="8" y="16" width="22" height="14" rx="4" fill="#0C051B" stroke="rgba(0,213,255,0.6)" strokeWidth="0.8" />
               </svg>
               <span className="text-[#00D5FF] font-bold">
-                Ghế Premium{priceVip > 0 ? ` (${priceVip.toLocaleString('vi-VN')}đ)` : ''}
+                Ghế VIP Prime{priceVip > 0 ? ` (${priceVip.toLocaleString('vi-VN')}đ)` : ''}
               </span>
               <span className="px-1.5 py-0.2 rounded-full bg-cyan-500/20 border border-[#00D5FF]/50 text-[#00D5FF] font-black text-[10px] leading-tight shadow-[0_0_8px_rgba(0,213,255,0.25)]">
                 {availableVipCount}
@@ -212,14 +212,7 @@ const SeatLegendBar = ({
             </span>
           </div>
 
-          {/* E. GHẾ ĐANG GIỮ (HOLDING - VÀNG HỔ PHÁCH) */}
-          <div className="flex items-center space-x-1.5" title="Ghế đang được giữ tạm thời trong 10 phút">
-            <span className="w-4 h-4 rounded border border-amber-500/70 bg-amber-500/15 flex items-center justify-center text-[9px]">⏳</span>
-            <span className="text-amber-300 font-semibold">Đang giữ</span>
-            <span className="px-1.5 py-0.2 rounded-full bg-amber-500/20 border border-amber-500/50 text-amber-300 font-black text-[10px] leading-tight">
-              {holdingCount}
-            </span>
-          </div>
+
         </div>
 
         {/* 2. KHU VỰC THỐNG KÊ CHI TIẾT (TỔNG: 88, TRỐNG: X, ĐÃ BÁN: Y, ĐÃ CHỌN: Z, TỔNG TIỀN) VÀ NÚT TIẾP TỤC */}

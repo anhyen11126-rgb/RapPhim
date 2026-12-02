@@ -45,6 +45,10 @@ app.use(
 );
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ limit: '10mb', extended: true }));
+app.use('/api', (req, res, next) => {
+  if (req.path === '/health' || mongoose.connection.readyState === 1) return next();
+  return res.set('Retry-After', '2').status(503).json({ code: 'DATABASE_UNAVAILABLE', message: 'MongoDB chưa sẵn sàng.' });
+});
 
 // Gắn các API Routes chính
 app.use('/api/movies', movieRoutes);
@@ -107,9 +111,7 @@ const server = app.listen(PORT, async () => {
   try {
     ({ connection: mongo } = await connectDB());
     if (stopping) return;
-    if (process.env.PAUSE_SHOWTIME_LIFECYCLE_WRITES !== 'true') {
-      startShowtimeLifecycleScheduler(60000);
-    }
+    startShowtimeLifecycleScheduler(60000, { writes: process.env.PAUSE_SHOWTIME_LIFECYCLE_WRITES !== 'true' });
     if (sandboxAvailable()) {
       await ensureSandboxIndexes();
       if (stopping) return;
@@ -122,9 +124,9 @@ const server = app.listen(PORT, async () => {
         finally { busy = false; }
       }, 15000).unref();
     }
-  } catch {
+  } catch (error) {
     if (!stopping) {
-      console.error('Database startup failed.');
+      console.error('Database startup failed.', error.code || error.cause?.code || error.name);
       void shutdown(1);
     }
     return;

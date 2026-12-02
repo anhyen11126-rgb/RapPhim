@@ -41,7 +41,7 @@ const SidebarAdmin = () => {
       to: '/admin/movies',
       label: 'Phim & Lịch chiếu',
       icon: Clapperboard,
-      isActiveExtra: ['/admin/movies', '/admin/showtimes', '/admin/pricing'].includes(location.pathname),
+      isActiveExtra: ['/admin/movies', '/admin/movies/history', '/admin/showtimes', '/admin/pricing'].includes(location.pathname),
     },
     {
       to: '/admin/rooms',

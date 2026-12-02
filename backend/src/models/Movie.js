@@ -2,6 +2,8 @@ import mongoose from 'mongoose';
 
 const movieSchema = new mongoose.Schema(
   {
+    tmdbId: { type: Number, unique: true, sparse: true },
+    rightsConfirmed: { type: Boolean, default: false },
     title: {
       type: String,
       required: [true, 'Tên phim không được để trống'],
@@ -50,6 +52,13 @@ const movieSchema = new mongoose.Schema(
     releaseEndDate: {
       type: Date,
     },
+    releaseMonths: {
+      type: [String],
+      default: undefined,
+      validate: months => months.every(month => /^\d{4}-(0[1-9]|1[0-2])$/.test(month))
+        && new Set(months).size === months.length,
+    },
+    releaseScheduleRevision: { type: Number, default: 0, select: false },
     status: {
       type: String,
       enum: ['NOW_SHOWING', 'COMING_SOON', 'ENDED'],
@@ -83,11 +92,11 @@ const movieSchema = new mongoose.Schema(
     ],
     rating: {
       type: Number,
-      default: 4.6,
+      default: null,
     },
     ratingCount: {
       type: String,
-      default: '120 lượt đánh giá',
+      default: '0 lượt đánh giá',
     },
     stats: {
       revenue: { type: Number, default: 125000000 },
@@ -96,11 +105,11 @@ const movieSchema = new mongoose.Schema(
       seatsAvailable: { type: Number, default: 150 },
     },
     ratingBreakdown: {
-      fiveStar: { type: Number, default: 90 },
-      fourStar: { type: Number, default: 20 },
-      threeStar: { type: Number, default: 7 },
-      twoStar: { type: Number, default: 2 },
-      oneStar: { type: Number, default: 1 },
+      fiveStar: { type: Number, default: 0 },
+      fourStar: { type: Number, default: 0 },
+      threeStar: { type: Number, default: 0 },
+      twoStar: { type: Number, default: 0 },
+      oneStar: { type: Number, default: 0 },
     },
     reviews: [
       {
@@ -108,9 +117,11 @@ const movieSchema = new mongoose.Schema(
         userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
         verifiedAttendance: { type: Boolean, default: false },
         hasBookedTicket: { type: Boolean, default: false },
+        deletedAt: { type: Date, default: null },
         isDemo: { type: Boolean, default: false },
         userEmail: { type: String, default: '' },
         rating: { type: Number, default: null },
+        ratingVerifiedAt: { type: Date, default: null },
         comment: { type: String, default: '' },
         likes: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
         likesCount: { type: Number, default: 0 },
@@ -127,6 +138,7 @@ const movieSchema = new mongoose.Schema(
             userName: { type: String, default: '' },
             verifiedAttendance: { type: Boolean, default: false },
             hasBookedTicket: { type: Boolean, default: false },
+            deletedAt: { type: Date, default: null },
             isDemo: { type: Boolean, default: false },
             comment: { type: String, default: '' },
             likes: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],

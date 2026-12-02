@@ -3,7 +3,7 @@ import React, { useState, useEffect } from 'react';
 import SidebarAdmin from '../../components/admin/SidebarAdmin';
 import TopbarAdmin from '../../components/admin/TopbarAdmin';
 import api from '../../services/api';
-import { DEFAULT_PRICING_CONFIG, setCachedPricingConfig } from '../../utils/pricing';
+import { DEFAULT_PRICING_CONFIG, resolveSlotPrices, setCachedPricingConfig } from '../../utils/pricing';
 
 const FORMAT_ORDER = [
   { key: '2D', badge: 'bg-blue-600/20 text-blue-300 border-blue-500/30', icon: '🎬' },
@@ -20,6 +20,7 @@ const TIME_SLOT_LABELS = [
 
 const PricingManagePage = () => {
   const [config, setConfig] = useState(DEFAULT_PRICING_CONFIG);
+  const [activeFormats, setActiveFormats] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [applyToExistingShowtimes, setApplyToExistingShowtimes] = useState(true);
@@ -33,6 +34,7 @@ const PricingManagePage = () => {
     try {
       setLoading(true);
       const res = await api.get('/admin/pricing');
+      setActiveFormats(res.data?.activeFormats || []);
       if (res.data?.config?.formats) {
         setConfig(res.data.config);
         setCachedPricingConfig(res.data.config);
@@ -48,21 +50,28 @@ const PricingManagePage = () => {
     }
   };
 
-  const updateDaySlotPrice = (fmtKey, dayKey, slotKey, value) => {
+  const updateDaySlotPrice = (fmtKey, dayKey, slotKey, seatTier, value) => {
     const numVal = Math.max(0, Number(value) || 0);
-    setConfig((prev) => ({
-      ...prev,
-      formats: {
-        ...prev.formats,
-        [fmtKey]: {
-          ...prev.formats[fmtKey],
-          [dayKey]: {
-            ...prev.formats[fmtKey][dayKey],
-            [slotKey]: numVal,
+    setConfig((prev) => {
+      const rule = prev.formats[fmtKey];
+      const currentSlot = resolveSlotPrices(rule?.[dayKey]?.[slotKey], rule?.vipSurcharge ?? 20000);
+      return {
+        ...prev,
+        formats: {
+          ...prev.formats,
+          [fmtKey]: {
+            ...rule,
+            [dayKey]: {
+              ...rule[dayKey],
+              [slotKey]: {
+                ...currentSlot,
+                [seatTier]: numVal,
+              },
+            },
           },
         },
-      },
-    }));
+      };
+    });
   };
 
   const updateSeatSurcharge = (fmtKey, field, value) => {
@@ -225,7 +234,7 @@ const PricingManagePage = () => {
             </div>
           ) : (
             <form onSubmit={handleSave} className="space-y-6">
-              {FORMAT_ORDER.map(({ key, badge, icon }) => {
+              {FORMAT_ORDER.filter(({ key }) => key !== '3D' || activeFormats.includes('3D')).map(({ key, badge, icon }) => {
                 const rule = config.formats?.[key];
                 if (!rule) return null;
 
@@ -241,35 +250,11 @@ const PricingManagePage = () => {
                           {icon} {key}
                         </span>
                         <div>
-                          <h2 className="text-sm sm:text-base font-black text-white">{rule.label}</h2>
+                          <h2 className="text-sm sm:text-base font-black text-white">
+                            {{ '2D': 'Dolby Atmos', IMAX: 'IMAX Laser', GOLD_CLASS: 'Gold Class' }[key] || rule.label}
+                          </h2>
                           <span className="text-[11px] text-slate-400">{rule.roomTypeLabel}</span>
                         </div>
-                      </div>
-
-                      {/* Phụ thu hạng ghế VIP & Sweetbox */}
-                      <div className="flex flex-wrap items-center gap-3 text-xs">
-                        <label className="flex items-center gap-2 bg-slate-950/70 border border-slate-800 px-3 py-1.5 rounded-xl">
-                          <span className="text-amber-400 font-bold">Phụ thu VIP (+):</span>
-                          <input
-                            type="number"
-                            step="5000"
-                            min="0"
-                            value={rule.vipSurcharge}
-                            onChange={(e) => updateSeatSurcharge(key, 'vipSurcharge', e.target.value)}
-                            className="w-24 bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-right font-mono font-bold text-white focus:outline-none focus:border-blue-500"
-                          />
-                        </label>
-                        <label className="flex items-center gap-2 bg-slate-950/70 border border-slate-800 px-3 py-1.5 rounded-xl">
-                          <span className="text-pink-400 font-bold">Sweetbox (2×Thường +):</span>
-                          <input
-                            type="number"
-                            step="5000"
-                            min="0"
-                            value={rule.sweetboxExtra}
-                            onChange={(e) => updateSeatSurcharge(key, 'sweetboxExtra', e.target.value)}
-                            className="w-24 bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-right font-mono font-bold text-white focus:outline-none focus:border-blue-500"
-                          />
-                        </label>
                       </div>
                     </div>
 
@@ -288,33 +273,42 @@ const PricingManagePage = () => {
                           </div>
                           <div className="p-3 space-y-2.5">
                             {TIME_SLOT_LABELS.map((slot) => {
-                              const stdVal = Number(rule[dayKey]?.[slot.key] || 0);
-                              const vipVal = stdVal + Number(rule.vipSurcharge || 0);
-                              const sbVal = stdVal * 2 + Number(rule.sweetboxExtra || 0);
+                              const { standard: stdVal, vip: vipVal } = resolveSlotPrices(
+                                rule[dayKey]?.[slot.key],
+                                rule.vipSurcharge ?? 20000
+                              );
 
                               return (
                                 <div
                                   key={slot.key}
                                   className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-900/70 border border-slate-800/70"
                                 >
-                                  <div>
-                                    <div className="text-xs font-bold text-white">{slot.label}</div>
-                                    <div className="text-[11px] text-slate-400 mt-0.5">
-                                      VIP: <strong className="text-amber-400">{vipVal.toLocaleString('vi-VN')}đ</strong> • Sweetbox:{' '}
-                                      <strong className="text-pink-400">{sbVal.toLocaleString('vi-VN')}đ</strong>
-                                    </div>
-                                  </div>
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="text-[10px] text-slate-400">Ghế thường:</span>
-                                    <input
-                                      type="number"
-                                      step="5000"
-                                      min="0"
-                                      value={stdVal}
-                                      onChange={(e) => updateDaySlotPrice(key, dayKey, slot.key, e.target.value)}
-                                      className="w-28 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-right font-mono text-xs font-black text-emerald-400 focus:outline-none focus:border-blue-500"
-                                    />
-                                    <span className="text-xs text-slate-400 font-bold">đ</span>
+                                  <div className="text-xs font-bold text-white">{slot.label}</div>
+                                  <div className="flex flex-wrap items-center gap-3">
+                                    <label className="flex items-center gap-1.5">
+                                      <span className="text-[10px] text-slate-400">Ghế tiêu chuẩn:</span>
+                                      <input
+                                        type="number"
+                                        step="5000"
+                                        min="0"
+                                        value={stdVal}
+                                        onChange={(e) => updateDaySlotPrice(key, dayKey, slot.key, 'standard', e.target.value)}
+                                        className="w-24 bg-slate-800 border border-slate-700 rounded-lg px-2 py-1.5 text-right font-mono text-xs font-black text-emerald-400 focus:outline-none focus:border-blue-500"
+                                      />
+                                      <span className="text-xs text-slate-400 font-bold">đ</span>
+                                    </label>
+                                    <label className="flex items-center gap-1.5">
+                                      <span className="text-[10px] text-amber-400">Ghế VIP Prime:</span>
+                                      <input
+                                        type="number"
+                                        step="5000"
+                                        min="0"
+                                        value={vipVal}
+                                        onChange={(e) => updateDaySlotPrice(key, dayKey, slot.key, 'vip', e.target.value)}
+                                        className="w-24 bg-slate-800 border border-slate-700 rounded-lg px-2 py-1.5 text-right font-mono text-xs font-black text-amber-400 focus:outline-none focus:border-amber-500"
+                                      />
+                                      <span className="text-xs text-slate-400 font-bold">đ</span>
+                                    </label>
                                   </div>
                                 </div>
                               );

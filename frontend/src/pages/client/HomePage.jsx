@@ -28,14 +28,16 @@ const formatAndSortMovies = (rawMovies = []) => {
     verifiedRatingCount: Number.isFinite(Number(m.verifiedRatingCount)) ? Number(m.verifiedRatingCount) : 0,
     duration: m.duration || 120,
     formats: Array.isArray(m.formats) && m.formats.length > 0 ? m.formats : ['2D', '3D', 'IMAX'],
-    poster: m.poster || m.posterUrl || 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=800&auto=format&fit=crop',
+    poster: m.poster || m.posterUrl || '/logo-cinema.png',
     posterUrl: m.posterUrl || m.poster,
     bannerUrl: m.bannerUrl || '',
     trailerUrl: m.trailerUrl || '',
     description: m.description || '',
     status: m.status || 'NOW_SHOWING',
     releaseStatus: m.releaseStatus,
+    saleStatus: m.saleStatus,
     releaseDate: m.releaseDate,
+    releaseMonths: m.releaseMonths,
     firstShowtimeId: m.firstShowtimeId,
     showtimes: Array.isArray(m.showtimes) ? m.showtimes : [],
   }));
@@ -51,7 +53,8 @@ const formatAndSortMovies = (rawMovies = []) => {
 };
 
 const HomePage = () => {
-  const initialCachedMovies = getCachedData('GET:/movies').data;
+  const cachedMovies = getCachedData('GET:/movies');
+  const initialCachedMovies = cachedMovies.isFresh ? cachedMovies.data : null;
   const initialSortedMovies = initialCachedMovies ? formatAndSortMovies(initialCachedMovies) : [];
   const initialCachedCinemas = getCachedData('GET:/cinemas?').data;
 
@@ -77,7 +80,7 @@ const HomePage = () => {
     const fetchMovies = async () => {
       let nextDelay = 60000;
       try {
-        const rawMovies = await getMoviesCached();
+        const rawMovies = await getMoviesCached({ force: true });
         if (!isMounted) return;
         const sortedMovies = formatAndSortMovies(rawMovies);
         setMoviesList(sortedMovies);
@@ -88,7 +91,10 @@ const HomePage = () => {
         }
       } catch {
         nextDelay = 5000;
-        if (isMounted) setMovieStatus('error');
+        if (isMounted) {
+          setMoviesList([]);
+          setMovieStatus('error');
+        }
       } finally {
         if (isMounted) timer = window.setTimeout(fetchMovies, nextDelay);
       }
@@ -106,23 +112,27 @@ const HomePage = () => {
     };
   }, []);
 
+  const featuredMovies = moviesList.filter(movie => (movie.releaseStatus || movie.status) !== 'ENDED');
+  const firstFeaturedId = featuredMovies[0]?.id;
+  useEffect(() => setHeroIndex(0), [firstFeaturedId]);
+
   // Tự động chuyển phim trên banner sau mỗi 6 giây (Tạm dừng khi di chuột)
   useEffect(() => {
-    if (moviesList.length <= 1 || isHoveringHero) return;
+    if (featuredMovies.length <= 1 || isHoveringHero) return;
     const interval = setInterval(() => {
-      setHeroIndex((prev) => (prev + 1) % moviesList.length);
+      setHeroIndex((prev) => (prev + 1) % featuredMovies.length);
     }, 6000);
     return () => clearInterval(interval);
-  }, [moviesList.length, isHoveringHero]);
+  }, [featuredMovies.length, isHoveringHero]);
 
   const handleNextHero = () => {
-    if (moviesList.length === 0) return;
-    setHeroIndex((prev) => (prev + 1) % moviesList.length);
+    if (featuredMovies.length === 0) return;
+    setHeroIndex((prev) => (prev + 1) % featuredMovies.length);
   };
 
   const handlePrevHero = () => {
-    if (moviesList.length === 0) return;
-    setHeroIndex((prev) => (prev - 1 + moviesList.length) % moviesList.length);
+    if (featuredMovies.length === 0) return;
+    setHeroIndex((prev) => (prev - 1 + featuredMovies.length) % featuredMovies.length);
   };
 
   const handleSelectHero = (idx) => {
@@ -133,9 +143,9 @@ const HomePage = () => {
     <div className="bg-[var(--bg-main)] text-[var(--text-main)] min-h-screen">
       {/* 1. HERO SECTION: CINEMATIC BILLBOARD BANNER WITH CAROUSEL */}
       <HomeHeroBanner
-        moviesList={moviesList}
+        moviesList={featuredMovies}
         movieStatus={movieStatus}
-        heroIndex={heroIndex}
+        heroIndex={heroIndex < featuredMovies.length ? heroIndex : 0}
         onPrevHero={handlePrevHero}
         onNextHero={handleNextHero}
         onSelectHero={handleSelectHero}

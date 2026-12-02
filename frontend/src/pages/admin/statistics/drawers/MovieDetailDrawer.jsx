@@ -86,8 +86,12 @@ const MovieDetailDrawer = ({ movieId, filters = {}, onClose, onSelectShowtime })
                   <span className="bg-violet-600/20 text-violet-300 border border-violet-500/40 text-[10px] font-bold px-2 py-0.5 rounded">
                     {data.movie.ageRating}
                   </span>
-                  <span className="text-amber-400 font-bold">★ {data.movie.rating}</span>
-                  <span className="text-slate-400">({data.movie.ratingCount})</span>
+                  {data.movie.rating != null && (
+                    <>
+                      <span className="text-amber-400 font-bold">★ {data.movie.rating}</span>
+                      <span className="text-slate-400">({data.movie.ratingCount})</span>
+                    </>
+                  )}
                 </div>
                 <div className="text-slate-300">
                   <strong>Thời lượng:</strong> {data.movie.duration} phút
@@ -169,7 +173,7 @@ const MovieDetailDrawer = ({ movieId, filters = {}, onClose, onSelectShowtime })
                   }`}
                 >
                   {data.stats.profitStatusLabel}
-                  {data.stats.hasExpenseData && data.stats.profitMargin != null
+                  {data.stats.profitMargin != null
                     ? ` (Biên LN ${data.stats.profitMargin}%${data.stats.roi != null ? ` • ROI ${data.stats.roi}%` : ''})`
                     : ''}
                 </span>
@@ -195,7 +199,7 @@ const MovieDetailDrawer = ({ movieId, filters = {}, onClose, onSelectShowtime })
                   </strong>
                 </div>
                 <div className="bg-slate-950/60 border border-[var(--border-default)] p-2.5 rounded-xl">
-                  <span className="text-[10px] text-slate-400 block">Lợi nhuận thuần</span>
+                  <span className="text-[10px] text-slate-400 block">Lợi nhuận tạm tính</span>
                   <strong
                     className={`text-xs block mt-0.5 font-black ${
                       !data.stats.hasExpenseData
@@ -309,6 +313,20 @@ const MovieDetailDrawer = ({ movieId, filters = {}, onClose, onSelectShowtime })
                 </table>
               </div>
             </div>
+            {data.reviews?.length > 0 && (
+              <section className="rounded-xl border border-slate-800/80 p-4 space-y-3">
+                <h4 className="text-sm font-bold text-slate-200">Lịch sử đánh giá và bình luận</h4>
+                <ul className="max-h-64 overflow-y-auto divide-y divide-slate-800/70">
+                  {data.reviews.map(review => (
+                    <li key={review._id} className="py-2 text-xs text-slate-300">
+                      <span className="font-bold text-white">{review.userName}</span>
+                      {review.rating != null && <span className="ml-2 text-amber-400">★ {review.rating}/5</span>}
+                      <p className="mt-1 whitespace-pre-wrap">{review.comment}</p>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
           </div>
         )}
       </div>

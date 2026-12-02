@@ -142,6 +142,7 @@ before(async () => {
     genre: 'Khoa học viễn tưởng',
     ageRating: 'T13',
     releaseDate: new Date('2026-11-01T00:00:00+07:00'),
+    releaseMonths: ['2026-11', '2026-12', '2027-01'],
     status: 'NOW_SHOWING',
     price: 90000,
   });
@@ -693,6 +694,8 @@ test('19. Mỗi suất được tạo có đúng 88 ghế ShowtimeSeat chuẩn s
   for (const st of commitRes.body.createdShowtimes) {
     const seats = await ShowtimeSeat.find({ showtimeId: st.id }).lean();
     assert.equal(seats.length, 88);
+    assert.equal(seats.filter(s => s.type === 'STANDARD').length, 48);
+    assert.equal(seats.filter(s => s.type === 'VIP').length, 40);
     assert.ok(seats.every((s) => s.status === 'AVAILABLE' && !s.bookingId && !s.holdId));
     const rowH = seats.filter((s) => s.row === 'H');
     assert.equal(rowH.length, 4);
@@ -731,10 +734,9 @@ test('20. Không có bất kỳ Showtime nào thiếu ghế (orphan showtime) n�
 });
 
 // 21. Khách hàng có thể tải sơ đồ ghế và giữ ghế từ suất được tạo bằng lặp lịch
-test('21. Khách hàng có thể tải sơ đồ 88 ghế và xác minh suất mở bán được tạo bằng lặp lịch (trong cửa sổ 7 ngày)', async () => {
-  // Schedule a showtime 2 days from now so it is within the 7-day booking window
-  const twoDaysAhead = new Date(Date.now() + 2 * 86400000);
-  const dateStr = twoDaysAhead.toLocaleDateString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' });
+test('21. Khách hàng tải được sơ đồ 88 ghế và suất lặp mở bán trong tháng hiện tại', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-01T09:00:00+07:00') });
+  const dateStr = '2026-12-10';
   const dow = new Date(`${dateStr}T12:00:00+07:00`).getUTCDay();
 
   const commitRes = await apiReq('/api/admin/showtimes/recurring/commit', {
@@ -764,8 +766,8 @@ test('21. Khách hàng có thể tải sơ đồ 88 ghế và xác minh suất m
 });
 
 // 22. Lịch chiếu tháng kế tiếp hiển thị đúng trên API/trang khách hàng
-test('22. Lịch chiếu tháng kế tiếp (khác tháng với releaseDate) hiển thị đầy đủ trên API khách hàng (/movies/:id/schedule & /cinemas/:id/showtimes?view=published)', async () => {
-  // movieActive was released in 2026-11, schedule showtime in 2026-12
+test('22. Lịch chiếu tháng kế tiếp đã đăng ký phát hành hiển thị trên API khách hàng', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-25T09:00:00+07:00') });
   const commitRes = await apiReq('/api/admin/showtimes/recurring/commit', {
     account: admin,
     method: 'POST',

@@ -18,7 +18,7 @@ import SidebarAdmin from '../../components/admin/SidebarAdmin';
 import TopbarAdmin from '../../components/admin/TopbarAdmin';
 import ShowtimeDetailDrawer from './statistics/drawers/ShowtimeDetailDrawer';
 import api from '../../services/api';
-import { canScheduleMovieInRange } from '../../utils/cinemaCalendar';
+import { canScheduleMovieInRange, cinemaDate } from '../../utils/cinemaCalendar';
 import {
   calculateDynamicPrices,
   loadPricingConfig,
@@ -78,6 +78,19 @@ const ShowtimeManagePage = () => {
   // Modals
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isBatchModalOpen, setIsBatchModalOpen] = useState(false);
+  const [pendingBatch, setPendingBatch] = useState(() => {
+    try { return JSON.parse(sessionStorage.getItem('davenor.pendingScheduleBatch')); }
+    catch { return null; }
+  });
+  const [releaseCoverage, setReleaseCoverage] = useState([]);
+  useEffect(() => {
+    if (!isBatchModalOpen) return;
+    const request = new AbortController();
+    api.get('/admin/movie-release-coverage', { signal: request.signal })
+      .then(({ data }) => setReleaseCoverage(Array.isArray(data) ? data : []))
+      .catch(() => { if (!request.signal.aborted) setReleaseCoverage([]); });
+    return () => request.abort();
+  }, [isBatchModalOpen]);
   const [batchLoading, setBatchLoading] = useState(false);
   const [isConfirmingBatch, setIsConfirmingBatch] = useState(false);
   const isConfirmingBatchRef = useRef(false);
@@ -215,7 +228,7 @@ const ShowtimeManagePage = () => {
 
       const [stResult, mResult, cResult, rResult, cfgResult] = await Promise.allSettled([
         api.get('/admin/showtimes', { params }),
-        api.get('/movies'),
+        api.get('/admin/movies'),
         api.get('/admin/cinemas'),
         api.get('/admin/rooms'),
         loadPricingConfig(true),
@@ -255,8 +268,10 @@ const ShowtimeManagePage = () => {
           roomIds: prev.roomIds.length > 0 ? prev.roomIds : rList.map((r) => String(r.id || r._id)),
         }));
       }
+      return stResult.status === 'fulfilled' && mResult.status === 'fulfilled';
     } catch (err) {
       console.error('Lỗi khi tải dữ liệu suất chiếu:', err);
+      return false;
     } finally {
       if (!silent) setLoading(false);
     }
@@ -474,30 +489,15 @@ const ShowtimeManagePage = () => {
     return { text: 'Không trùng lịch (Sẵn sàng mở bán)', tone: 'success' };
   }, [slotsLoading, formData.roomId, formData.startTime, selectedMovie, showtimes, liveNowMs]);
 
-  // Ngày mở bán (tối đa trước 7 ngày)
   const openSaleInfo = useMemo(() => {
     if (!formData.startTime) return { text: 'Chưa chọn ngày', tone: 'muted' };
-    const showDate = new Date(formData.startTime);
-    const now = new Date();
-    const dShow = new Date(showDate.getFullYear(), showDate.getMonth(), showDate.getDate());
-    const dNow = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const diffDays = Math.round((dShow - dNow) / 86400000);
-
-    if (diffDays < 0) {
-      return { text: 'Suất chiếu trong quá khứ', tone: 'danger' };
-    }
-    if (diffDays <= 7) {
-      return { text: 'Mở bán ngay (Trong phạm vi 7 ngày)', tone: 'success' };
-    }
-    const openDate = new Date(dShow.getTime() - 7 * 86400000);
-    const dd = String(openDate.getDate()).padStart(2, '0');
-    const mm = String(openDate.getMonth() + 1).padStart(2, '0');
-    const yyyy = openDate.getFullYear();
-    return {
-      text: `Mở bán từ ngày ${dd}/${mm}/${yyyy} (Trước 7 ngày)`,
-      tone: 'info'
-    };
-  }, [formData.startTime]);
+    const slotMonth = formData.startTime.slice(0, 7);
+    const start = new Date(formData.startTime + '+07:00');
+    if (start <= new Date(liveNowMs)) return { text: 'Suất chiếu trong quá khứ', tone: 'danger' };
+    return slotMonth === cinemaDate(liveNowMs).slice(0, 7)
+      ? { text: 'Mở bán trong tháng hiện tại', tone: 'success' }
+      : { text: 'Mở bán từ ngày 01/' + slotMonth.slice(5) + '/' + slotMonth.slice(0, 4), tone: 'info' };
+  }, [formData.startTime, liveNowMs]);
 
   // ── Recurring helpers ──────────────────────────────────────────────────────
   const recurringDayLabels = [
@@ -1087,11 +1087,11 @@ const ShowtimeManagePage = () => {
     if (isConfirmingBatchRef.current || batchLoading) {
       return;
     }
-    if (!batchPreview || !batchPreview.validCount) {
+    if (!pendingBatch && (!batchPreview || !batchPreview.validCount)) {
       alert('Vui lòng bấm "Xem trước lịch dự kiến" và đảm bảo có ít nhất 1 suất chiếu hợp lệ trước khi xác nhận!');
       return;
     }
-    if (batchData.selectedMovieIds.length === 0 || batchData.roomIds.length === 0) {
+    if (!pendingBatch && (batchData.selectedMovieIds.length === 0 || batchData.roomIds.length === 0)) {
       alert('Vui lòng chọn ít nhất 1 phim và 1 phòng chiếu!');
       return;
     }
@@ -1100,12 +1100,49 @@ const ShowtimeManagePage = () => {
       isConfirmingBatchRef.current = true;
       setIsConfirmingBatch(true);
       setBatchLoading(true);
-      const res = await api.post('/admin/showtimes/schedule-batch', buildBatchSchedulePayload(false));
-
-      alert(`Đã xếp lịch chiếu hàng loạt thành công! (${res.data?.totalCreatedShowtimes || 0} suất chiếu, đủ 88 ghế/suất)`);
+      const base = '/admin/showtimes/schedule-batch';
+      const payload = pendingBatch || { ...buildBatchSchedulePayload(false), requestId: crypto.randomUUID() };
+      sessionStorage.setItem('davenor.pendingScheduleBatch', JSON.stringify(payload));
+      setPendingBatch(payload);
+      let state;
+      try {
+        state = (await api.post(base, payload)).data;
+      } catch (error) {
+        if (error.response && error.response.status < 500) throw error;
+      }
+      const deadline = Date.now() + 45000;
+      while (!['COMMITTED', 'FAILED'].includes(state?.state) && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 1300));
+        try {
+          state = (await api.get(`${base}/${payload.requestId}`)).data;
+        } catch (error) {
+          if (error.response?.status !== 404 && error.response?.status < 500) throw error;
+        }
+      }
+      if (!['COMMITTED', 'FAILED'].includes(state?.state)) {
+        alert('Chưa xác minh được kết quả. Dùng nút Đối soát để kiểm tra lại cùng mã xác nhận.');
+        return;
+      }
+      if (state.state === 'FAILED') {
+        sessionStorage.removeItem('davenor.pendingScheduleBatch');
+        setPendingBatch(null);
+        if (state.error?.requiresRePreview) setBatchPreview(null);
+        alert(state.error?.message || 'Không hoàn tất được lịch chiếu.');
+        return;
+      }
+      const result = state.result;
+      if (!result?.totalCreatedShowtimes || result.totalCreatedSeats !== result.totalCreatedShowtimes * 88) {
+        throw new Error('Kết quả chưa xác nhận đủ 88 ghế mỗi suất.');
+      }
+      if (!(await loadData())) {
+        alert('Đã ghi lịch và đủ ghế. Danh sách Admin chưa tải lại được, dùng nút Đối soát để cập nhật.');
+        return;
+      }
+      sessionStorage.removeItem('davenor.pendingScheduleBatch');
+      setPendingBatch(null);
+      alert(`Đã tạo ${result.totalCreatedShowtimes} suất chiếu, đủ 88 ghế mỗi suất.`);
       setIsBatchModalOpen(false);
       setBatchPreview(null);
-      await loadData();
     } catch (err) {
       const status = err.response?.status;
       const serverMsg = err.response?.data?.message || err.message;
@@ -3460,8 +3497,8 @@ const ShowtimeManagePage = () => {
               .toLowerCase()
               .trim();
 
-            const filteredBatchMovies = movies.filter((m) => {
-              if (!canScheduleMovieInRange(m, batchData.startDate, batchData.endDate)) return false;
+            const batchOptions = movies.filter((m) => {
+              if (m.releaseStatus === 'ENDED') return false;
               if (!normBatchQuery) return true;
               const titleNorm = String(m.title || '')
                 .normalize('NFD')
@@ -3470,6 +3507,9 @@ const ShowtimeManagePage = () => {
                 .toLowerCase();
               return titleNorm.includes(normBatchQuery);
             });
+            const eligible = movie => canScheduleMovieInRange(movie, batchData.startDate, batchData.endDate);
+            const filteredBatchMovies = batchOptions.filter(eligible);
+            const sortedBatchOptions = [...batchOptions].sort((a, b) => Number(eligible(b)) - Number(eligible(a)));
 
             const allRoomIds = sortedPhysicalRooms.map((r) => String(r.id || r._id));
             const isAllRoomsSelected =
@@ -3660,8 +3700,9 @@ const ShowtimeManagePage = () => {
                         data-testid="batch-movies-grid"
                         className="grid grid-cols-1 sm:grid-cols-3 gap-2 max-h-48 overflow-y-auto p-1"
                       >
-                        {filteredBatchMovies.map((m) => {
+                        {sortedBatchOptions.map((m) => {
                           const mId = String(m.id || m._id);
+                          const allowed = eligible(m);
                           const isSelected = batchData.selectedMovieIds.includes(mId);
                           const dur = Number(m.duration) || 120;
                           return (
@@ -3669,7 +3710,9 @@ const ShowtimeManagePage = () => {
                               key={mId}
                               data-testid={`batch-movie-option-${mId}`}
                               data-selected={isSelected ? 'true' : 'false'}
+                              aria-disabled={!allowed}
                               onClick={() => {
+                                if (!allowed) return;
                                 updateBatchField((prev) => {
                                   const exists = prev.selectedMovieIds.includes(mId);
                                   return {
@@ -3700,7 +3743,8 @@ const ShowtimeManagePage = () => {
                                   {m.title}
                                 </div>
                                 <div className="text-[11px] text-slate-400 font-mono mt-0.5">
-                                  {dur} phút
+                                  {allowed ? `${dur} phút` : Number(m.duration) > 0
+                                    ? 'Ngoài đợt chiếu hoặc khoảng ngày đã qua' : 'Thiếu thời lượng hợp lệ'}
                                 </div>
                               </div>
                             </div>
@@ -3712,6 +3756,13 @@ const ShowtimeManagePage = () => {
                           </span>
                         )}
                       </div>
+                      {releaseCoverage.filter(item => item.movieCount < 3 || item.moviesWithoutShowtimes > 0 || item.daysWithoutShowtimes.length > 0)
+                        .map(item => (
+                          <p key={item.month} className="mt-1 text-xs text-amber-300" title={item.daysWithoutShowtimes.join(', ')}>
+                            {item.month} · {item.movieCount} phim trong kế hoạch · {item.daysWithoutShowtimes.length} ngày chưa có suất
+                            {item.moviesWithoutShowtimes > 0 && ` · ${item.moviesWithoutShowtimes} phim chưa có suất`}
+                          </p>
+                        ))}
                     </div>
 
                     {/* Chọn 9 phòng vật lý với 3 bảng màu nhận diện chuẩn: IMAX Laser (Cyan), Dolby Atmos (Purple), Gold Class (Gold) */}
@@ -4494,11 +4545,12 @@ const ShowtimeManagePage = () => {
                         type="button"
                         data-testid="batch-confirm-create-btn"
                         onClick={handleExecuteBatchSchedule}
-                        disabled={!canConfirm || isConfirmingBatch}
+                        disabled={(!canConfirm && !pendingBatch) || isConfirmingBatch}
                         className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 disabled:text-slate-500 text-white rounded-xl text-xs font-bold shadow-lg shadow-indigo-600/30 transition-all cursor-pointer"
                       >
                         {isConfirmingBatch || batchLoading
-                          ? 'Đang tạo lịch chiếu...'
+                          ? 'Đang tạo và đối soát lịch chiếu...'
+                          : pendingBatch ? 'Đối soát kết quả'
                           : batchPreview?.validCount
                           ? `Xác nhận tạo ${batchPreview.validCount} suất chiếu`
                           : 'Xác nhận tạo lịch chiếu'}

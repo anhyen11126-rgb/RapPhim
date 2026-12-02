@@ -10,31 +10,49 @@ const SeatManagePage = () => {
   const [showtimesData, setShowtimesData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [selectedShowtimeId, setSelectedShowtimeId] = useState(null);
+  const [rooms, setRooms] = useState([]);
 
   const [filters, setFilters] = useState({
     timeRange: '7_days',
-    room: 'ALL',
+    roomId: 'ALL',
+    status: 'ALL',
     search: '',
     page: 1,
   });
 
-  const fetchShowtimes = useCallback(async () => {
+  const fetchShowtimes = useCallback(async (signal, silent = false) => {
     try {
-      setLoading(true);
-      const res = await statisticsApi.getShowtimes(filters);
-      if (res.data?.data) {
+      if (!silent) setLoading(true);
+      const res = await statisticsApi.getShowtimes(filters, signal);
+      if (!signal.aborted && res.data?.data) {
         setShowtimesData(res.data.data);
       }
     } catch (err) {
-      console.error('Lỗi khi tải danh sách ghế theo suất chiếu:', err);
+      if (!signal.aborted) console.error('Lỗi khi tải danh sách ghế theo suất chiếu:', err);
     } finally {
-      setLoading(false);
+      if (!signal.aborted && !silent) setLoading(false);
     }
   }, [filters]);
 
   useEffect(() => {
-    fetchShowtimes();
+    const request = new AbortController();
+    fetchShowtimes(request.signal);
+    const timer = setInterval(() => {
+      if (!document.hidden) fetchShowtimes(request.signal, true);
+    }, 30000);
+    return () => {
+      request.abort();
+      clearInterval(timer);
+    };
   }, [fetchShowtimes]);
+
+  useEffect(() => {
+    const request = new AbortController();
+    statisticsApi.getRooms(request.signal).then(({ data }) => {
+      if (!request.signal.aborted) setRooms(Array.isArray(data) ? data : []);
+    }).catch(() => {});
+    return () => request.abort();
+  }, []);
 
   return (
     <div className="flex bg-[#0a0e17] min-h-screen text-slate-200 font-sans">
@@ -97,7 +115,11 @@ const SeatManagePage = () => {
             onSelectShowtime={(id) => setSelectedShowtimeId(id)}
             onPageChange={(p) => setFilters({ ...filters, page: p })}
             onSearch={(term) => setFilters({ ...filters, search: term, page: 1 })}
-            onRoomFilter={(room) => setFilters({ ...filters, room, page: 1 })}
+            rooms={rooms}
+            roomId={filters.roomId}
+            currentStatus={filters.status}
+            onRoomFilter={(roomId) => setFilters({ ...filters, roomId, page: 1 })}
+            onStatusFilter={(status) => setFilters({ ...filters, status, page: 1 })}
           />
         </main>
       </div>

@@ -642,8 +642,7 @@ const TheatersPage = () => {
                             <p className="text-xs text-[var(--text-muted)] font-medium">{movie.originalTitle}</p>
 
                             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1.5 text-xs text-[var(--text-muted)]">
-                              <span className="text-emerald-400 font-bold">{movie.ratingPercent || '98% Hài lòng'}</span>
-                              <span>•</span>
+                              {movie.rating != null && <><span className="text-emerald-400 font-bold">★ {movie.rating.toFixed(1)} · {movie.ratingCount}</span><span>•</span></>}
                               <span>{movie.duration}</span>
                               <span>•</span>
                               <span className="text-[var(--text-main)]">{movie.genre}</span>
@@ -847,8 +846,7 @@ const TheatersPage = () => {
                             <tr>
                               <th className="px-4 py-2.5">Khung giờ chiếu</th>
                               <th className="px-4 py-2.5 text-right">Ghế Thường (A–D)</th>
-                              <th className="px-4 py-2.5 text-right text-amber-400">Ghế VIP (E–G)</th>
-                              <th className="px-4 py-2.5 text-right text-pink-400">Ghế Đôi Sweetbox (H)</th>
+                              <th className="px-4 py-2.5 text-right text-amber-400">Ghế VIP Prime (E–H)</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-800/70">
@@ -871,9 +869,6 @@ const TheatersPage = () => {
                                   </td>
                                   <td className="px-4 py-2.5 text-right font-bold text-amber-400">
                                     {prices.priceVip.toLocaleString('vi-VN')}đ
-                                  </td>
-                                  <td className="px-4 py-2.5 text-right font-bold text-pink-400">
-                                    {prices.priceSweetbox.toLocaleString('vi-VN')}đ
                                   </td>
                                 </tr>
                               );

@@ -4,6 +4,7 @@ import {
   getMovies,
   getMovieById,
   getMovieSchedule,
+  requirePublicMovie,
   addMovieReview,
   updateMovieReview,
   deleteMovieReview,
@@ -15,6 +16,7 @@ import {
 } from '../controllers/movieController.js';
 
 const router = express.Router();
+router.param('id', requirePublicMovie);
 
 router.get('/', getMovies);
 router.get('/:id/schedule', getMovieSchedule);

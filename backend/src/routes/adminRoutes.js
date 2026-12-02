@@ -5,12 +5,17 @@ import {
   deleteShowtimeSafe,
 } from '../controllers/bulkShowtimeController.js';
 import express from 'express';
+import { getBatchScheduleJob } from '../services/batchScheduleJobs.js';
+import { getMovies } from '../controllers/movieController.js';
+import { getMovieMetadata, searchMovieMetadata } from '../controllers/movieMetadataController.js';
 import { syncCinemaBanners } from '../controllers/cinemaController.js';
 import {
   adminLogin,
   getDashboardStats,
   createMovie,
   updateMovie,
+  changeMovieReleaseMonth,
+  getReleaseCoverage,
   deleteMovie,
   createShowtime,
   updateShowtime,
@@ -72,7 +77,15 @@ router.get('/dashboard/stats', authenticateAdmin, getDashboardStats);
 
 // Quản lý Phim & Thống kê Chi tiết Phim từ Database
 router.get('/movie-analytics/:id', authenticateAdmin, getMovieAnalytics);
+router.get('/movies', authenticateAdmin, (req, res) => {
+  res.locals.adminMovieCatalog = true;
+  return getMovies(req, res);
+});
 router.post('/movies', authenticateAdmin, createMovie);
+router.post('/movies/:id/release-months', authenticateAdmin, changeMovieReleaseMonth);
+router.get('/movie-release-coverage', authenticateAdmin, getReleaseCoverage);
+router.get('/movie-metadata', authenticateAdmin, searchMovieMetadata);
+router.get('/movie-metadata/:sourceId', authenticateAdmin, getMovieMetadata);
 router.put('/movies/:id', authenticateAdmin, updateMovie);
 router.delete('/movies/:id', authenticateAdmin, deleteMovie);
 
@@ -87,6 +100,7 @@ router.delete('/cinemas/:id', authenticateAdmin, deleteCinema);
 router.get('/showtimes', authenticateAdmin, getAdminShowtimes);
 router.get('/showtimes/available-slots', authenticateAdmin, getAvailableShowtimeSlots);
 router.post('/showtimes/schedule-batch', authenticateAdmin, batchScheduleShowtimes);
+router.get('/showtimes/schedule-batch/:requestId', authenticateAdmin, getBatchScheduleJob);
 router.post('/showtimes/recurring/preview', authenticateAdmin, previewRecurringShowtimes);
 router.post('/showtimes/recurring/commit', authenticateAdmin, commitRecurringShowtimes);
 router.get('/showtimes-occupancy', authenticateAdmin, getShowtimeOccupancyAnalytics);

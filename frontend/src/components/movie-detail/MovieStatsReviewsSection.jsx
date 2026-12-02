@@ -98,15 +98,13 @@ const MovieStatsReviewsSection = ({ movie, onScrollToBooking, onRatingSync }) =>
   };
   const canRate = Boolean(currentUser && eligibility.canRate);
 
-  const hasVerifiedRating = summary.rating != null && Number.isFinite(Number(summary.rating));
+  const hasVerifiedRating = (movie.releaseStatus || movie.status) !== 'COMING_SOON' && summary.rating != null && Number.isFinite(Number(summary.rating));
   const ratingScore = hasVerifiedRating ? Number(summary.rating).toFixed(1) : null;
   const ratingCountText = summary.ratingCount || '0 lượt đánh giá';
   const breakdown = summary.ratingBreakdown || {};
   const totalVotes = Object.values(breakdown).reduce((sum, count) => sum + (count || 0), 0);
 
-  const customerReviews = summary.reviews || [];
-  const demoReviews = summary.demoReviews || movie.demoReviews || [];
-  const reviewsList = [...customerReviews, ...demoReviews];
+  const reviewsList = summary.reviews || [];
   const commentCount = Number.isFinite(Number(summary.commentCount)) ? Number(summary.commentCount) : reviewsList.length;
 
   const visibleReviews = isExpanded ? reviewsList : reviewsList.slice(0, INITIAL_VISIBLE_COUNT);
@@ -392,16 +390,16 @@ const MovieStatsReviewsSection = ({ movie, onScrollToBooking, onRatingSync }) =>
             ) : (
               <span className="text-lg sm:text-xl font-black text-slate-300">Chưa có đánh giá</span>
             )}
-            <div>
-              <div className="flex items-center space-x-1 text-sm">{renderStars(summary.rating || 0)}</div>
+            {hasVerifiedRating && <div>
+              <div className="flex items-center space-x-1 text-sm">{renderStars(summary.rating)}</div>
               <span className="text-xs text-slate-400 font-medium">
                 Khách hàng D’AVENOR • {ratingCountText}
               </span>
-            </div>
+            </div>}
           </div>
         </div>
 
-        <div className="space-y-2 pt-1">
+        {hasVerifiedRating && <div className="space-y-2 pt-1">
           {starRows.map((row) => {
             const pct = totalVotes > 0 && row.count > 0 ? Math.round((row.count / totalVotes) * 100) : 0;
             return (
@@ -417,7 +415,7 @@ const MovieStatsReviewsSection = ({ movie, onScrollToBooking, onRatingSync }) =>
               </div>
             );
           })}
-        </div>
+        </div>}
       </div>
 
       <div className="border-t border-[var(--border-default)]/80"></div>
@@ -458,7 +456,7 @@ const MovieStatsReviewsSection = ({ movie, onScrollToBooking, onRatingSync }) =>
               const revId = rev._id || rev.id || `rev-${idx}`;
               const isMine = isMyItem(rev);
               const isDemoItem = rev.source === 'DEMO' || Boolean(rev.isDemo);
-              const hasStarRating = Number.isFinite(Number(rev.rating)) && Number(rev.rating) >= 1 && Number(rev.rating) <= 5;
+              const hasStarRating = hasVerifiedRating && Number.isFinite(Number(rev.rating)) && Number(rev.rating) >= 1 && Number(rev.rating) <= 5;
               const replies = Array.isArray(rev.replies) ? rev.replies : [];
               const isRepliesOpen = Boolean(expandedRepliesMap[revId]);
               const isEditing = editingReviewId === rev._id;

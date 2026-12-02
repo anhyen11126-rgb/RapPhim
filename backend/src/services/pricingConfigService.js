@@ -71,10 +71,21 @@ export const extractTimeSlotMeta = (startTime, explicitTimeStr = '') => {
   };
 };
 
+export const resolveSlotPrices = (slotValue, fallbackVipSurcharge = 20000) => {
+  if (slotValue && typeof slotValue === 'object') {
+    const standard = Math.round(Number(slotValue.standard) || 55000);
+    const vip = Math.round(Number(slotValue.vip) || (standard + Number(fallbackVipSurcharge || 0)));
+    return { standard, vip };
+  }
+  const standard = Math.round(Number(slotValue) || 55000);
+  const vip = standard + Math.round(Number(fallbackVipSurcharge) || 0);
+  return { standard, vip };
+};
+
 /**
- * Tính giá vé tiêu chuẩn, VIP, Sweetbox từ cấu hình MongoDB (`TicketPricingConfig`)
+ * Tính giá vé tiêu chuẩn, VIP từ cấu hình MongoDB (`TicketPricingConfig`)
  * Nếu `showtime.price` có giá trị riêng trong DB và không yêu cầu tính lại theo ma trận (`preferRuleMatrix`),
- * giữ đúng giá gốc của suất chiếu đó và cộng phụ thu ghế từ config DB.
+ * giữ đúng giá gốc của suất chiếu đó và cộng chênh lệch VIP từ config DB.
  */
 export const calculatePricesFromConfig = (showtime = {}, config = null, options = {}) => {
   const activeConfig = config?.formats ? config : { formats: INITIAL_PRICING_FORMATS, holidaySurcharge: 15000 };
@@ -82,31 +93,29 @@ export const calculatePricesFromConfig = (showtime = {}, config = null, options 
   const formatRule = activeConfig.formats?.[formatKey] || INITIAL_PRICING_FORMATS[formatKey];
 
   const meta = extractTimeSlotMeta(showtime.startTime || showtime.fullDate || showtime.date, showtime.time);
-  const ruleBasePrice = Number(formatRule?.[meta.dayKey]?.[meta.slotKey]) || 55000;
+  const slotPrices = resolveSlotPrices(
+    formatRule?.[meta.dayKey]?.[meta.slotKey],
+    formatRule?.vipSurcharge ?? 20000
+  );
 
   const explicitDbPrice = Number(showtime.price);
   const useExplicitPrice =
     !options.preferRuleMatrix && Number.isFinite(explicitDbPrice) && explicitDbPrice > 0;
 
-  let priceStandard = useExplicitPrice ? Math.round(explicitDbPrice) : Math.round(ruleBasePrice);
+  let priceStandard = useExplicitPrice ? Math.round(explicitDbPrice) : slotPrices.standard;
   if (showtime.isHoliday && !useExplicitPrice) {
     priceStandard += Number(activeConfig.holidaySurcharge) || 0;
   }
 
-  const vipSurcharge = Number(formatRule?.vipSurcharge ?? 20000);
-  const sweetboxExtra = Number(formatRule?.sweetboxExtra ?? 30000);
-
-  const priceVip = priceStandard + vipSurcharge;
-  const priceSweetbox = priceStandard * 2 + sweetboxExtra;
+  const vipSurcharge = Math.max(0, slotPrices.vip - slotPrices.standard);
+  const priceVip = useExplicitPrice ? priceStandard + vipSurcharge : slotPrices.vip + (showtime.isHoliday ? (Number(activeConfig.holidaySurcharge) || 0) : 0);
 
   return {
     format: formatKey,
     roomTypeLabel: formatRule?.roomTypeLabel || formatRule?.label || formatKey,
     priceStandard,
     priceVip,
-    priceSweetbox,
     vipSurcharge,
-    sweetboxExtra,
     isWeekend: meta.isWeekend,
     slotKey: meta.slotKey,
     dayKey: meta.dayKey,
@@ -116,23 +125,30 @@ export const calculatePricesFromConfig = (showtime = {}, config = null, options 
 /**
  * Tạo chuỗi khoảng giá vé theo ngày thường / cuối tuần cho phòng chiếu từ cấu hình DB
  */
-export const formatRoomPriceRangeFromConfig = (roomTypeOrName, config = null) => {
+export const formatRoomPriceRangeFromConfig = (roomTypeOrName, config = null, seatTypes = ['STANDARD']) => {
   const activeConfig = config?.formats ? config : { formats: INITIAL_PRICING_FORMATS };
   const formatKey = detectFormatKey(roomTypeOrName);
   const rule = activeConfig.formats?.[formatKey] || INITIAL_PRICING_FORMATS[formatKey];
 
-  const allValues = [
+  const allSlots = [
     rule.weekday.before17,
     rule.weekday.goldenHour,
     rule.weekday.lateNight,
     rule.weekend.before17,
     rule.weekend.goldenHour,
     rule.weekend.lateNight,
-  ].filter((v) => Number.isFinite(Number(v)) && Number(v) > 0);
+  ].filter(Boolean);
 
-  const minVal = Math.min(...allValues);
-  const maxVal = Math.max(...allValues);
-  return `${minVal.toLocaleString('vi-VN')}đ - ${maxVal.toLocaleString('vi-VN')}đ`;
+  const rates = allSlots.flatMap((slotVal) => {
+    const resolved = resolveSlotPrices(slotVal, rule.vipSurcharge ?? 20000);
+    const byType = { STANDARD: resolved.standard, VIP: resolved.vip };
+    return seatTypes.map((type) => byType[type]).filter((v) => Number.isFinite(v) && v > 0);
+  });
+  if (!rates.length) return '';
+  const minVal = Math.min(...rates);
+  const maxVal = Math.max(...rates);
+  const format = value => `${value.toLocaleString('vi-VN')}đ`;
+  return minVal === maxVal ? format(minVal) : `${format(minVal)} - ${format(maxVal)}`;
 };
 
 /**

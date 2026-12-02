@@ -1,0 +1,39 @@
+# D’AVENOR CINEMA
+
+## Cấu trúc
+
+- `frontend/` dùng React, Vite và Axios. Trang khách hàng và Admin dùng API trong `src/services/api.js`, mặc định `http://localhost:5000/api`, có thể đặt `VITE_API_URL`.
+- `backend/` dùng Node.js, Express và MongoDB/Mongoose. Đi từ `src/server.js` qua `src/routes/`, `src/controllers/`, `src/services/` và `src/models/`. Kiểm thử ở `backend/test/`, script dữ liệu ở `backend/scripts/`.
+- Đối chiếu quy tắc từ source và test. `docs/admin-verification.md` và các báo cáo là ảnh chụp tại thời điểm nghiệm thu. Kiểm tra `/api/health` khi cần xác nhận backend, chế độ và database đang chạy.
+
+## Phạm vi và dữ liệu
+
+- Chỉ sửa phần được yêu cầu. Giữ thay đổi sẵn có trong workspace và tái sử dụng luồng hiện tại. Giữ bố cục, màu sắc, hiệu ứng, sơ đồ ghế, 3D và giao diện Admin trừ khi yêu cầu có chỉ định khác.
+- Duy trì một phiên bản chính dùng `movietix_db`. Database CDIO cũ (`movietix_demo_cdio_db`) đã ngừng vận hành và được lưu trong bản sao mã hóa đã thử phục hồi. Nếu cần đối chiếu dữ liệu CDIO cũ, chỉ phục hồi bản sao vào MongoDB cô lập. VNPay Sandbox dùng `movietix_sandbox_db` khi cần kiểm thử tích hợp. Đối chiếu tên database thực tế trước mọi thao tác ghi.
+- Dùng MongoDB cô lập có transaction cho kiểm thử ghi. Sao chép hoặc migration cần kiểm tra đích, sao lưu, chạy dry run và được người dùng phê duyệt trước khi áp dụng. Bảo toàn tài khoản, `_id`, phân quyền và liên kết dữ liệu gốc trong `movietix_db`. Không nhập tài khoản trình diễn, đơn thử hoặc dữ liệu kiểm thử từ CDIO vào bản chính. Không reset, seed, ghi đè hoặc xóa database, đổi ngày phát hành hay tạo lịch ngoài phạm vi được duyệt. Giữ Cinema Flagship và ánh xạ URL cũ. Lưu trữ Cinema phụ cần xác minh tham chiếu và phê duyệt.
+- Đọc cấu hình mẫu trong `backend/.env.example`. Giữ bí mật, thông tin đăng nhập và dữ liệu cá nhân ngoài source, log và báo cáo.
+
+## Tích hợp vào phiên bản chính
+
+- Tái sử dụng giao diện, API và nghiệp vụ chung cho Admin và khách hàng. Đối chiếu từng nhóm chức năng CDIO với bản chính để tích hợp có chọn lọc.
+- Kiểm thử phiên bản ứng viên trong môi trường cô lập theo phạm vi thay đổi. Chỉ cập nhật bản chính khi đúng phiên bản đã PASS và người dùng đã phê duyệt. Nếu có mục bắt buộc FAIL, chưa kiểm thử hoặc chưa nghiệm thu thì dừng cập nhật. Nếu phiên bản thay đổi sau nghiệm thu, kiểm thử và xin phê duyệt lại.
+- Trả bảng nghiệm thu hai phía, Admin và khách hàng. Ghi kết quả thực tế và các mục chưa kiểm thử. Báo cáo sai lệch ngoài phạm vi và giữ nguyên các phần đó.
+
+## Push main an toàn
+
+- Sau khi clone, dùng Node.js 24 và cài hook chung một lần bằng `git config --local core.hooksPath .githooks`.
+- Trước khi push, chạy `git fetch origin main`, kiểm tra `git status` và diff đã stage. Giữ bản sao thay đổi local trước khi hợp nhất nếu cần. Hợp nhất `origin/main` và giải quyết hết conflict. Giữ cache, backup, tệp môi trường và thông tin xác thực ngoài commit.
+- Kiểm tra trước bằng `node scripts/main-check.mjs check <SHA-origin-main> <SHA-HEAD>`. Sau đó chạy `git push origin main`. Hook đối chiếu SHA remote do Git báo, quét cả commit trung gian và kiểm thử snapshot đúng commit. Không bỏ qua hook hoặc force push. Nếu remote thay đổi, fetch, hợp nhất và kiểm thử lại.
+- Hook và GitHub Actions chạy test backend khi backend hoặc mã dùng chung liên quan thay đổi, và build frontend khi frontend hoặc mã dùng chung thay đổi. Thay đổi tài liệu bỏ qua hai job này sau khi kiểm tra diff, conflict và dấu hiệu secret. Backend chỉ dùng MongoDB replica set cô lập của bộ test.
+- Kiểm tra trạng thái **Main validation** trên GitHub sau push hoặc trên pull request vào main. GitHub Actions báo kết quả sau khi nhận thay đổi, còn hook chặn lỗi trước khi push từ máy đã cài.
+
+## Nghiệp vụ cần giữ
+
+- Lịch hàng loạt xét từng ngày theo giờ Việt Nam và tháng khởi chiếu. Suất bắt đầu trong 08:00–22:30, hoàn tất chiếu và vệ sinh trước hoặc đúng 02:00 hôm sau. Kiểm tra chồng lấn theo phòng. Preview và xác nhận dùng cùng quy tắc.
+- Backend chỉ mở bán suất chiếu chưa bắt đầu thuộc tháng hiện tại theo giờ Việt Nam. Quy tắc mở bán trước 168 giờ được lưu để xem xét cho phiên bản sau. Khách hủy hoặc đổi vé khi còn ít nhất 24 giờ, theo điều kiện của đơn. Chọn ghế không tạo khóa giữ ghế. Checkout định giá ở backend, dùng transaction cho ghế và đơn, và giữ index duy nhất `(showtimeId, seatNumber)`.
+- Sau khi chuyển đổi được phê duyệt, bản chính tạm dùng thanh toán mô phỏng để hoàn thành CDIO. Gắn nhãn giao dịch và doanh thu mô phỏng, tách khỏi giao dịch và doanh thu đã xác minh. Khi thay module mô phỏng bằng thanh toán thật, giữ nguyên phân loại lịch sử và chỉ cấp vé thanh toán qua cổng sau IPN hoặc QueryDR đã xác minh. Sandbox chỉ dùng để kiểm thử tích hợp.
+
+## Kiểm thử
+
+- Chọn kiểm thử theo thay đổi. Backend chạy `node --test test/<file>.test.js` hoặc `npm test` từ `backend/` khi cần hồi quy rộng. Frontend chạy `npm run build` từ `frontend/` khi thay đổi có ảnh hưởng tới build.
+- Đổi luồng qua giao diện, API hoặc dữ liệu thì xác minh đường đi thực tế tương ứng. Việc chỉ sửa tài liệu dùng kiểm tra diff và nội dung, bỏ qua test và build. Báo rõ phần chưa xác minh.

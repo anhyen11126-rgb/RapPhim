@@ -11,6 +11,12 @@ export function releaseMonth(movie) {
 }
 
 export function canScheduleMovieInRange(movie, startDate, endDate, today = cinemaDate()) {
+  if (movie.releaseMonths) {
+    const first = startDate > today ? startDate : today;
+    return Boolean(startDate && endDate && first <= endDate && movie.status !== 'ENDED'
+      && Number.isFinite(Number(movie.duration)) && Number(movie.duration) > 0
+      && movie.releaseMonths.some(month => month >= first.slice(0, 7) && month <= endDate.slice(0, 7)));
+  }
   const release = cinemaDate(movie.releaseDate ?? null);
   const releaseEnd = cinemaDate(movie.releaseEndDate ?? null);
   if (!startDate || !endDate || !release || movie.status === 'ENDED'
@@ -20,6 +26,10 @@ export function canScheduleMovieInRange(movie, startDate, endDate, today = cinem
   return firstEligibleDay <= endDate
     && firstEligibleDay.slice(0, 7) === releaseMonth(movie)
     && (!releaseEnd || firstEligibleDay <= releaseEnd);
+}
+
+export function releaseMonths(movie) {
+  return movie.releaseMonths ?? [releaseMonth(movie)].filter(Boolean);
 }
 
 export function monthLabel(month) {

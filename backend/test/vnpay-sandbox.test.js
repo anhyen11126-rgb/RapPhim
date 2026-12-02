@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { after, before, test } from 'node:test';
+import { after, before, beforeEach, test } from 'node:test';
 import express from 'express';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
@@ -20,6 +20,8 @@ import bookingRoutes from '../src/routes/bookingRoutes.js';
 import vnpayRoutes from '../src/routes/vnpayRoutes.js';
 import { processSandboxPayments, reconcileOne, settleRefund } from '../src/services/payment/sandboxBooking.js';
 import { sandboxAvailable } from '../src/services/payment/vnpay.js';
+import { businessDate, nextBusinessMonth } from '../src/services/bookingPolicy.js';
+import { buildStandard88SeatTemplates } from '../src/utils/roomLayoutConfig.js';
 
 let mongo, server, url, user, rival, admin, room, movie;
 const http = globalThis.fetch;
@@ -59,11 +61,17 @@ after(async () => {
   if (mongo) await mongo.stop();
 });
 
-async function createSlot(days = 2) {
+beforeEach(t => {
+  const month = nextBusinessMonth(businessDate(new Date()).slice(0, 7));
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(month + '-01T09:00:00+07:00') });
+});
+
+async function createSlot(startTime = new Date(Date.now() + 2 * 86400000)) {
   const slot = await Showtime.create({ movieId: movie._id, cinemaId: room.cinemaId, roomId: room._id,
-    roomName: room.name, startTime: new Date(Date.now() + days * 86400000), price: 100000 });
-  await ShowtimeSeat.create({ showtimeId: slot._id, roomId: room._id, seatNumber: 'A1', row: 'A', col: 1,
-    type: 'STANDARD', status: 'AVAILABLE' });
+    roomName: room.name, startTime, price: 100000 });
+  await ShowtimeSeat.insertMany(buildStandard88SeatTemplates().map(seat => ({
+    ...seat, showtimeId: slot._id, roomId: room._id, status: 'AVAILABLE',
+  })));
   return slot;
 }
 async function start(slot, account = user, key = randomUUID()) {
@@ -96,7 +104,7 @@ test('PAY-01/05/06/07/08/09/10/12/17/20: signed callbacks, no holds, concurrency
   assert.equal((await start(slot, user, key)).id, first.id);
   const second = await start(slot, rival);
   assert.equal(await Booking.countDocuments({ showtimeId: slot._id }), 0);
-  assert.equal((await ShowtimeSeat.findOne({ showtimeId: slot._id })).status, 'AVAILABLE');
+  assert.equal((await ShowtimeSeat.findOne({ showtimeId: slot._id, seatNumber: 'A1' })).status, 'AVAILABLE');
   const signed = callback(first, '101');
   const forged = new URLSearchParams(signed);
   forged.set('vnp_SecureHash', '0'.repeat(128));
@@ -116,7 +124,10 @@ test('PAY-01/05/06/07/08/09/10/12/17/20: signed callbacks, no holds, concurrency
   assert.equal(winner.paymentStatus, 'SANDBOX');
   assert.ok(['02', '00'].includes((await ipn(signed)).RspCode));
   assert.equal(await Booking.countDocuments({ showtimeId: slot._id }), 1);
-  assert.equal((await start(await createSlot(8))).code, 400);
+  const beyondSevenDays = await createSlot(new Date(Date.now() + 8 * 86400000));
+  assert.equal((await start(beyondSevenDays)).status, 'PENDING');
+  const nextMonth = nextBusinessMonth(businessDate(new Date()).slice(0, 7));
+  assert.equal((await start(await createSlot(new Date(nextMonth + '-01T08:00:00+07:00')))).code, 400);
 });
 
 test('PAY-03/04/11/16: failed and cancelled callbacks, recover after checkout write abort using signed QueryDR fixture', async t => {
@@ -132,7 +143,7 @@ test('PAY-03/04/11/16: failed and cancelled callbacks, recover after checkout wr
   await ipn(callback(paid, '203'));
   stub.mock.restore();
   assert.equal(await Booking.countDocuments({ showtimeId: slot._id }), 0);
-  assert.equal((await ShowtimeSeat.findOne({ showtimeId: slot._id })).status, 'AVAILABLE');
+  assert.equal((await ShowtimeSeat.findOne({ showtimeId: slot._id, seatNumber: 'A1' })).status, 'AVAILABLE');
   assert.equal((await PaymentIntent.findById(paid.id)).status, 'PAID');
   await reconcileOne(await PaymentIntent.findById(paid.id));
   assert.equal(await Booking.countDocuments({ showtimeId: slot._id }), 1);

@@ -79,8 +79,8 @@ export const getDynamicRecentDays = () => {
 
 function monthSchedule(month, today, movies) {
   const todayMonth = today.slice(0, 7);
-  const releasesLater = movies.length > 0 && movies.every(movie => movie.releaseStatus === 'COMING_SOON');
-  const status = month < todayMonth ? 'ENDED' : month > todayMonth || releasesLater ? 'COMING_SOON' : 'NOW_SHOWING';
+  const hasShowingMovies = movies.some(movie => (movie.releaseStatus || movie.status) === 'NOW_SHOWING');
+  const status = month < todayMonth ? 'ENDED' : hasShowingMovies ? 'NOW_SHOWING' : 'COMING_SOON';
   const label = monthLabel(month);
   const [year, number] = month.split('-').map(Number);
   return {
@@ -172,12 +172,17 @@ const HomeQuickBooking = ({
   const showtimeDropdownRef = useRef(null);
 
   const dateInputRef = useRef(null);
+  const [isDateDropdownOpen, setIsDateDropdownOpen] = useState(false);
+  const dateDropdownRef = useRef(null);
 
-  // Đóng dropdown phim và suất chiếu khi click ra ngoài
+  // Đóng dropdown phim, ngày chiếu và suất chiếu khi click ra ngoài
   useEffect(() => {
     const handleClickOutside = (event) => {
       if (movieDropdownRef.current && !movieDropdownRef.current.contains(event.target)) {
         setIsMovieDropdownOpen(false);
+      }
+      if (dateDropdownRef.current && !dateDropdownRef.current.contains(event.target)) {
+        setIsDateDropdownOpen(false);
       }
       if (showtimeDropdownRef.current && !showtimeDropdownRef.current.contains(event.target)) {
         setIsShowtimeDropdownOpen(false);
@@ -193,8 +198,10 @@ const HomeQuickBooking = ({
 
   // Lịch 6 tháng luân phiên linh hoạt từ tháng hiện tại
   const todayMonth = today.slice(0, 7);
-  const monthlySchedule = [...new Set([todayMonth, ...moviesList.map(releaseMonth).filter(Boolean)])]
-    .sort().map(key => monthSchedule(key, today, moviesList.filter(movie => movie.status !== 'ENDED' && releaseMonth(movie) === key)));
+  const activeMovies = moviesList.filter(movie => (movie.releaseStatus || movie.status) !== 'ENDED');
+  const moviesInMonth = key => activeMovies.filter(movie => (movie.releaseMonths || [releaseMonth(movie)]).includes(key));
+  const monthlySchedule = [...new Set([todayMonth, ...activeMovies.flatMap(movie => movie.releaseMonths || [releaseMonth(movie)]).filter(Boolean)])]
+    .sort().map(key => monthSchedule(key, today, moviesInMonth(key)));
 
   // Xác định lịch tháng tương ứng với ngày chiếu đang được chọn
   const { month, year, dateStr: selectedDay } = useMemo(
@@ -215,11 +222,12 @@ const HomeQuickBooking = ({
   }, [selectedDate, dynamicDays]);
 
   const currentMonth = year + '-' + String(month).padStart(2, '0');
-  const quickBookingMovies = moviesList.filter(movie => movie.status !== 'ENDED' && releaseMonth(movie) === currentMonth);
+  const quickBookingMovies = moviesInMonth(currentMonth);
   const currentSchedule = monthSchedule(currentMonth, today, quickBookingMovies);
   const activeMovie = quickBookingMovies.find(movie => String(movie.id) === String(selectedMovieId)) || quickBookingMovies[0];
   const activeMovieId = activeMovie?.id || activeMovie?._id;
-  const releaseDay = activeMovie?.releaseDate ? cinemaDate(activeMovie.releaseDate) : '';
+  const releaseDay = activeMovie?.releaseMonths?.includes(currentMonth) ? currentMonth + '-01'
+    : cinemaDate(activeMovie?.releaseDate ?? null);
   const activeBadge = getAgeBadgeStyle(activeMovie?.ageRating);
   const dateStr = typeof selectedDate === 'string' && selectedDate.startsWith('month-')
     ? [currentMonth + '-01', today, releaseDay].sort().at(-1) : selectedDay;
@@ -275,9 +283,7 @@ const HomeQuickBooking = ({
       }));
   }, [isPastDate, schedule, showtimeKey]);
 
-  const isAdvanceBooking = allDayShowtimes.length
-    ? allDayShowtimes.every(slot => slot.opensLater)
-    : activeMovieStatus === 'COMING_SOON';
+  const isAdvanceBooking = currentMonth > todayMonth;
 
   const availableShowtimes = useMemo(
     () => allDayShowtimes.filter((slot) => !slot.isSoldOut && !slot.opensLater),
@@ -607,33 +613,25 @@ const HomeQuickBooking = ({
             )}
           </div>
 
-          {/* 2. Rạp chiếu (Trường hiển thị cố định cụm rạp duy nhất — không dropdown, không mũi tên) */}
+          {/* 2. Chọn Cụm rạp */}
           <div className="sm:col-span-1 lg:col-span-3 space-y-1">
             <div className="flex items-center h-5">
-              <span className="text-[11px] font-medium text-[#BEC5E5] flex items-center space-x-1.5">
+              <label className="text-[11px] font-medium text-[#BEC5E5] flex items-center space-x-1.5">
                 <span className="text-[#42DFFF]">📍</span>
-                <span>Rạp chiếu</span>
-              </span>
+                <span>Cụm rạp</span>
+              </label>
             </div>
-            <div
-              role="textbox"
-              aria-readonly="true"
-              aria-label="Rạp chiếu cố định"
-              data-cinema-id={canonicalCinema.id}
-              className="w-full h-[38px] bg-[#0B1026] border border-[#AA9BFF]/25 rounded-xl px-3 text-xs font-bold text-[#F8F7FF] select-none shadow-inner flex items-center space-x-1.5"
-              title={`${canonicalCinema.name} - ${canonicalCinema.address || '295 Điện Biên Phủ, Q. Thanh Khê, Đà Nẵng'}`}
+            <button
+              type="button"
+              onClick={() => setSelectedTheater(canonicalCinema.name)}
+              className="w-full h-[38px] bg-[#0B1026] hover:bg-[#20204B] border border-[#AA9BFF]/25 rounded-xl px-2.5 text-xs font-bold text-[#F8F7FF] flex items-center justify-between gap-1.5 shadow-inner transition-all cursor-pointer text-left"
             >
-              <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-purple-900/60 text-[#83F5FF] border border-[#42DFFF]/40 shrink-0">
-                Q. Thanh Khê
-              </span>
-              <span className="truncate text-[#F8F7FF] font-bold">
-                {canonicalCinema.name}
-              </span>
-            </div>
+              <span className="truncate">{canonicalCinema?.name || "D'AVENOR Thanh Khê Plaza"}</span>
+            </button>
           </div>
 
           {/* 3. Chọn Ngày & Lịch Chiếu (Hỗ trợ mở Lịch/Datepicker + chia đều 3 phim theo tháng) */}
-          <div className="sm:col-span-1 lg:col-span-2 space-y-1">
+          <div className="sm:col-span-1 lg:col-span-2 space-y-1 relative" ref={dateDropdownRef}>
             <div className="flex items-center h-5">
               <label className="text-[11px] font-medium text-[#BEC5E5] flex items-center space-x-1.5">
                 <span className="text-[#42DFFF]">📅</span>
@@ -654,44 +652,99 @@ const HomeQuickBooking = ({
                 tabIndex={-1}
               />
 
-              <select
-                value={selectedDate}
-                onChange={(e) => {
-                  setSelectedDate(e.target.value);
-                  setSelectedShowtimeId('');
-                }}
-                className="w-full h-[38px] bg-[#0B1026] border border-[#AA9BFF]/25 rounded-xl px-2.5 text-xs font-bold text-[#F8F7FF] focus:outline-none focus:border-[#42DFFF] appearance-none cursor-pointer pr-12 truncate"
+              <button
+                type="button"
+                onClick={() => setIsDateDropdownOpen((prev) => !prev)}
+                aria-expanded={isDateDropdownOpen}
+                className={`w-full h-[38px] bg-[#0B1026] hover:bg-[#20204B] border ${
+                  isDateDropdownOpen ? 'border-[#42DFFF] ring-2 ring-[#42DFFF]/20' : 'border-[#AA9BFF]/25'
+                } rounded-xl px-2.5 text-xs font-bold text-[#F8F7FF] transition-all text-left flex items-center justify-between gap-1.5 cursor-pointer shadow-inner`}
               >
-                {/^\d{4}-\d{2}-\d{2}$/.test(selectedDate ?? '') && <option value={selectedDate}>{selectedDate.split('-').reverse().join('/')}</option>}
-                <optgroup label=" ── NGÀY GẦN NHẤT ──">
-                  <option value="Hôm nay">{dynamicDays.today.label}</option>
-                  <option value="Ngày mai">{dynamicDays.tomorrow.label}</option>
-                  <option value="Ngày kia">{dynamicDays.dayAfter.label}</option>
-                </optgroup>
+                <span className="truncate">
+                  {/^\d{4}-\d{2}-\d{2}$/.test(selectedDate ?? '')
+                    ? selectedDate.split('-').reverse().join('/')
+                    : selectedDate === 'Hôm nay'
+                      ? dynamicDays.today.label
+                      : selectedDate === 'Ngày mai'
+                        ? dynamicDays.tomorrow.label
+                        : selectedDate === 'Ngày kia'
+                          ? dynamicDays.dayAfter.label
+                          : monthlySchedule.find((s) => s.code === selectedDate)?.dropdownLabel || selectedDate}
+                </span>
+                <span className="flex items-center space-x-1 shrink-0" aria-hidden="true">
+                  <span className="p-1 rounded text-[#BEC5E5]">
+                    <span className="text-xs">📅</span>
+                  </span>
+                  <span
+                    className={`text-[#BEC5E5] text-[10px] transform transition-transform ${
+                      isDateDropdownOpen ? 'rotate-180 text-[#42DFFF]' : ''
+                    }`}
+                  >
+                    ▼
+                  </span>
+                </span>
+              </button>
 
-                <optgroup label="── LỊCH CHIẾU THEO THÁNG ──">
-                  {monthlySchedule.map((s) => (
-                    <option key={s.code} value={s.code}>
-                      {s.dropdownLabel}
-                    </option>
+              {isDateDropdownOpen && (
+                <div className="absolute left-0 right-0 top-full mt-2 bg-[#11152F] border border-[#AA9BFF]/30 rounded-xl shadow-[0_16px_40px_rgba(11,16,38,0.95)] z-50 overflow-hidden max-h-72 overflow-y-auto">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleOpenNativeDatePicker();
+                      setIsDateDropdownOpen(false);
+                    }}
+                    className="w-full text-left px-3 py-2 text-xs font-semibold text-[#F8F7FF] hover:bg-[#20204B]/70 transition-colors cursor-pointer"
+                  >
+                    Mở lịch chọn ngày chiếu
+                  </button>
+                  <div className="px-3 py-1.5 text-[10px] font-bold text-[#BEC5E5]/70 bg-[#0B1026]/80 border-b border-[#AA9BFF]/15">
+                    ── NGÀY GẦN NHẤT ──
+                  </div>
+                  {[
+                    { value: 'Hôm nay', label: dynamicDays.today.label },
+                    { value: 'Ngày mai', label: dynamicDays.tomorrow.label },
+                    { value: 'Ngày kia', label: dynamicDays.dayAfter.label },
+                  ].map((item) => (
+                    <button
+                      key={item.value}
+                      type="button"
+                      onClick={() => {
+                        setSelectedDate(item.value);
+                        setSelectedShowtimeId('');
+                        setIsDateDropdownOpen(false);
+                      }}
+                      className={`w-full text-left px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                        selectedDate === item.value
+                          ? 'bg-[#20204B] text-[#42DFFF]'
+                          : 'text-[#F8F7FF] hover:bg-[#20204B]/70'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
                   ))}
-                </optgroup>
-              </select>
-
-              <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center space-x-1 z-10">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleOpenNativeDatePicker();
-                  }}
-                  className="p-1 hover:bg-[#20204B] rounded text-[#BEC5E5] hover:text-[#42DFFF] transition-colors cursor-pointer"
-                  title="Mở lịch chọn ngày chiếu"
-                >
-                  <span className="text-xs">📅</span>
-                </button>
-                <span className="text-[#BEC5E5] text-[10px] pointer-events-none">⌵</span>
-              </div>
+                  <div className="px-3 py-1.5 text-[10px] font-bold text-[#BEC5E5]/70 bg-[#0B1026]/80 border-y border-[#AA9BFF]/15">
+                    ── LỊCH CHIẾU THEO THÁNG ──
+                  </div>
+                  {monthlySchedule.map((s) => (
+                    <button
+                      key={s.code}
+                      type="button"
+                      onClick={() => {
+                        setSelectedDate(s.code);
+                        setSelectedShowtimeId('');
+                        setIsDateDropdownOpen(false);
+                      }}
+                      className={`w-full text-left px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                        selectedDate === s.code
+                          ? 'bg-[#20204B] text-[#42DFFF]'
+                          : 'text-[#F8F7FF] hover:bg-[#20204B]/70'
+                      }`}
+                    >
+                      {s.dropdownLabel}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
@@ -827,17 +880,18 @@ const HomeQuickBooking = ({
                 title="Xem lịch chiếu"
               >
                 <span>🎫</span>
-                <span>Xem lịch chiếu</span>
+                <span>Chưa mở bán vé</span>
               </button>
             ) : (
               <button
                 type="button"
+                disabled={!availableShowtimes.length}
                 onClick={handleQuickBooking}
                 className="w-full h-[38px] cinema-action font-black px-4 rounded-xl text-xs flex items-center justify-center space-x-1.5 transition-all shadow-[0_0_8px_rgba(255,255,255,0.25),0_0_20px_rgba(204,130,255,0.35),0_0_30px_rgba(80,220,255,0.22)] hover:brightness-108 cursor-pointer"
                 title="Đặt vé xem phim"
               >
                 <span>🎟️</span>
-                <span>Đặt vé</span>
+                <span>{availableShowtimes.length ? 'Đặt vé' : 'Đang cập nhật lịch chiếu'}</span>
               </button>
             )}
           </div>

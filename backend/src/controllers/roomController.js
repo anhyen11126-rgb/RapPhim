@@ -2,6 +2,8 @@ import mongoose from 'mongoose';
 import Room from '../models/Room.js';
 import Cinema from '../models/Cinema.js';
 import Showtime from '../models/Showtime.js';
+import TicketPricingConfig from '../models/TicketPricingConfig.js';
+import ShowtimeSeat from '../models/ShowtimeSeat.js';
 import {
   ensurePricingConfig,
   formatRoomPriceRangeFromConfig,
@@ -12,8 +14,19 @@ export const getRooms = async (req, res) => {
     const { cinemaId } = req.query;
     if (cinemaId && cinemaId !== 'ALL' && !mongoose.isObjectIdOrHexString(cinemaId)) return res.sendStatus(400);
     const filter = cinemaId && cinemaId !== 'ALL' ? { cinemaId } : {};
-    const rooms = await Room.find(filter).sort({ roomNumber: 1, createdAt: 1 }).lean();
-    return res.json(rooms.map(room => ({ ...room, id: String(room._id) })));
+    const [rooms, pricing] = await Promise.all([
+      Room.find(filter).sort({ roomNumber: 1, createdAt: 1 }).lean(),
+      TicketPricingConfig.findOne({ configKey: 'MAIN_PRICING_CONFIG' }).lean(),
+    ]);
+    const inventory = await ShowtimeSeat.aggregate([
+      { $match: { roomId: { $in: rooms.map(room => room._id) } } },
+      { $group: { _id: '$roomId', types: { $addToSet: '$type' } } },
+    ]);
+    const typesByRoom = new Map(inventory.map(row => [String(row._id), row.types]));
+    return res.json(rooms.map(room => ({
+      ...room, id: String(room._id),
+      priceRange: formatRoomPriceRangeFromConfig(room, pricing, typesByRoom.get(String(room._id))),
+    })));
   } catch (error) {
     console.error('Rooms query failed:', error.name);
     return res.status(500).json({ message: 'Không thể tải danh sách phòng.' });
@@ -23,7 +36,7 @@ export const getRooms = async (req, res) => {
 // Tạo phòng chiếu mới
 export const createRoom = async (req, res) => {
   try {
-    const { name, shortName, roomType, formatFeature, priceRange, totalSeats, status, cinemaId } = req.body;
+    const { name, shortName, roomType, formatFeature, totalSeats, status, cinemaId } = req.body;
 
     if (!name) {
       return res.status(400).json({ message: 'Tên phòng chiếu là bắt buộc' });
@@ -51,7 +64,7 @@ export const createRoom = async (req, res) => {
       shortName: shortName || `Phòng ${count + 1}`,
       roomType: resolvedType,
       formatFeature: formatFeature || 'Màn chiếu tiêu chuẩn • Âm thanh vòm',
-      priceRange: priceRange || computedRange,
+      priceRange: computedRange,
       totalSeats: totalSeats || 88,
       status: status || 'ACTIVE',
     });
@@ -67,7 +80,7 @@ export const updateRoom = async (req, res) => {
   try {
     const { id } = req.params;
     if (!mongoose.isObjectIdOrHexString(id)) return res.sendStatus(400);
-    const allowed = ['name', 'shortName', 'roomType', 'formatFeature', 'priceRange', 'defaultSlots', 'totalSeats', 'status'];
+    const allowed = ['name', 'shortName', 'roomType', 'formatFeature', 'defaultSlots', 'totalSeats', 'status'];
     const updateData = Object.fromEntries(allowed.filter(field => Object.hasOwn(req.body, field)).map(field => [field, req.body[field]]));
     if (!Object.keys(updateData).length) return res.sendStatus(400);
 

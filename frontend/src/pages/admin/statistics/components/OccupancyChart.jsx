@@ -44,14 +44,11 @@ const OccupancyChart = ({ occupancy = {}, loading = false }) => {
   const circumference = 2 * Math.PI * radius;
 
   const bookedFraction = total > 0 ? Math.min(1, booked / total) : 0;
-  const holdingFraction = total > 0 ? Math.min(1 - bookedFraction, holding / total) : 0;
 
   const bookedDash = bookedFraction * circumference;
-  const holdingDash = holdingFraction * circumference;
 
   const legend = [
     { label: 'Ghế đã bán', count: booked, color: 'bg-cyan-400', text: 'text-cyan-300' },
-    { label: 'Ghế đang giữ', count: holding, color: 'bg-amber-500', text: 'text-amber-400' },
     { label: 'Ghế trống đã đóng bán', count: closed, color: 'bg-slate-600', text: 'text-slate-200' },
     { label: 'Ghế thực sự còn đặt được', count: bookable, color: 'bg-emerald-400', text: 'text-emerald-400' },
   ];
@@ -74,22 +71,7 @@ const OccupancyChart = ({ occupancy = {}, loading = false }) => {
           {bookable > 0 && total > 0 && (
             <circle cx="80" cy="80" r={radius} stroke="#34D399" strokeWidth="16" fill="none"
               strokeDasharray={`${(bookable / total) * circumference} ${circumference}`}
-              strokeDashoffset={-bookedDash - holdingDash} />
-          )}
-          {/* Vòng Ghế đang giữ tạm (Màu vàng cam #F59E0B) */}
-          {holding > 0 && (
-            <circle
-              cx="80"
-              cy="80"
-              r={radius}
-              stroke="#F59E0B"
-              strokeWidth="16"
-              fill="transparent"
-              strokeDasharray={`${holdingDash} ${circumference}`}
-              strokeDashoffset={-bookedDash}
-              strokeLinecap="round"
-              className="transition-all duration-700"
-            />
+              strokeDashoffset={-bookedDash} />
           )}
 
           {/* Vòng Ghế đã bán (Màu Cyan #22D3EE) */}

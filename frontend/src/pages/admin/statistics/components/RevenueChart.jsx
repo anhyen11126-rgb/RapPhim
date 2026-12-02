@@ -145,6 +145,7 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
   const [hoverIndex, setHoverIndex] = useState(null);
   const [width, setWidth] = useState(0);
   const [firstDay, setFirstDay] = useState(null);
+  const [chartStyle, setChartStyle] = useState('line');
   const svgRef = useRef(null);
   const viewportRef = useRef(null);
   const dragRef = useRef(null);
@@ -286,6 +287,10 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
 
   return (
     <div className="space-y-1 select-none" data-expense-overlay={showExpenseOverlay ? 'true' : 'false'}>
+      <div className="flex justify-end gap-2 text-xs text-slate-300">
+        <button type="button" aria-pressed={chartStyle === 'line'} onClick={() => setChartStyle('line')}>Đường</button>
+        <button type="button" aria-pressed={chartStyle === 'bar'} onClick={() => setChartStyle('bar')}>Cột</button>
+      </div>
       {/* Vùng Biểu đồ Area + Line SVG */}
       <div ref={viewportRef} className="relative w-full overflow-hidden">
         <svg
@@ -350,13 +355,30 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
           })}
 
           {/* Vùng Area dưới đường Doanh thu vé */}
-          {ticket.area && <path d={ticket.area} fill={`url(#${gradientId}-ticket)`} />}
+          {chartStyle === 'bar' && [ticketPoints, comboPoints].map((points, series) =>
+            points.map((point, index) => {
+              if (!point) return null;
+              const rawHeight = BASE_Y - point.y;
+              const visibleHeight = point.value > 0 ? Math.max(4, rawHeight) : rawHeight;
+              const barY = BASE_Y - visibleHeight;
+              return (
+                <rect
+                  key={`${series}-${index}`}
+                  x={point.x + (series ? 1 : -8)}
+                  y={barY}
+                  width={7}
+                  height={visibleHeight}
+                  fill={series ? '#F59E0B' : '#A855F7'}
+                />
+              );
+            }))}
+          {chartStyle === 'line' && ticket.area && <path d={ticket.area} fill={`url(#${gradientId}-ticket)`} />}
 
           {/* Vùng Area nhẹ dưới đường Doanh thu combo */}
-          {combo.area && <path d={combo.area} fill={`url(#${gradientId}-combo)`} />}
+          {chartStyle === 'line' && combo.area && <path d={combo.area} fill={`url(#${gradientId}-combo)`} />}
 
           {/* Đường Line Doanh thu Bắp nước & Combo (Màu vàng gold #F59E0B) */}
-          {combo.line && (
+          {chartStyle === 'line' && combo.line && (
             <path
               d={combo.line}
               fill="none"
@@ -368,7 +390,7 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
           )}
 
           {/* Đường Line Doanh thu Vé xem phim (Màu tím holographic #A855F7) */}
-          {ticket.line && (
+          {chartStyle === 'line' && ticket.line && (
             <path
               d={ticket.line}
               fill="none"
@@ -384,7 +406,7 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
               width="6" height="6" rx="1" fill="#94A3B8" />
           ))}
           {/* Các điểm chấm nhỏ trên đường biểu đồ */}
-          {ticketPoints.map((pt, idx) => pt && (
+          {chartStyle === 'line' && ticketPoints.map((pt, idx) => pt && (
             <circle
               key={`tk-${idx}`}
               cx={pt.x}
@@ -396,7 +418,7 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
             />
           ))}
 
-          {comboPoints.map((pt, idx) => pt && (
+          {chartStyle === 'line' && comboPoints.map((pt, idx) => pt && (
             <circle
               key={`cb-${idx}`}
               cx={pt.x}
@@ -496,6 +518,8 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
                 </strong>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-0.5 text-slate-400">
+                <span>Đã xác minh: <strong className="text-white">{formatAmount(hoveredItem.verifiedRevenue)}</strong></span>
+                <span>Mô phỏng: <strong className="text-white">{formatAmount(hoveredItem.simulatedRevenue)}</strong></span>
                 {showExpenseOverlay && <span>Chi phí: <strong className="text-white">
                   {hasExpensePoint(hoveredItem) ? formatExactCurrency(hoveredItem.expense) : 'Chưa ghi nhận chứng từ'}
                 </strong></span>}

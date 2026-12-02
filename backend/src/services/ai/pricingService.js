@@ -1,4 +1,4 @@
-import { getVNDateParts } from './timezoneUtils.js';
+import { calculatePricesFromConfig } from '../pricingConfigService.js';
 import { resolvePricingFormatKey } from '../../utils/roomLayoutConfig.js';
 
 /**
@@ -35,56 +35,11 @@ export const getFormatDisplayLabel = (format = '2D') => {
  * Tính giá vé chính xác từ dữ liệu Showtime trong Database.
  * - Tuyệt đối KHÔNG ghi đè bằng 45.000đ / 50.000đ giả.
  * - Tuyệt đối KHÔNG tự áp dụng ưu đãi HSSV hoặc suất khuya.
- * - Sử dụng đúng giá gốc `showtime.price` trong MongoDB và tính phụ thu hạng ghế (Standard / VIP / Sweetbox)
+ * - Sử dụng đúng giá gốc `showtime.price` trong MongoDB và tính phụ thu hạng ghế (Standard / VIP)
  *   thống nhất với quy tắc hạng ghế của hệ thống đặt vé.
  */
-export const calculateShowtimePrices = (showtime = {}, pricingConfig = null) => {
-  const format = detectShowtimeFormat(showtime);
-  const rawDbPrice = Number(showtime.price);
-  const configRule = pricingConfig?.formats?.[format];
-
-  // Giá cơ sở theo loại phòng (ưu tiên lấy từ TicketPricingConfig nếu có)
-  const defaultRoomBasePrices = {
-    IMAX: configRule?.weekday?.goldenHour || 150000,
-    GOLD_CLASS: configRule?.weekday?.goldenHour || 210000,
-    '3D': configRule?.weekday?.goldenHour || 80000,
-    '2D': configRule?.weekday?.goldenHour || 55000,
-  };
-
-  const priceStandard =
-    Number.isFinite(rawDbPrice) && rawDbPrice > 0
-      ? Math.round(rawDbPrice)
-      : defaultRoomBasePrices[format] || 55000;
-
-  // Phụ thu hạng ghế đồng bộ với TicketPricingConfig trong MongoDB
-  const vipSurcharge =
-    Number.isFinite(Number(configRule?.vipSurcharge))
-      ? Number(configRule.vipSurcharge)
-      : format === 'IMAX'
-        ? 25000
-        : format === 'GOLD_CLASS'
-          ? 30000
-          : 20000;
-
-  const sweetboxExtra =
-    Number.isFinite(Number(configRule?.sweetboxExtra))
-      ? Number(configRule.sweetboxExtra)
-      : 30000;
-
-  const priceVip = priceStandard + vipSurcharge;
-  const priceSweetbox = priceStandard * 2 + sweetboxExtra;
-
-  const vnParts = showtime.startTime ? getVNDateParts(showtime.startTime) : null;
-
-  return {
-    format,
-    roomTypeLabel: configRule?.roomTypeLabel || getFormatDisplayLabel(format),
-    priceStandard,
-    priceVip,
-    priceSweetbox,
-    isWeekend: Boolean(vnParts?.isWeekend),
-  };
-};
+export const calculateShowtimePrices = (showtime = {}, pricingConfig = null) =>
+  calculatePricesFromConfig(showtime, pricingConfig);
 
 /**
  * Hàm tương thích ngược `resolveDisplayPrice` trả về giá vé tiêu chuẩn thực tế của suất chiếu
@@ -114,9 +69,6 @@ export const calculateTicketQuote = (showtime, quantity = 1, seatType = 'STANDAR
   if (normalizedType === 'VIP') {
     unitPrice = prices.priceVip;
     seatTypeLabel = 'Ghế VIP';
-  } else if (normalizedType === 'SWEETBOX' || normalizedType === 'COUPLE') {
-    unitPrice = prices.priceSweetbox;
-    seatTypeLabel = 'Ghế Đôi (Sweetbox)';
   }
 
   const totalPrice = unitPrice * count;

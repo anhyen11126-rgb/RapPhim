@@ -79,7 +79,7 @@ const OverviewTab = ({
   const mom = data?.momComparison || {};
   const roomOccupancyBreakdown = data?.roomOccupancyBreakdown || [];
   const roomTypeBreakdown = data?.roomTypeBreakdown || [];
-  const topRevenueMovies = (data?.topRevenueMovies || []).filter((movie) => movie.revenue > 0);
+  const topRevenueMovies = data?.topRevenueMovies || [];
   const peakHours = (data?.peakHours || []).filter((slot) =>
     slot.key !== 'EARLY_MORNING' ||
     [slot.showtimesCount, slot.sellableSeats, slot.tickets, slot.bookings, slot.revenue].some(Boolean)
@@ -499,7 +499,7 @@ const OverviewTab = ({
             <div className="flex items-center justify-between border-b border-[var(--border-default)]/80 pb-3">
               <div>
                 <h3 className="text-base font-bold text-white">Hiệu Suất Theo Khung Giờ Chiếu</h3>
-                <p className="text-xs text-slate-400">Phân bổ suất chiếu, vé bán và doanh thu theo {peakHours.length} nhóm khung giờ</p>
+                <p className="text-xs text-slate-400">{peakHours.length} nhóm phân tích suất chiếu, vé và doanh thu • Khung phân tích tách biệt khung tính giá vé</p>
               </div>
               <span className="text-xs font-bold text-amber-400">Ca chiếu</span>
             </div>
@@ -530,7 +530,7 @@ const OverviewTab = ({
           {/* Suất chiếu sắp diễn ra */}
           <div className="bg-[var(--bg-secondary)] border border-[var(--border-default)] rounded-3xl p-6 space-y-3.5 shadow-xl">
             <div className="flex items-center justify-between border-b border-[var(--border-default)]/80 pb-3">
-              <h3 className="text-base font-bold text-white">Suất chiếu sắp bắt đầu</h3>
+              <h3 className="text-base font-bold text-white">Suất chiếu sắp bắt đầu · thời gian thực</h3>
               <span className="text-xs text-slate-400">Các suất tiếp theo tính từ thời điểm hiện tại.</span>
             </div>
 

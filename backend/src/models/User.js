@@ -36,6 +36,7 @@ const userSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    avatarImage: { mime: String, bytes: { type: Buffer, select: false } },
     googleSubject: { type: String, select: false, unique: true, sparse: true },
     facebookSubject: { type: String, select: false, unique: true, sparse: true },
     role: {
