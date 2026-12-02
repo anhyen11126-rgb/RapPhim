@@ -29,6 +29,9 @@ const otpVerificationSchema = new mongoose.Schema(
       default: false,
     },
     generation: { type: String },
+    brevoMessageId: { type: String, select: false },
+    smtpMessageId: { type: String, select: false },
+    smtpResponse: { type: String, select: false },
     attempts: { type: Number, default: 0 },
     senderEmail: {
       type: String,

@@ -5,16 +5,16 @@ const timeOptions = [
   ['7_days', '7 ngày qua'], ['by_month', 'Theo tháng'],
   ['day', 'Theo ngày'], ['this_year', 'Theo năm'], ['custom', 'Khoảng tùy chỉnh'],
 ].map(([value, label]) => ({ value, label }));
-const ROOM_TYPES = [
-  ['ALL', 'Tất cả loại phòng'], ['IMAX Laser', 'IMAX'],
-  ['Dolby Atmos', 'Dolby'], ['Gold Class', 'Gold'],
-].map(([value, label]) => ({ value, label }));
+const ROOM_TYPES = ['IMAX Laser', 'Dolby Atmos', 'Gold Class'];
+const showtimeLabel = new Intl.DateTimeFormat('vi-VN', {
+  timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+});
 const filterField = 'flex h-9 min-w-0 items-center gap-1.5 rounded-xl border border-slate-700/80 bg-[var(--bg-surface)]/80 px-2 text-xs focus-within:border-cyan-400';
 const filterSelect = 'h-full min-w-0 max-w-full cursor-pointer bg-transparent font-semibold text-white outline-none';
 const yearStep = 'grid h-10 w-9 shrink-0 place-items-center rounded-lg text-2xl text-slate-200 hover:bg-slate-700/50 focus-visible:outline focus-visible:outline-cyan-400';
 const control = 'min-w-0 rounded-lg bg-[var(--bg-surface)] px-2.5 py-1.5 border border-slate-700 text-white focus:border-cyan-400';
 
-const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], catalogError }) => {
+const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], showtimes = [], catalogError }) => {
   const [picker, setPicker] = useState(null);
   const [customMode, setCustomMode] = useState('custom');
   const [localStart, setLocalStart] = useState(filters.customStart || '');
@@ -152,73 +152,43 @@ const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], catalogE
           </div>
         )}
 
-        {/* 3. Dropdown Loại phòng chiếu */}
         <div className={filterField}>
-          <svg className="w-4 h-4 text-amber-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth="2"
-              d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"
-            />
-          </svg>
-          <span className="shrink-0 font-medium text-slate-400">Loại:</span>
-          <select
-            aria-label="Lọc theo loại phòng"
-            value={filters.roomType || 'ALL'}
-            onChange={(e) =>
-              onChange({
-                ...filters,
-                roomType: e.target.value,
-                roomId: e.target.value === 'ALL' || rooms.some(
-                  (room) => String(room.id || room._id) === filters.roomId && room.roomType === e.target.value
-                ) ? filters.roomId : 'ALL',
-                page: 1,
-              })
-            }
-            className={filterSelect}
-          >
-            {ROOM_TYPES.map((rt) => (
-              <option key={rt.value} value={rt.value} className="bg-[var(--bg-secondary)] text-white">
-                {rt.label}
-              </option>
-            ))}
+          <span className="shrink-0 font-medium text-slate-400">Phòng:</span>
+          <select aria-label="Lọc theo phòng" className={filterSelect}
+            value={filters.roomId !== 'ALL' ? filters.roomId : filters.roomType !== 'ALL' ? 'type:' + filters.roomType : 'ALL'}
+            onChange={(event) => {
+              const value = event.target.value;
+              const grouped = value.startsWith('type:');
+              onChange({ ...filters, roomId: grouped ? 'ALL' : value,
+                roomType: grouped ? value.slice(5) : 'ALL', page: 1 });
+            }}>
+            <option value="ALL">Tất cả phòng</option>
+            {ROOM_TYPES.map(type => {
+              const group = rooms.filter(room => room.roomType === type);
+              if (!group.length) return null;
+              return (
+                <optgroup key={type} label={type} className="bg-[var(--bg-secondary)] text-white">
+                  <option value={'type:' + type}>Tất cả {type}</option>
+                  {group.map(room => (
+                    <option key={room.id} value={room.id}>
+                      {room.roomNumber ? `Phòng ${String(room.roomNumber).padStart(2, '0')}` : room.name}
+                    </option>
+                  ))}
+                </optgroup>
+              );
+            })}
           </select>
         </div>
-
-        {/* 4. Dropdown Phòng chiếu vật lý (9 phòng) */}
         <div className={filterField}>
-          <svg className="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth="2"
-              d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"
-            />
-          </svg>
-          <span className="shrink-0 font-medium text-slate-400">Phòng:</span>
-          <select
-            aria-label="Lọc theo phòng vật lý"
-            value={filters.roomId || 'ALL'}
-            onChange={(e) =>
-              onChange({
-                ...filters,
-                roomId: e.target.value,
-                page: 1,
-              })
-            }
-            className={filterSelect}
-          >
-            <option value="ALL" className="bg-[var(--bg-secondary)] text-white">
-              Tất cả phòng
-            </option>
-            {rooms
-              .filter((r) => !filters.roomType || filters.roomType === 'ALL' || r.roomType === filters.roomType)
-              .map((r) => (
-                <option key={r.id || r._id} value={r.id || r._id} className="bg-[var(--bg-secondary)] text-white">
-                  {r.roomNumber ? `Phòng ${String(r.roomNumber).padStart(2, '0')}` : r.name}
-                </option>
-              ))}
+          <span className="shrink-0 font-medium text-slate-400">Suất:</span>
+          <select aria-label="Lọc theo suất chiếu" className={filterSelect} value={filters.showtimeId}
+            onChange={event => onChange({ ...filters, showtimeId: event.target.value, page: 1 })}>
+            <option value="ALL">Tất cả suất chiếu</option>
+            {showtimes.map(slot => (
+              <option key={slot.id} value={slot.id} className="bg-[var(--bg-secondary)] text-white">
+                {showtimeLabel.format(new Date(slot.startTime))} · {rooms.find(room => room.id === slot.roomId)?.name}
+              </option>
+            ))}
           </select>
         </div>
       </div>

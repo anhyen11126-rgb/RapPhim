@@ -245,7 +245,7 @@ const OverviewTab = ({
         {/* KPI 5: Tổng Chi Phí */}
         <StatisticCard
           title={kpis.totalExpenses?.title || 'Tổng chi phí'}
-          value={kpis.totalExpenses?.formatted || '0 ₫'}
+          value={kpis.totalExpenses?.hasExpenseData ? kpis.totalExpenses.formatted : 'Chưa ghi nhận'}
           valueTitle={kpis.totalExpenses?.value == null ? undefined : formatExactCurrency(kpis.totalExpenses.value)}
           exactValue={
             kpis.totalExpenses?.hasExpenseData

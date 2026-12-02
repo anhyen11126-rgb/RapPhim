@@ -23,10 +23,11 @@ import {
   formatVietnamDateKey,
 } from '../utils/statisticsUtils.js';
 
-const profitLabel = (value, hasCosts) => {
-  const label = value > 0 ? 'Có lãi' : value < 0 ? 'Thua lỗ' : 'Hòa vốn';
-  return hasCosts ? label : label + ' tạm tính · chưa ghi nhận chi phí';
-};
+const profitStatusFor = value => value == null ? 'INSUFFICIENT_DATA'
+  : value > 0 ? 'PROFIT' : value < 0 ? 'LOSS' : 'BREAKEVEN';
+const profitLabel = value => value == null ? 'Chưa đủ dữ liệu chi phí'
+  : value > 0 ? 'Có lãi theo chi phí đã ghi nhận' : value < 0 ? 'Thua lỗ theo chi phí đã ghi nhận' : 'Hòa vốn theo chi phí đã ghi nhận';
+const profitFormatted = value => value == null ? 'Chưa đủ dữ liệu' : formatCurrency(value);
 
 const validPayments = { $in: ['VERIFIED', 'SIMULATED'] };
 const recognizedRevenue = (booking) =>
@@ -173,15 +174,15 @@ class StatisticsService {
   /**
    * Xây dựng bộ lọc phòng/rạp/phim thống nhất cho Showtime
    */
-  async buildShowtimeFilter({ cinemaId, movieId, roomId, roomType, room }, allRooms = null) {
+  async buildShowtimeFilter({ cinemaId, movieId, roomId, roomType, room, showtimeId }, allRooms = null) {
     const rooms = allRooms || (await Room.find({}).sort({ roomNumber: 1 }).lean());
     const match = {};
 
-    if (cinemaId && cinemaId !== 'ALL' && mongoose.Types.ObjectId.isValid(cinemaId)) {
-      match.cinemaId = new mongoose.Types.ObjectId(cinemaId);
-    }
-    if (movieId && movieId !== 'ALL' && mongoose.Types.ObjectId.isValid(movieId)) {
-      match.movieId = new mongoose.Types.ObjectId(movieId);
+    for (const [field, value] of [['_id', showtimeId], ['movieId', movieId], ['cinemaId', cinemaId]]) {
+      if (value && value !== 'ALL') {
+        match[field] = mongoose.Types.ObjectId.isValid(value)
+          ? new mongoose.Types.ObjectId(value) : { $in: [] };
+      }
     }
 
     const effectiveRoom = roomId && roomId !== 'ALL' ? roomId : room && room !== 'ALL' ? room : null;
@@ -200,6 +201,8 @@ class StatisticsService {
         filteredRoomIds = filteredRoomIds
           ? filteredRoomIds.filter((id) => id.equals(targetId))
           : [targetId];
+      } else if (roomId && roomId !== 'ALL') {
+        filteredRoomIds = [];
       } else {
         const term = String(effectiveRoom).trim().toLowerCase();
         const byTypeOrName = rooms.filter(
@@ -346,86 +349,50 @@ class StatisticsService {
    * API lấy danh sách phim động cho Dropdown Bộ lọc Thống kê theo đúng kỳ báo cáo và phạm vi phòng đang chọn
    */
   async getPeriodFilterMovies(filters = {}) {
-    const { cinemaId, roomId, roomType, room } = filters;
-    const parsedDate = this.resolvePeriodFilter(filters);
-    const { start, end, showtimeEnd, label, month: targetMonth, year: targetYear } = parsedDate;
-
-    const { match: showtimeFilterMatch } = await this.buildShowtimeFilter({
-      cinemaId,
-      roomId,
-      roomType,
-      room,
-    });
-
-    const periodShowtimeQuery = {
-      ...showtimeFilterMatch,
-      startTime: { $gte: start, $lte: showtimeEnd || end },
+    const { start, end, showtimeEnd, label } = this.resolvePeriodFilter(filters);
+    const financialEnd = new Date(Math.min(+end, Date.now()));
+    const { match } = await this.buildShowtimeFilter({ cinemaId: filters.cinemaId }, []);
+    const screeningPeriod = {
+      startTime: { $gte: start, $lte: showtimeEnd },
+      cancelledAt: null, lifecycleStatus: { $ne: 'CANCELLED' },
     };
-
-    const periodShowtimes = await Showtime.find(periodShowtimeQuery)
-      .populate('movieId', 'title slug poster posterUrl duration genre status ageRating')
-      .lean();
-
-    const bookingMatch = {
-      createdAt: { $gte: start, $lte: end },
+    const transactionShowtimeIds = await Booking.distinct('showtimeId', {
+      createdAt: { $gte: start, $lte: financialEnd },
       status: 'PAID',
       paymentStatus: validPayments,
-    };
-    if (Object.keys(showtimeFilterMatch).length > 0) {
-      const ids = await Showtime.find(showtimeFilterMatch).distinct('_id');
-      bookingMatch.showtimeId = { $in: ids };
-    }
-
-    const [periodBookings, periodExpenses] = await Promise.all([
-      Booking.find(bookingMatch)
-        .populate({ path: 'showtimeId', select: 'movieId' })
-        .select('movieId showtimeId totalAmount seats paymentStatus')
-        .lean(),
-      this.findExpensesInPeriod({
-        start,
-        end,
-        match: showtimeFilterMatch,
-      }),
-    ]);
-
-    const { movies, schedulePolicyWarning } = await this.resolveActiveMoviesInPeriod({
-      periodShowtimes,
-      periodBookings,
-      periodExpenses,
     });
-
-    const showtimesCountByMovie = new Map();
-    for (const st of periodShowtimes) {
-      if (st.cancelledAt || st.lifecycleStatus === 'CANCELLED') continue;
-      const mId = String(st.movieId?._id || st.movieId || '');
-      if (mId) {
-        showtimesCountByMovie.set(mId, (showtimesCountByMovie.get(mId) || 0) + 1);
+    // A transaction can make a screening selectable without adding it to the period's screening count.
+    const slots = await Showtime.find({
+      ...match,
+      $or: [screeningPeriod, { _id: { $in: transactionShowtimeIds } }],
+    }).select('movieId roomId startTime')
+      .select('cancelledAt lifecycleStatus')
+      .populate('movieId', 'title')
+      .populate('roomId', 'name roomNumber roomType')
+      .sort({ startTime: 1, _id: 1 }).lean();
+    const movies = new Map();
+    const rooms = new Map();
+    const showtimes = [];
+    for (const slot of slots) {
+      if (!slot.movieId || !slot.roomId) continue;
+      const movieId = String(slot.movieId._id);
+      const roomId = String(slot.roomId._id);
+      const movie = movies.get(movieId) || { id: movieId, title: slot.movieId.title, showtimesCount: 0 };
+      if (slot.startTime >= start && slot.startTime <= showtimeEnd
+          && !slot.cancelledAt && slot.lifecycleStatus !== 'CANCELLED') {
+        movie.showtimesCount += 1;
       }
+      movies.set(movieId, movie);
+      rooms.set(roomId, { id: roomId, name: slot.roomId.name, roomNumber: slot.roomId.roomNumber, roomType: slot.roomId.roomType });
+      showtimes.push({ id: String(slot._id), movieId, roomId, startTime: slot.startTime });
     }
-
-    const items = movies
-      .map((m) => {
-        const mId = String(m._id);
-        return {
-          id: mId,
-          _id: mId,
-          title: m.title,
-          slug: m.slug,
-          poster: m.posterUrl || m.poster || '',
-          genre: m.genre || '',
-          duration: m.duration || 120,
-          status: m.status,
-          showtimesCount: showtimesCountByMovie.get(mId) || 0,
-        };
-      })
-      .sort((a, b) => b.showtimesCount - a.showtimesCount || a.title.localeCompare(b.title));
-
-    return {
-      timeRangeLabel: label,
-      total: items.length,
-      schedulePolicyWarning,
-      items,
-    };
+    const matchingSlot = slot => (!filters.roomId || filters.roomId === 'ALL' || slot.roomId === filters.roomId)
+      && (!filters.roomType || filters.roomType === 'ALL' || rooms.get(slot.roomId)?.roomType === filters.roomType);
+    const matchingMovies = new Set(showtimes.filter(matchingSlot).map(slot => slot.movieId));
+    const items = [...movies.values()].filter(movie => matchingMovies.has(movie.id))
+      .sort((a, b) => a.title.localeCompare(b.title, 'vi'));
+    return { timeRangeLabel: label, total: items.length, items, movies: [...movies.values()],
+      rooms: [...rooms.values()].sort((a, b) => a.roomNumber - b.roomNumber), showtimes };
   }
 
   /**
@@ -650,7 +617,7 @@ class StatisticsService {
     };
     const inScope = (slot) =>
       idMatches(slot.movieId, match.movieId) && idMatches(slot.roomId, match.roomId) &&
-      idMatches(slot.cinemaId, match.cinemaId);
+      idMatches(slot.cinemaId, match.cinemaId) && idMatches(slot._id, match._id);
     const byMonth = new Map();
     const monthKey = (date) => {
       const { year, month } = getVietnamParts(date);
@@ -672,7 +639,7 @@ class StatisticsService {
         idMatches(slot.movieId, movieId) && idMatches(slot.roomId, roomId) && idMatches(slot.cinemaId, cinemaId)
       );
       const needsAllocation = (!movieId && match.movieId) || (!roomId && match.roomId) ||
-        (!cinemaId && match.cinemaId);
+        (!cinemaId && match.cinemaId) || match._id;
       if (match.roomId?.$in?.length === 0) return [];
       if (!eligible.length && needsAllocation) return [];
       let amount = originalAmount;
@@ -702,14 +669,10 @@ class StatisticsService {
   async getOverviewStats(filters = {}) {
     const {
       timeRange = 'this_month',
-      cinemaId,
-      movieId,
-      roomId,
-      roomType,
-      room,
     } = filters;
 
     const parsedDate = this.resolvePeriodFilter(filters);
+    const financialEnd = new Date(Math.min(+parsedDate.end, Date.now()));
     const {
       start,
       end,
@@ -727,13 +690,10 @@ class StatisticsService {
     } = parsedDate;
 
     const allRooms = await Room.find({}).sort({ roomNumber: 1 }).lean();
-    const activePhysicalRooms = allRooms.filter((r) => r.status !== 'MAINTENANCE');
-    const physicalRoomsCount = allRooms.length;
-    const totalPhysicalSeats = allRooms.reduce((sum, r) => sum + Number(r.totalSeats || 0), 0);
     const roomMap = new Map(allRooms.map((r) => [String(r._id), r]));
 
     const { match: showtimeFilterMatch } = await this.buildShowtimeFilter(
-      { cinemaId, movieId, roomId, roomType, room },
+      filters,
       allRooms
     );
 
@@ -750,14 +710,14 @@ class StatisticsService {
     };
 
     const bookingMatch = {
-      createdAt: { $gte: start, $lte: end },
+      createdAt: { $gte: start, $lte: financialEnd },
       status: 'PAID',
       paymentStatus: validPayments,
     };
     // Đơn hủy/hoàn tiền trong kỳ: khớp theo ngày tạo đơn HOẶC ngày xử lý hoàn tiền (updatedAt) trong kỳ để hỗ trợ hoàn tiền khác tháng mà không thất thoát
     const cancelledBookingMatch = {
       status: 'CANCELLED',
-      createdAt: { $gte: start, $lte: end },
+      createdAt: { $gte: start, $lte: financialEnd },
     };
 
     if (filteredShowtimeIds !== null) {
@@ -1070,27 +1030,23 @@ class StatisticsService {
     const hasExpenseData = currentExpenses.length > 0;
     const totalExpenses = currentExpenses.reduce((sum, expense) => sum + expense.amount, 0);
 
-    const prevTotalExpenses = hasValidPreviousPeriod
+    const prevTotalExpenses = hasValidPreviousPeriod && prevExpenses.length
       ? prevExpenses.reduce((sum, e) => sum + Number(e.amount || 0), 0)
-      : 0;
+      : null;
 
     // Tạm tính từ chứng từ đã ghi nhận. Cờ hasExpenseData dùng để hiện cảnh báo.
-    const profitKnown = true;
-    const profit = netRevenue - totalExpenses;
-    const prevProfit = hasValidPreviousPeriod ? prevNetRevenue - prevTotalExpenses : null;
+    const profitKnown = hasExpenseData;
+    const profit = hasExpenseData ? netRevenue - totalExpenses : null;
+    const prevProfit = hasValidPreviousPeriod && prevExpenses.length ? prevNetRevenue - prevTotalExpenses : null;
 
     const profitMargin =
-      netRevenue > 0
+      profit !== null && netRevenue > 0
         ? Number(((profit / netRevenue) * 100).toFixed(1))
         : null;
 
-    const profitStatus = profit > 0
-      ? 'PROFIT'
-      : profit === 0
-      ? 'BREAKEVEN'
-      : 'LOSS';
+    const profitStatus = profitStatusFor(profit);
 
-    const profitStatusLabel = profitLabel(profit, hasExpenseData);
+    const profitStatusLabel = profitLabel(profit);
 
     // So sánh với kỳ trước; giá trị tăng trưởng null khi mẫu số bằng 0.
     const revenueGrowth = calculateGrowth(netRevenue, prevNetRevenue, hasValidPreviousPeriod);
@@ -1108,7 +1064,7 @@ class StatisticsService {
     const expensesGrowth = calculateGrowth(
       totalExpenses,
       prevTotalExpenses,
-      hasValidPreviousPeriod
+      hasValidPreviousPeriod && hasExpenseData
     );
     const profitGrowth =
       hasValidPreviousPeriod && profitKnown && prevProfit !== null && prevProfit !== 0
@@ -1140,8 +1096,13 @@ class StatisticsService {
     const avgRevenuePerDay = Math.round(netRevenue / totalCalendarDaysInPeriod);
 
     // Thống kê theo từng phòng chiếu (9 phòng vật lý) & theo loại phòng (IMAX Laser, Dolby Atmos, Gold Class)
+    const relevantRoomIds = new Set(activePeriodShowtimes.map(slot => String(slot.roomId?._id || slot.roomId)));
+    const scopedRooms = hasEntityFilter ? allRooms.filter(room => relevantRoomIds.has(String(room._id))) : allRooms;
+    const activePhysicalRooms = scopedRooms.filter(room => room.status !== 'MAINTENANCE');
+    const physicalRoomsCount = scopedRooms.length;
+    const totalPhysicalSeats = scopedRooms.reduce((total, room) => total + Number(room.totalSeats || 0), 0);
     const roomBreakdownMap = new Map();
-    for (const r of allRooms) {
+    for (const r of scopedRooms) {
       roomBreakdownMap.set(String(r._id), {
         roomId: String(r._id),
         roomNumber: r.roomNumber,
@@ -1349,7 +1310,7 @@ class StatisticsService {
     });
 
     Object.values(revenueTrendMap).forEach((d) => {
-      d.profit = d.netRevenue - d.expense;
+      d.profit = d.hasExpenseData ? d.netRevenue - d.expense : null;
       d.occupancyRate =
         d.sellableSeats > 0
           ? Number(Math.min(100, (d.bookedSeats / d.sellableSeats) * 100).toFixed(2))
@@ -1358,7 +1319,7 @@ class StatisticsService {
 
     const revenueChartData = Object.values(revenueTrendMap).map((day) => start > now
       ? { ...day, status: 'FUTURE', netRevenue: null, ticketRevenue: null, concessionRevenue: null }
-      : day);
+      : { ...day, unclassifiedRevenue: day.netRevenue - day.ticketRevenue - day.concessionRevenue });
 
     // Thống kê các bộ phim thực sự có hoạt động trong kỳ (KHÔNG dùng dữ liệu tĩnh m.stats từ Movie model!)
     const movieStatsMap = {};
@@ -1567,7 +1528,7 @@ class StatisticsService {
     const summaryRows = await Booking.aggregate([
       {
         $match: {
-          createdAt: { $gte: start, $lte: end },
+          createdAt: { $gte: start, $lte: financialEnd },
           status: 'PAID',
           ...(filteredShowtimeIds !== null ? { showtimeId: { $in: filteredShowtimeIds } } : {}),
         },
@@ -1623,9 +1584,10 @@ class StatisticsService {
         end,
         month: targetMonth,
         year: targetYear,
-        movieId: movieId || 'ALL',
-        roomId: roomId || room || 'ALL',
-        roomType: roomType || 'ALL',
+        movieId: filters.movieId || 'ALL',
+        roomId: filters.roomId || filters.room || 'ALL',
+        roomType: filters.roomType || 'ALL',
+        showtimeId: filters.showtimeId || 'ALL',
       },
       periodMovies: allPeriodMovies,
       hasActivityInPeriod,
@@ -1643,7 +1605,7 @@ class StatisticsService {
       cinemaCapacity: {
         physicalRoomsCount,
         activePhysicalRoomsCount: activePhysicalRooms.length,
-        seatsPerRoom: allRooms.length ? allRooms.reduce((total, room) => total + Number(room.totalSeats || 0), 0) / allRooms.length : 0,
+        seatsPerRoom: physicalRoomsCount ? totalPhysicalSeats / physicalRoomsCount : 0,
         totalPhysicalSeats,
         periodActiveShowtimesCount: totalActiveShowtimesCount,
         periodCompletedShowtimesCount: completedShowtimesCount,
@@ -1689,7 +1651,7 @@ class StatisticsService {
           previous: prevOccupancyRate,
           growth: occupancyGrowth,
         },
-        expenses: { current: totalExpenses, previous: prevTotalExpenses, growth: expensesGrowth },
+        expenses: { current: hasExpenseData ? totalExpenses : null, previous: prevTotalExpenses, growth: expensesGrowth },
         profit: { current: profit, previous: prevProfit, growth: profitGrowth },
       },
       kpis: {
@@ -1799,7 +1761,7 @@ class StatisticsService {
           hasExpenseData,
           tooltip: hasExpenseData
             ? `Lợi nhuận = Doanh thu thuần (${formatExactCurrency(netRevenue)}) - Chi phí (${formatExactCurrency(totalExpenses)}), theo chi phí đã ghi nhận`
-            : 'Chưa ghi nhận chi phí. Số hiển thị là tạm tính, chưa thể kết luận lợi nhuận chính thức.',
+            : 'Chưa ghi nhận chi phí. Chưa đủ dữ liệu để tính lợi nhuận.',
         },
         // 9. Tỷ lệ bán vé / Công suất lấp đầy (phân biệt rõ 3 tỷ lệ theo mẫu số)
         ticketRate: {
@@ -1887,7 +1849,7 @@ class StatisticsService {
         exactRate: exactOccupancyRatio,
         roomCount: physicalRoomsCount,
         activeRoomCount: activePhysicalRooms.length,
-        seatsPerRoom: allRooms.length ? allRooms.reduce((total, room) => total + Number(room.totalSeats || 0), 0) / allRooms.length : 0,
+        seatsPerRoom: physicalRoomsCount ? totalPhysicalSeats / physicalRoomsCount : 0,
         totalPhysicalSeats,
         activeShowtimesCount: totalActiveShowtimesCount,
         completedShowtimesCount,
@@ -1935,14 +1897,10 @@ class StatisticsService {
   async getRevenueStats(filters = {}) {
     const {
       timeRange = 'this_month',
-      cinemaId,
-      movieId,
-      roomId,
-      roomType,
-      room,
     } = filters;
 
     const parsedDate = this.resolvePeriodFilter(filters);
+    const financialEnd = new Date(Math.min(+parsedDate.end, Date.now()));
     const {
       start,
       end,
@@ -1956,7 +1914,7 @@ class StatisticsService {
     const allRooms = await Room.find({}).sort({ roomNumber: 1 }).lean();
     const roomMap = new Map(allRooms.map((r) => [String(r._id), r]));
     const { match: showtimeFilterMatch } = await this.buildShowtimeFilter(
-      { cinemaId, movieId, roomId, roomType, room },
+      filters,
       allRooms
     );
 
@@ -1968,13 +1926,13 @@ class StatisticsService {
     }
 
     const bookingMatch = {
-      createdAt: { $gte: start, $lte: end },
+      createdAt: { $gte: start, $lte: financialEnd },
       status: 'PAID',
       paymentStatus: validPayments,
     };
     const cancelledMatch = {
       status: 'CANCELLED',
-      createdAt: { $gte: start, $lte: end },
+      createdAt: { $gte: start, $lte: financialEnd },
     };
     if (filteredShowtimeIds !== null) {
       bookingMatch.showtimeId = { $in: filteredShowtimeIds };
@@ -2220,10 +2178,10 @@ class StatisticsService {
     const totalExpenses = expenses.reduce((sum, e) => sum + Number(e.amount || 0), 0);
     const hasExpenseData = expenses.length > 0;
 
-    const profitKnown = true;
-    const profit = netRevenue - totalExpenses;
+    const profitKnown = hasExpenseData;
+    const profit = hasExpenseData ? netRevenue - totalExpenses : null;
     const profitMargin =
-      netRevenue > 0
+      profit !== null && netRevenue > 0
         ? Number(((profit / netRevenue) * 100).toFixed(1))
         : null;
     const roi =
@@ -2231,16 +2189,12 @@ class StatisticsService {
         ? Number(((profit / totalExpenses) * 100).toFixed(1))
         : null;
 
-    const profitStatus = profit > 0
-      ? 'PROFIT'
-      : profit === 0
-      ? 'BREAKEVEN'
-      : 'LOSS';
+    const profitStatus = profitStatusFor(profit);
 
-    const profitStatusLabel = profitLabel(profit, hasExpenseData);
+    const profitStatusLabel = profitLabel(profit);
 
     Object.values(dailyMap).forEach((d) => {
-      d.profit = d.netRev - d.expense;
+      d.profit = d.hasExpenseData ? d.netRev - d.expense : null;
     });
 
     const movieEntries = Object.values(movieProfitMap);
@@ -2255,29 +2209,14 @@ class StatisticsService {
         .reduce((sum, entry) => sum + entry.amount, 0);
       mv.totalCost = mv.directExpenses + mv.allocatedOperationalCost;
       mv.hasExpenseData = scoped.length > 0;
-      mv.profitKnown = true;
+      mv.profitKnown = mv.hasExpenseData;
+      mv.profit = mv.hasExpenseData ? mv.netRevenue - mv.totalCost : null;
+      mv.profitMargin = mv.profit != null && mv.netRevenue > 0
+        ? Number(((mv.profit / mv.netRevenue) * 100).toFixed(1)) : null;
+      mv.roi = mv.totalCost > 0 ? Number(((mv.profit / mv.totalCost) * 100).toFixed(1)) : null;
+      mv.profitStatus = profitStatusFor(mv.profit);
+      mv.statusLabel = profitLabel(mv.profit);
 
-      {
-        mv.profit = mv.netRevenue - mv.totalCost;
-        mv.profitMargin =
-          mv.netRevenue > 0
-            ? Number(((mv.profit / mv.netRevenue) * 100).toFixed(1))
-            : null;
-        mv.roi =
-          mv.totalCost > 0
-            ? Number(((mv.profit / mv.totalCost) * 100).toFixed(1))
-            : null;
-        if (mv.profit > 0) {
-          mv.profitStatus = 'PROFIT';
-          mv.statusLabel = profitLabel(mv.profit, mv.hasExpenseData);
-        } else if (mv.profit === 0) {
-          mv.profitStatus = 'BREAKEVEN';
-          mv.statusLabel = profitLabel(mv.profit, mv.hasExpenseData);
-        } else {
-          mv.profitStatus = 'LOSS';
-          mv.statusLabel = profitLabel(mv.profit, mv.hasExpenseData);
-        }
-      }
     });
 
     const standardCategories = [
@@ -2342,7 +2281,7 @@ class StatisticsService {
 
     const [yearBookings, yearAllocation, yearShowtimes] = await Promise.all([
       Booking.find({
-        createdAt: { $gte: yearStart, $lte: yearEnd },
+        createdAt: { $gte: yearStart, $lte: new Date(Math.min(+yearEnd, Date.now())) },
         status: 'PAID',
         paymentStatus: validPayments,
         ...(filteredShowtimeIds !== null ? { showtimeId: { $in: filteredShowtimeIds } } : {}),
@@ -2393,17 +2332,13 @@ class StatisticsService {
       });
 
       const mHasExpense = mExpenseRecords > 0;
-      const mProfit = mNetRevenue - mExpenses;
+      const mProfit = mHasExpense ? mNetRevenue - mExpenses : null;
       const mMargin =
-        mNetRevenue > 0
+        mProfit !== null && mNetRevenue > 0
           ? Number(((mProfit / mNetRevenue) * 100).toFixed(1))
           : null;
-      const mStatus = mProfit > 0
-        ? 'PROFIT'
-        : mProfit === 0
-        ? 'BREAKEVEN'
-        : 'LOSS';
-      const mStatusLabel = profitLabel(mProfit, mHasExpense);
+      const mStatus = profitStatusFor(mProfit);
+      const mStatusLabel = profitLabel(mProfit);
 
       monthlyBreakdown.push({
         month: m,
@@ -2419,9 +2354,9 @@ class StatisticsService {
         hasExpenseData: mHasExpense,
         formattedExpenses: formatCurrency(mExpenses),
         profit: mProfit,
-        profitKnown: true,
+        profitKnown: mHasExpense,
         roi: mHasExpense && mExpenses > 0 ? Number(((mProfit / mExpenses) * 100).toFixed(1)) : null,
-        formattedProfit: formatCurrency(mProfit),
+        formattedProfit: profitFormatted(mProfit),
         profitMargin: mMargin,
         profitStatus: mStatus,
         statusLabel: mStatusLabel,
@@ -2439,10 +2374,11 @@ class StatisticsService {
         fullDate,
         status: isFuture ? 'FUTURE' : 'OBSERVED',
         netRevenue: isFuture ? null : row?.netRev ?? 0,
+        unclassifiedRevenue: isFuture ? null : (row?.netRev ?? 0) - (row?.ticketRev ?? 0) - (row?.concessionRev ?? 0),
         verifiedRevenue: isFuture ? null : row?.verifiedRevenue ?? 0,
         simulatedRevenue: isFuture ? null : row?.simulatedRevenue ?? 0,
         expense: !isFuture && row?.hasExpenseData ? row.expense : null,
-        profit: isFuture ? null : row?.profit ?? 0,
+        profit: isFuture ? null : row?.profit ?? null,
         ticketRevenue: isFuture ? null : row?.ticketRev ?? 0,
         concessionRevenue: isFuture ? null : row?.concessionRev ?? 0,
         tickets: isFuture ? null : row?.tickets ?? 0,
@@ -2503,7 +2439,7 @@ class StatisticsService {
           .reduce((sum, expense) => sum + expense.unallocatedAmount, 0),
         expensesFormatted: formatCurrency(totalExpenses),
         profit,
-        profitFormatted: formatCurrency(profit),
+        profitFormatted: profitFormatted(profit),
         profitMargin,
         roi,
         profitStatus,
@@ -2545,15 +2481,11 @@ class StatisticsService {
       sortOrder = 'desc',
       page = 1,
       limit = 20,
-      movieId,
-      cinemaId,
-      roomId,
-      roomType,
-      room,
       includeInactiveMovies = 'false',
     } = filters;
 
     const parsedDate = this.resolvePeriodFilter(filters);
+    const financialEnd = new Date(Math.min(+parsedDate.end, Date.now()));
     const {
       start,
       end,
@@ -2566,7 +2498,7 @@ class StatisticsService {
     const allRooms = await Room.find({}).sort({ roomNumber: 1 }).lean();
     const roomMap = new Map(allRooms.map((r) => [String(r._id), r]));
     const { match: showtimeFilterMatch } = await this.buildShowtimeFilter(
-      { movieId, cinemaId, roomId, roomType, room },
+      filters,
       allRooms
     );
 
@@ -2599,13 +2531,13 @@ class StatisticsService {
     }
 
     const bookingMatch = {
-      createdAt: { $gte: start, $lte: end },
+      createdAt: { $gte: start, $lte: financialEnd },
       status: 'PAID',
       paymentStatus: validPayments,
     };
     const cancelledBookingMatch = {
       status: 'CANCELLED',
-      createdAt: { $gte: start, $lte: end },
+      createdAt: { $gte: start, $lte: financialEnd },
     };
     if (filteredShowtimeIds !== null) {
       bookingMatch.showtimeId = { $in: filteredShowtimeIds };
@@ -2997,21 +2929,17 @@ class StatisticsService {
       const totalExpenses = item.directExpenses + allocatedExpenses;
       const hasExpenseData = scoped.length > 0;
       item.profitKnown = hasExpenseData;
-      const profit = item.revenue - totalExpenses;
+      const profit = hasExpenseData ? item.revenue - totalExpenses : null;
       const profitMargin =
-        item.revenue > 0
+        profit !== null && item.revenue > 0
           ? Number(((profit / item.revenue) * 100).toFixed(1))
           : null;
       const roi =
         totalExpenses > 0
           ? Number(((profit / totalExpenses) * 100).toFixed(1))
           : null;
-      const profitStatus = profit > 0
-        ? 'PROFIT'
-        : profit === 0
-        ? 'BREAKEVEN'
-        : 'LOSS';
-      const statusLabel = profitLabel(profit, hasExpenseData);
+      const profitStatus = profitStatusFor(profit);
+      const statusLabel = profitLabel(profit);
 
       item.allocatedExpenses = allocatedExpenses;
       item.allocatedExpensesFormatted = formatCurrency(allocatedExpenses);
@@ -3019,7 +2947,7 @@ class StatisticsService {
       item.totalExpensesFormatted = formatCurrency(totalExpenses);
       item.hasExpenseData = hasExpenseData;
       item.profit = profit;
-      item.profitFormatted = formatCurrency(profit);
+      item.profitFormatted = profitFormatted(profit);
       item.compactProfit = formatCompactCurrency(profit);
       item.profitMargin = profitMargin;
       item.roi = roi;
@@ -3153,7 +3081,7 @@ class StatisticsService {
       0
     );
     const totalExpensesAll = allPeriodExpenses.reduce((sum, expense) => sum + expense.amount, 0);
-    const totalProfitAll = totalRevenueAll - totalExpensesAll;
+    const totalProfitAll = hasTheaterExpenseData ? totalRevenueAll - totalExpensesAll : null;
 
     return {
       timeRangeLabel: label,
@@ -3162,7 +3090,7 @@ class StatisticsService {
       schedulePolicyWarning,
       monthlyScheduledMoviesBreakdown,
       hasExpenseData: hasTheaterExpenseData,
-      profitKnown: true,
+      profitKnown: hasTheaterExpenseData,
       profitBasis: 'RECORDED_EXPENSES_ONLY',
       unallocatedExpenses: allPeriodExpenses.reduce((sum, expense) => sum + expense.unallocatedAmount, 0),
       total: totalItems,
@@ -3214,9 +3142,9 @@ class StatisticsService {
         totalExpensesFormatted: formatCurrency(totalExpensesAll),
         hasExpenseData: hasTheaterExpenseData,
         totalProfit: totalProfitAll,
-        totalProfitFormatted: formatCurrency(totalProfitAll),
+        totalProfitFormatted: profitFormatted(totalProfitAll),
         profitMargin:
-          totalRevenueAll > 0
+          totalProfitAll !== null && totalRevenueAll > 0
             ? Number(((totalProfitAll / totalRevenueAll) * 100).toFixed(1))
             : null,
       },
@@ -3247,6 +3175,7 @@ class StatisticsService {
         roomId: filters.roomId,
         roomType: filters.roomType,
         room: filters.room,
+        showtimeId: filters.showtimeId,
       },
       allRooms
     );
@@ -3281,9 +3210,10 @@ class StatisticsService {
     const txBookingQuery = {
       status: 'PAID',
       paymentStatus: validPayments,
+      createdAt: { $lte: now },
     };
     if (periodRange) {
-      txBookingQuery.createdAt = { $gte: periodRange.start, $lte: periodRange.end };
+      txBookingQuery.createdAt = { $gte: periodRange.start, $lte: new Date(Math.min(+periodRange.end, +now)) };
     }
 
     const allMovieShowtimeIds = await Showtime.find({
@@ -3405,9 +3335,9 @@ class StatisticsService {
       .reduce((sum, entry) => sum + entry.amount, 0);
     const totalExpenses = directExpenses + allocatedExpenses;
     const hasExpenseData = movieExpenses.length > 0;
-    const profit = totalRevenue - totalExpenses;
+    const profit = hasExpenseData ? totalRevenue - totalExpenses : null;
     const profitMargin =
-      totalRevenue > 0
+      profit !== null && totalRevenue > 0
         ? Number(((profit / totalRevenue) * 100).toFixed(1))
         : null;
     const roi =
@@ -3501,7 +3431,7 @@ class StatisticsService {
         soldOutShowtimesCount,
         missingSeatShowtimesCount: seatStats.missingSeatShowtimesCount,
         closedUnsoldSeats: availableSeats - upcomingAvailableSeats,
-        profitKnown: true,
+        profitKnown: hasExpenseData,
         profitBasis: 'RECORDED_EXPENSES_ONLY',
         avgOccupancy,
         overallOccupancyRate: avgOccupancy,
@@ -3513,15 +3443,11 @@ class StatisticsService {
         totalExpenses,
         totalExpensesFormatted: formatCurrency(totalExpenses),
         profit,
-        profitFormatted: formatCurrency(profit),
+        profitFormatted: profitFormatted(profit),
         profitMargin,
         roi,
-        profitStatus: profit > 0
-          ? 'PROFIT'
-          : profit === 0
-          ? 'BREAKEVEN'
-          : 'LOSS',
-        profitStatusLabel: profitLabel(profit, hasExpenseData),
+        profitStatus: profitStatusFor(profit),
+        profitStatusLabel: profitLabel(profit),
       },
       expensesList: movieExpenses.map((e) => ({
         id: e._id,
@@ -3546,11 +3472,6 @@ class StatisticsService {
    */
   async getShowtimesStats(filters = {}, { paginate = true } = {}) {
     const {
-      movieId,
-      cinemaId,
-      roomId,
-      roomType,
-      room,
       status,
       search = '',
       page = 1,
@@ -3558,12 +3479,13 @@ class StatisticsService {
     } = filters;
 
     const parsedDate = this.resolvePeriodFilter(filters);
+    const financialEnd = new Date(Math.min(+parsedDate.end, Date.now()));
     const { start, end, showtimeEnd, label } = parsedDate;
 
     const allRooms = await Room.find({}).sort({ roomNumber: 1 }).lean();
     const roomMap = new Map(allRooms.map((r) => [String(r._id), r]));
     const { match: showtimeFilterMatch } = await this.buildShowtimeFilter(
-      { cinemaId, movieId, roomId, roomType, room },
+      filters,
       allRooms
     );
 
@@ -3621,6 +3543,7 @@ class StatisticsService {
     const [orders, seatStats, currentMovieSlots] = await Promise.all([
       Booking.find({
         showtimeId: { $in: ids },
+        createdAt: { $lte: financialEnd },
         status: 'PAID',
         paymentStatus: validPayments,
       })
@@ -4123,8 +4046,8 @@ class StatisticsService {
       csvContent += `Hoàn tiền mô phỏng,${refunds.simulatedRefundedAmount}\n`;
       csvContent += `Chờ hoàn tiền,${refunds.pendingRefundAmount}\n`;
       csvContent += `Đơn thiếu số tiền hoàn,${refunds.missingRefundAmountCount}\n`;
-      csvContent += `Tổng chi phí trong kỳ,${data.kpis.totalExpenses.value}\n`;
-      csvContent += `Lợi nhuận rạp tạm tính,${data.kpis.profit.value}\n`;
+      csvContent += `Tổng chi phí trong kỳ,${data.kpis.totalExpenses.hasExpenseData ? data.kpis.totalExpenses.value : 'Chưa ghi nhận'}\n`;
+      csvContent += `Lợi nhuận rạp tạm tính,${data.kpis.profit.value ?? 'Chưa đủ dữ liệu'}\n`;
       csvContent += `Biên lợi nhuận (%),${data.kpis.profit.margin != null ? data.kpis.profit.margin + '%' : 'Chưa đủ dữ liệu'}\n\n`;
 
       csvContent += `HIỆU SUẤT CÔNG SUẤT THEO PHÒNG VẬT LÝ\n`;
@@ -4152,8 +4075,8 @@ class StatisticsService {
       csvContent += `Doanh thu thuần,${data.metrics.netRevenue}\n`;
       csvContent += `Doanh thu vé xem phim,${data.metrics.ticketRevenue}\n`;
       csvContent += `Doanh thu bắp nước,${data.metrics.concessionRevenue}\n`;
-      csvContent += `Tổng chi phí phát sinh,${data.metrics.totalExpenses}\n`;
-      csvContent += `Lợi nhuận rạp (Lãi/Lỗ),${data.metrics.profit}\n`;
+      csvContent += `Tổng chi phí phát sinh,${data.metrics.hasExpenseData ? data.metrics.totalExpenses : 'Chưa ghi nhận'}\n`;
+      csvContent += `Lợi nhuận rạp (Lãi/Lỗ),${data.metrics.profit ?? 'Chưa đủ dữ liệu'}\n`;
       csvContent += `Tỷ suất lợi nhuận (%),${data.metrics.profitMargin != null ? data.metrics.profitMargin + '%' : 'Chưa đủ dữ liệu'}\n`;
       csvContent += `Trạng thái kinh doanh,${data.metrics.profitStatusLabel}\n`;
       csvContent += `Tổng số vé bán ra,${data.metrics.totalTicketsSold}\n\n`;
@@ -4161,13 +4084,13 @@ class StatisticsService {
       csvContent += `PHÂN TÍCH DOANH THU, CHI PHÍ & LỢI NHUẬN TỪNG BỘ PHIM\n`;
       csvContent += `Bộ phim,Số suất chiếu,Số vé bán,Doanh thu vé (đ),Doanh thu bắp nước (đ),Doanh thu thuần (đ),Chi phí bản quyền & trực tiếp (đ),Chi phí vận hành phân bổ (đ),Tổng chi phí (đ),Lợi nhuận (đ),Biên LN (%),ROI (%),Trạng thái\n`;
       (data.movieRevenueRows || []).forEach((mv) => {
-        csvContent += `"${mv.title}",${mv.showtimesCount},${mv.tickets},${mv.ticketRevenue},${mv.concessionRevenue},${mv.netRevenue},${mv.directExpenses},${mv.allocatedOperationalCost},${mv.totalCost},${mv.profit ?? 'N/A'},${mv.profitMargin != null ? mv.profitMargin + '%' : 'N/A'},${mv.roi != null ? mv.roi + '%' : 'N/A'},"${mv.statusLabel}"\n`;
+        csvContent += `"${mv.title}",${mv.showtimesCount},${mv.tickets},${mv.ticketRevenue},${mv.concessionRevenue},${mv.netRevenue},${mv.hasExpenseData ? mv.directExpenses : 'N/A'},${mv.hasExpenseData ? mv.allocatedOperationalCost : 'N/A'},${mv.hasExpenseData ? mv.totalCost : 'N/A'},${mv.profit ?? 'N/A'},${mv.profitMargin != null ? mv.profitMargin + '%' : 'N/A'},${mv.roi != null ? mv.roi + '%' : 'N/A'},"${mv.statusLabel}"\n`;
       });
 
       csvContent += `\nBẢNG KINH DOANH THEO THÁNG TRONG NĂM\n`;
       csvContent += `Tháng,Số vé bán,Số suất chiếu,Doanh thu thuần (đ),Doanh thu xác minh (đ),Doanh thu mô phỏng (đ),Chi phí (đ),Lợi nhuận tạm tính (đ),Biên LN (%),Trạng thái\n`;
       data.monthlyBreakdown.forEach((m) => {
-        csvContent += `"${m.monthLabel}",${m.ticketsSold},${m.showtimesCount},${m.netRevenue},${m.verifiedRevenue},${m.simulatedRevenue},${m.expenses},${m.profit ?? 'N/A'},${m.profitMargin != null ? m.profitMargin + '%' : 'N/A'},"${m.statusLabel}"\n`;
+        csvContent += `"${m.monthLabel}",${m.ticketsSold},${m.showtimesCount},${m.netRevenue},${m.verifiedRevenue},${m.simulatedRevenue},${m.hasExpenseData ? m.expenses : 'N/A'},${m.profit ?? 'N/A'},${m.profitMargin != null ? m.profitMargin + '%' : 'N/A'},"${m.statusLabel}"\n`;
       });
 
       csvContent += `\nCHI TIẾT THEO NGÀY\n`;
@@ -4183,7 +4106,7 @@ class StatisticsService {
       csvContent += `Hạng,Tên phim,Thể loại,Trạng thái,Số suất chiếu,Suất đã chiếu,Suất sắp chiếu,Suất cháy vé,Tổng ghế mở bán,Vé giao dịch trong kỳ,Ghế đã đặt (Suất trong kỳ),Ghế không bán được (Đã chiếu),Ghế thực sự còn đặt được (Sắp chiếu),Tỷ lệ bán vé toàn kỳ (%),Tỷ lệ lấp đầy suất đã chiếu (%),Tỷ lệ đặt trước suất sắp chiếu (%),Doanh thu thuần (đ),Doanh thu xác minh (đ),Doanh thu mô phỏng (đ),Chi phí trực tiếp (đ),Chi phí phân bổ (đ),Tổng chi phí (đ),Lợi nhuận (đ),Biên LN (%),ROI (%),Trạng thái LN\n`;
 
       data.items.forEach((m) => {
-        csvContent += `${m.salesRank || ''},"${m.title}","${m.genre}","${m.status}",${m.showtimesCount},${m.screenedShowtimesCount},${m.upcomingShowtimesCount},${m.soldOutShowtimesCount},${m.totalSellableSeats},${m.transactionTicketsSold},${m.showtimeBookedSeats},${m.completedUnsoldSeats},${m.upcomingAvailableSeats},${m.occupancyRate}%,${m.completedOccupancyRate ?? 0}%,${m.upcomingOccupancyRate ?? 0}%,${m.revenue},${m.verifiedRevenue},${m.simulatedRevenue},${m.directExpenses},${m.allocatedExpenses},${m.totalExpenses},${m.profit ?? 'N/A'},${m.profitMargin != null ? m.profitMargin + '%' : 'N/A'},${m.roi != null ? m.roi + '%' : 'N/A'},"${m.statusLabel}"\n`;
+        csvContent += `${m.salesRank || ''},"${m.title}","${m.genre}","${m.status}",${m.showtimesCount},${m.screenedShowtimesCount},${m.upcomingShowtimesCount},${m.soldOutShowtimesCount},${m.totalSellableSeats},${m.transactionTicketsSold},${m.showtimeBookedSeats},${m.completedUnsoldSeats},${m.upcomingAvailableSeats},${m.occupancyRate}%,${m.completedOccupancyRate ?? 0}%,${m.upcomingOccupancyRate ?? 0}%,${m.revenue},${m.verifiedRevenue},${m.simulatedRevenue},${m.hasExpenseData ? m.directExpenses : 'N/A'},${m.hasExpenseData ? m.allocatedExpenses : 'N/A'},${m.hasExpenseData ? m.totalExpenses : 'N/A'},${m.profit ?? 'N/A'},${m.profitMargin != null ? m.profitMargin + '%' : 'N/A'},${m.roi != null ? m.roi + '%' : 'N/A'},"${m.statusLabel}"\n`;
       });
     } else if (type === 'showtimes') {
       const data = await this.getShowtimesStats(filters, { paginate: false });

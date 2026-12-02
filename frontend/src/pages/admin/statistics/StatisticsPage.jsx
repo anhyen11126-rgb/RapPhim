@@ -18,6 +18,32 @@ const TABS = [
   { id: 'efficiency', label: 'Hiệu suất', icon: '🎬' },
 ];
 
+const roomsForMovie = (catalog, movieId) => {
+  const ids = new Set(catalog.showtimes.filter(slot => movieId === 'ALL' || slot.movieId === movieId).map(slot => slot.roomId));
+  return catalog.rooms.filter(room => ids.has(room.id));
+};
+
+const showtimesForFilters = (catalog, filters) => {
+  const roomIds = new Set(roomsForMovie(catalog, filters.movieId)
+    .filter(room => (filters.roomId === 'ALL' || room.id === filters.roomId)
+      && (filters.roomType === 'ALL' || room.roomType === filters.roomType)).map(room => room.id));
+  return catalog.showtimes.filter(slot => roomIds.has(slot.roomId)
+    && (filters.movieId === 'ALL' || slot.movieId === filters.movieId));
+};
+
+function normalizeFilters(filters, catalog) {
+  const movieId = catalog.movies.some(movie => movie.id === filters.movieId) ? filters.movieId : 'ALL';
+  const rooms = roomsForMovie(catalog, movieId);
+  const roomId = rooms.some(room => room.id === filters.roomId) ? filters.roomId : 'ALL';
+  const roomType = rooms.some(room => room.roomType === filters.roomType) ? filters.roomType : 'ALL';
+  const scope = { ...filters, movieId, roomId, roomType };
+  const showtimeId = showtimesForFilters(catalog, scope).some(slot => slot.id === filters.showtimeId)
+    ? filters.showtimeId : 'ALL';
+  if (movieId === filters.movieId && roomId === filters.roomId && roomType === filters.roomType
+    && showtimeId === filters.showtimeId) return filters;
+  return { ...scope, showtimeId, page: 1 };
+}
+
 const StatisticsPage = () => {
   const navigate = useNavigate();
   // Tab hiện tại
@@ -42,6 +68,7 @@ const StatisticsPage = () => {
       movieId: 'ALL',
       roomId: 'ALL',
       roomType: 'ALL',
+      showtimeId: 'ALL',
       sortBy: 'ticketsSold',
       sortOrder: 'desc',
       status: 'ALL',
@@ -55,18 +82,19 @@ const StatisticsPage = () => {
   const [moviesData, setMoviesData] = useState(null);
   const [showtimesData, setShowtimesData] = useState(null);
 
-  // Danh mục phim trong kỳ & 9 phòng chiếu cho thanh lọc
-  const [moviesList, setMoviesList] = useState([]);
-  const [roomsList, setRoomsList] = useState([]);
-  const [roomError, setRoomError] = useState('');
-  const [movieError, setMovieError] = useState('');
+  const [catalog, setCatalog] = useState({ movies: [], rooms: [], showtimes: [] });
+  const [catalogError, setCatalogError] = useState('');
   const [catalogRevision, setCatalogRevision] = useState(0);
+  const { timeRange, month, year, customStart, customEnd } = filters;
+  const periodKey = JSON.stringify([timeRange, month, year, customStart, customEnd]);
+  const [loadedPeriod, setLoadedPeriod] = useState('');
+  const catalogReady = loadedPeriod === periodKey;
+  const moviesList = catalogReady ? catalog.movies : [];
+  const roomsList = catalogReady ? roomsForMovie(catalog, filters.movieId) : [];
+  const showtimeOptions = catalogReady ? showtimesForFilters(catalog, filters) : [];
 
-  // Trạng thái tải dữ liệu & Chống Race-condition khi chuyển bộ lọc nhanh
   const requestControllerRef = useRef(null);
   const requestSeqRef = useRef(0);
-  const filterMoviesControllerRef = useRef(null);
-  const filterMoviesSeqRef = useRef(0);
 
   const requestKey = JSON.stringify([activeReport, filters]);
   const [settledKey, setSettledKey] = useState('');
@@ -82,88 +110,28 @@ const StatisticsPage = () => {
   const [selectedMovieId, setSelectedMovieId] = useState(null);
   const [selectedShowtimeId, setSelectedShowtimeId] = useState(null);
 
-  // 1. Nạp danh sách 9 phòng chiếu vật lý
   useEffect(() => {
     const controller = new AbortController();
-    const fetchRooms = async () => {
-      try {
-        const roomsRes = await statisticsApi.getRooms(controller.signal);
+    setCatalogError('');
+    statisticsApi.getFilterMovies({ timeRange, month, year, customStart, customEnd }, controller.signal)
+      .then(({ data }) => {
         if (controller.signal.aborted) return;
-        const roomsArr = Array.isArray(roomsRes.data)
-          ? roomsRes.data
-          : Array.isArray(roomsRes.data?.data)
-          ? roomsRes.data.data
-          : Array.isArray(roomsRes.data?.rooms)
-          ? roomsRes.data.rooms
-          : [];
-        setRoomsList(roomsArr);
-        setRoomError(roomsArr.length ? '' : 'Thiếu danh mục phòng chiếu.');
-      } catch (err) {
-        if (!controller.signal.aborted) setRoomError('Không tải được danh mục phòng chiếu.');
-      }
-    };
-    fetchRooms();
+        const next = data.data;
+        if (![next?.movies, next?.rooms, next?.showtimes].every(Array.isArray)) throw new Error('Invalid filter catalog');
+        setCatalog(next);
+        setFilters(current => normalizeFilters(current, next));
+        setLoadedPeriod(periodKey);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCatalogError('Không tải được danh mục phim và phòng trong kỳ.');
+      });
     return () => controller.abort();
-  }, [catalogRevision]);
-
-  // 1.2. Nạp danh sách Phim động theo đúng kỳ báo cáo và phạm vi phòng đang chọn
-  useEffect(() => {
-    filterMoviesControllerRef.current?.abort();
-    const controller = new AbortController();
-    filterMoviesControllerRef.current = controller;
-    const mySeq = ++filterMoviesSeqRef.current;
-
-    setMoviesList([]);
-    setMovieError('');
-    const fetchPeriodMovies = async () => {
-      try {
-        const res = await statisticsApi.getFilterMovies(
-          {
-            timeRange: filters.timeRange,
-            month: filters.month,
-            year: filters.year,
-            customStart: filters.customStart,
-            customEnd: filters.customEnd,
-            roomType: filters.roomType,
-            roomId: filters.roomId,
-          },
-          controller.signal
-        );
-        if (controller.signal.aborted || mySeq !== filterMoviesSeqRef.current) return;
-
-        const periodMovies = Array.isArray(res.data?.data?.items)
-          ? res.data.data.items
-          : Array.isArray(res.data?.data)
-          ? res.data.data
-          : [];
-
-        setMoviesList(periodMovies);
-
-      } catch (err) {
-        if (!controller.signal.aborted && err?.name !== 'CanceledError' && err?.code !== 'ERR_CANCELED') {
-          if (mySeq === filterMoviesSeqRef.current) {
-            setMovieError('Không tải được phim trong kỳ.');
-          }
-        }
-      }
-    };
-
-    fetchPeriodMovies();
-    return () => controller.abort();
-  }, [
-    filters.timeRange,
-    filters.month,
-    filters.year,
-    filters.customStart,
-    filters.customEnd,
-    filters.roomType,
-    filters.roomId,
-    catalogRevision,
-  ]);
+  }, [timeRange, month, year, customStart, customEnd, periodKey, catalogRevision]);
 
   // 2. Nạp dữ liệu theo Tab và Bộ lọc đang kích hoạt (Chống race-condition bằng requestSeqRef + AbortController)
   const fetchTabData = useCallback(
     async (isManualRefresh = false) => {
+      if (!catalogReady) return;
       requestControllerRef.current?.abort();
       const controller = new AbortController();
       requestControllerRef.current = controller;
@@ -231,7 +199,7 @@ const StatisticsPage = () => {
         }
       }
     },
-    [activeReport, filters, navigate, requestKey]
+    [activeReport, catalogReady, filters, navigate, requestKey]
   );
 
   const refreshReports = useCallback(() => {
@@ -278,6 +246,7 @@ const StatisticsPage = () => {
 
   // Xử lý xuất báo cáo CSV / Excel
   const handleExportReport = async (exportType = 'revenue') => {
+    if (!catalogReady) return;
     try {
       setIsExporting(true);
       const res = await statisticsApi.exportReport(exportType, filters);
@@ -306,8 +275,8 @@ const StatisticsPage = () => {
   };
 
   const currentRequest = settledKey === requestKey;
-  const visibleLoading = loading || !currentRequest;
-  const visibleError = currentRequest ? loadError : '';
+  const visibleLoading = !catalogReady ? !catalogError : loading || !currentRequest;
+  const visibleError = !catalogReady ? catalogError : currentRequest ? loadError : '';
   const currentSortValue = `${filters.sortBy || 'ticketsSold'}:${filters.sortOrder || 'desc'}`;
 
   return (
@@ -327,7 +296,7 @@ const StatisticsPage = () => {
             onRefresh={refreshReports}
             onExport={handleExportReport}
             isRefreshing={isRefreshing}
-            isExporting={isExporting}
+            isExporting={isExporting || !catalogReady}
             activeTab={activeTab}
           />
 
@@ -347,11 +316,13 @@ const StatisticsPage = () => {
             onChange={(newFilters) => {
               setSelectedMovieId(null);
               setSelectedShowtimeId(null);
-              setFilters(newFilters);
+              setFilters(JSON.stringify([newFilters.timeRange, newFilters.month, newFilters.year, newFilters.customStart, newFilters.customEnd]) === periodKey && catalogReady
+                ? normalizeFilters(newFilters, catalog) : newFilters);
             }}
             movies={moviesList}
             rooms={roomsList}
-            catalogError={[roomError, movieError].filter(Boolean).join(' ')}
+            showtimes={showtimeOptions}
+            catalogError={catalogError}
           />
 
           {/* 3. Dãy 3 Tabs điều hướng chính: Tổng hợp, Doanh thu & Chi phí, Hiệu suất */}
@@ -383,7 +354,7 @@ const StatisticsPage = () => {
                 data={currentRequest ? overviewData : null}
                 loading={visibleLoading}
                 error={visibleError}
-                onRetry={() => fetchTabData(true)}
+                onRetry={refreshReports}
                 onSelectMovie={(id) => setSelectedMovieId(id)}
                 onSelectShowtime={(id) => setSelectedShowtimeId(id)}
                 onOpenExpenseManager={() => setActiveTab('revenue')}
@@ -395,7 +366,7 @@ const StatisticsPage = () => {
                 data={currentRequest ? revenueData : null}
                 loading={visibleLoading}
                 error={visibleError}
-                onRetry={() => fetchTabData(true)}
+                onRetry={refreshReports}
                 filters={filters}
                 moviesList={moviesList}
                 roomsList={roomsList}
@@ -432,7 +403,7 @@ const StatisticsPage = () => {
                 moviesData={currentRequest ? moviesData : null}
                 loading={visibleLoading}
                 error={visibleError}
-                onRetry={() => fetchTabData(true)}
+                onRetry={refreshReports}
                 onSelectMovie={(id) => setSelectedMovieId(id)}
                 onPageChange={(p) => setFilters({ ...filters, page: p })}
                 onSearch={(term) => setFilters({ ...filters, search: term, page: 1 })}
@@ -448,20 +419,10 @@ const StatisticsPage = () => {
                 showtimesData={currentRequest ? showtimesData : null}
                 loading={visibleLoading}
                 error={visibleError}
-                onRetry={() => fetchTabData(true)}
+                onRetry={refreshReports}
                 onSelectShowtime={(id) => setSelectedShowtimeId(id)}
                 onPageChange={(p) => setFilters({ ...filters, page: p })}
                 onSearch={(term) => setFilters({ ...filters, search: term, page: 1 })}
-                onRoomFilter={(roomVal) =>
-                  setFilters({
-                    ...filters,
-                    roomId: roomVal,
-                    page: 1,
-                  })
-                }
-                rooms={roomsList}
-                roomId={filters.roomId}
-                roomType={filters.roomType}
                 currentStatus={filters.status || 'ALL'}
                 onStatusFilter={(st) => setFilters({ ...filters, status: st, page: 1 })}
               />

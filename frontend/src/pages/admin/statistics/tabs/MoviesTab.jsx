@@ -286,7 +286,7 @@ const MoviesTab = ({
           </div>
           {!moviesData?.hasExpenseData ? (
             <div>
-              <span className="text-xs font-bold text-amber-300">Lợi nhuận tạm tính</span>
+              <span className="text-xs font-bold text-amber-300">Chưa đủ dữ liệu tính lợi nhuận</span>
               <p className="text-[10px] text-slate-500 mt-1">Chưa ghi nhận chi phí kỳ này</p>
             </div>
           ) : rankings.topLoss ? (
@@ -747,15 +747,15 @@ const MoviesTab = ({
                         </td>
 
                         <td className="py-3 px-3 text-right text-rose-300 font-semibold">
-                          {m.directExpensesFormatted}
+                          {m.hasExpenseData ? m.directExpensesFormatted : '—'}
                         </td>
 
                         <td className="py-3 px-3 text-right text-amber-300 font-semibold">
-                          {m.allocatedExpensesFormatted}
+                          {m.hasExpenseData ? m.allocatedExpensesFormatted : '—'}
                         </td>
 
                         <td className="py-3 px-3 text-right font-bold text-rose-400">
-                          {m.totalExpensesFormatted}
+                          {m.hasExpenseData ? m.totalExpensesFormatted : '—'}
                         </td>
 
                         <td

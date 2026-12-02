@@ -50,10 +50,10 @@ async function reserveDelivery(email, now) {
 
 export async function generateAndSendEmailOtp({ email, type }) {
   if (!isOtpEmail(email) || !OTP_TYPES.includes(type)) throw new Error('Invalid OTP destination or purpose');
-  const user = process.env.EMAIL_USER?.trim();
-  const pass = process.env.EMAIL_PASS?.replace(/\s+/g, '');
-  if (!isOtpEmail(user) || user === 'your_email@gmail.com' || pass?.length !== 16 || !process.env.JWT_SECRET) {
-    console.error('[email-otp] SMTP configuration invalid');
+  const senderEmail = process.env.BREVO_SENDER_EMAIL?.trim();
+  const apiKey = process.env.BREVO_API_KEY?.trim();
+  if (!isOtpEmail(senderEmail) || !apiKey || !process.env.JWT_SECRET) {
+    console.error('[email-otp] Brevo configuration invalid');
     throw new OtpDeliveryError();
   }
 
@@ -78,20 +78,22 @@ export async function generateAndSendEmailOtp({ email, type }) {
       attempts: 0, verifiedAt: null, senderEmail: '', errorMessage: '',
       expiresAt,
     },
+    $unset: { smtpMessageId: 1, smtpResponse: 1, brevoMessageId: 1 },
   }, { upsert: true, runValidators: true });
 
+  let delivery;
   try {
-    await sendOtpEmail({ email: recipient, type, code, user, pass });
+    delivery = await sendOtpEmail({ email: recipient, type, code, senderEmail, apiKey });
   } catch (error) {
     const responseCode = Number.isInteger(error.responseCode) ? error.responseCode : null;
-    console.error('[email-otp] SMTP delivery failed', { category: error.code === 'EAUTH' ? 'auth' : 'transport', responseCode });
+    console.error('[email-otp] Brevo submission failed', { responseCode });
     await OtpVerification.updateOne({ _id: id, generation }, { $set: { status: 'EXPIRED' } });
     throw new OtpDeliveryError();
   }
 
   const delivered = await OtpVerification.updateOne(
     { _id: id, generation, expiresAt: { $gt: new Date() }, status: 'PENDING' },
-    { $set: { emailSent: true } },
+    { $set: { emailSent: true, ...delivery } },
   );
   if (!delivered.matchedCount) throw new OtpDeliveryError();
 }

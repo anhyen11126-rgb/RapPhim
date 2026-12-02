@@ -1,6 +1,4 @@
-import nodemailer from 'nodemailer';
-
-export async function sendOtpEmail({ email, type, code: otpCode, user, pass }) {
+export async function sendOtpEmail({ email, type, code: otpCode, senderEmail, apiKey }) {
   const subject =
     type === 'reset_password'
       ? "[D'AVENOR CINEMA] Mã OTP Khôi phục mật khẩu tài khoản"
@@ -48,23 +46,24 @@ export async function sendOtpEmail({ email, type, code: otpCode, user, pass }) {
     </div>
   `;
 
-
-  const transport = nodemailer.createTransport({
-    host: 'smtp.gmail.com',
-    port: 465,
-    secure: true,
-    connectionTimeout: 10000,
-    greetingTimeout: 10000,
-    socketTimeout: 15000,
-    auth: { user, pass },
+  const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    redirect: 'error',
+    signal: AbortSignal.timeout(15_000),
+    headers: { 'api-key': apiKey, 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({
+      sender: { name: "D'AVENOR CINEMA", email: senderEmail },
+      to: [{ email }],
+      subject,
+      htmlContent: htmlBody,
+    }),
   });
-  const info = await transport.sendMail({
-    from: { name: "D'AVENOR CINEMA", address: user },
-    to: { address: email, name: '' },
-    subject,
-    html: htmlBody,
-  });
-  if (!info.accepted.includes(email)) {
-    throw Object.assign(new Error('SMTP recipient rejected'), { code: 'EENVELOPE' });
+  if (response.status !== 201) {
+    throw Object.assign(new Error('Brevo rejected OTP email'), { responseCode: response.status });
   }
+  const result = await response.json();
+  if (typeof result?.messageId !== 'string' || !result.messageId.trim()) {
+    throw new Error('Brevo response has no message ID');
+  }
+  return { brevoMessageId: result.messageId };
 }

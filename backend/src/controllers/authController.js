@@ -372,7 +372,7 @@ export const sendEmailOtp = async (req, res) => {
     await generateAndSendEmailOtp({ email: cleanEmail, type });
     res.json({
       success: true,
-      message: 'Mã xác thực OTP đã được gửi qua email. Vui lòng kiểm tra hộp thư đến hoặc thư rác.',
+      message: 'Brevo đã tiếp nhận thư OTP để chuyển phát. Vui lòng kiểm tra hộp thư đến và thư rác.',
       emailSent: true,
     });
   } catch (error) {

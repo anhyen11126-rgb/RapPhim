@@ -9,12 +9,8 @@ const ShowtimesTab = ({
   onSelectShowtime,
   onPageChange,
   onSearch,
-  onRoomFilter,
   onStatusFilter,
   currentStatus = 'ALL',
-  rooms = [],
-  roomId = 'ALL',
-  roomType = 'ALL',
 }) => {
   const [searchInput, setSearchInput] = useState('');
 
@@ -46,14 +42,6 @@ const ShowtimesTab = ({
   const total = showtimesData?.total || 0;
   const page = showtimesData?.page || 1;
   const totalPages = showtimesData?.totalPages || 1;
-  const ROOM_OPTIONS = [
-    { value: 'ALL', label: 'Tất cả phòng' },
-    ...rooms.filter((room) => roomType === 'ALL' || room.roomType === roomType).map((room) => ({
-      value: room.id || room._id,
-      label: room.roomNumber ? `Phòng ${String(room.roomNumber).padStart(2, '0')}` : room.name,
-    })),
-  ];
-
   const STATUS_OPTIONS = [
     { value: 'ALL', label: 'Tất cả trạng thái' },
     { value: 'COMPLETED', label: 'Đã chiếu' },
@@ -66,12 +54,6 @@ const ShowtimesTab = ({
   const handleSearchSubmit = (e) => {
     e.preventDefault();
     if (onSearch) onSearch(searchInput);
-  };
-
-  const handleRoomChange = (roomVal) => {
-    if (onRoomFilter) {
-      onRoomFilter(roomVal);
-    }
   };
 
   const renderLifecycleBadge = (st) => {
@@ -130,22 +112,6 @@ const ShowtimesTab = ({
               className="bg-transparent text-white font-semibold outline-none cursor-pointer text-xs"
             >
               {STATUS_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value} className="bg-[var(--bg-secondary)] text-white">
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex items-center space-x-1.5 bg-[var(--bg-surface)] border border-slate-700 rounded-xl px-3 py-1.5 text-xs">
-            <span className="text-slate-400">Phòng:</span>
-            <select
-              aria-label="Phòng trong danh sách suất chiếu"
-              value={roomId}
-              onChange={(e) => handleRoomChange(e.target.value)}
-              className="bg-transparent text-white font-semibold outline-none cursor-pointer text-xs max-w-[200px] truncate"
-            >
-              {ROOM_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value} className="bg-[var(--bg-secondary)] text-white">
                   {opt.label}
                 </option>

@@ -1206,9 +1206,9 @@ test('STAT-T01..T06 and T08: historical periods, revenue, refunds, seat scope, e
 
   const noCost = await statistics.getRevenueStats(nov);
   assert.equal(noCost.metrics.hasExpenseData, false);
-  assert.equal(noCost.metrics.profitKnown, true);
-  assert.equal(noCost.metrics.profit, 200);
-  assert.equal(noCost.metrics.profitMargin, 100);
+  assert.equal(noCost.metrics.profitKnown, false);
+  assert.equal(noCost.metrics.profit, null);
+  assert.equal(noCost.metrics.profitMargin, null);
   assert.equal(noCost.metrics.roi, null);
   const octoberRevenue = await statistics.getRevenueStats(oct);
   assert.equal(octoberRevenue.metrics.netRevenue, 100);
@@ -1328,6 +1328,27 @@ test('STAT-T01..T06 and T08: historical periods, revenue, refunds, seat scope, e
   const expenseResponse = await request('/admin/statistics/expenses?' + new URLSearchParams(scope), { account: admin });
   assert.equal(expenseResponse.status, 200);
   assert.equal(expenseResponse.data.data.allocatedSummary.totalAmount, revenue.metrics.totalExpenses);
+  const catalog = await statistics.getPeriodFilterMovies({ ...scope, roomId: 'ALL' });
+  assert.ok(catalog.showtimes.some(item => item.id === bookedSlot.id && item.roomId === fixtureRoom.id && item.movieId === reportMovie.id));
+  assert.ok(catalog.showtimes.some(item => item.id === emptySlot.id && item.movieId === otherMovie.id));
+  const exactScope = { ...scope, showtimeId: bookedSlot.id };
+  for (const report of [await statistics.getOverviewStats(exactScope), await statistics.getRevenueStats(exactScope)]) {
+    const chart = report.revenueChartData;
+    assert.equal(chart.reduce((sum, day) => sum + day.netRevenue, 0), 200);
+    assert.equal(chart.reduce((sum, day) => sum + day.verifiedRevenue, 0), 200);
+    assert.equal(chart.reduce((sum, day) => sum + day.simulatedRevenue, 0), 0);
+    assert.equal(chart.find(day => day.fullDate === '03/11/2026').netRevenue, 0);
+  }
+  const conflictingScope = { ...scope, showtimeId: emptySlot.id };
+  assert.equal((await statistics.getShowtimesStats(conflictingScope)).total, 0);
+  assert.equal((await statistics.getRevenueStats(conflictingScope)).metrics.netRevenue, 0);
+  assert.equal((await statistics.getRevenueStats(conflictingScope)).metrics.hasExpenseData, false);
+  assert.match((await statistics.exportStatistics('revenue', conflictingScope)).content, /Doanh thu thuần,0/);
+  const futureDate = '2099-12-01T09:00:00+07:00';
+  await Booking.collection.insertOne(order('P02-FUTURE', futureDate, { totalAmount: 200000 }));
+  const future = await statistics.getRevenueStats({ ...scope, month: 12, year: 2099 });
+  assert.equal(future.metrics.netRevenue, 0);
+  assert.ok(future.revenueChartData.every(day => day.status === 'FUTURE' && day.netRevenue === null));
   for (const endpoint of ['filter-movies', 'customers', 'reviews']) {
     const response = await request('/admin/statistics/' + endpoint + '?' + new URLSearchParams(scope), { account: admin });
     assert.equal(response.status, 200, endpoint);

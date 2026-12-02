@@ -305,10 +305,10 @@ const RevenueTab = ({
         <div className="p-4 rounded-2xl bg-amber-950/30 border border-amber-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
           <div className="space-y-0.5">
             <strong className="text-amber-300 block">
-              ⚠️ Lợi nhuận tạm tính theo chi phí đã ghi nhận trong kỳ {data.timeRangeLabel}
+              ⚠️ Chưa đủ dữ liệu tính lợi nhuận trong kỳ {data.timeRangeLabel}
             </strong>
             <span className="text-slate-300">
-              Hệ thống hiện chưa có khoản chi phí bản quyền phim hoặc chi phí vận hành nào trong kỳ này. Số hiển thị là tạm tính. Hãy nhập chi phí thực tế để hoàn thiện báo cáo.
+              Chưa có chứng từ chi phí trong phạm vi báo cáo này.
             </span>
           </div>
           <button
@@ -690,11 +690,11 @@ const RevenueTab = ({
                       <td className="py-3 px-3 text-right text-slate-300">{formatCurrency(mv.ticketRevenue || 0)}</td>
                       <td className="py-3 px-3 text-right text-amber-300">{formatCurrency(mv.concessionRevenue || 0)}</td>
                       <td className="py-3 px-3 text-right font-bold text-white">{formatCurrency(mv.netRevenue || 0)}</td>
-                      <td className="py-3 px-3 text-right text-rose-300">{formatCurrency(mv.directExpenses || 0)}</td>
+                      <td className="py-3 px-3 text-right text-rose-300">{mv.hasExpenseData ? formatCurrency(mv.directExpenses) : '—'}</td>
                       <td className="py-3 px-3 text-right text-amber-300">
-                        {formatCurrency(mv.allocatedOperationalCost || 0)}
+                        {mv.hasExpenseData ? formatCurrency(mv.allocatedOperationalCost) : '—'}
                       </td>
-                      <td className="py-3 px-3 text-right font-bold text-rose-400">{formatCurrency(mv.totalCost || 0)}</td>
+                      <td className="py-3 px-3 text-right font-bold text-rose-400">{mv.hasExpenseData ? formatCurrency(mv.totalCost) : '—'}</td>
                       <td
                         className={`py-3 px-3 text-right font-black ${
                           !mv.hasExpenseData
@@ -704,7 +704,7 @@ const RevenueTab = ({
                             : 'text-rose-400'
                         }`}
                       >
-                        {formatCurrency(mv.profit)}
+                        {mv.profit == null ? '—' : formatCurrency(mv.profit)}
                       </td>
                       <td className="py-3 px-2 text-center font-bold">
                         {mv.profitMargin != null ? `${mv.profitMargin}%` : '—'}
@@ -850,7 +850,7 @@ const RevenueTab = ({
                         {m.formattedRevenue}
                       </td>
                       <td className="py-3.5 px-4 text-right text-rose-400 font-semibold">
-                        {m.formattedExpenses}
+                        {m.hasExpenseData ? m.formattedExpenses : '—'}
                       </td>
                       <td
                         className={`py-3.5 px-4 text-right font-black ${

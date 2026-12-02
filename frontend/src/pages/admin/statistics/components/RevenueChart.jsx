@@ -146,13 +146,14 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
   const [width, setWidth] = useState(0);
   const [firstDay, setFirstDay] = useState(null);
   const [chartStyle, setChartStyle] = useState('line');
+  const [seriesMode, setSeriesMode] = useState('category');
   const svgRef = useRef(null);
   const viewportRef = useRef(null);
   const dragRef = useRef(null);
   const gradientId = useId();
   const isFuturePeriod = data.length > 0 && data.every((day) => day.status === 'FUTURE');
   const showChart = !loading && data.length > 0 && !isFuturePeriod;
-  const visibleCount = Math.max(4, Math.floor((Math.min(width || 600, 760) - 60) / 35));
+  const visibleCount = Math.max(4, Math.floor((Math.min(width || 600, 760) - 60) / (chartStyle === 'bar' ? 47 : 35)));
   const maxStart = Math.max(0, data.length - visibleCount);
   const storedStart = firstDay == null ? -1 : data.findIndex((day) => dayKey(day) === firstDay);
   const start = storedStart < 0 ? maxStart : Math.min(storedStart, maxStart);
@@ -232,12 +233,14 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
   const BASE_Y = PAD_TOP + PLOT_HEIGHT;
 
   const maxDataVal = data.reduce((max, day) => Math.max(
-    max, day.ticketRevenue ?? 0, day.concessionRevenue ?? 0, (day.netRevenue ?? 0) * 0.85,
+    max, day.netRevenue ?? 0, day.ticketRevenue ?? 0, day.concessionRevenue ?? 0,
     showExpenseOverlay && hasExpensePoint(day) ? day.expense : 0
   ), 0);
   const { maxDomain, ticks: yTicks } = computeYAxisScale(maxDataVal);
 
-  const getX = (idx) => visibleData.length <= 1
+  const dayWidth = PLOT_WIDTH / visibleData.length;
+  const barWidth = Math.min(26, dayWidth * 0.34);
+  const getX = (idx) => chartStyle === 'bar' ? PAD_LEFT + (idx + 0.5) * dayWidth : visibleData.length <= 1
     ? PAD_LEFT + PLOT_WIDTH / 2
     : PAD_LEFT + (idx / (visibleData.length - 1)) * PLOT_WIDTH;
 
@@ -250,10 +253,17 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
     day.status !== 'FUTURE' && hasValue(day[field])
       ? { x: getX(index), y: getY(day[field]) }
       : null);
-  const ticketPoints = getPoints('ticketRevenue');
-  const comboPoints = getPoints('concessionRevenue');
+  const byPayment = seriesMode === 'payment';
+  const ticketPoints = getPoints(byPayment ? 'verifiedRevenue' : 'ticketRevenue');
+  const comboPoints = getPoints(byPayment ? 'simulatedRevenue' : 'concessionRevenue');
   const ticket = buildSeries(ticketPoints, BASE_Y);
   const combo = buildSeries(comboPoints, BASE_Y);
+  const netPoints = getPoints('netRevenue');
+  const totals = data.reduce((sum, day) => day.status === 'FUTURE' ? sum : ({
+    net: sum.net + (day.netRevenue ?? 0),
+    verified: sum.verified + (day.verifiedRevenue ?? 0),
+    simulated: sum.simulated + (day.simulatedRevenue ?? 0),
+  }), { net: 0, verified: 0, simulated: 0 });
   const tickStep = Math.max(1, Math.ceil(visibleData.length / Math.max(3, Math.floor((width || 600) / 48))));
   const xTickIndices = visibleData.map((_, index) => index).filter((index) =>
     index === visibleData.length - 1 ||
@@ -275,7 +285,8 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
     const inset = (rect.width - SVG_WIDTH * scale) / 2;
     const position = (event.clientX - rect.left - inset) / scale;
     const ratio = Math.max(0, Math.min(1, (position - PAD_LEFT) / PLOT_WIDTH));
-    setHoverIndex(Math.round(ratio * (visibleData.length - 1)));
+    setHoverIndex(chartStyle === 'bar' ? Math.min(visibleData.length - 1, Math.floor(ratio * visibleData.length))
+      : Math.round(ratio * (visibleData.length - 1)));
   };
 
   const endDrag = (event) => {
@@ -287,7 +298,12 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
 
   return (
     <div className="space-y-1 select-none" data-expense-overlay={showExpenseOverlay ? 'true' : 'false'}>
-      <div className="flex justify-end gap-2 text-xs text-slate-300">
+      <div className="flex flex-wrap justify-end gap-2 text-xs text-slate-300">
+        <select aria-label="Nhóm doanh thu" value={seriesMode} onChange={event => setSeriesMode(event.target.value)}
+          className="mr-auto rounded-md border border-slate-700 bg-[var(--bg-secondary)] px-2 py-1">
+          <option value="category">Vé / Combo</option>
+          <option value="payment">Xác minh / Mô phỏng</option>
+        </select>
         <button type="button" aria-pressed={chartStyle === 'line'} onClick={() => setChartStyle('line')}>Đường</button>
         <button type="button" aria-pressed={chartStyle === 'bar'} onClick={() => setChartStyle('bar')}>Cột</button>
       </div>
@@ -358,20 +374,22 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
           {chartStyle === 'bar' && [ticketPoints, comboPoints].map((points, series) =>
             points.map((point, index) => {
               if (!point) return null;
-              const rawHeight = BASE_Y - point.y;
-              const visibleHeight = point.value > 0 ? Math.max(4, rawHeight) : rawHeight;
-              const barY = BASE_Y - visibleHeight;
+              const height = BASE_Y - point.y;
+              if (!height) return null;
               return (
                 <rect
                   key={`${series}-${index}`}
-                  x={point.x + (series ? 1 : -8)}
-                  y={barY}
-                  width={7}
-                  height={visibleHeight}
+                  x={point.x + (series ? 2 : -barWidth - 2)}
+                  y={point.y}
+                  width={barWidth}
+                  height={height}
+                  rx="2"
                   fill={series ? '#F59E0B' : '#A855F7'}
                 />
               );
             }))}
+          <path d={buildSeries(netPoints, BASE_Y).line} fill="none" stroke="#67E8F9"
+            strokeWidth="1.6" strokeDasharray="4 4" pointerEvents="none" />
           {chartStyle === 'line' && ticket.area && <path d={ticket.area} fill={`url(#${gradientId}-ticket)`} />}
 
           {/* Vùng Area nhẹ dưới đường Doanh thu combo */}
@@ -520,9 +538,11 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-0.5 text-slate-400">
                 <span>Đã xác minh: <strong className="text-white">{formatAmount(hoveredItem.verifiedRevenue)}</strong></span>
                 <span>Mô phỏng: <strong className="text-white">{formatAmount(hoveredItem.simulatedRevenue)}</strong></span>
+                {hoveredItem.unclassifiedRevenue > 0 && <span>Chưa phân loại: <strong className="text-white">{formatAmount(hoveredItem.unclassifiedRevenue)}</strong></span>}
                 {showExpenseOverlay && <span>Chi phí: <strong className="text-white">
                   {hasExpensePoint(hoveredItem) ? formatExactCurrency(hoveredItem.expense) : 'Chưa ghi nhận chứng từ'}
                 </strong></span>}
+                {showExpenseOverlay && <span>Lợi nhuận: <strong className="text-white">{formatAmount(hoveredItem.profit)}</strong></span>}
                 <span>Số vé đã bán: <strong className="text-cyan-300">{hasValue(hoveredItem.tickets) ? `${formatNumber(hoveredItem.tickets)} vé` : '—'}</strong></span>
                 <span>Số đơn hợp lệ: <strong className="text-white">{hasValue(hoveredItem.orders) ? `${formatNumber(hoveredItem.orders)} đơn` : '—'}</strong></span>
               </div>
@@ -551,17 +571,17 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
         <div className="flex flex-wrap items-center gap-5">
           <span className="flex items-center space-x-2">
             <span className="w-3 h-1 rounded-full bg-purple-400 inline-block"></span>
-            <span className="text-slate-300 font-medium">Doanh thu vé xem phim</span>
+            <span className="text-slate-300 font-medium">{byPayment ? 'Đã xác minh' : 'Doanh thu vé xem phim'}</span>
           </span>
           <span className="flex items-center space-x-2">
             <span className="w-3 h-1 rounded-full bg-amber-400 inline-block"></span>
-            <span className="text-slate-300 font-medium">Doanh thu bắp nước & Combo</span>
+            <span className="text-slate-300 font-medium">{byPayment ? 'Mô phỏng' : 'Doanh thu bắp nước & Combo'}</span>
           </span>
         </div>
         {showExpenseOverlay && data.some(hasExpensePoint) &&
           <span className="text-slate-300">▪ Chi phí đã ghi nhận</span>}
         <span className="text-[11px] text-slate-500">
-          Đơn vị: VND
+          Tổng kỳ {formatAmount(totals.net)} · Xác minh {formatAmount(totals.verified)} · Mô phỏng {formatAmount(totals.simulated)}
         </span>
       </div>
     </div>

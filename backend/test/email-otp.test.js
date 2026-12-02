@@ -1,61 +1,25 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import net from 'node:net';
 import { after, before, test } from 'node:test';
 import express from 'express';
 import mongoose from 'mongoose';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
-import nodemailer from 'nodemailer';
 import OtpSendLimit from '../src/models/OtpSendLimit.js';
 import OtpVerification from '../src/models/OtpVerification.js';
 import SocialLoginGrant from '../src/models/SocialLoginGrant.js';
 import User from '../src/models/User.js';
 import authRoutes from '../src/routes/authRoutes.js';
 
-let mongo, http, smtp, base;
+let mongo, http, base;
 let rejectDelivery = false;
 const messages = [];
-
-function smtpConnection(socket) {
-  let buffer = '';
-  let data = null;
-  socket.setEncoding('utf8');
-  socket.write('220 loopback test SMTP\r\n');
-  socket.on('data', chunk => {
-    buffer += chunk;
-    const lines = buffer.split('\r\n');
-    buffer = lines.pop();
-    for (const line of lines) {
-      if (data !== null) {
-        if (line === '.') {
-          messages.push(data);
-          data = null;
-          socket.write('250 message accepted\r\n');
-        } else {
-          data += line + '\n';
-        }
-      } else if (line.startsWith('EHLO ')) {
-        socket.write('250 loopback\r\n');
-      } else if (line.startsWith('RCPT TO:') && rejectDelivery) {
-        socket.write('550 recipient rejected\r\n');
-      } else if (line === 'DATA') {
-        data = '';
-        socket.write('354 send message\r\n');
-      } else if (line === 'QUIT') {
-        socket.end('221 goodbye\r\n');
-      } else {
-        socket.write('250 OK\r\n');
-      }
-    }
-  });
-}
 
 before(async t => {
   Object.assign(process.env, {
     JWT_SECRET: 'isolated-otp-test-key',
-    EMAIL_USER: 'sender@example.invalid',
-    EMAIL_PASS: 'fixture-mail-key',
+    BREVO_SENDER_EMAIL: 'sender@example.invalid',
+    BREVO_API_KEY: 'fixture-mail-key',
     SOCIAL_AUTH_API_ORIGIN: 'http://localhost:5000',
     SOCIAL_AUTH_FRONTEND_ORIGIN: 'http://localhost:5173',
     GOOGLE_CLIENT_ID: 'test-oauth-client',
@@ -64,12 +28,17 @@ before(async t => {
   mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
   await mongoose.connect(mongo.getUri('davenor_email_otp_test'));
   await Promise.all([OtpVerification.init(), OtpSendLimit.init(), SocialLoginGrant.init(), User.init()]);
-  smtp = net.createServer(smtpConnection).listen(0, '127.0.0.1');
-  await once(smtp, 'listening');
-  const createTransport = nodemailer.createTransport;
-  t.mock.method(nodemailer, 'createTransport', options => {
-    assert.equal(options.secure, true);
-    return createTransport({ host: '127.0.0.1', port: smtp.address().port, ignoreTLS: true });
+  const realFetch = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', (url, options) => {
+    if (url !== 'https://api.brevo.com/v3/smtp/email') return realFetch(url, options);
+    assert.equal(options.method, 'POST');
+    assert.equal(options.headers['api-key'], 'fixture-mail-key');
+    const payload = JSON.parse(options.body);
+    assert.equal(payload.sender.email, 'sender@example.invalid');
+    assert.equal(payload.to.length, 1);
+    if (rejectDelivery) return new Response(null, { status: 403 });
+    messages.push(payload);
+    return Response.json({ messageId: '<fixture-' + messages.length + '@example.invalid>' }, { status: 201 });
   });
   http = express().set('trust proxy', 'loopback').use(express.json()).use('/auth', authRoutes).listen(0, '127.0.0.1');
   await once(http, 'listening');
@@ -77,9 +46,7 @@ before(async t => {
 });
 
 after(async () => {
-  for (const server of [http, smtp]) {
-    if (server) await new Promise(resolve => server.close(resolve));
-  }
+  if (http) await new Promise(resolve => http.close(resolve));
   await mongoose.disconnect();
   await mongo?.stop();
 });
@@ -99,8 +66,8 @@ async function post(path, body) {
 const send = (email, type) => post('/send-email-otp', { email, type });
 const verify = (email, otp, type) => post('/verify-email-otp', { email, otp, type });
 function deliveredCode() {
-  const otp = messages.at(-1)?.match(/(?<=\n)\s*(\d{6})\s*(?=\n)/)?.[1];
-  assert.ok(otp, 'SMTP message contains a six-digit OTP');
+  const otp = messages.at(-1)?.htmlContent.match(/(?<=\n)\s*(\d{6})\s*(?=\n)/)?.[1];
+  assert.ok(otp, 'Brevo message contains a six-digit OTP');
   return otp;
 }
 
@@ -115,8 +82,11 @@ test('registration delivers one email, checks the code and consumes the OTP once
   assert.equal(messages.length, beforeCount + 1);
   const otp = deliveredCode();
   assert.equal(sends.some(result => JSON.stringify(result.body).includes(otp)), false);
-  const record = await OtpVerification.findOne({ email: registerEmail }).select('+code');
+  const record = await OtpVerification.findOne({ email: registerEmail }).select('+code +brevoMessageId');
   assert.equal(record.code === otp, false);
+  assert.ok(record.brevoMessageId);
+  assert.equal(messages.at(-1).to[0].email, registerEmail);
+  assert.equal(sends.some(result => JSON.stringify(result.body).includes(record.brevoMessageId)), false);
   assert.equal(await OtpVerification.countDocuments({ email: registerEmail }), 1);
   assert.equal((await verify(registerEmail, '000000')).status, 400);
   assert.equal((await verify(registerEmail, otp, 'reset_password')).status, 400);
@@ -178,7 +148,7 @@ test('social enrollment uses the emailed OTP and preserves the customer role', a
   assert.equal((await complete('enroll', { phone, otp })).status, 400);
 });
 
-test('SMTP refusal and DB errors fail closed without a second delivery attempt', async t => {
+test('Brevo refusal and DB errors fail closed without a second delivery attempt', async t => {
   const email = 'rejected@example.invalid';
   rejectDelivery = true;
   try {

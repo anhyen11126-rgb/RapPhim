@@ -38,7 +38,19 @@ export const getExpenses = async (req, res) => {
     }
 
     const { match } = await statisticsService.buildShowtimeFilter(req.query);
-    Object.assign(query, match);
+    const entries = period ? await statisticsService.findExpensesInPeriod({
+      start: period.start, end: period.end, match,
+    }) : null;
+    if (entries) {
+      query._id = { $in: entries.map(entry => entry._id) };
+    } else {
+      const { _id: showtimeId, ...entityMatch } = match;
+      Object.assign(query, entityMatch);
+      if (showtimeId) {
+        const scoped = statisticsService.scopeExpenses(await statisticsService.loadExpenseAllocation(), match);
+        query._id = { $in: scoped.map(entry => entry._id) };
+      }
+    }
     if (type && type !== 'ALL') {
       query.type = type;
     }
@@ -110,10 +122,7 @@ export const getExpenses = async (req, res) => {
 
     const summary = aggregateSummary[0] || { totalAmount: 0, directAmount: 0, sharedAmount: 0 };
     let allocatedSummary = null;
-    if (period) {
-      const entries = await statisticsService.findExpensesInPeriod({
-        start: period.start, end: period.end, match,
-      });
+    if (entries) {
       const selected = entries.filter((entry) =>
         (!query.type || entry.type === query.type) &&
         (!search.trim() || [entry.title, entry.costCode, entry.notes].some(

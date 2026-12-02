@@ -37,6 +37,7 @@ const AuthPage = ({ initialMode = 'login' }) => {
   const [socialFlow, setSocialFlow] = useState(null);
   const [socialBusy, setSocialBusy] = useState(false);
   const [socialOtpSent, setSocialOtpSent] = useState(false);
+  const [socialCountdown, setSocialCountdown] = useState(0);
   const [socialError, setSocialError] = useState('');
   const socialReturnHandled = useRef(false);
   const [passwordStrength, setPasswordStrength] = useState(null);
@@ -181,19 +182,28 @@ const AuthPage = ({ initialMode = 'login' }) => {
     }
   };
 
-  const handleSocialEnrollment = async (event) => {
+  useEffect(() => {
+    if (!socialOtpSent || socialCountdown === 0) return;
+    const timer = setTimeout(() => setSocialCountdown(value => value - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [socialOtpSent, socialCountdown]);
+
+  const handleSocialEnrollment = async (event, resend = false) => {
     event.preventDefault();
-    if (socialBusy) return;
-    const fields = new FormData(event.currentTarget);
+    if (socialBusy || (resend && socialCountdown > 0)) return;
+    const fields = new FormData(resend ? event.currentTarget.form : event.currentTarget);
     setSocialBusy(true);
     setSocialError('');
     try {
       const data = await socialRequest('/complete', {
         code: socialFlow.code, verifier: socialFlow.verifier, rememberMe: socialFlow.rememberMe,
-        action: socialOtpSent ? 'enroll' : 'send-otp', phone: fields.get('phone'), otp: fields.get('otp'),
+        action: socialOtpSent && !resend ? 'enroll' : 'send-otp', phone: fields.get('phone'), otp: fields.get('otp'),
       });
       if (data.token) finishSocialLogin(data, socialFlow);
-      else setSocialOtpSent(true);
+      else {
+        setSocialOtpSent(true);
+        setSocialCountdown(60);
+      }
     } catch (error) {
       setSocialError(error.message);
     } finally {
@@ -359,11 +369,14 @@ const AuthPage = ({ initialMode = 'login' }) => {
       });
 
       setForgotStep(2);
-      setForgotCountdown(30);
+      setForgotCountdown(60);
       setForgotOtpInput('');
       setForgotError('');
-      setForgotSuccess(res.data?.message || `Mã xác thực OTP đã được gửi đến hộp thư: ${emailTrim}`);
+      setForgotSuccess(res.data?.message || 'Brevo đã tiếp nhận thư OTP để chuyển phát. Vui lòng kiểm tra hộp thư đến và thư rác.');
     } catch (err) {
+      if (err.response?.status === 429 && forgotStep === 2) {
+        setForgotCountdown(Math.max(60, Number(err.response.headers?.['retry-after']) || 0));
+      }
       setForgotError(err.response?.data?.message || 'Không thể gửi mã OTP. Vui lòng thử lại.');
     } finally {
       setForgotLoading(false);
@@ -494,11 +507,17 @@ const AuthPage = ({ initialMode = 'login' }) => {
 
       setRegisterForm(registerForm);
       setRegisterOtpInput('');
-      setRegisterCountdown(30);
+      setRegisterCountdown(60);
       setRegisterOtpError('');
       setShowRegisterOtpModal(true);
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'Không thể gửi mã OTP. Vui lòng thử lại.');
+      const message = err.response?.data?.message || 'Không thể gửi mã OTP. Vui lòng thử lại.';
+      if (showRegisterOtpModal) {
+        setRegisterOtpError(message);
+        if (err.response?.status === 429) {
+          setRegisterCountdown(Math.max(60, Number(err.response.headers?.['retry-after']) || 0));
+        }
+      } else setErrorMsg(message);
     } finally {
       setLoading(false);
     }
@@ -677,6 +696,10 @@ const AuthPage = ({ initialMode = 'login' }) => {
             <AuthField icon={Phone} label="Số điện thoại" type="tel" name="phone" autoComplete="tel" />
             {socialOtpSent && <AuthField icon={KeyRound} label="Mã OTP" name="otp" autoComplete="one-time-code"
               inputMode="numeric" pattern="[0-9]{6}" maxLength={6} />}
+            {socialOtpSent && <button className="auth-link" type="button" disabled={socialCountdown > 0 || socialBusy}
+              onClick={event => handleSocialEnrollment(event, true)}>
+              {socialCountdown > 0 ? 'Gửi lại sau ' + socialCountdown + ' giây' : 'Gửi lại mã'}
+            </button>}
             <AuthSubmit busy={socialBusy}>{socialOtpSent ? 'Xác minh và đăng nhập' : 'Gửi mã xác minh'}</AuthSubmit>
           </form>
         </AuthDialog>
@@ -733,7 +756,7 @@ const AuthPage = ({ initialMode = 'login' }) => {
           setRegisterForm({});
           setShowRegisterOtpModal(false);
         }}>
-          <p className="auth-intro">Nhập mã gồm 6 chữ số đã gửi tới <strong>{registerForm.email}</strong>.</p>
+          <p className="auth-intro">Brevo đã tiếp nhận thư OTP cho <strong>{registerForm.email}</strong>. Kiểm tra hộp thư đến và thư rác.</p>
           <AuthMessage error={registerOtpError} />
           <form className="auth-form" method="post" onSubmit={handleConfirmRegisterOtp}>
             <AuthField label="Mã OTP" icon={KeyRound} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6}
