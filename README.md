@@ -1,58 +1,39 @@
-# 🎬 MovieTix - Cinema Management & AI Assistant (RAG)
+# D’AVENOR CINEMA
 
-> Hệ thống quản lý rạp chiếu phim tích hợp Trợ lý ảo AI ứng dụng công nghệ RAG (Retrieval-Augmented Generation).
+Ứng dụng đặt vé và quản lý rạp chiếu phim. Frontend dùng React, Vite và Axios. Backend dùng Node.js, Express và Mongoose với MongoDB.
 
----
+## Rạp và đặt vé
 
-## 🏗️ Kiến trúc & Công nghệ (Tech Stack)
+- Cinema Flagship có 9 phòng, gồm 3 IMAX Laser, 3 Dolby Atmos và 3 Gold Class. Mỗi phòng có 88 ghế, với hai hạng STANDARD và VIP PRIME (mã `VIP` trong dữ liệu).
+- Chọn ghế không tạo khóa giữ ghế tạm. Backend tính giá và kiểm tra ghế khi checkout, sau đó dùng transaction để lưu đơn và cập nhật ghế.
+- Backend mở bán suất chưa bắt đầu thuộc tháng hiện tại theo giờ Việt Nam. Mở bán trước 168 giờ là quy tắc đang được xem xét cho phiên bản sau.
+- OTP qua email dùng Brevo.
+- Bản CDIO được phê duyệt dùng checkout `SIMULATED`. Đơn và doanh thu mô phỏng có phân loại riêng với giao dịch đã xác minh. VNPay Sandbox dùng môi trường và database riêng.
 
-* **Frontend:** React (Vite), Tailwind CSS v4, React Router DOM, Axios, Lucide Icons.
-* **Backend:** Node.js, Express.js, Prisma ORM (SQLite / PostgreSQL / MySQL), JWT, Bcrypt.
-* **AI Engine:** Google Gemini API (`gemini-1.5-flash`) + RAG Pipeline thời gian thực + Fallback Engine.
+## Chạy dự án trên máy phát triển
 
----
+Dùng Node.js 24. Từ thư mục gốc, cài dependency và thiết lập Git hook của repo.
 
-## 🚀 Hướng dẫn khởi chạy dự án
+```sh
+npm ci --prefix backend
+npm ci --prefix frontend
+git config --local core.hooksPath .githooks
+```
 
-### 1. Khởi động Backend (Port 5000)
-Mở cửa sổ Terminal 1:
-```bash
-cd movietix-project/backend
+Dùng [backend/.env.example](backend/.env.example) để đối chiếu cấu hình backend. Cung cấp `MONGODB_URI` và `JWT_SECRET` qua cấu hình cục bộ của backend. Để gửi OTP, đặt `BREVO_API_KEY` và `BREVO_SENDER_EMAIL` với địa chỉ gửi đã xác minh. Giữ toàn bộ giá trị thông tin xác thực ngoài Git.
+
+Lệnh chạy chung dành cho bản CDIO đã được duyệt. Nó kiểm tra backend ở chế độ `LIVE`, database `movietix_db` và checkout `SIMULATED`. Cấu hình cục bộ tương ứng dùng `DB_MODE=LIVE`, `PAYMENT_MODE=simulated` và `BOOKING_SIMULATION_ENABLED=true`.
+
+```sh
 npm run dev
 ```
-* Backend sẽ chạy tại: `http://localhost:5000`
-* Kiểm tra API sức khỏe hệ thống: `http://localhost:5000/api/health`
 
-*(Tùy chọn) Thêm Gemini API Key:* Mở file `backend/.env` và dán API key của bạn vào:
-```env
-GEMINI_API_KEY="YOUR_GEMINI_API_KEY"
-```
+Mở frontend tại `http://localhost:5173`. Kiểm tra backend và kết nối database tại `http://localhost:5000/api/health`. Khi cần chạy riêng, dùng `npm run dev` trong từng thư mục `backend/` và `frontend/`. Frontend mặc định gọi `http://localhost:5000/api` và đọc `VITE_API_URL` khi cần trỏ đến API khác.
 
-### 2. Khởi động Frontend (Port 5173)
-Mở cửa sổ Terminal 2:
-```bash
-cd movietix-project/frontend
-npm run dev
-```
-* Truy cập ứng dụng tại: `http://localhost:5173`
+## Tài liệu
 
----
-
-## 📱 Danh sách 10 Màn hình & Đường dẫn (Routes)
-
-### Cụm màn hình Khách hàng (Client Portal):
-1. **Màn hình 1 - Trang chủ (`/`):** Banner, tìm kiếm phim, danh sách phim đang chiếu từ DB.
-2. **Màn hình 2 - Chi tiết phim (`/movie/:id`):** Thông tin phim, trailer, lịch chiếu & phòng chiếu hôm nay.
-3. **Màn hình 3 - Chọn ghế (`/booking/seat/:showtimeId`):** Sơ đồ ma trận 48 ghế thời gian thực (ghế thường, ghế VIP, ghế đã đặt), cơ chế khóa ghế 5 phút chống trùng vé.
-4. **Màn hình 4 - Thanh toán (`/checkout`):** Chọn combo bắp nước, nhập thông tin liên hệ, phương thức thanh toán.
-5. **Màn hình 5 - Vé điện tử (`/booking-success`):** Xuất vé điện tử QR Code động theo mã vé `#MTX...`.
-6. **Màn hình 6 - Chatbot AI nổi (Góc phải màn hình):** Trợ lý ảo RAG đọc trực tiếp dữ liệu từ Database, tư vấn giờ chiếu, giá vé, số ghế trống kèm **nút bấm đặt vé trực tiếp**.
-
-### Cụm màn hình Quản trị viên (Admin Portal):
-7. **Màn hình 7 - Đăng nhập Admin (`/admin/login`):**
-   * **Email:** `admin@movietix.vn`
-   * **Mật khẩu:** `admin123`
-8. **Màn hình 8 - Bảng điều khiển (`/admin/dashboard`):** Thống kê tổng doanh thu, số vé bán, danh sách giao dịch mới nhất.
-9. **Màn hình 9 - Quản lý Phim & Suất chiếu (`/admin/movies`):** Thêm phim mới, xóa phim, mở suất chiếu mới (tự động sinh 48 ghế).
-10. **Màn hình 10 - Quản lý Đặt vé (`/admin/bookings`):** Tra cứu toàn bộ đơn đặt vé theo mã vé, SĐT, tên khách hàng.
+- [Quy tắc làm việc và kiểm thử](AGENTS.md)
+- [Xác minh Admin](docs/admin-verification.md)
+- [Báo cáo tích hợp nhánh](docs/MERGE_INTEGRATION_REPORT.md)
+- [Báo cáo triển khai và nghiệm thu](docs/reports/)
 

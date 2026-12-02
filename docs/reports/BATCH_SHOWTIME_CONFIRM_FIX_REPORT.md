@@ -1,8 +1,10 @@
 # BÁO CÁO KHẮC PHỤC & TỐI ƯU HÓA XÁC NHẬN XẾP LỊCH CHIẾU HÀNG LOẠT – D’AVENOR CINEMA
 
+> Báo cáo lịch sử tại thời điểm triển khai hoặc nghiệm thu. Quy tắc, cấu hình và kết quả đo phản ánh phiên bản được báo cáo.
+
 - **Dự án:** D’AVENOR CINEMA (`movietix-project`)
 - **Trang & API:** `/admin/showtimes` — `POST /api/admin/showtimes/schedule-batch`
-- **Căn cứ triển khai:** Báo cáo kiểm toán [BATCH_SHOWTIME_CONFIRM_ERROR_AUDIT.md](file:///d:/CDIO/movietix-project/BATCH_SHOWTIME_CONFIRM_ERROR_AUDIT.md)
+- **Căn cứ triển khai:** Báo cáo kiểm toán [Bằng chứng tái hiện](#bằng-chứng-tái-hiện-trước-khi-sửa)
 
 ---
 
@@ -21,9 +23,9 @@
 
 ## 2. DANH SÁCH FILE ĐÃ SỬA
 
-1. [backend/src/models/ShowtimeSeat.js](file:///d:/CDIO/movietix-project/backend/src/models/ShowtimeSeat.js#L83-L88):
+1. [backend/src/models/ShowtimeSeat.js](../../backend/src/models/ShowtimeSeat.js#L83-L88):
    - Bổ sung compound index `showtimeSeatSchema.index({ roomId: 1, showtimeId: 1 });`, giữ nguyên unique index `{ showtimeId: 1, seatNumber: 1 }` và các index hiện có.
-2. [backend/src/controllers/adminController.js](file:///d:/CDIO/movietix-project/backend/src/controllers/adminController.js#L270-L418) & [dòng 1580–1835](file:///d:/CDIO/movietix-project/backend/src/controllers/adminController.js#L1580-L1835):
+2. [backend/src/controllers/adminController.js](../../backend/src/controllers/adminController.js#L270-L418) & [dòng 1580–1835](../../backend/src/controllers/adminController.js#L1580-L1835):
    - Bổ sung hàm `isValidRoomSeatTemplate` và `resolveSeatTemplatesForRoom` để kiểm tra nghiêm ngặt mẫu 88 ghế (hàng `A–G`: 12 ghế, hàng `H`: 4 ghế, không trùng mã ghế hoặc tọa độ) **1 lần duy nhất cho mỗi phòng** trước khi mở Transaction.
    - Tối ưu nhánh Confirm trong `batchScheduleShowtimes`:
      - Khóa các phòng vật lý (`lockRoom`) theo thứ tự từ điển `Room ID` nhất quán để chống deadlock khi nhiều Admin thao tác đồng thời.
@@ -31,10 +33,10 @@
      - Khởi tạo trước `_id` cho từng suất hợp lệ, ghi toàn bộ `Showtime` bằng **1 lệnh `Showtime.insertMany(showtimeDocsToInsert, { session, ordered: true })`**.
      - Ghi toàn bộ `ShowtimeSeat` theo từng nhóm **3.520 ghế (40 suất × 88 ghế)** bằng `ShowtimeSeat.insertMany(chunk, { session, ordered: true })` tuần tự trong cùng `session` Transaction.
      - Khởi tạo `txCreatedSlotIds` và `txCreatedShowtimes` **bên trong** callback Transaction để an toàn tuyệt đối khi retry.
-3. [frontend/src/pages/admin/ShowtimeManagePage.jsx](file:///d:/CDIO/movietix-project/frontend/src/pages/admin/ShowtimeManagePage.jsx#L78-L83) & [dòng 968–1014](file:///d:/CDIO/movietix-project/frontend/src/pages/admin/ShowtimeManagePage.jsx#L968-L1014):
+3. [frontend/src/pages/admin/ShowtimeManagePage.jsx](../../frontend/src/pages/admin/ShowtimeManagePage.jsx#L78-L83) & [dòng 968–1014](../../frontend/src/pages/admin/ShowtimeManagePage.jsx#L968-L1014):
    - Bổ sung `isConfirmingBatch` state và `isConfirmingBatchRef` (`useRef`) để chặn tuyệt đối việc gửi request trùng khi Admin bấm xác nhận nhiều lần liên tiếp.
    - Hiển thị trạng thái `"Đang tạo lịch chiếu..."`, vô hiệu hóa nút xác nhận trong lúc request đang chạy, giữ nguyên dữ liệu form nếu có lỗi, tự động yêu cầu Preview lại khi nhận `HTTP 409`, và thông báo rõ trạng thái rollback khi giao dịch thất bại.
-4. [backend/test/bulk-delete-and-lifecycle.test.js](file:///d:/CDIO/movietix-project/backend/test/bulk-delete-and-lifecycle.test.js#L901-L1066):
+4. [backend/test/bulk-delete-and-lifecycle.test.js](../../backend/test/bulk-delete-and-lifecycle.test.js#L901-L1066):
    - Bổ sung bộ kiểm thử tích hợp cho quy mô 180 suất (`15.840` ghế), 2 Admin xác nhận đồng thời, lỗi giữa quá trình ghi ghế (`rollback 100%`), retry transaction không trùng ID, và tạo lịch mới thay thế suất đã hủy mềm.
 
 ---
@@ -171,3 +173,79 @@
 
 - **Không còn lỗi tồn đọng** đối với luồng xác nhận tạo lịch hàng loạt trong phạm vi cho phép của hệ thống (tối đa 30 ngày / 315+ suất chiếu mỗi lần xác nhận).
 - Để đảm bảo trải nghiệm nhanh nhất trên đường truyền mạng thực tế tới MongoDB Atlas, khuyến nghị Admin xếp lịch theo từng đợt **1 ngày đến 7 ngày (45 – 315 suất chiếu/lần)**, thời gian hoàn tất chỉ từ **1,4 giây đến 24,8 giây**.
+
+## Bằng chứng tái hiện trước khi sửa
+
+### 4. TÁI HIỆN LỖI THỰC TẾ & KIỂM TRA THEO QUY MÔ TĂNG DẦN (`1, 5, 15, 45, 90, 180` SUẤT)
+
+#### 4.1. Bảng kết quả kiểm thử theo quy mô tăng dần trên MongoDB Atlas (Môi trường cô lập)
+
+| Quy mô | Số ghế (`ShowtimeSeat`) | Thời gian Preview | Thời gian Confirm | HTTP Status | Kết quả | Số bản ghi sau khi hoàn tất / Rollback | Chi tiết lỗi Backend |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| **1 suất** | 88 ghế | `197 ms` | `1.362 ms` (`1,36s`) | `200 OK` | **PASS** | `1` Showtime, `88` ghế | Không có lỗi |
+| **5 suất** | 440 ghế | `198 ms` | `4.486 ms` (`4,49s`) | `200 OK` | **PASS** | `5` Showtime, `440` ghế | Không có lỗi |
+| **15 suất** | 1.320 ghế | `194 ms` | `13.510 ms` (`13,51s`) | `200 OK` | **PASS** | `15` Showtime, `1.320` ghế | Không có lỗi |
+| **45 suất** | 3.960 ghế | `194 ms` | `39.580 ms` (`39,58s`) | `200 OK` | **PASS** *(Sát ngưỡng 60s)* | `45` Showtime, `3.960` ghế | Không có lỗi |
+| **90 suất** | 7.920 ghế | `194 ms` | `152.071 ms` (`2p32s`) | `200 OK` *(Sau khi bị abort & retry)* | **WARN / RETRY** | `90` Showtime, `7.920` ghế | Lần thử #1 bị hủy ở giây 60 bởi `MongoServerError: Transaction with { txnNumber: 4 } has been aborted (code: 251, NoSuchTransaction)` |
+| **180 suất** | 15.840 ghế | `194 ms` | `163.116 ms` (`2p43s`) | `500 Internal Server Error` | **FAIL** | **`0` Showtime, `0` ghế** *(Rollback 100%)* | `MongoServerError: Transaction with { txnNumber: 7 } has been aborted (code: 251, NoSuchTransaction, TransientTransactionError)` |
+
+#### 4.2. Bằng chứng Request, Response và Stack Trace thực tế ở quy mô 180 suất (4 ngày, 3 phim, 9 phòng)
+
+- **HTTP Status Code:** `500 Internal Server Error`
+- **Response Body trả về cho Frontend:**
+  ```json
+  {
+    "message": "Không thể xếp lịch hàng loạt."
+  }
+  ```
+- **Backend Error Object & Stack Trace thu được từ Transaction:**
+  ```text
+  Error Name: MongoServerError
+  Error Message: Transaction with { txnNumber: 7 } has been aborted.
+  Error Code: 251
+  Error CodeName: NoSuchTransaction
+  Error Labels: ["TransientTransactionError"]
+  Transaction State: ABORTED (Rolled back 100%: 0 Showtime, 0 ShowtimeSeat persisted)
+  Execution Time: 163116 ms
+
+  Stack Trace:
+  MongoServerError: Transaction with { txnNumber: 7 } has been aborted.
+      at Connection.sendCommand (d:\CDIO\movietix-project\backend\node_modules\mongodb\lib\cmap\connection.js:322:27)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Connection.command (d:\CDIO\movietix-project\backend\node_modules\mongodb\lib\cmap\connection.js:349:26)
+      at async Server.command (d:\CDIO\movietix-project\backend\node_modules\mongodb\lib\sdam\server.js:208:29)
+      at async executeOperationWithRetries (d:\CDIO\movietix-project\backend\node_modules\mongodb\lib\operations\execute_operation.js:217:32)
+      at async executeOperation (d:\CDIO\movietix-project\backend\node_modules\mongodb\lib\operations\execute_operation.js:85:16)
+      at async FindCursor._initialize (d:\CDIO\movietix-project\backend\node_modules\mongodb\lib\cursor\find_cursor.js:62:26)
+      at async FindCursor.cursorInit (d:\CDIO\movietix-project\backend\node_modules\mongodb\lib\cursor\abstract_cursor.js:619:27)
+      at async FindCursor.fetchBatch (d:\CDIO\movietix-project\backend\node_modules\mongodb\lib\cursor\abstract_cursor.js:653:13)
+      at async FindCursor.next (d:\CDIO\movietix-project\backend\node_modules\mongodb\lib\cursor\abstract_cursor.js:325:17)
+  ```
+
+---
+
+### 5. XÁC ĐỊNH NGUYÊN NHÂN GỐC (ROOT CAUSE) VÀ VỊ TRÍ DÒNG CODE GÂY LỖI
+
+#### 5.1. Nguyên nhân gốc (Root Cause)
+MongoDB Replica Set / MongoDB Atlas áp đặt giới hạn cứng **`transactionLifetimeLimitSeconds = 60 giây`** cho mỗi Multi-Document Transaction.
+
+Tuy nhiên, trong `backend/src/controllers/adminController.js`:
+- Tại dòng **1610–1624** (`batchScheduleShowtimes`), Backend chạy vòng lặp tuần tự `for (const slot of txPlan.validSlots)` **180 lần** bên trong một Transaction duy nhất và gọi `await scheduleInRoom(...)` cho từng suất chiếu.
+- Bên trong `scheduleInRoom` (dòng **272–341**), mỗi một suất chiếu lại thực hiện **6 truy vấn mạng tuần tự (Sequential Network Round-Trips + Collection Scan)** tới MongoDB Atlas:
+  1. **Dòng 284–287:** `Showtime.find({ ... }).populate('movieId', 'duration').session(session).lean()` — Truy vấn lại toàn bộ lịch chiếu của phòng + populate sang `Movie` (2 round-trips × 180 lần = **360 truy vấn dư thừa**), mặc dù ở dòng **1561–1586** `batchScheduleShowtimes` đã nạp `existingInTx` và kiểm tra toàn bộ xung đột bằng `planBatchSchedule` ngay trong Transaction!
+  2. **Dòng 301–307:** `ShowtimeSeat.aggregate([{ $match: { roomId: room._id } }, { $group: ... }]).session(session)` — Thực hiện **180 lần Aggregation COLLSCAN** quét toàn bộ collection `ShowtimeSeat` (bao gồm hàng chục nghìn ghế đã có + các ghế chưa commit trong transaction) chỉ để tìm 1 template 88 ghế cho phòng đó! Lưu ý stack trace `FindCursor._initialize` khi transaction bị abort chính là ở bước đọc template ghế/showtime trong vòng lặp này.
+  3. **Dòng 310–311:** `ShowtimeSeat.find({ roomId: room._id, showtimeId: template._id }).session(session).lean()` — Truy vấn lại 88 ghế mẫu **180 lần** cho cùng 9 phòng chiếu.
+  4. **Dòng 327–336:** `Showtime.create([{ ... }], { session })` — Gửi **180 lệnh `insertOne` rời rạc** qua mạng thay vì gộp `insertMany`.
+  5. **Dòng 337–339:** `ShowtimeSeat.insertMany(88 ghế, { session })` — Gửi **180 lệnh `insertMany` rời rạc** qua mạng.
+
+- **Tổng cộng:** Để tạo 180 suất chiếu, một Transaction duy nhất phải thực hiện **`9 + 2 + (180 × 6) = 1.091` lượt truy vấn tuần tự qua mạng tới MongoDB Atlas**, tiêu tốn trung bình **`~880 ms / suất chiếu`**.
+- Khi vòng lặp mới chạy đến khoảng **suất thứ 68** (`68 × 880ms ≈ 60.000ms`), Transaction chạm ngưỡng **`60 giây` (`transactionLifetimeLimitSeconds`)** của MongoDB Atlas và bị Server hủy ngay lập tức với lỗi:
+  `MongoServerError: Transaction with { txnNumber: ... } has been aborted (code: 251, codeName: 'NoSuchTransaction', errorLabels: ['TransientTransactionError'])`.
+- Sau khi `mongoose.connection.transaction()` tự động retry và tiếp tục bị abort sau 120–163 giây (`maxCommitTimeMS` / retry timeout của driver), lỗi rơi xuống khối `catch (error)` tại **`adminController.js:1656–1660`**:
+  - Vì `error` là `MongoServerError` (không phải `ScheduleConflict`), dòng **1659** trả về `HTTP 500`:
+    `return res.status(500).json({ message: 'Không thể xếp lịch hàng loạt.' });`
+
+#### 5.2. Lỗi phụ phát hiện khi Transaction Retry (`adminController.js`, dòng 1551–1552 & 1626–1627)
+- Hai mảng `const createdSlotIds = [];` và `const createdShowtimes = [];` được khai báo **bên ngoài** callback `mongoose.connection.transaction(async (session) => { ... })`, nhưng lại được `.push(...)` ở dòng **1626–1627** **bên trong** callback mà không được làm rỗng (`createdSlotIds.length = 0; createdShowtimes.length = 0;`) ở đầu callback khi MongoDB driver thực hiện retry `TransientTransactionError`.
+
+---

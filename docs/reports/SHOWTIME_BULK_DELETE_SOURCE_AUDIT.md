@@ -1,9 +1,13 @@
 # BÁO CÁO KIỂM TOÁN SOURCE CODE TRƯỚC KHI TRIỂN KHAI QUẢN LÝ VÀ XÓA SUẤT CHIẾU HÀNG LOẠT
-**Dự án:** D'AVENOR CINEMA (`movietix-project`)  
-**Thời điểm kiểm toán:** 24/11/2026  
+
+> Báo cáo lịch sử tại thời điểm triển khai hoặc nghiệm thu. Quy tắc, cấu hình và kết quả đo phản ánh phiên bản được báo cáo.
+**Dự án:** D'AVENOR CINEMA (`movietix-project`)
+**Thời điểm kiểm toán:** 24/11/2026
 **Trạng thái kiểm toán:** CHỈ ĐỌC, PHÂN TÍCH VÀ XUẤT BÁO CÁO. CHƯA THAY ĐỔI SOURCE CODE VÀ CHƯA THAY ĐỔI DATABASE.
 
 ---
+
+> Source hiện đã có API preview và commit xóa hàng loạt.
 
 ## 1. CÂY THƯ MỤC CÁC FILE LIÊN QUAN
 
@@ -425,7 +429,7 @@ showtimeSchema.index({ movieId: 1, startTime: 1 });
 showtimeSchema.index({ roomId: 1, startTime: 1, cancelledAt: 1 });
 ```
 > [!IMPORTANT]
-> **Trường đợt tạo lịch:** `batchId`, `scheduleBatchId`, `recurringGroupId`, `requestId` **CHƯA CÓ** trong schema `Showtime`.  
+> **Trường đợt tạo lịch:** `batchId`, `scheduleBatchId`, `recurringGroupId`, `requestId` **CHƯA CÓ** trong schema `Showtime`.
 > Không có trường nào lưu `createdBy` (Admin ID tạo suất).
 
 ### 3.2. `ShowtimeSeat.js`
@@ -613,21 +617,21 @@ Luồng khi tạo đợt lặp (Ví dụ: Deadpool, Phòng 07, 24/11–30/11, 5 
 ## 9. CƠ CHẾ XÁC ĐỊNH ĐỢT TẠO LỊCH
 
 ### Phân tích hiện trạng thực tế:
-- **Câu hỏi 1: Các suất có được liên kết thành cùng một đợt tạo lịch không?**  
+- **Câu hỏi 1: Các suất có được liên kết thành cùng một đợt tạo lịch không?**
   $\rightarrow$ **KHÔNG**. Trong MongoDB `Showtime` collection, không có trường nào lưu `batchId` hay `recurringGroupId`. Mỗi suất chiếu tồn tại hoàn toàn độc lập.
-- **Câu hỏi 2: Backend có trả về danh sách Showtime ID đã tạo không?**  
+- **Câu hỏi 2: Backend có trả về danh sách Showtime ID đã tạo không?**
   $\rightarrow$ **CÓ**. API `commitRecurringShowtimes` có trả về mảng `created: [{ id: String(showtime._id), ... }]` ngay trong phản hồi lúc vừa commit xong.
-- **Câu hỏi 3: Có lưu thông tin Admin tạo lịch không?**  
+- **Câu hỏi 3: Có lưu thông tin Admin tạo lịch không?**
   $\rightarrow$ **KHÔNG**. Model `Showtime` không có trường `createdBy` hay `adminId`.
-- **Câu hỏi 4: Có phân biệt các suất tạo thủ công và tạo lặp không?**  
+- **Câu hỏi 4: Có phân biệt các suất tạo thủ công và tạo lặp không?**
   $\rightarrow$ **KHÔNG**. Schema lưu giống hệt nhau giữa suất đơn lẻ và suất tạo lặp.
-- **Câu hỏi 5: Có thể truy xuất chính xác toàn bộ suất thuộc một đợt sau này không?**  
+- **Câu hỏi 5: Có thể truy xuất chính xác toàn bộ suất thuộc một đợt sau này không?**
   $\rightarrow$ **KHÔNG THỂ TRUY XUẤT NẾU CHỈ DỰA VÀO DATABASE HIỆN TẠI**. Sau khi đóng modal hoặc tải lại trang, thông tin liên kết đợt bị mất hoàn toàn (chỉ còn thời gian `createdAt` gần nhau, nhưng không an toàn để làm khóa nhận diện).
-- **Câu hỏi 6: Có thể hoàn tác (Undo) đợt tạo lịch vừa thực hiện không?**  
+- **Câu hỏi 6: Có thể hoàn tác (Undo) đợt tạo lịch vừa thực hiện không?**
   $\rightarrow$ **CHỈ LÀM ĐƯỢC NGAY TẠI BƯỚC VỪA COMMIT XONG** (nếu Frontend giữ mảng `created` ID trong memory). Khi Admin F5 lại trang thì **CHƯA THỂ HOÀN TÁC ĐƯỢC** nếu DB chưa bổ sung trường nhận diện đợt.
 
 > [!NOTE]
-> **Đề xuất giải pháp kiến trúc (Chưa áp dụng vào schema ở phase này):**  
+> **Đề xuất giải pháp kiến trúc (Chưa áp dụng vào schema ở phase này):**
 > Khi bước vào triển khai, có thể bổ sung trường `batchId: { type: String, default: null, index: true }` vào `Showtime.js`. Khi tạo lặp, sinh 1 mã `BATCH-YYYYMMDD-UUID` gán cho toàn bộ 35 suất đó. Khi cần xóa toàn bộ đợt, chỉ cần truy vấn `Showtime.find({ batchId })`.
 
 ---
@@ -650,7 +654,7 @@ Showtime.updateOne({
 ### 10.2. Lỗ hổng tiềm ẩn giữa giao diện và MongoDB
 - Trên giao diện Timeline và Danh sách: `st.bookedSeats` được lấy từ `ShowtimeSeat.countDocuments({ status: 'BOOKED' })`.
 - **Rủi ro:** Nếu một suất có đơn hàng đang ở trạng thái `PENDING` (chờ thanh toán), ghế có thể đang ở trạng thái `HOLDING` chứ không phải `BOOKED`. Nếu Admin chỉ nhìn số `0/88` trên giao diện và tưởng là an toàn để xóa:
-  - Hàm `deleteShowtime` ở backend có chốt chặn kiểm tra:  
+  - Hàm `deleteShowtime` ở backend có chốt chặn kiểm tra:
     `Booking.find({ showtimeId: slot._id, status: { $in: ['PAID', 'EXCHANGED', 'PENDING'] } })`.
   - Nếu có đơn `PENDING`, backend sẽ không xóa sạch mà đưa vào luồng hủy mềm.
   - **Tuy nhiên**, đối với xóa hàng loạt, nếu chỉ dựa vào `bookedSeats === 0` từ frontend gửi lên là **CỰC KỲ NGUY HIỂM**. Backend bắt buộc phải tự query lại database cho từng suất trước khi xóa!

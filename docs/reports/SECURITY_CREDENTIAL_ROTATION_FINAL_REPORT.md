@@ -1,5 +1,7 @@
 # BÁO CÁO NGHIỆM THU CUỐI CÙNG — XOAY VÒNG THÔNG TIN XÁC THỰC & KIỂM ĐỊNH HỆ THỐNG (`SECURITY CREDENTIAL ROTATION & SYSTEM VALIDATION`)
 
+> Báo cáo lịch sử tại thời điểm triển khai hoặc nghiệm thu. Quy tắc, cấu hình và kết quả đo phản ánh phiên bản được báo cáo.
+
 - **Dự án:** D’AVENOR CINEMA
 - **Nhánh làm việc:** `fix/mongodb-dns-root-cause` (tách từ `main` tại commit `001733e`)
 - **Ngày thực hiện:** 26/11/2026
@@ -48,7 +50,7 @@
 - **Trạng thái:** **`COMPLETED` (Đã hoàn thành 100%)**
 - **Chi tiết thực hiện:**
   1. Sử dụng module gốc `node:crypto` (`crypto.randomBytes(32).toString('hex')`) để sinh khóa ngẫu nhiên **256-bit (64 ký tự hex)** đạt chuẩn mật mã học.
-  2. Cập nhật trực tiếp vào dòng `JWT_SECRET="[REDACTED]"` trong tệp `backend/.env` theo chuẩn **UTF-8 No BOM**, hoàn toàn không in giá trị khóa cũ hoặc mới ra màn hình terminal hay log.
+  2. Cập nhật trực tiếp vào dòng `JWT_SECRET (giá trị đã ẩn)` trong tệp `backend/.env` theo chuẩn **UTF-8 No BOM**, hoàn toàn không in giá trị khóa cũ hoặc mới ra màn hình terminal hay log.
   3. Loại bỏ hoàn toàn chuỗi fallback khóa tĩnh cũ trong `backend/src/services/ai/bookingLookupService.js` và `backend/scripts/testAll.js`, đảm bảo không còn bất kỳ thành phần nào trong hệ thống chấp nhận token được ký bằng khóa cũ.
 - **Lưu ý vận hành cho người dùng:**
   - Do `JWT_SECRET` đã được thay mới hoàn toàn, **tất cả các phiên đăng nhập (JWT token) cũ đang lưu trong `localStorage` của trình duyệt sẽ tự động hết hiệu lực (`HTTP 401`)**. Người dùng và Quản trị viên chỉ cần đăng nhập lại trên giao diện web để nhận token mới. Toàn bộ tài khoản người dùng và Admin trong cơ sở dữ liệu được giữ nguyên 100%.
@@ -124,13 +126,13 @@ Toàn bộ kiểm thử có thao tác ghi dữ liệu đều được thực thi
 ## 10. Kết quả kiểm toán bảo mật toàn bộ Source Code & Bundle (Phase 6)
 
 1. **Rà soát 4 tệp script từng chứa URI/mật khẩu fallback:**
-   - [seedDemoStatistics2026.js](file:///d:/CDIO/movietix-project/backend/scripts/seedDemoStatistics2026.js): Đã gỡ bỏ hoàn toàn chuỗi fallback URI/mật khẩu; bắt buộc nạp `process.env.MONGODB_LIVE_URI || process.env.MONGODB_URI`; bổ sung chốt chặn `[SAFETY ABORT]` chống ghi nhầm vào `movietix_db`.
-   - [inspect_expenses.js](file:///d:/CDIO/movietix-project/backend/scripts/inspect_expenses.js): Đã gỡ bỏ hoàn toàn chuỗi fallback `mongodb+srv://[REDACTED]@movietix.m3q8h.mongodb.net/...`; bắt buộc nạp từ `process.env.MONGO_URI || process.env.MONGODB_URI`.
-   - [test_overview_stats.js](file:///d:/CDIO/movietix-project/backend/scripts/test_overview_stats.js): Đã gỡ bỏ hoàn toàn chuỗi fallback `mongodb+srv://[REDACTED]@movietix.m3q8h.mongodb.net/...`; bắt buộc nạp từ `process.env.MONGO_URI || process.env.MONGODB_URI`.
-   - [updateMovieRatings.js](file:///d:/CDIO/movietix-project/backend/src/scripts/updateMovieRatings.js): Đã gỡ bỏ hoàn toàn chuỗi fallback `mongodb+srv://[REDACTED]@cluster0.p7qsl.mongodb.net/...`; bắt buộc nạp từ `process.env.MONGODB_URI`.
+   - [seedDemoStatistics2026.js](../../backend/scripts/seedDemoStatistics2026.js): Đã gỡ bỏ hoàn toàn chuỗi fallback URI/mật khẩu; bắt buộc nạp `process.env.MONGODB_LIVE_URI || process.env.MONGODB_URI`; bổ sung chốt chặn `[SAFETY ABORT]` chống ghi nhầm vào `movietix_db`.
+   - [inspect_expenses.js](../../backend/scripts/inspect_expenses.js): Đã gỡ bỏ hoàn toàn chuỗi fallback `mongodb+srv://[REDACTED]@movietix.m3q8h.mongodb.net/...`; bắt buộc nạp từ `process.env.MONGO_URI || process.env.MONGODB_URI`.
+   - [test_overview_stats.js](../../backend/scripts/test_overview_stats.js): Đã gỡ bỏ hoàn toàn chuỗi fallback `mongodb+srv://[REDACTED]@movietix.m3q8h.mongodb.net/...`; bắt buộc nạp từ `process.env.MONGO_URI || process.env.MONGODB_URI`.
+   - [updateMovieRatings.js](../../backend/src/scripts/updateMovieRatings.js): Đã gỡ bỏ hoàn toàn chuỗi fallback `mongodb+srv://[REDACTED]@cluster0.p7qsl.mongodb.net/...`; bắt buộc nạp từ `process.env.MONGODB_URI`.
 2. **Rà soát các tệp chứa `JWT_SECRET` fallback:**
-   - [bookingLookupService.js](file:///d:/CDIO/movietix-project/backend/src/services/ai/bookingLookupService.js): Đã xóa chuỗi fallback khóa tĩnh ở dòng 9, chuyển sang đọc động `process.env.JWT_SECRET` và chỉ định rõ `{ algorithms: ['HS256'] }`.
-   - [testAll.js](file:///d:/CDIO/movietix-project/backend/scripts/testAll.js): Đã xóa chuỗi fallback khóa tĩnh ở dòng 237, bắt buộc yêu cầu `process.env.JWT_SECRET`.
+   - [bookingLookupService.js](../../backend/src/services/ai/bookingLookupService.js): Đã xóa chuỗi fallback khóa tĩnh ở dòng 9, chuyển sang đọc động `process.env.JWT_SECRET` và chỉ định rõ `{ algorithms: ['HS256'] }`.
+   - [testAll.js](../../backend/scripts/testAll.js): Đã xóa chuỗi fallback khóa tĩnh ở dòng 237, bắt buộc yêu cầu `process.env.JWT_SECRET`.
 3. **Quét toàn bộ Working Tree, Test Fixtures, Backups và Frontend Production Bundle (`frontend/dist`):**
    - Quét `frontend/dist`: **0** kết quả chứa `mongodb+srv`, `JWT_SECRET`, `GEMINI_API_KEY`, `EMAIL_PASS` hay mật khẩu database.
    - Quét `backend/backups`: Chỉ chứa dữ liệu JSON của các collection nghiệp vụ (`movies`, `showtimes`, `bookings`, `showtimeseats`) và tên host shard trong `backup_manifest.json`; **0** kết quả chứa mật khẩu, URI có thông tin đăng nhập, `JWT_SECRET` hay `EMAIL_PASS`.
@@ -157,20 +159,20 @@ Toàn bộ kiểm thử có thao tác ghi dữ liệu đều được thực thi
 
 Kết quả `git status` và `git diff --stat` (12 tệp mã nguồn được chỉnh sửa + 2 tệp báo cáo Markdown mới; `0` lỗi `git diff --check`):
 
-1. [backend/scripts/capture_live_statistics_tabs.mjs](file:///d:/CDIO/movietix-project/backend/scripts/capture_live_statistics_tabs.mjs) *(Gỡ hard-code Google DNS, dùng `configureOptionalDnsServers()`)*
-2. [backend/scripts/inspect_expenses.js](file:///d:/CDIO/movietix-project/backend/scripts/inspect_expenses.js) *(Gỡ hard-code MongoDB URI/mật khẩu fallback)*
-3. [backend/scripts/seedDemoStatistics2026.js](file:///d:/CDIO/movietix-project/backend/scripts/seedDemoStatistics2026.js) *(Gỡ hard-code MongoDB URI/mật khẩu fallback, dùng `configureOptionalDnsServers()`, bổ sung chốt chặn `[SAFETY ABORT]` bảo vệ LIVE DB)*
-4. [backend/scripts/testAll.js](file:///d:/CDIO/movietix-project/backend/scripts/testAll.js) *(Gỡ hard-code `JWT_SECRET` fallback)*
-5. [backend/scripts/test_overview_stats.js](file:///d:/CDIO/movietix-project/backend/scripts/test_overview_stats.js) *(Gỡ hard-code MongoDB URI/mật khẩu fallback)*
-6. [backend/scripts/verify_live_statistics_25cases.mjs](file:///d:/CDIO/movietix-project/backend/scripts/verify_live_statistics_25cases.mjs) *(Gỡ hard-code Google DNS, dùng `configureOptionalDnsServers()`)*
-7. [backend/src/scripts/checkMoviesStatus.js](file:///d:/CDIO/movietix-project/backend/src/scripts/checkMoviesStatus.js) *(Gỡ hard-code Google DNS, dùng `configureOptionalDnsServers()`)*
-8. [backend/src/scripts/distribute18MoviesByMonth.js](file:///d:/CDIO/movietix-project/backend/src/scripts/distribute18MoviesByMonth.js) *(Gỡ hard-code Google DNS, dùng `configureOptionalDnsServers()`)*
-9. [backend/src/scripts/seedClean3RoomShowtimes.js](file:///d:/CDIO/movietix-project/backend/src/scripts/seedClean3RoomShowtimes.js) *(Gỡ hard-code Google DNS, dùng `configureOptionalDnsServers()`)*
-10. [backend/src/scripts/updateMovieRatings.js](file:///d:/CDIO/movietix-project/backend/src/scripts/updateMovieRatings.js) *(Gỡ hard-code MongoDB URI/mật khẩu fallback)*
-11. [backend/src/scripts/updateMoviesStatusTo3NowShowing.js](file:///d:/CDIO/movietix-project/backend/src/scripts/updateMoviesStatusTo3NowShowing.js) *(Gỡ hard-code Google DNS, dùng `configureOptionalDnsServers()`)*
-12. [backend/src/services/ai/bookingLookupService.js](file:///d:/CDIO/movietix-project/backend/src/services/ai/bookingLookupService.js) *(Gỡ hard-code `JWT_SECRET` fallback, bắt buộc xác thực `HS256` bằng `process.env.JWT_SECRET`)*
-13. [MONGODB_DNS_ROOT_CAUSE_REPORT.md](file:///d:/CDIO/movietix-project/MONGODB_DNS_ROOT_CAUSE_REPORT.md) *(Báo cáo kiểm toán DNS & Bảo mật đã làm sạch thông tin nhạy cảm)*
-14. [SECURITY_CREDENTIAL_ROTATION_FINAL_REPORT.md](file:///d:/CDIO/movietix-project/SECURITY_CREDENTIAL_ROTATION_FINAL_REPORT.md) *(Báo cáo nghiệm thu xoay vòng thông tin xác thực này)*
+1. [backend/scripts/capture_live_statistics_tabs.mjs](../../backend/scripts/capture_live_statistics_tabs.mjs) *(Gỡ hard-code Google DNS, dùng `configureOptionalDnsServers()`)*
+2. [backend/scripts/inspect_expenses.js](../../backend/scripts/inspect_expenses.js) *(Gỡ hard-code MongoDB URI/mật khẩu fallback)*
+3. [backend/scripts/seedDemoStatistics2026.js](../../backend/scripts/seedDemoStatistics2026.js) *(Gỡ hard-code MongoDB URI/mật khẩu fallback, dùng `configureOptionalDnsServers()`, bổ sung chốt chặn `[SAFETY ABORT]` bảo vệ LIVE DB)*
+4. [backend/scripts/testAll.js](../../backend/scripts/testAll.js) *(Gỡ hard-code `JWT_SECRET` fallback)*
+5. [backend/scripts/test_overview_stats.js](../../backend/scripts/test_overview_stats.js) *(Gỡ hard-code MongoDB URI/mật khẩu fallback)*
+6. [backend/scripts/verify_live_statistics_25cases.mjs](../../backend/scripts/verify_live_statistics_25cases.mjs) *(Gỡ hard-code Google DNS, dùng `configureOptionalDnsServers()`)*
+7. [backend/src/scripts/checkMoviesStatus.js](../../backend/src/scripts/checkMoviesStatus.js) *(Gỡ hard-code Google DNS, dùng `configureOptionalDnsServers()`)*
+8. [backend/src/scripts/distribute18MoviesByMonth.js](../../backend/src/scripts/distribute18MoviesByMonth.js) *(Gỡ hard-code Google DNS, dùng `configureOptionalDnsServers()`)*
+9. [backend/src/scripts/seedClean3RoomShowtimes.js](../../backend/src/scripts/seedClean3RoomShowtimes.js) *(Gỡ hard-code Google DNS, dùng `configureOptionalDnsServers()`)*
+10. [backend/src/scripts/updateMovieRatings.js](../../backend/src/scripts/updateMovieRatings.js) *(Gỡ hard-code MongoDB URI/mật khẩu fallback)*
+11. [backend/src/scripts/updateMoviesStatusTo3NowShowing.js](../../backend/src/scripts/updateMoviesStatusTo3NowShowing.js) *(Gỡ hard-code Google DNS, dùng `configureOptionalDnsServers()`)*
+12. [backend/src/services/ai/bookingLookupService.js](../../backend/src/services/ai/bookingLookupService.js) *(Gỡ hard-code `JWT_SECRET` fallback, bắt buộc xác thực `HS256` bằng `process.env.JWT_SECRET`)*
+13. [MONGODB_DNS_ROOT_CAUSE_REPORT.md](./MONGODB_DNS_ROOT_CAUSE_REPORT.md) *(Báo cáo kiểm toán DNS & Bảo mật đã làm sạch thông tin nhạy cảm)*
+14. [SECURITY_CREDENTIAL_ROTATION_FINAL_REPORT.md](./SECURITY_CREDENTIAL_ROTATION_FINAL_REPORT.md) *(Báo cáo nghiệm thu xoay vòng thông tin xác thực này)*
 
 *(Tệp cấu hình local `backend/.env` đã được cập nhật `JWT_SECRET` 256-bit mới và chuẩn hóa UTF-8 No BOM; `git check-ignore backend/.env` xác nhận tệp được `.gitignore` bảo vệ và `git ls-files backend/.env` rỗng).*
 
@@ -185,7 +187,7 @@ Kết quả `git status` và `git diff --stat` (12 tệp mã nguồn được ch
 2. Chọn Project của dự án -> vào mục **Security** -> **Database Access**.
 3. Tìm Database User đang dùng trong `backend/.env` -> nhấn **Edit** -> nhấn **Edit Password**.
 4. Chọn **Autogenerate Secure Password** (hoặc đặt mật khẩu mạnh mới chỉ gồm chữ cái và chữ số để không cần URL-encode; nếu có ký tự đặc biệt như `@`, `:`, `/`, `?`, `#`, `%` thì URL-encode trước khi ghép vào URI) -> nhấn **Update User** và chờ Atlas đồng bộ xong (khoảng 10–30 giây).
-5. Mở tệp [backend/.env](file:///d:/CDIO/movietix-project/backend/.env) trên máy và thay mật khẩu mới vào đúng vị trí mật khẩu trong cả 3 dòng:
+5. Mở tệp [cấu hình mẫu](../../backend/.env.example) trên máy và thay mật khẩu mới vào đúng vị trí mật khẩu trong cả 3 dòng:
    - `MONGODB_LIVE_URI` (dòng 7)
    - `MONGODB_DEMO_URI` (dòng 9)
    - `MONGODB_URI` (dòng 11)
@@ -193,7 +195,7 @@ Kết quả `git status` và `git diff --stat` (12 tệp mã nguồn được ch
 ### Bước B — Tạo Gmail App Password mới và thu hồi mã cũ
 1. Mở trình duyệt và truy cập [Google App Passwords](https://myaccount.google.com/apppasswords), đăng nhập bằng tài khoản Gmail gửi OTP (đang khai báo tại `EMAIL_USER` trong `backend/.env`) và hoàn tất Xác minh 2 bước.
 2. Tạo một App Password mới đặt tên là `D'AVENOR CINEMA`.
-3. Sao chép chuỗi 16 ký tự vừa sinh và cập nhật vào dòng `EMAIL_PASS="..."` (dòng 14) trong tệp [backend/.env](file:///d:/CDIO/movietix-project/backend/.env).
+3. Sao chép chuỗi 16 ký tự vừa sinh và cập nhật vào dòng `EMAIL_PASS (giá trị đã ẩn)` (dòng 14) trong tệp [cấu hình mẫu](../../backend/.env.example).
 4. Trên trang Google App Passwords, nhấn biểu tượng **Thùng rác (Delete/Revoke)** bên cạnh App Password cũ để vô hiệu hóa hoàn toàn mã cũ.
 
 ### Bước C — Báo cho Agent để chạy kiểm định xác nhận cuối cùng

@@ -1,6 +1,8 @@
 # BÁO CÁO KIỂM TOÁN SOURCE CODE TRƯỚC KHI TRIỂN KHAI TÍNH NĂNG LẶP LỊCH CHIẾU
-**Dự án:** D'AVENOR Cinema Management System (`movietix-project`)  
-**Phạm vi kiểm toán:** Hệ thống tạo suất chiếu, kiểm tra xung đột, xếp lịch hàng loạt và đồng bộ dữ liệu khách hàng.  
+
+> Báo cáo lịch sử tại thời điểm triển khai hoặc nghiệm thu. Quy tắc, cấu hình và kết quả đo phản ánh phiên bản được báo cáo.
+**Dự án:** D'AVENOR Cinema Management System (`movietix-project`)
+**Phạm vi kiểm toán:** Hệ thống tạo suất chiếu, kiểm tra xung đột, xếp lịch hàng loạt và đồng bộ dữ liệu khách hàng.
 **Nguyên tắc thực thi:** CHỈ ĐỌC, PHÂN TÍCH VÀ TRÍCH XUẤT SOURCE CODE. Tuyệt đối không thay đổi mã nguồn, database hay schema.
 
 ---

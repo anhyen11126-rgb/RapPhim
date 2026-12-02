@@ -1,5 +1,7 @@
 # BÁO CÁO TRIỂN KHAI TÍNH NĂNG LẶP LỊCH CHIẾU (RECURRING SHOWTIMES) – D'AVENOR CINEMA
 
+> Báo cáo lịch sử tại thời điểm triển khai hoặc nghiệm thu. Quy tắc, cấu hình và kết quả đo phản ánh phiên bản được báo cáo.
+
 - **Ngày thực hiện:** 26/11/2026
 - **Nhánh làm việc (Git Branch):** `feature/recurring-showtimes` (tách từ `main` sạch tại commit `2ffda29`)
 - **Môi trường Database:** Giữ nguyên cấu hình hiện tại, không can thiệp `.env`, không ghi/xóa/seed dữ liệu trên MongoDB Atlas (`movietix_db` và `movietix_demo_db`). Toàn bộ kiểm thử ghi dữ liệu chạy trên `MongoMemoryReplSet` độc lập.
@@ -10,14 +12,14 @@
 
 | STT | Đường dẫn File | Loại thay đổi | Mô tả chi tiết |
 | :--- | :--- | :--- | :--- |
-| 1 | [backend/src/controllers/adminController.js](file:///d:/CDIO/movietix-project/backend/src/controllers/adminController.js) | Chỉnh sửa | • Bổ sung `getPricingConfigReadOnly()` để đảm bảo bước Preview 100% READ-ONLY (không tự động ghi `TicketPricingConfig` vào DB).<br>• Bổ sung `getCompatibleFormatsForRoom()` và `isFormatCompatibleWithRoom()` để kiểm tra tính tương thích giữa `formatFeature` và `room.roomType`.<br>• Cập nhật `createShowtime` và `scheduleInRoom` để nhận, kiểm tra và lưu đúng `formatFeature` từ request.<br>• Chuẩn hóa `getAvailableShowtimeSlots` tính mốc giờ theo `+07:00` (`Asia/Ho_Chi_Minh`) thay vì `setHours()` phụ thuộc múi giờ máy chủ.<br>• Thiết kế bộ hàm dùng chung `normalizeRecurringInputs()` và `buildRecurringPlan()` cho cả `previewRecurringShowtimes` và `commitRecurringShowtimes`.<br>• Nâng cấp `commitRecurringShowtimes` chạy trong MongoDB Transaction với `lockRoom(roomId, session)` (`$inc: { scheduleRevision: 1 }`), hỗ trợ đầy đủ 2 chế độ `skipConflicts = false` (All-or-Nothing rollback 409) và `skipConflicts = true` (bỏ qua suất trùng, tạo nguyên tử suất hợp lệ + 88 ghế `ShowtimeSeat`), kèm chống gửi trùng qua `requestId`. |
-| 2 | [backend/src/controllers/cinemaController.js](file:///d:/CDIO/movietix-project/backend/src/controllers/cinemaController.js) | Chỉnh sửa | • Gỡ bỏ điều kiện chặn cứng `screening.slice(0, 7) !== release.slice(0, 7)` tại API `GET /api/cinemas/:id/showtimes?view=published` để các suất chiếu hợp lệ được xếp lịch sang tháng kế tiếp vẫn hiển thị cho khách hàng (vẫn giữ kiểm tra `screening >= release`, trạng thái phim, suất chưa hủy/khóa và cửa sổ mở bán 7 ngày). |
-| 3 | [frontend/src/pages/admin/ShowtimeManagePage.jsx](file:///d:/CDIO/movietix-project/frontend/src/pages/admin/ShowtimeManagePage.jsx) | Chỉnh sửa | • Hoàn thiện 2 chế độ ngay trong Modal Tạo suất chiếu: **"Tạo 1 suất"** và **"🔁 Lặp lịch chiếu"**.<br>• Bổ sung bộ chọn nhanh tháng/năm (`type="month"`), khoảng ngày `Từ ngày` – `Đến ngày` (giới hạn tối đa 30 ngày / 180 suất), các thứ trong tuần từ **Thứ 2 đến Chủ Nhật** (`T2..CN`) kèm nút chọn nhanh **Cả tuần**, **Ngày thường**, **Cuối tuần**.<br>• Bổ sung chọn nhiều khung giờ 24h (`HH:mm`), hiển thị huy hiệu độ khả dụng từng khung giờ trên số ngày đã chọn (`4/4 ngày`, `3/4 ngày`), chọn thời gian vệ sinh phòng (`20 phút` / `15 phút`), giá vé tự động theo ma trận phòng/khung giờ, và tùy chọn **"Bỏ qua các suất bị trùng lịch (`skipConflicts`)"**.<br>• Tự động vô hiệu hóa Preview cũ khi Admin thay đổi bất kỳ thông số nào (phim, phòng, định dạng, ngày, thứ, khung giờ, thời gian vệ sinh, chế độ giá). |
-| 4 | [frontend/src/components/movie-detail/MovieShowtimesSection.jsx](file:///d:/CDIO/movietix-project/frontend/src/components/movie-detail/MovieShowtimesSection.jsx) | Chỉnh sửa | • Gỡ bỏ giới hạn khóa lịch chiếu trong cùng tháng `releaseDate` (`lastDate` cuối tháng khởi chiếu và `candidate.slice(0, 7) !== movieMonth`) để trang Chi tiết phim hiển thị được lịch chiếu lặp qua ranh giới tháng/năm. |
-| 5 | [frontend/src/components/home/HomeMovieTabs.jsx](file:///d:/CDIO/movietix-project/frontend/src/components/home/HomeMovieTabs.jsx) | Chỉnh sửa | • Cho phép phim đang chiếu (`NOW_SHOWING`, đã qua ngày khởi chiếu và có suất chiếu sắp tới) tiếp tục hiển thị khi bước sang tháng kế tiếp. |
-| 6 | [frontend/src/components/home/HomeQuickBooking.jsx](file:///d:/CDIO/movietix-project/frontend/src/components/home/HomeQuickBooking.jsx) | Chỉnh sửa | • Cho phép thanh Đặt vé nhanh hiển thị phim có suất chiếu hợp lệ trong tháng đang chọn bên cạnh tháng khởi chiếu. |
-| 7 | [backend/test/recurring-showtimes.test.js](file:///d:/CDIO/movietix-project/backend/test/recurring-showtimes.test.js) | Tạo mới | • Bộ 29 kịch bản kiểm thử tích hợp toàn diện cho tính năng lặp lịch chiếu trên `MongoMemoryReplSet`. |
-| 8 | [backend/package.json](file:///d:/CDIO/movietix-project/backend/package.json) | Chỉnh sửa | • Tích hợp `test/recurring-showtimes.test.js` vào lệnh `npm test`. |
+| 1 | [backend/src/controllers/adminController.js](../../backend/src/controllers/adminController.js) | Chỉnh sửa | • Bổ sung `getPricingConfigReadOnly()` để đảm bảo bước Preview 100% READ-ONLY (không tự động ghi `TicketPricingConfig` vào DB).<br>• Bổ sung `getCompatibleFormatsForRoom()` và `isFormatCompatibleWithRoom()` để kiểm tra tính tương thích giữa `formatFeature` và `room.roomType`.<br>• Cập nhật `createShowtime` và `scheduleInRoom` để nhận, kiểm tra và lưu đúng `formatFeature` từ request.<br>• Chuẩn hóa `getAvailableShowtimeSlots` tính mốc giờ theo `+07:00` (`Asia/Ho_Chi_Minh`) thay vì `setHours()` phụ thuộc múi giờ máy chủ.<br>• Thiết kế bộ hàm dùng chung `normalizeRecurringInputs()` và `buildRecurringPlan()` cho cả `previewRecurringShowtimes` và `commitRecurringShowtimes`.<br>• Nâng cấp `commitRecurringShowtimes` chạy trong MongoDB Transaction với `lockRoom(roomId, session)` (`$inc: { scheduleRevision: 1 }`), hỗ trợ đầy đủ 2 chế độ `skipConflicts = false` (All-or-Nothing rollback 409) và `skipConflicts = true` (bỏ qua suất trùng, tạo nguyên tử suất hợp lệ + 88 ghế `ShowtimeSeat`), kèm chống gửi trùng qua `requestId`. |
+| 2 | [backend/src/controllers/cinemaController.js](../../backend/src/controllers/cinemaController.js) | Chỉnh sửa | • Gỡ bỏ điều kiện chặn cứng `screening.slice(0, 7) !== release.slice(0, 7)` tại API `GET /api/cinemas/:id/showtimes?view=published` để các suất chiếu hợp lệ được xếp lịch sang tháng kế tiếp vẫn hiển thị cho khách hàng (vẫn giữ kiểm tra `screening >= release`, trạng thái phim, suất chưa hủy/khóa và cửa sổ mở bán 7 ngày). |
+| 3 | [frontend/src/pages/admin/ShowtimeManagePage.jsx](../../frontend/src/pages/admin/ShowtimeManagePage.jsx) | Chỉnh sửa | • Hoàn thiện 2 chế độ ngay trong Modal Tạo suất chiếu: **"Tạo 1 suất"** và **"🔁 Lặp lịch chiếu"**.<br>• Bổ sung bộ chọn nhanh tháng/năm (`type="month"`), khoảng ngày `Từ ngày` – `Đến ngày` (giới hạn tối đa 30 ngày / 180 suất), các thứ trong tuần từ **Thứ 2 đến Chủ Nhật** (`T2..CN`) kèm nút chọn nhanh **Cả tuần**, **Ngày thường**, **Cuối tuần**.<br>• Bổ sung chọn nhiều khung giờ 24h (`HH:mm`), hiển thị huy hiệu độ khả dụng từng khung giờ trên số ngày đã chọn (`4/4 ngày`, `3/4 ngày`), chọn thời gian vệ sinh phòng (`20 phút` / `15 phút`), giá vé tự động theo ma trận phòng/khung giờ, và tùy chọn **"Bỏ qua các suất bị trùng lịch (`skipConflicts`)"**.<br>• Tự động vô hiệu hóa Preview cũ khi Admin thay đổi bất kỳ thông số nào (phim, phòng, định dạng, ngày, thứ, khung giờ, thời gian vệ sinh, chế độ giá). |
+| 4 | [frontend/src/components/movie-detail/MovieShowtimesSection.jsx](../../frontend/src/components/movie-detail/MovieShowtimesSection.jsx) | Chỉnh sửa | • Gỡ bỏ giới hạn khóa lịch chiếu trong cùng tháng `releaseDate` (`lastDate` cuối tháng khởi chiếu và `candidate.slice(0, 7) !== movieMonth`) để trang Chi tiết phim hiển thị được lịch chiếu lặp qua ranh giới tháng/năm. |
+| 5 | [frontend/src/components/home/HomeMovieTabs.jsx](../../frontend/src/components/home/HomeMovieTabs.jsx) | Chỉnh sửa | • Cho phép phim đang chiếu (`NOW_SHOWING`, đã qua ngày khởi chiếu và có suất chiếu sắp tới) tiếp tục hiển thị khi bước sang tháng kế tiếp. |
+| 6 | [frontend/src/components/home/HomeQuickBooking.jsx](../../frontend/src/components/home/HomeQuickBooking.jsx) | Chỉnh sửa | • Cho phép thanh Đặt vé nhanh hiển thị phim có suất chiếu hợp lệ trong tháng đang chọn bên cạnh tháng khởi chiếu. |
+| 7 | [backend/test/recurring-showtimes.test.js](../../backend/test/recurring-showtimes.test.js) | Tạo mới | • Bộ 29 kịch bản kiểm thử tích hợp toàn diện cho tính năng lặp lịch chiếu trên `MongoMemoryReplSet`. |
+| 8 | [backend/package.json](../../backend/package.json) | Chỉnh sửa | • Tích hợp `test/recurring-showtimes.test.js` vào lệnh `npm test`. |
 
 ---
 
@@ -214,8 +216,66 @@
 ## 7. Hình ảnh nghiệm thu giao diện thực tế
 
 1. **Chế độ Tạo 1 suất (`single` mode):**
-   - [modal_single_showtime.png](file:///d:/CDIO/movietix-project/docs/acceptance-screenshots/modal_single_showtime.png)
+   - [modal_single_showtime.png](../acceptance-screenshots/modal_single_showtime.png)
 2. **Chế độ Lặp lịch chiếu (`recurring` mode):**
-   - [modal_recurring_showtimes.png](file:///d:/CDIO/movietix-project/docs/acceptance-screenshots/modal_recurring_showtimes.png)
+   - [modal_recurring_showtimes.png](../acceptance-screenshots/modal_recurring_showtimes.png)
 3. **Bảng Xem trước lịch chiếu có suất hợp lệ và suất xung đột (`preview` panel):**
-   - [modal_recurring_preview_conflicts.png](file:///d:/CDIO/movietix-project/docs/acceptance-screenshots/modal_recurring_preview_conflicts.png)
+   - [modal_recurring_preview_conflicts.png](../acceptance-screenshots/modal_recurring_preview_conflicts.png)
+
+## Ghi chú triển khai ban đầu
+
+Nguồn hiện trạng trước triển khai: [audit lịch lặp](./SHOWTIME_RECURRING_SOURCE_AUDIT.md).
+
+#### 3.1 Fix movieController.js — Month Filter Bug
+
+**Bug:** Dòng 220 có điều kiện `|| date.slice(0, 7) !== localRelease.slice(0, 7)` khiến khách hàng không thể xem lịch chiếu của phim ở tháng khác tháng khởi chiếu.
+
+**Fix:** Chỉ giữ điều kiện `date < localRelease` (không hiển thị lịch trước ngày ra mắt). Xóa hoàn toàn điều kiện same-month.
+
+```js
+// TRƯỚC
+const showtimes = localRelease && (date < localRelease || date.slice(0, 7) !== localRelease.slice(0, 7))
+// SAU
+const showtimes = localRelease && date < localRelease
+```
+
+#### 3.2 Fix formatFeature trong createShowtime + scheduleInRoom
+
+**Bug:** `createShowtime` không đọc `formatFeature` từ `req.body`. `scheduleInRoom` luôn dùng `room.formatFeature` thay vì giá trị admin chọn.
+
+**Fix:**
+- `scheduleInRoom` nhận thêm param `formatFeature: fmtOverride`, dùng `fmtOverride ?? room.formatFeature`.
+- `createShowtime` destructure `formatFeature: bodyFormat` từ `req.body`, pass vào `scheduleInRoom`.
+- Backward compatible: nếu không có `formatFeature` trong request → fallback về `room.formatFeature`.
+
+### 7. Luồng sử dụng
+
+```mermaid
+flowchart TD
+    A["Admin mở modal\nTạo suất chiếu mới"] --> B["Chọn tab\nLặp lịch chiếu"]
+    B --> C["Chọn phim + phòng + định dạng"]
+    C --> D["Đặt khoảng ngày ≤31 ngày"]
+    D --> E["Chọn ngày trong tuần"]
+    E --> F["Chọn 1+ khung giờ"]
+    F --> G["Nhấn Kiểm tra & Xem trước"]
+    G --> H["Preview API: kiểm tra xung đột\nDB + intra-batch"]
+    H --> I["Preview Table hiển thị\nHợp lệ xanh / Xung đột đỏ"]
+    I --> J{"Admin review"}
+    J -- "Bỏ 1 số slot" --> K["Click × Bỏ trên hàng"]
+    K --> L["Xác nhận tạo N suất"]
+    J -- "Xác nhận tất cả" --> L
+    L --> M["Commit API:\nPer-slot transaction\nlockRoom + scheduleInRoom\n+88 ShowtimeSeats"]
+    M --> N["Reload Timeline/Movie/List"]
+```
+
+---
+
+### 8. Ghi chú kỹ thuật
+
+- **Timezone:** Tất cả timestamp build với `+07:00`. Parse bằng `toLocaleTimeString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' })`.
+- **Intra-batch conflict:** Các slot trong cùng batch được kiểm tra lẫn nhau (accumulate intervals). Backend phát hiện 2 slot cùng giờ cùng ngày.
+- **Seat generation:** Dùng fallback 88-seat matrix (A-H × 11 cols). Template lookup vẫn hoạt động khi có data lịch sử.
+- **scheduleRevision:** `lockRoom` vẫn tăng `scheduleRevision` trong commit (optimistic concurrency). Preview không tăng.
+- **previewRemovedKeys:** Set của `startTime + roomId` để loại slot khỏi confirm list mà không cần fetch lại preview.
+
+---

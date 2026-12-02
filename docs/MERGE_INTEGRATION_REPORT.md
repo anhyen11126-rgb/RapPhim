@@ -1,5 +1,7 @@
 # BÁO CÁO XỬ LÝ MERGE CONFLICT & TÍCH HỢP HỆ THỐNG — D’AVENOR CINEMA
 
+> Báo cáo lịch sử tại thời điểm triển khai hoặc nghiệm thu. Quy tắc, cấu hình và kết quả đo phản ánh phiên bản được báo cáo.
+
 - **Nhánh tích hợp hiện tại:** `integration-cdio-2611`
 - **Các nhánh tham gia hợp nhất:**
   - `main` (`e4882f7` — `update chatbot AI`): Hệ thống Chatbot AI thông minh mới nhất (`smartBookingService.js`, `bookingLookupService.js`, `intentService.js`, `responseBuilder.js`, `cinemaContextService.js`, `testAdvancedChatbotSpec.js`).
@@ -93,3 +95,5 @@ Trong nhánh `release/cdio-v1.0`, commit `44e5e9b` đã vô tình xóa 4 file t�
 ## 8. Trạng Thái `git status` Cuối Cùng
 
 Toàn bộ 8 file conflict đã được giải quyết, 4 file tài liệu bị xóa đã được khôi phục, và tất cả thay đổi hợp nhất đã được đưa vào vùng Staging (`git add`) trên nhánh `integration-cdio-2611`, sẵn sàng để kiểm tra và commit.
+
+Vị trí hiện tại: [audit xóa hàng loạt](reports/SHOWTIME_BULK_DELETE_SOURCE_AUDIT.md), [triển khai lịch lặp](reports/RECURRING_SHOWTIMES_IMPLEMENTATION_REPORT.md), [audit lịch lặp](reports/SHOWTIME_RECURRING_SOURCE_AUDIT.md).

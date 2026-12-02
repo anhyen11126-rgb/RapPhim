@@ -1,5 +1,7 @@
 # BÁO CÁO KIỂM TOÁN NGUYÊN NHÂN GỐC RỄ & KHẮC PHỤC LỖI DNS MONGODB ATLAS (`querySrv ECONNREFUSED`)
 
+> Báo cáo lịch sử tại thời điểm triển khai hoặc nghiệm thu. Quy tắc, cấu hình và kết quả đo phản ánh phiên bản được báo cáo.
+
 - **Dự án:** D’AVENOR CINEMA
 - **Nhánh làm việc:** `fix/mongodb-dns-root-cause` (tách từ `main` tại commit `001733e`)
 - **Hệ điều hành:** Windows 11 (x64)
@@ -160,19 +162,19 @@ Chỉ kiểm tra mã nguồn, cú pháp (`node --check`) và kiểm thử cô l�
 ### Trước khi xử lý (`backend/.env` dòng 1–17)
 ```dotenv
 PORT=5000
-JWT_SECRET="***MASKED***"
-GEMINI_API_KEY="***MASKED***"
+JWT_SECRET=<REDACTED> ẩn]
+GEMINI_API_KEY=<REDACTED>
 # Chế độ Database: DEMO (movietix_demo_db phục vụ báo cáo CDIO) hoặc LIVE (movietix_db gốc)
 DB_MODE="LIVE"
 # Database LIVE gốc (Giữ nguyên 100% không đụng chạm)
-MONGODB_LIVE_URI="mongodb+srv://<DB_USER>:***MASKED***@<ATLAS_CLUSTER_HOST>/movietix_db?retryWrites=true&w=majority"
+MONGODB_LIVE_URI=[đã ẩn]
 # Database DEMO cô lập trên cùng cluster MongoDB Atlas
-MONGODB_DEMO_URI="mongodb+srv://<DB_USER>:***MASKED***@<ATLAS_CLUSTER_HOST>/movietix_demo_db?retryWrites=true&w=majority"
+MONGODB_DEMO_URI=[đã ẩn]
 # Biến MONGODB_URI mặc định trỏ tới database đang kích hoạt
-MONGODB_URI="mongodb+srv://<DB_USER>:***MASKED***@<ATLAS_CLUSTER_HOST>/movietix_db?retryWrites=true&w=majority"
+MONGODB_URI=[đã ẩn]
 # Cấu hình Gmail gửi OTP
-EMAIL_USER="<MASKED_EMAIL>"
-EMAIL_PASS="***MASKED***"
+EMAIL_USER=[đã ẩn]
+EMAIL_PASS=<REDACTED> ẩn]
 
 # C?u hnh DNS ty ch?n cho Node.js d? kh?c ph?c l?i querySrv ECONNREFUSED khi k?t n?i MongoDB Atlas
 DNS_SERVERS=8.8.8.8,8.8.4.4
@@ -181,19 +183,19 @@ DNS_SERVERS=8.8.8.8,8.8.4.4
 ### Sau khi chuẩn hóa (`backend/.env` dòng 1–17, chuẩn UTF-8)
 ```dotenv
 PORT=5000
-JWT_SECRET="***MASKED***"
-GEMINI_API_KEY="***MASKED***"
+JWT_SECRET=<REDACTED> ẩn]
+GEMINI_API_KEY=<REDACTED>
 # Chế độ Database: DEMO (movietix_demo_db phục vụ báo cáo CDIO) hoặc LIVE (movietix_db gốc)
 DB_MODE="LIVE"
 # Database LIVE gốc (Giữ nguyên 100% không đụng chạm)
-MONGODB_LIVE_URI="mongodb+srv://<DB_USER>:***MASKED***@<ATLAS_CLUSTER_HOST>/movietix_db?retryWrites=true&w=majority"
+MONGODB_LIVE_URI=[đã ẩn]
 # Database DEMO cô lập trên cùng cluster MongoDB Atlas
-MONGODB_DEMO_URI="mongodb+srv://<DB_USER>:***MASKED***@<ATLAS_CLUSTER_HOST>/movietix_demo_db?retryWrites=true&w=majority"
+MONGODB_DEMO_URI=[đã ẩn]
 # Biến MONGODB_URI mặc định trỏ tới database đang kích hoạt
-MONGODB_URI="mongodb+srv://<DB_USER>:***MASKED***@<ATLAS_CLUSTER_HOST>/movietix_db?retryWrites=true&w=majority"
+MONGODB_URI=[đã ẩn]
 # Cấu hình Gmail gửi OTP
-EMAIL_USER="<MASKED_EMAIL>"
-EMAIL_PASS="***MASKED***"
+EMAIL_USER=[đã ẩn]
+EMAIL_PASS=<REDACTED> ẩn]
 
 # Cấu hình DNS tùy chọn cho Node.js (Mặc định tắt để dùng DNS hệ thống; chỉ bật khi mạng cục bộ chặn truy vấn SRV)
 # DNS_SERVERS=8.8.8.8,8.8.4.4

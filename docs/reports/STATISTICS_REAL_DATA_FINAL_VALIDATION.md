@@ -1,5 +1,7 @@
 # BÁO CÁO NGHIỆM THU & XÁC NHẬN CUỐI CÙNG — HỆ THỐNG THỐNG KÊ DỮ LIỆU LIVE (`STATISTICS_REAL_DATA_FINAL_VALIDATION`)
 
+> Báo cáo lịch sử tại thời điểm triển khai hoặc nghiệm thu. Quy tắc, cấu hình và kết quả đo phản ánh phiên bản được báo cáo.
+
 - **Dự án:** Hệ thống Quản lý & Đặt vé Rạp chiếu phim **D’AVENOR CINEMA** (`d:\CDIO\movietix-project`)
 - **Nhánh Git hiện tại:** `integration-cdio-2611`
 - **Cơ sở dữ liệu vận hành:** `DB_MODE=LIVE` (`movietix_db` trên MongoDB Atlas)
@@ -11,7 +13,7 @@
 ## 1. Kiểm Tra & Hoàn Thiện Logic Ghế Thực Sự Còn Đặt Được (`computeShowtimeSeatStats` & `upcomingAvailableSeats`)
 
 ### 1.1. Quy tắc 6 điều kiện bắt buộc cho ghế còn được phép đặt (`evaluateShowtimeBookability`)
-Trong [backend/src/services/statisticsService.js](file:///d:/CDIO/movietix-project/backend/src/services/statisticsService.js#L168-L214), hàm `evaluateShowtimeBookability` và `computeShowtimeSeatStats` đã được chuẩn hóa đồng bộ 100% với quy tắc mở bán ghế trong [backend/src/controllers/bookingController.js](file:///d:/CDIO/movietix-project/backend/src/controllers/bookingController.js#L133-L180):
+Trong [backend/src/services/statisticsService.js](../../backend/src/services/statisticsService.js#L168-L214), hàm `evaluateShowtimeBookability` và `computeShowtimeSeatStats` đã được chuẩn hóa đồng bộ 100% với quy tắc mở bán ghế trong [backend/src/controllers/bookingController.js](../../backend/src/controllers/bookingController.js#L133-L180):
 
 1. **Chưa bắt đầu chiếu:** `lifecycle === 'UPCOMING'` và `new Date(showtime.startTime).getTime() > now.getTime()`.
 2. **Chưa bị hủy:** `!showtime.cancelledAt && showtime.lifecycleStatus !== 'CANCELLED'`.
@@ -39,7 +41,7 @@ Trong [backend/src/services/statisticsService.js](file:///d:/CDIO/movietix-proje
 ## 2. Kiểm Tra Giao Dịch Khác Tháng & Hoàn Tiền Khác Tháng (Cross-Month Reconciliation)
 
 ### 2.1. Nguyên tắc hạch toán kép không trùng, không sót
-Trong [backend/src/services/statisticsService.js](file:///d:/CDIO/movietix-project/backend/src/services/statisticsService.js#L883-L1065) và [backend/src/utils/statisticsUtils.js](file:///d:/CDIO/movietix-project/backend/src/utils/statisticsUtils.js#L225-L365):
+Trong [backend/src/services/statisticsService.js](../../backend/src/services/statisticsService.js#L883-L1065) và [backend/src/utils/statisticsUtils.js](../../backend/src/utils/statisticsUtils.js#L225-L365):
 
 1. **Báo cáo Doanh thu & Dòng tiền (`netRevenue`, `ticketRevenue`, `concessionRevenue`, `validTicketsSold`):**
    - Ghi nhận theo **thời điểm phát sinh giao dịch** (`Booking.createdAt \in [start, end]`).
@@ -71,7 +73,7 @@ Trong [backend/src/services/statisticsService.js](file:///d:/CDIO/movietix-proje
 
 ## 3. Kiểm Tra Quy Tắc 3 Phim/Tháng Theo Từng Tháng Dương Lịch (`schedulePolicyWarning`)
 
-Trong [backend/src/services/statisticsService.js](file:///d:/CDIO/movietix-project/backend/src/services/statisticsService.js#L265-L364):
+Trong [backend/src/services/statisticsService.js](../../backend/src/services/statisticsService.js#L265-L364):
 - Hàm `resolveActiveMoviesInPeriod` gom các suất chiếu hoạt động (`!st.cancelledAt && st.lifecycleStatus !== 'CANCELLED'`) theo từng tháng dương lịch tại Việt Nam (`YYYY-MM` từ `getVietnamParts(st.startTime)`).
 - Trả về cấu trúc chi tiết `monthlyScheduledMoviesBreakdown`:
   ```json
@@ -112,11 +114,11 @@ Kết quả quét toàn bộ source code `backend/src` và `frontend/src` cho c�
 
 | STT | File / Module | Trường liên quan | Trạng thái & Cách xử lý |
 | :-: | :--- | :--- | :--- |
-| 1 | [backend/src/models/Movie.js](file:///d:/CDIO/movietix-project/backend/src/models/Movie.js#L89-L182) | `stats`, `analytics`, `ratingBreakdown` | **Giữ nguyên schema & dữ liệu MongoDB** theo đúng yêu cầu không xóa schema hoặc dữ liệu DB. |
-| 2 | [backend/src/controllers/movieController.js](file:///d:/CDIO/movietix-project/backend/src/controllers/movieController.js#L19-L330) | `stats`, `analytics`, `rating`, `ratingCount`, `ratingBreakdown` | Khi trả dữ liệu cho client tại `getMovies` và `getMovieById`, controller luôn ghi đè `stats` từ `Booking` thực tế, ghi đè `rating/ratingCount/ratingBreakdown` từ `summarizeReviews(movie.reviews)` thực tế, và **đã bổ sung `analytics: null`** để không bao giờ lộ object `movie.analytics` tĩnh ra API. |
-| 3 | [backend/src/services/statisticsService.js](file:///d:/CDIO/movietix-project/backend/src/services/statisticsService.js) | Không đọc `Movie.stats` hay `Movie.analytics` | **100% tính toán động** từ `Showtime`, `ShowtimeSeat`, `Booking`, `Expense` và `summarizeReviews(movie.reviews)`. |
-| 4 | [backend/src/controllers/adminController.js](file:///d:/CDIO/movietix-project/backend/src/controllers/adminController.js#L2850-L2857) | `getMovieAnalytics` (`GET /api/admin/movie-analytics/:id`) | Gọi trực tiếp `statisticsService.getMovieDetailStats(req.params.id)` (dữ liệu thực 100%, không đọc `Movie.analytics`). |
-| 5 | [frontend/src/components/movie-detail/MovieStatsReviewsSection.jsx](file:///d:/CDIO/movietix-project/frontend/src/components/movie-detail/MovieStatsReviewsSection.jsx#L89-L122) | `rating`, `ratingCount`, `ratingBreakdown` | Chỉ hiển thị kết quả từ `summarizeReviews` do `getMovieById` và API `/movies/:id/reviews` trả về; không đọc `movie.stats` hay `movie.analytics`. |
+| 1 | [backend/src/models/Movie.js](../../backend/src/models/Movie.js#L89-L182) | `stats`, `analytics`, `ratingBreakdown` | **Giữ nguyên schema & dữ liệu MongoDB** theo đúng yêu cầu không xóa schema hoặc dữ liệu DB. |
+| 2 | [backend/src/controllers/movieController.js](../../backend/src/controllers/movieController.js#L19-L330) | `stats`, `analytics`, `rating`, `ratingCount`, `ratingBreakdown` | Khi trả dữ liệu cho client tại `getMovies` và `getMovieById`, controller luôn ghi đè `stats` từ `Booking` thực tế, ghi đè `rating/ratingCount/ratingBreakdown` từ `summarizeReviews(movie.reviews)` thực tế, và **đã bổ sung `analytics: null`** để không bao giờ lộ object `movie.analytics` tĩnh ra API. |
+| 3 | [backend/src/services/statisticsService.js](../../backend/src/services/statisticsService.js) | Không đọc `Movie.stats` hay `Movie.analytics` | **100% tính toán động** từ `Showtime`, `ShowtimeSeat`, `Booking`, `Expense` và `summarizeReviews(movie.reviews)`. |
+| 4 | [backend/src/controllers/adminController.js](../../backend/src/controllers/adminController.js#L2850-L2857) | `getMovieAnalytics` (`GET /api/admin/movie-analytics/:id`) | Gọi trực tiếp `statisticsService.getMovieDetailStats(req.params.id)` (dữ liệu thực 100%, không đọc `Movie.analytics`). |
+| 5 | [frontend/src/components/movie-detail/MovieStatsReviewsSection.jsx](../../frontend/src/components/movie-detail/MovieStatsReviewsSection.jsx#L89-L122) | `rating`, `ratingCount`, `ratingBreakdown` | Chỉ hiển thị kết quả từ `summarizeReviews` do `getMovieById` và API `/movies/:id/reviews` trả về; không đọc `movie.stats` hay `movie.analytics`. |
 | 6 | `backend/src/scripts/seed8RoomsAndMovieAnalytics.js` & `updateMoviesDataAndAnalytics.js` | `m.analytics = ...` | Các script seed cũ; không được gọi bởi runtime server hay bất kỳ API nào. |
 
 ---
@@ -125,12 +127,12 @@ Kết quả quét toàn bộ source code `backend/src` và `frontend/src` cho c�
 
 ### 6.1. Script kiểm thử dùng đường dẫn tương đối trong kho mã nguồn
 Hai script kiểm thử đã được lưu trực tiếp vào `backend/scripts/` sử dụng `fileURLToPath(import.meta.url)` và `path.resolve(__dirname, ...)` (không phụ thuộc đường dẫn tuyệt đối của máy cá nhân):
-1. [backend/scripts/verify_live_statistics_25cases.mjs](file:///d:/CDIO/movietix-project/backend/scripts/verify_live_statistics_25cases.mjs) — Kiểm thử tự động 25 trường hợp chấp nhận + 4 trường hợp Final Validation (`FV01`–`FV04`).
+1. [backend/scripts/verify_live_statistics_25cases.mjs](../../backend/scripts/verify_live_statistics_25cases.mjs) — Kiểm thử tự động 25 trường hợp chấp nhận + 4 trường hợp Final Validation (`FV01`–`FV04`).
    - Lệnh chạy từ thư mục gốc dự án:
      ```bash
      node backend/scripts/verify_live_statistics_25cases.mjs
      ```
-2. [backend/scripts/capture_live_statistics_tabs.mjs](file:///d:/CDIO/movietix-project/backend/scripts/capture_live_statistics_tabs.mjs) — Kiểm thử giao diện tự động bằng Playwright (`TC02`, `TC06`, `TC23`, `TC24`) và chụp ảnh 3 tab thống kê LIVE.
+2. [backend/scripts/capture_live_statistics_tabs.mjs](../../backend/scripts/capture_live_statistics_tabs.mjs) — Kiểm thử giao diện tự động bằng Playwright (`TC02`, `TC06`, `TC23`, `TC24`) và chụp ảnh 3 tab thống kê LIVE.
    - Lệnh chạy từ thư mục gốc dự án:
      ```bash
      node backend/scripts/capture_live_statistics_tabs.mjs
@@ -138,9 +140,9 @@ Hai script kiểm thử đã được lưu trực tiếp vào `backend/scripts/`
 
 ### 6.2. Ảnh chụp màn hình thực tế trong thư mục tài liệu dự án (`docs/acceptance-screenshots/`)
 Ba ảnh chụp toàn trang của 3 tab thống kê ở chế độ `DB_MODE=LIVE` (`movietix_db`) đã được lưu tại:
-- [docs/acceptance-screenshots/live_overview_tab_nov2026.png](file:///d:/CDIO/movietix-project/docs/acceptance-screenshots/live_overview_tab_nov2026.png)
-- [docs/acceptance-screenshots/live_revenue_tab_nov2026.png](file:///d:/CDIO/movietix-project/docs/acceptance-screenshots/live_revenue_tab_nov2026.png)
-- [docs/acceptance-screenshots/live_efficiency_tab_nov2026.png](file:///d:/CDIO/movietix-project/docs/acceptance-screenshots/live_efficiency_tab_nov2026.png)
+- [docs/acceptance-screenshots/live_overview_tab_nov2026.png](../acceptance-screenshots/live_overview_tab_nov2026.png)
+- [docs/acceptance-screenshots/live_revenue_tab_nov2026.png](../acceptance-screenshots/live_revenue_tab_nov2026.png)
+- [docs/acceptance-screenshots/live_efficiency_tab_nov2026.png](../acceptance-screenshots/live_efficiency_tab_nov2026.png)
 
 ---
 
