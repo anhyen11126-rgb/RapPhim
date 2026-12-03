@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { Eye, MoreVertical, Copy, FileSpreadsheet, RefreshCw, Search } from 'lucide-react';
 import AdminSectionTabs from '../../components/admin/AdminSectionTabs';
@@ -6,18 +7,9 @@ import SidebarAdmin from '../../components/admin/SidebarAdmin';
 import TopbarAdmin from '../../components/admin/TopbarAdmin';
 import BookingDetailDrawer from './BookingDetailDrawer';
 import api from '../../services/api';
+import { formatBookingDate, orderLabels, paymentLabels, paymentMethods } from './bookingDisplay';
 
 const money = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' });
-const vnDateTime = new Intl.DateTimeFormat('vi-VN', {
-  timeZone: 'Asia/Ho_Chi_Minh',
-  day: '2-digit',
-  month: '2-digit',
-  year: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hourCycle: 'h23',
-});
 const vnShortDt = new Intl.DateTimeFormat('vi-VN', {
   timeZone: 'Asia/Ho_Chi_Minh',
   day: '2-digit',
@@ -28,17 +20,30 @@ const vnShortDt = new Intl.DateTimeFormat('vi-VN', {
   hourCycle: 'h23',
 });
 
-const fmtDt = (val) => (val && Number.isFinite(+new Date(val)) ? vnDateTime.format(new Date(val)).replace(',', '') : '—');
 const fmtShort = (val) => (val && Number.isFinite(+new Date(val)) ? vnShortDt.format(new Date(val)).replace(',', '') : '—');
 
-const paymentLabels = {
-  SIMULATED: 'Mô phỏng',
-  VERIFIED: 'Đã xác minh',
-  SANDBOX: 'Sandbox',
-  PENDING: 'Chờ thanh toán',
-  FAILED: 'Thất bại',
-  LEGACY_UNVERIFIED: 'Chưa đối soát',
-};
+const dateFilters = [
+  ['bookedFrom', 'Ngày đặt từ'], ['bookedTo', 'Ngày đặt đến'],
+  ['showFrom', 'Ngày chiếu từ'], ['showTo', 'Ngày chiếu đến'],
+];
+const roomGroups = ['IMAX Laser', 'Dolby Atmos', 'Gold Class'];
+const filterClass = 'min-w-0 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-white';
+const menuItemClass = 'w-full px-3 py-1.5 text-left hover:bg-slate-800 text-slate-200';
+
+function positionMenu(anchor, menu) {
+  const rect = anchor.getBoundingClientRect();
+  const { innerWidth, innerHeight } = window;
+  const gap = 6;
+  const below = innerHeight - rect.bottom - gap;
+  const above = rect.top - gap;
+  const opensUp = below < menu.scrollHeight && above > below;
+  const height = Math.min(menu.scrollHeight + 2, Math.max(0, (opensUp ? above : below) - gap));
+  menu.style.maxHeight = height + 'px';
+  menu.style.top = (opensUp ? rect.top - gap - height : rect.bottom + gap) + 'px';
+  const width = menu.offsetWidth;
+  const left = rect.right + width + 2 * gap <= innerWidth ? rect.right + gap : rect.left - width - gap;
+  menu.style.left = Math.max(gap, Math.min(left, innerWidth - width - gap)) + 'px';
+}
 
 const statusBadge = {
   PAID: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
@@ -67,9 +72,55 @@ export default function BookingManagePage() {
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   const [copiedId, setCopiedId] = useState('');
-  const [openMenuId, setOpenMenuId] = useState('');
-  const [drawerBooking, setDrawerBooking] = useState(null);
-  const [drawerLoading, setDrawerLoading] = useState(false);
+  const [openMenu, setOpenMenu] = useState(null);
+  const menuRef = useRef(null);
+  const [detailId, setDetailId] = useState(null);
+  const [detailResult, setDetailResult] = useState(null);
+  const detail = detailResult?.id === detailId ? detailResult : null;
+
+  useLayoutEffect(() => {
+    if (!openMenu) return;
+    const { anchor } = openMenu;
+    const menu = menuRef.current;
+    positionMenu(anchor, menu);
+    const close = () => setOpenMenu(null);
+    const onPointerDown = (event) => {
+      if (!menu.contains(event.target) && !anchor.contains(event.target)) close();
+    };
+    const onKeyDown = (event) => {
+      if (event.key !== 'Escape') return;
+      close();
+      anchor.focus({ preventScroll: true });
+    };
+    const onScroll = (event) => {
+      if (!menu.contains(event.target)) close();
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', close);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [openMenu]);
+
+  useEffect(() => {
+    if (!detailId) return;
+    const controller = new AbortController();
+    api.get(`/admin/bookings/${detailId}`, { signal: controller.signal })
+      .then(({ data }) => {
+        if (!controller.signal.aborted) setDetailResult({ id: detailId, booking: data });
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setDetailResult({ id: detailId, error: err?.response?.data?.message || 'Không tải được chi tiết đơn đặt vé.' });
+        }
+      });
+    return () => controller.abort();
+  }, [detailId]);
 
   useEffect(() => {
     api.get('/admin/bookings/filters').then(({ data }) => {
@@ -111,6 +162,17 @@ export default function BookingManagePage() {
     setPage(1);
   };
 
+  const updateRoom = (value) => {
+    const [kind, ...parts] = value.split(':');
+    const selected = parts.join(':');
+    setFilters((prev) => ({
+      ...prev,
+      roomId: kind === 'room' ? selected : '',
+      roomType: kind === 'type' ? selected : '',
+    }));
+    setPage(1);
+  };
+
   const handleCopy = (code) => {
     if (!code) return;
     navigator.clipboard?.writeText(code);
@@ -118,18 +180,10 @@ export default function BookingManagePage() {
     setTimeout(() => setCopiedId(''), 1500);
   };
 
-  const handleOpenDetail = async (id) => {
-    setOpenMenuId('');
-    setDrawerLoading(true);
-    setDrawerBooking({});
-    try {
-      const { data } = await api.get(`/admin/bookings/${id}`);
-      setDrawerBooking(data);
-    } catch {
-      setDrawerBooking(null);
-    } finally {
-      setDrawerLoading(false);
-    }
+  const handleOpenDetail = (id) => {
+    setOpenMenu(null);
+    setDetailResult(null);
+    setDetailId(id);
   };
 
   const handleExport = async (singleId = '') => {
@@ -152,6 +206,9 @@ export default function BookingManagePage() {
 
   const stats = result?.stats || { total: 0, paid: 0, cancelled: 0, verifiedRevenue: 0, simulatedRevenue: 0 };
   const bookings = result?.bookings || [];
+  const menuBooking = bookings.find((booking) => booking.id === openMenu?.id);
+  const selectedRoom = filters.roomId ? `room:${filters.roomId}` : filters.roomType ? `type:${filters.roomType}` : '';
+  const otherRoomTypes = filterOptions.roomTypes.filter((type) => !roomGroups.includes(type));
   const totalPages = Math.max(1, Math.ceil((result?.total || 0) / (result?.limit || 30)));
 
   return (
@@ -165,7 +222,7 @@ export default function BookingManagePage() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h1 className="text-2xl font-bold text-white">Quản lý đơn đặt vé</h1>
-              <p className="text-xs text-slate-400 mt-0.5">Theo dõi đơn hàng, đối soát doanh thu VERIFIED / SIMULATED và xuất Excel</p>
+              <p className="text-xs text-slate-400 mt-0.5">Theo dõi đơn hàng, đối soát doanh thu và xuất Excel</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -202,11 +259,11 @@ export default function BookingManagePage() {
               <div className="text-xl font-black text-rose-400 mt-1">{stats.cancelled}</div>
             </div>
             <div className="rounded-xl border border-cyan-500/25 bg-cyan-950/20 p-3.5">
-              <div className="text-[11px] text-cyan-300">Doanh thu VERIFIED</div>
+              <div className="text-[11px] text-cyan-300">Doanh thu đã xác minh</div>
               <div className="text-lg font-black text-cyan-300 mt-1 font-mono">{money.format(stats.verifiedRevenue || 0)}</div>
             </div>
             <div className="rounded-xl border border-amber-500/25 bg-amber-950/20 p-3.5">
-              <div className="text-[11px] text-amber-300">Doanh thu SIMULATED</div>
+              <div className="text-[11px] text-amber-300">Doanh thu mô phỏng</div>
               <div className="text-lg font-black text-amber-300 mt-1 font-mono">{money.format(stats.simulatedRevenue || 0)}</div>
             </div>
           </div>
@@ -226,32 +283,34 @@ export default function BookingManagePage() {
               <option value="">Tất cả phim</option>
               {filterOptions.movies.map((m) => <option key={m._id} value={m._id}>{m.title}</option>)}
             </select>
-            <select value={filters.roomId} onChange={(e) => updateFilter('roomId', e.target.value)} className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-white">
+            <select aria-label="Nhóm hoặc phòng chiếu" value={selectedRoom} onChange={(e) => updateRoom(e.target.value)} className={filterClass}>
               <option value="">Tất cả phòng</option>
-              {filterOptions.rooms.map((r) => <option key={r._id} value={r._id}>{r.name}</option>)}
-            </select>
-            <select value={filters.roomType} onChange={(e) => updateFilter('roomType', e.target.value)} className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-white">
-              <option value="">Tất cả loại phòng</option>
-              {filterOptions.roomTypes.map((rt) => <option key={rt} value={rt}>{rt}</option>)}
+              {[...roomGroups, ...otherRoomTypes].map((type) => (
+                <optgroup key={type} label={type}>
+                  <option value={`type:${type}`}>Tất cả phòng {type}</option>
+                  {filterOptions.rooms.filter((room) => room.roomType === type).map((room) => (
+                    <option key={room._id} value={`room:${room._id}`}>{room.name}</option>
+                  ))}
+                </optgroup>
+              ))}
+              {filterOptions.rooms.filter((room) => !room.roomType).map((room) => (
+                <option key={room._id} value={`room:${room._id}`}>{room.name}</option>
+              ))}
             </select>
 
-            <input type="date" value={filters.bookedFrom} onChange={(e) => updateFilter('bookedFrom', e.target.value)} title="Đặt từ ngày" className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-white" />
-            <input type="date" value={filters.bookedTo} onChange={(e) => updateFilter('bookedTo', e.target.value)} title="Đặt đến ngày" className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-white" />
-            <input type="date" value={filters.showFrom} onChange={(e) => updateFilter('showFrom', e.target.value)} title="Chiếu từ ngày" className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-white" />
-            <select value={filters.status} onChange={(e) => updateFilter('status', e.target.value)} className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-white">
+            {dateFilters.map(([key, label]) => (
+              <label key={key} className="grid gap-1 text-slate-300">
+                {label}
+                <input type="date" value={filters[key]} onChange={(e) => updateFilter(key, e.target.value)} className={filterClass} />
+              </label>
+            ))}
+            <select aria-label="Trạng thái đơn" value={filters.status} onChange={(e) => updateFilter('status', e.target.value)} className={filterClass}>
               <option value="">Trạng thái đơn</option>
-              <option value="PAID">PAID</option>
-              <option value="PENDING">PENDING</option>
-              <option value="CANCELLED">CANCELLED</option>
-              <option value="EXCHANGED">EXCHANGED</option>
+              {Object.entries(orderLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
-            <select value={filters.paymentStatus} onChange={(e) => updateFilter('paymentStatus', e.target.value)} className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-white">
+            <select aria-label="Trạng thái thanh toán" value={filters.paymentStatus} onChange={(e) => updateFilter('paymentStatus', e.target.value)} className={filterClass}>
               <option value="">Thanh toán</option>
-              <option value="VERIFIED">VERIFIED</option>
-              <option value="SIMULATED">SIMULATED</option>
-              <option value="SANDBOX">SANDBOX</option>
-              <option value="PENDING">PENDING</option>
-              <option value="FAILED">FAILED</option>
+              {Object.entries(paymentLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </div>
 
@@ -282,7 +341,7 @@ export default function BookingManagePage() {
                     const shownSeats = seats.slice(0, 4);
                     const extraSeats = Math.max(0, seats.length - 4);
                     return (
-                      <tr key={b._id} className="hover:bg-slate-800/30">
+                      <tr key={b.id} className="hover:bg-slate-800/30">
                         <td className="p-3 text-slate-400">{(page - 1) * (result?.limit || 30) + idx + 1}</td>
                         <td className="p-3">
                           <div className="flex items-center gap-1.5">
@@ -304,42 +363,44 @@ export default function BookingManagePage() {
                         </td>
                         <td className="p-3">
                           <div className="flex items-center gap-2">
-                            {b.showtime?.movie?.posterUrl && (
-                              <img src={b.showtime.movie.posterUrl} alt="" className="w-7 h-10 object-cover rounded border border-slate-700 shrink-0" />
+                            {b.showtime?.movie?.poster && (
+                              <img src={b.showtime.movie.poster} alt="" className="w-7 h-10 object-cover rounded border border-slate-700 shrink-0" />
                             )}
                             <span className="font-medium text-white line-clamp-2 max-w-[160px]">{b.showtime?.movie?.title || '—'}</span>
                           </div>
                         </td>
-                        <td className="p-3 font-mono text-slate-300 whitespace-nowrap">{fmtDt(b.createdAt)}</td>
+                        <td className="p-3 font-mono text-slate-300 whitespace-nowrap">{formatBookingDate(b.createdAt)}</td>
                         <td className="p-3 font-mono text-cyan-200 whitespace-nowrap">{fmtShort(b.showtime?.startTime)}</td>
                         <td className="p-3">
                           <div className="text-white font-medium">{b.showtime?.roomName || '—'}</div>
                           {b.showtime?.roomType && <div className="text-[10px] text-amber-300">{b.showtime.roomType}</div>}
                         </td>
                         <td className="p-3">
-                          <div className="flex flex-wrap gap-1 max-w-[150px]">
+                          <div className="flex h-5 items-center gap-1 whitespace-nowrap">
                             {shownSeats.map((s) => (
                               <span key={s} className="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] font-mono text-slate-200">{s}</span>
                             ))}
-                            {extraSeats > 0 && <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 text-[10px] font-bold text-cyan-300">+{extraSeats}</span>}
+                            {extraSeats > 0 && (
+                              <button type="button" onClick={() => handleOpenDetail(b.id)} aria-label={`Xem toàn bộ ${seats.length} ghế`} className="px-1.5 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/30 text-[10px] font-bold text-cyan-300 cursor-pointer">+{extraSeats}</button>
+                            )}
                           </div>
                           <div className="text-[10px] text-slate-400 mt-0.5">{seats.length} ghế</div>
                         </td>
                         <td className="p-3 text-right font-mono font-bold text-white whitespace-nowrap">{money.format(b.totalAmount || 0)}</td>
                         <td className="p-3">
-                          <div className="text-slate-200">{b.paymentMethod || '—'}</div>
-                          <div className="text-[10px] text-amber-300">{paymentLabels[b.paymentStatus] || b.paymentStatus}</div>
+                          <div className="text-slate-200">{paymentMethods[b.paymentMethod] || '—'}</div>
+                          <div className="text-[10px] text-amber-300 whitespace-nowrap">{paymentLabels[b.paymentStatus] || '—'}</div>
                         </td>
                         <td className="p-3">
-                          <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${statusBadge[b.status] || 'bg-slate-800 text-slate-300 border-slate-700'}`}>
-                            {b.status}
+                          <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold whitespace-nowrap ${statusBadge[b.status] || 'bg-slate-800 text-slate-300 border-slate-700'}`}>
+                            {orderLabels[b.status] || '—'}
                           </span>
                         </td>
                         <td className="p-3 text-right">
-                          <div className="inline-flex items-center gap-1 relative">
+                          <div className="inline-flex items-center gap-1">
                             <button
                               type="button"
-                              onClick={() => handleOpenDetail(b._id)}
+                              onClick={() => handleOpenDetail(b.id)}
                               className="p-1.5 rounded-lg bg-slate-800 hover:bg-cyan-500/20 text-slate-300 hover:text-cyan-300 cursor-pointer"
                               title="Xem chi tiết"
                             >
@@ -347,19 +408,14 @@ export default function BookingManagePage() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => setOpenMenuId(openMenuId === b._id ? '' : b._id)}
+                              onClick={(event) => setOpenMenu(openMenu?.id === b.id ? null : { id: b.id, anchor: event.currentTarget })}
+                              aria-expanded={openMenu?.id === b.id}
+                              aria-controls={openMenu?.id === b.id ? 'booking-actions' : undefined}
                               className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
                               title="Thao tác khác"
                             >
                               <MoreVertical className="w-3.5 h-3.5" />
                             </button>
-                            {openMenuId === b._id && (
-                              <div className="absolute right-0 top-full mt-1 w-44 rounded-xl bg-[#11152F] border border-slate-700 shadow-xl z-20 py-1 text-left">
-                                <button type="button" onClick={() => { handleCopy(b.bookingCode); setOpenMenuId(''); }} className="w-full px-3 py-1.5 hover:bg-slate-800 text-slate-200">Sao chép mã vé</button>
-                                <button type="button" onClick={() => handleOpenDetail(b._id)} className="w-full px-3 py-1.5 hover:bg-slate-800 text-slate-200">Xem lịch sử giao dịch</button>
-                                <button type="button" onClick={() => { handleExport(b._id); setOpenMenuId(''); }} className="w-full px-3 py-1.5 hover:bg-slate-800 text-slate-200">Xuất đơn Excel</button>
-                              </div>
-                            )}
                           </div>
                         </td>
                       </tr>
@@ -398,14 +454,23 @@ export default function BookingManagePage() {
         </main>
       </div>
 
-      <BookingDetailDrawer
-        booking={drawerBooking}
-        loading={drawerLoading}
-        onClose={() => setDrawerBooking(null)}
+      {menuBooking && createPortal(
+        <div ref={menuRef} id="booking-actions" role="group" aria-label="Thao tác đơn đặt vé" className="fixed z-40 w-44 max-w-[calc(100vw-12px)] overflow-y-auto rounded-xl bg-[#11152F] border border-slate-700 shadow-xl py-1 text-xs">
+          <button type="button" onClick={() => { handleCopy(menuBooking.bookingCode); setOpenMenu(null); }} className={menuItemClass}>Sao chép mã vé</button>
+          <button type="button" onClick={() => handleOpenDetail(menuBooking.id)} className={menuItemClass}>Xem lịch sử giao dịch</button>
+          <button type="button" onClick={() => { handleExport(menuBooking.id); setOpenMenu(null); }} className={menuItemClass}>Xuất đơn Excel</button>
+        </div>,
+        document.body,
+      )}
+      {detailId && <BookingDetailDrawer
+        booking={detail?.booking}
+        loading={!detail}
+        error={detail?.error}
+        onClose={() => setDetailId(null)}
         onCopy={handleCopy}
         onPrint={() => window.print()}
-        onExportOne={(b) => handleExport(b._id)}
-      />
+        onExportOne={(b) => handleExport(b.id)}
+      />}
     </div>
   );
 }

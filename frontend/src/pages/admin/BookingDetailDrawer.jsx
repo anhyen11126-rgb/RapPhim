@@ -1,35 +1,32 @@
-import React from 'react';
 import { X, Copy, Printer, FileSpreadsheet, Clock, Film, MapPin, Armchair, CreditCard, History } from 'lucide-react';
+import { formatBookingDate as fmtDt, orderLabels, paymentLabels, paymentMethods } from './bookingDisplay';
 
 const money = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' });
-const vnDateTime = new Intl.DateTimeFormat('vi-VN', {
-  timeZone: 'Asia/Ho_Chi_Minh',
-  day: '2-digit',
-  month: '2-digit',
-  year: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hourCycle: 'h23',
-});
-
-const fmtDt = (val) => {
-  if (!val || !Number.isFinite(+new Date(val))) return '—';
-  return vnDateTime.format(new Date(val)).replace(',', '');
+const transactionLabels = {
+  ...orderLabels,
+  FAILED: 'Thất bại',
+  ISSUED: 'Đã phát hành vé',
+  REFUND_REQUIRED: 'Cần hoàn tiền',
+  REFUND_PENDING: 'Chờ hoàn tiền',
+  REFUND_PROCESSING: 'Đang hoàn tiền',
+  REFUNDED: 'Đã hoàn tiền',
+  REFUND_FAILED: 'Hoàn tiền thất bại',
 };
-
-export default function BookingDetailDrawer({ booking, loading, onClose, onCopy, onPrint, onExportOne }) {
-  if (!booking && !loading) return null;
+export default function BookingDetailDrawer({ booking, loading, error, onClose, onCopy, onPrint, onExportOne }) {
+  const combos = booking?.priceSnapshot?.combos;
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm" onClick={onClose}>
       <aside
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="booking-detail-title"
         className="w-full max-w-xl h-full bg-[#11152F] border-l border-[#AA9BFF]/25 text-[#F8F7FF] shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800 bg-[#0B1026]/80">
           <div>
-            <h2 className="text-base font-bold text-white">Chi tiết đơn đặt vé</h2>
+            <h2 id="booking-detail-title" className="text-base font-bold text-white">Chi tiết đơn đặt vé</h2>
             {booking?.bookingCode && (
               <p className="text-xs text-cyan-300 font-mono mt-0.5">{booking.bookingCode}</p>
             )}
@@ -79,7 +76,9 @@ export default function BookingDetailDrawer({ booking, loading, onClose, onCopy,
         <div className="flex-1 overflow-y-auto p-5 space-y-5 text-sm">
           {loading ? (
             <div className="py-12 text-center text-slate-400">Đang tải chi tiết đơn...</div>
-          ) : (
+          ) : error ? (
+            <p role="alert" className="text-rose-300">{error}</p>
+          ) : booking && (
             <>
               {/* Khách hàng & Trạng thái */}
               <div className="grid grid-cols-2 gap-3 bg-[#0B1026]/70 border border-slate-800 rounded-xl p-4">
@@ -91,9 +90,9 @@ export default function BookingDetailDrawer({ booking, loading, onClose, onCopy,
                 </div>
                 <div className="text-right">
                   <div className="text-[11px] text-slate-400">Trạng thái đơn / Thanh toán</div>
-                  <div className="font-bold text-cyan-300 mt-0.5">{booking.status}</div>
-                  <div className="text-xs text-amber-300 mt-0.5">{booking.paymentStatus}</div>
-                  <div className="text-xs text-slate-400 mt-0.5">{booking.paymentMethod || '—'}</div>
+                  <div className="font-bold text-cyan-300 mt-0.5">{orderLabels[booking.status] || '—'}</div>
+                  <div className="text-xs text-amber-300 mt-0.5">{paymentLabels[booking.paymentStatus] || '—'}</div>
+                  <div className="text-xs text-slate-400 mt-0.5">{paymentMethods[booking.paymentMethod] || '—'}</div>
                 </div>
               </div>
 
@@ -120,9 +119,9 @@ export default function BookingDetailDrawer({ booking, loading, onClose, onCopy,
                   <Film className="w-3.5 h-3.5" /> Suất chiếu & Phòng
                 </div>
                 <div className="flex items-start gap-3">
-                  {booking.showtime?.movie?.posterUrl && (
+                  {booking.showtime?.movie?.poster && (
                     <img
-                      src={booking.showtime.movie.posterUrl}
+                      src={booking.showtime.movie.poster}
                       alt={booking.showtime.movie.title}
                       className="w-12 h-16 object-cover rounded-lg border border-slate-700 shrink-0"
                     />
@@ -151,13 +150,13 @@ export default function BookingDetailDrawer({ booking, loading, onClose, onCopy,
                   <span className="flex items-center gap-2"><Armchair className="w-3.5 h-3.5" /> Danh sách ghế</span>
                   <span>{booking.seatCodes?.length || 0} ghế</span>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+                <ul aria-label="Danh sách ghế" className="flex flex-wrap gap-1.5">
                   {(booking.seatCodes || []).map((code) => (
-                    <span key={code} className="px-2 py-1 rounded bg-slate-800 border border-slate-700 text-xs font-mono text-white">
+                    <li key={code} className="px-2 py-1 rounded bg-slate-800 border border-slate-700 text-xs font-mono text-white">
                       {code}
-                    </span>
+                    </li>
                   ))}
-                </div>
+                </ul>
               </div>
 
               {/* Combo & Tổng tiền */}
@@ -165,9 +164,9 @@ export default function BookingDetailDrawer({ booking, loading, onClose, onCopy,
                 <div className="flex items-center gap-2 text-xs font-bold text-amber-300 uppercase">
                   <CreditCard className="w-3.5 h-3.5" /> Combo & Thanh toán
                 </div>
-                {Array.isArray(booking.concessions) && booking.concessions.length > 0 ? (
+                {combos?.length > 0 ? (
                   <ul className="space-y-1 text-xs text-slate-300">
-                    {booking.concessions.map((c, idx) => (
+                    {combos.map((c, idx) => (
                       <li key={idx} className="flex justify-between">
                         <span>{c.name} × {c.quantity}</span>
                         <span className="font-mono">{money.format((c.price || 0) * (c.quantity || 1))}</span>
@@ -175,7 +174,7 @@ export default function BookingDetailDrawer({ booking, loading, onClose, onCopy,
                     ))}
                   </ul>
                 ) : (
-                  <div className="text-xs text-slate-500">Không kèm combo</div>
+                  <div className="text-xs text-slate-300">{booking.concessions || 'Không kèm combo'}</div>
                 )}
                 <div className="pt-2 border-t border-slate-800 flex items-center justify-between font-bold">
                   <span>Tổng tiền</span>
@@ -191,7 +190,7 @@ export default function BookingDetailDrawer({ booking, loading, onClose, onCopy,
                   </div>
                   {booking.transaction && (
                     <div className="text-slate-300">
-                      Mã GD: <span className="font-mono text-white">{booking.transaction.transactionNo || booking.transaction._id}</span> ({booking.transaction.status})
+                      Mã GD: <span className="font-mono text-white">{booking.transaction.transactionNo || booking.transaction._id}</span> ({transactionLabels[booking.transaction.status] || '—'})
                     </div>
                   )}
                   {booking.cancelledAt && (
@@ -201,7 +200,7 @@ export default function BookingDetailDrawer({ booking, loading, onClose, onCopy,
                   )}
                   {booking.refunds?.map((r) => (
                     <div key={r._id} className="text-emerald-300">
-                      Hoàn tiền: {money.format(r.amount || 0)} ({r.status}) — {fmtDt(r.createdAt)}
+                      Hoàn tiền: {money.format(r.amount || 0)} ({transactionLabels[r.status] || '—'}) — {fmtDt(r.createdAt)}
                     </div>
                   ))}
                   {booking.exchangeHistory?.map((ex, i) => (
