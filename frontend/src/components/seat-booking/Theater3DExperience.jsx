@@ -330,7 +330,7 @@ const panel = 'theater-panel';
 const formatMoney = (total) => total.toLocaleString('vi-VN') + 'đ';
 
 export default function Theater3DExperience({
-  roomType, roomId, showtimeId, rows, initialSeatId, bookedSeats, selectedSeats, total,
+  roomType, roomId, showtimeId, rows, initialSeatId, bookedSeats, selectableSeats, selectedSeats, total,
   onSeatClick, onConfirm, onClose,
 }) {
   const shell = useRef(null);
@@ -555,9 +555,9 @@ export default function Theater3DExperience({
           <div><dt>Ghế đang chọn</dt><dd>{selectedSeats.join(', ') || '—'}</dd></div>
           <div><dt>Tổng tiền</dt><dd>{formatMoney(total)}</dd></div>
         </dl>
-        <button type="button" className="theater-action" disabled={!viewing || booked}
+        <button type="button" className="theater-action" disabled={!viewing || !selectableSeats.has(viewing.seatNumber)}
           onClick={() => onSeatClick(viewing.seatNumber)}>
-          {booked ? 'Ghế đã bán' : selected ? '✓ Bỏ chọn ghế' : 'Chọn ghế này'}
+          {booked ? 'Ghế đã bán' : !selectableSeats.has(viewing?.seatNumber) ? 'Ghế không khả dụng' : selected ? '✓ Bỏ chọn ghế' : 'Chọn ghế này'}
         </button>
         <button type="button" className="theater-action theater-primary" disabled={!selectedSeats.length} onClick={onConfirm}>
           Xác nhận ghế →

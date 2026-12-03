@@ -41,17 +41,8 @@ const SeatSelectionPage = () => {
   const selectedSeatsRef = useRef(selectedSeats);
   const inFlightRef = useRef(false);
   const requestSeqRef = useRef(0);
-  const bookedSeatsRef = useRef(bookedSeats);
-  const holdingOtherSeatsRef = useRef(holdingOtherSeats);
-  useEffect(() => {
-    selectedSeatsRef.current = selectedSeats;
-  }, [selectedSeats]);
-  useEffect(() => {
-    bookedSeatsRef.current = bookedSeats;
-  }, [bookedSeats]);
-  useEffect(() => {
-    holdingOtherSeatsRef.current = holdingOtherSeats;
-  }, [holdingOtherSeats]);
+  const unavailableSeatsRef = useRef(new Set());
+  const saleStatusRef = useRef(null);
 
   useEffect(() => {
     loadPricingConfig().then((cfg) => {
@@ -65,6 +56,9 @@ const SeatSelectionPage = () => {
     inFlightRef.current = false;
     requestSeqRef.current += 1;
     setShowtime(slotInfo || null);
+    selectedSeatsRef.current = [];
+    unavailableSeatsRef.current = new Set();
+    saleStatusRef.current = null;
     setSelectedSeats([]);
     setInventory('[]');
     setBookedSeats([]);
@@ -115,9 +109,10 @@ const SeatSelectionPage = () => {
       if (signal.aborted || mySeq !== requestSeqRef.current) return;
 
       if (res.data?.saleStatus) {
+        saleStatusRef.current = res.data.saleStatus;
         setSaleStatus((prev) => (prev === res.data.saleStatus ? prev : res.data.saleStatus));
         setSaleMessage((prev) => (prev === (res.data.saleMessage || '') ? prev : res.data.saleMessage || ''));
-        if (res.data.saleStatus !== 'OPEN_FOR_SALE' && selectedSeatsRef.current.length) {
+        if (res.data.saleStatus !== 'OPEN_FOR_SALE') {
           selectedSeatsRef.current = [];
           setSelectedSeats([]);
         }
@@ -194,10 +189,12 @@ const SeatSelectionPage = () => {
           .filter((s) => s.status === 'HOLDING' && s.isHeldByMe)
           .map((s) => s.seatNumber);
 
-        const unavailableForSelect = new Set([...latestBooked, ...latestHoldingOther]);
+        const unavailableForSelect = new Set([...latestBooked, ...latestHoldingOther, ...latestHoldingSelf]);
+        unavailableSeatsRef.current = unavailableForSelect;
 
         if (!isSilent && res.data.saleStatus === 'OPEN_FOR_SALE' && Array.isArray(draftSeats)) {
-          const restored = draftSeats.filter((code) => !unavailableForSelect.has(code));
+          const confirmedCodes = new Set(res.data.seats.map(seat => seat.seatNumber));
+          const restored = [...new Set(draftSeats)].filter(code => confirmedCodes.has(code) && !unavailableForSelect.has(code));
           setSelectedSeats(restored);
           selectedSeatsRef.current = restored;
         }
@@ -208,7 +205,9 @@ const SeatSelectionPage = () => {
         const conflictedSeats = currentSelected.filter((s) => unavailableForSelect.has(s));
 
         if (conflictedSeats.length > 0) {
-          setSelectedSeats((prev) => prev.filter((s) => !unavailableForSelect.has(s)));
+          const remaining = currentSelected.filter(code => !unavailableForSelect.has(code));
+          selectedSeatsRef.current = remaining;
+          setSelectedSeats(remaining);
           setConflictToast(
             `Ghế [${conflictedSeats.join(', ')}] vừa được khách khác giữ hoặc đặt. Sơ đồ ghế đã được tự động cập nhật.`
           );
@@ -299,21 +298,37 @@ const SeatSelectionPage = () => {
   const timeSlotLabel = dynamicCalculated.timeSlotLabel;
   const roomTypeLabel = serverTicketPrices?.roomTypeLabel || dynamicCalculated.roomTypeLabel;
 
-  const handleSeatClick = useCallback((code) => {
-    if (
-      saleStatus !== 'OPEN_FOR_SALE' ||
-      !seatsByCode.has(code) ||
-      bookedSeatsRef.current.includes(code) ||
-      holdingOtherSeatsRef.current.includes(code)
-    ) {
-      return;
+  const unavailableSeats = useMemo(() => [...bookedSeats, ...holdingOtherSeats, ...holdingSelfSeats],
+    [bookedSeats, holdingOtherSeats, holdingSelfSeats]);
+  const selectableSeats = useMemo(() => {
+    const blocked = new Set(unavailableSeats);
+    return new Set(saleStatus === 'OPEN_FOR_SALE' ? seats.filter(seat => !blocked.has(seat.seatNumber))
+      .map(seat => seat.seatNumber) : []);
+  }, [seats, saleStatus, unavailableSeats]);
+
+  const updateSeatSelection = useCallback((codes, action) => {
+    if (action === 'clear') {
+      selectedSeatsRef.current = [];
+      setSelectedSeats([]);
+      return true;
     }
-    setSelectedSeats((current) =>
-      current.includes(code)
-        ? current.filter((seat) => seat !== code)
-        : [...current, code]
-    );
-  }, [saleStatus, seatsByCode]);
+    if (saleStatusRef.current !== 'OPEN_FOR_SALE') return false;
+    const valid = [...new Set(codes)].filter(code => seatsByCode.has(code) && !unavailableSeatsRef.current.has(code));
+    if (!valid.length || (action === 'replace' && valid.length !== codes.length)) return false;
+
+    const next = new Set(selectedSeatsRef.current);
+    if (action === 'replace') next.clear();
+    const remove = action === 'deselect' || (action === 'toggle' && valid.every(code => next.has(code)));
+    valid.forEach(code => remove ? next.delete(code) : next.add(code));
+    const result = [...next];
+    selectedSeatsRef.current = result;
+    setSelectedSeats(result);
+    return true;
+  }, [seatsByCode]);
+
+  const handleSeatClick = useCallback(code => updateSeatSelection([code], 'toggle'), [updateSeatSelection]);
+  const handleSeatSweep = useCallback((codes, select) => updateSeatSelection(codes, select ? 'select' : 'deselect'), [updateSeatSelection]);
+  const handleToggleRow = useCallback(codes => updateSeatSelection(codes, 'toggle'), [updateSeatSelection]);
 
   const calculateTotal = () => {
     const priceByType = { STANDARD: PRICE_STANDARD, VIP: PRICE_VIP, SWEETBOX: PRICE_SWEETBOX };
@@ -621,6 +636,7 @@ const SeatSelectionPage = () => {
               rows={rows}
               initialSeatId={initialSeatId}
               bookedSeats={bookedSeats}
+              selectableSeats={selectableSeats}
               selectedSeats={selectedSeats}
               total={calculateTotal()}
               onSeatClick={handleSeatClick}
@@ -637,16 +653,36 @@ const SeatSelectionPage = () => {
                   showtimeId={activeShowtimeId || showtimeId}
                   roomType={currentRoomType}
                   seats={seats}
-                  selectedSeats={selectedSeats}
-                  bookedSeats={bookedSeats}
-                  onSelectSeats={(codes) => {
-                    if (saleStatus === 'OPEN_FOR_SALE') {
-                      setSelectedSeats(codes.filter(code => seatsByCode.has(code) && !bookedSeats.includes(code)));
-                    }
-                  }}
+                  unavailableSeats={unavailableSeats}
+                  enabled={saleStatus === 'OPEN_FOR_SALE'}
+                  onSelectSeats={(codes) => updateSeatSelection(codes, 'replace')}
                 />
               )}
-              <div className="mb-3 flex justify-end">
+              <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
+                <div role="group" aria-label="Chọn ghế hàng loạt" className="flex flex-wrap items-center gap-2 mr-auto">
+                  {Object.entries({ STANDARD: 'Ghế tiêu chuẩn', VIP: 'Ghế VIP', SWEETBOX: 'Ghế đôi' })
+                    .filter(([type]) => seats.some(seat => seat.type === type))
+                    .map(([type, label]) => {
+                      const codes = seats.filter(seat => seat.type === type && selectableSeats.has(seat.seatNumber))
+                        .map(seat => seat.seatNumber);
+                      return <button key={type} type="button" disabled={!codes.length}
+                        aria-pressed={codes.length > 0 && codes.every(code => selectedSeats.includes(code))}
+                        onClick={() => updateSeatSelection(codes, 'toggle')}
+                        className="rounded-lg border border-current/25 px-2.5 py-1.5 text-xs font-semibold hover:bg-white/10 disabled:opacity-40">
+                        {label}
+                      </button>;
+                    })}
+                  <button type="button" disabled={!selectableSeats.size || [...selectableSeats].every(code => selectedSeats.includes(code))}
+                    onClick={() => updateSeatSelection([...selectableSeats], 'select')}
+                    className="rounded-lg border border-current/25 px-2.5 py-1.5 text-xs font-semibold hover:bg-white/10 disabled:opacity-40">
+                    Chọn tất cả ghế trống
+                  </button>
+                  <button type="button" disabled={!selectedSeats.length}
+                    onClick={() => updateSeatSelection([], 'clear')}
+                    className="rounded-lg border border-current/25 px-2.5 py-1.5 text-xs font-semibold hover:bg-white/10 disabled:opacity-40">
+                    Bỏ chọn tất cả
+                  </button>
+                </div>
                 <button type="button" disabled={!rows.length}
                   onClick={() => {
                     setInitialSeatId(seatsByCode.get(selectedSeats.at(-1))?.id);
@@ -663,7 +699,8 @@ const SeatSelectionPage = () => {
                 )}
                 <SeatGrid roomType={currentRoomType} rows={rows} bookedSeats={bookedSeats}
                   holdingOtherSeats={holdingOtherSeats} holdingSelfSeats={holdingSelfSeats}
-                  selectedSeats={selectedSeats} onSeatClick={handleSeatClick} />
+                  selectedSeats={selectedSeats} selectableSeats={selectableSeats}
+                  onSeatClick={handleSeatClick} onSeatSweep={handleSeatSweep} onToggleRow={handleToggleRow} />
               </div>
             </div>
           </div>

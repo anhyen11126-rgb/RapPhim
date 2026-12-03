@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import ImaxSeat from './ImaxSeat';
 import DolbySeat from './DolbySeat';
 import GoldClassSeat from './GoldClassSeat';
@@ -11,6 +11,9 @@ const SeatGrid = ({
   holdingSelfSeats = [],
   selectedSeats = [],
   onSeatClick,
+  onSeatSweep,
+  onToggleRow,
+  selectableSeats,
 }) => {
   const isGold = roomType === 'GOLD';
   const isAtmos = roomType === 'ATMOS';
@@ -22,8 +25,74 @@ const SeatGrid = ({
       ? 'border-cyan-400/25 bg-cyan-500/10 text-cyan-200'
       : 'border-purple-400/25 bg-purple-500/10 text-purple-200';
 
+  const drag = useRef(null);
+  const suppressClick = useRef(false);
+
+  const hitSeat = (grid, element) => {
+    const target = element?.closest('[data-seat-code]');
+    return target && grid.contains(target) ? target.dataset.seatCode : null;
+  };
+
+  function beginSweep(event) {
+    suppressClick.current = false;
+    if (event.pointerType !== 'mouse' || event.button !== 0 || !event.isPrimary) return;
+    const grid = event.currentTarget;
+    const code = hitSeat(grid, event.target);
+    if (!selectableSeats.has(code)) return;
+
+    const select = !selectedSeats.includes(code);
+    drag.current = { pointerId: event.pointerId, select, x: event.clientX, y: event.clientY, visited: new Set([code]) };
+    suppressClick.current = true;
+    grid.setPointerCapture(event.pointerId);
+    onSeatSweep([code], select);
+  }
+
+  function sweepSeats(event) {
+    const gesture = drag.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    const grid = event.currentTarget;
+    const { clientX, clientY } = event;
+    const dx = clientX - gesture.x;
+    const dy = clientY - gesture.y;
+    // Follow the segment between pointer events, including fast passes over multiple seats.
+    const steps = Math.ceil(Math.hypot(dx, dy) / 4);
+    const hits = [];
+    for (let step = 1; step <= steps; step++) {
+      const element = grid.ownerDocument.elementFromPoint(gesture.x + dx * step / steps, gesture.y + dy * step / steps);
+      const code = hitSeat(grid, element);
+      if (!selectableSeats.has(code) || gesture.visited.has(code)) continue;
+      gesture.visited.add(code);
+      hits.push(code);
+    }
+    gesture.x = clientX;
+    gesture.y = clientY;
+    if (hits.length) onSeatSweep(hits, gesture.select);
+  }
+
+  function endSweep(event) {
+    if (drag.current?.pointerId !== event.pointerId) return;
+    if (event.type === 'pointerup') sweepSeats(event);
+    drag.current = null;
+  }
+
+  function suppressSweptSeatClick(event) {
+    if (!suppressClick.current || event.detail === 0) return;
+    event.stopPropagation();
+    suppressClick.current = false;
+  }
+
+  function rowControl(label, codes) {
+    const available = codes.filter(code => selectableSeats.has(code));
+    const fullySelected = available.length > 0 && available.every(code => selectedSeats.includes(code));
+    return (
+      <button type="button" aria-label={'Chọn hoặc bỏ chọn hàng ' + label} aria-pressed={fullySelected}
+        disabled={!available.length} onClick={() => onToggleRow(available)}
+        className="text-xs font-bold text-cyan-200 hover:underline disabled:no-underline">{label}</button>
+    );
+  }
+
   const renderSeat = ({ id, seatNumber, col, type }) => (
-    <div key={id} className={!isImax && type === 'SWEETBOX' ? 'flex min-w-11 justify-center rounded-md border border-purple-400/30' : undefined}>
+    <div key={id} data-seat-code={seatNumber} data-selected={selectedSeats.includes(seatNumber)} className={!isImax && type === 'SWEETBOX' ? 'flex min-w-11 justify-center rounded-md border border-purple-400/30' : undefined}>
       <Seat seatId={seatNumber} number={col}
         isBooked={bookedSeats.includes(seatNumber)}
         isHoldingOther={holdingOtherSeats.includes(seatNumber)}
@@ -204,7 +273,9 @@ const SeatGrid = ({
 
 
       {rows.length ? (
-        <div className="w-full overflow-x-auto pb-2" aria-label="Sơ đồ ghế">
+        <div className="w-full overflow-x-auto pb-2" aria-label="Sơ đồ ghế"
+          onPointerDown={beginSweep} onPointerMove={sweepSeats} onPointerUp={endSweep}
+          onPointerCancel={endSweep} onLostPointerCapture={endSweep} onClickCapture={suppressSweptSeatClick}>
           <div className="mx-auto w-max min-w-[540px] space-y-2">
             {rows.map(({ label, crossAisle, left, right }) => (
               <React.Fragment key={label}>
@@ -214,11 +285,11 @@ const SeatGrid = ({
                   </div>
                 )}
                 <div className="grid grid-cols-[1.25rem_1fr_2.5rem_1fr_1.25rem] items-center gap-2 text-center">
-                  <span className="text-xs font-bold text-cyan-200">{label}</span>
+                  {rowControl(label, [...left, ...right].map(seat => seat.seatNumber))}
                   <div className="flex min-w-[216px] justify-end gap-1">{left.map(renderSeat)}</div>
                   <div className="text-[8px] font-bold text-slate-400">AISLE</div>
                   <div className="flex min-w-[216px] justify-start gap-1">{right.map(renderSeat)}</div>
-                  <span className="text-xs font-bold text-cyan-200">{label}</span>
+                  {rowControl(label, [...left, ...right].map(seat => seat.seatNumber))}
                 </div>
               </React.Fragment>
             ))}
