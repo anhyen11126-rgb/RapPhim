@@ -663,55 +663,6 @@ export const createShowtime = async (req, res) => {
   }
 };
 
-// Quản lý Đặt vé: Danh sách đơn vé
-export const getAdminBookings = async (req, res) => {
-  try {
-    const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 120) : '';
-    const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const page = Math.min(100000, Math.max(1, parseInt(req.query.page, 10) || 1));
-    const limit = 30;
-    const filter = {};
-
-    if (search) {
-      filter.$or = [
-        { bookingCode: { $regex: escapedSearch, $options: 'i' } },
-        { customerPhone: { $regex: escapedSearch, $options: 'i' } },
-        { customerName: { $regex: escapedSearch, $options: 'i' } },
-      ];
-    }
-
-    const [rawBookings, total] = await Promise.all([Booking.find(filter)
-      .select('-qrToken')
-      .sort({ createdAt: -1, _id: -1 })
-      .skip((page - 1) * limit)
-      .limit(limit)
-      .populate({
-        path: 'showtimeId',
-        populate: { path: 'movieId' },
-      })
-      .lean(), Booking.countDocuments(filter)]);
-
-    const bookings = rawBookings.map((b) => {
-      const showtime = b.showtimeId;
-      return {
-        ...b,
-        id: b._id.toString(),
-        showtime: showtime
-          ? {
-            ...showtime,
-            id: showtime._id.toString(),
-            movie: showtime.movieId ? { ...showtime.movieId, id: showtime.movieId._id.toString() } : null,
-          }
-          : null,
-      };
-    });
-
-    res.json({ bookings, page, limit, total });
-  } catch (error) {
-    res.status(500).json({ message: 'Lỗi khi lấy danh sách đặt vé', error: error.message });
-  }
-};
-
 // Cập nhật trạng thái vé
 export const updateBookingStatus = (_req, res) => {
   return res.status(405).json({ message: 'Trạng thái đơn thay đổi qua nghiệp vụ đặt, đổi, hủy hoặc soát vé.' });
