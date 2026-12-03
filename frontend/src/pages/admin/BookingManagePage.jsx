@@ -289,12 +289,12 @@ export default function BookingManagePage() {
                 <optgroup key={type} label={type}>
                   <option value={`type:${type}`}>Tất cả phòng {type}</option>
                   {filterOptions.rooms.filter((room) => room.roomType === type).map((room) => (
-                    <option key={room._id} value={`room:${room._id}`}>{room.name}</option>
+                    <option key={room._id} value={`room:${room._id}`}>{room.displayName || room.name}</option>
                   ))}
                 </optgroup>
               ))}
               {filterOptions.rooms.filter((room) => !room.roomType).map((room) => (
-                <option key={room._id} value={`room:${room._id}`}>{room.name}</option>
+                <option key={room._id} value={`room:${room._id}`}>{room.displayName || room.name}</option>
               ))}
             </select>
 

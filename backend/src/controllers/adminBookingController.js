@@ -12,6 +12,17 @@ const SORT = { createdAt: -1, _id: -1 };
 const ORDER_STATUSES = ['PENDING', 'PAID', 'CANCELLED', 'EXCHANGED'];
 const PAYMENT_STATUSES = ['PENDING', 'SIMULATED', 'SANDBOX', 'VERIFIED', 'FAILED', 'LEGACY_UNVERIFIED'];
 const METHODS = ['MOMO', 'VNPAY', 'CASH', 'ATM', 'VISA'];
+const roomDisplayNames = new Map([
+  ['6b01b798fe378d805c7c1799', 'IMAX 01'],
+  ['6b01b798fe378d805c7c179a', 'IMAX 02'],
+  ['6b01b798fe378d805c7c179b', 'IMAX 03'],
+  ['6b01b798fe378d805c7c179c', 'Dolby 01'],
+  ['6b01b798fe378d805c7c179d', 'Dolby 02'],
+  ['6b01b798fe378d805c7c179e', 'Dolby 03'],
+  ['6b01b798fe378d805c7c179f', 'Gold 01'],
+  ['6b01b798fe378d805c7c17a0', 'Gold 02'],
+  ['6b01b798fe378d805c7c17a1', 'Gold 03'],
+]);
 const dateFormat = new Intl.DateTimeFormat('vi-VN', {
   timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric',
   hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
@@ -122,7 +133,8 @@ function viewBooking(row, includeDetail = false) {
       cancelledAt: row.slot?.cancelledAt ?? null,
       movie: row.movieDoc ? { id: String(row.movieDoc._id), title: row.movieDoc.title, poster: row.movieDoc.posterUrl || row.movieDoc.poster } : null,
       roomId: row.roomRef ? String(row.roomRef) : null,
-      roomName: (sameRoom && row.slot?.roomName) || row.roomDoc?.name || null,
+      roomName: roomDisplayNames.get(String(row.roomRef))
+        || (sameRoom && row.slot?.roomName) || row.roomDoc?.name || null,
       roomType: row.roomDoc?.roomType ?? null,
     },
     hasTransactions: Boolean(row.intent || row.exchangeHistory?.length || (row.refundStatus && row.refundStatus !== 'NONE')),
@@ -156,7 +168,11 @@ export async function getAdminBookingFilters(_req, res) {
       Movie.find().select('title').sort({ title: 1 }).lean(),
       Room.find().select('name roomType').sort({ roomNumber: 1, name: 1 }).lean(),
     ]);
-    res.json({ movies, rooms, roomTypes: [...new Set(rooms.map(room => room.roomType).filter(Boolean))] });
+    res.json({
+      movies,
+      rooms: rooms.map(room => ({ ...room, displayName: roomDisplayNames.get(String(room._id)) || room.name })),
+      roomTypes: [...new Set(rooms.map(room => room.roomType).filter(Boolean))],
+    });
   } catch (error) { requestFailed(res, error); }
 }
 
