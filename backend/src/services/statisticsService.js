@@ -1,6 +1,6 @@
 import '../models/Cinema.js';
 import { summarizeMovieReviews, summarizeReviews, verifyMovieReviewAttendance } from './reviewSummary.js';
-import { businessDate, getMovieReleaseStatus, nextBusinessMonth, startsAfterSalesMonth } from './bookingPolicy.js';
+import { businessDate, getMovieReleaseStatus, nextBusinessMonth, DEFAULT_BOOKING_POLICY, getBookingPolicy, isBeforeSalesWindow } from './bookingPolicy.js';
 import { DEFAULT_CLEANING_MINUTES, normalizeCleaningMinutes } from './showtimeLifecycleService.js';
 import mongoose from 'mongoose';
 import Booking from '../models/Booking.js';
@@ -143,30 +143,30 @@ class StatisticsService {
    * 3. Không bị Admin khóa (!isLocked)
    * 4. Phòng chiếu đang hoạt động (room.status !== 'MAINTENANCE')
    * 5. Có bản ghi ShowtimeSeat hợp lệ (hasSeatRecords === true)
-   * 6. Đang trong thời gian cho phép mở bán (!startsAfterSalesMonth(startTime, now) hoặc enforceSalesWindow=false khi xem công suất suất sắp chiếu chưa khóa)
+   * 6. Đang trong cửa sổ mở bán theo chính sách vé
    */
-  evaluateShowtimeBookability(showtime, { lifecycle, hasSeatRecords, roomDoc, now = new Date() }) {
+  evaluateShowtimeBookability(showtime, { lifecycle, hasSeatRecords, roomDoc, now = new Date(), policy = DEFAULT_BOOKING_POLICY }) {
     const startDate = new Date(showtime.startTime);
     const notStarted = lifecycle === 'UPCOMING' && startDate.getTime() > now.getTime();
     const notCancelled = !showtime.cancelledAt && lifecycle !== 'CANCELLED';
     const notLocked = !showtime.isLocked;
     const roomStatus = String(roomDoc?.status || showtime.roomId?.status || (roomDoc || showtime.roomId?._id ? 'ACTIVE' : '')).toUpperCase();
     const roomActive = roomStatus === 'ACTIVE';
-    const withinSalesMonth = notStarted && !startsAfterSalesMonth(startDate, now);
+    const withinSalesWindow = notStarted && !isBeforeSalesWindow(startDate, now, policy);
 
     // Ghế của suất sắp chiếu thực sự có thể đặt (chưa chiếu, không hủy, không khóa, phòng active, có ShowtimeSeat)
     const isBookableUpcoming =
       notStarted && notCancelled && notLocked && roomActive && Boolean(hasSeatRecords);
 
-    // Ghế đang mở bán ngay tại thời điểm `now` trong cửa sổ 7 ngày của bookingPolicy
-    const isWithinImmediateSalesWindow = isBookableUpcoming && withinSalesMonth;
+    // Ghế đang mở bán ngay tại thời điểm `now` trong cửa sổ mở bán đã cấu hình
+    const isWithinImmediateSalesWindow = isBookableUpcoming && withinSalesWindow;
 
     return {
       isBookableUpcoming,
       isWithinImmediateSalesWindow,
-      withinSalesMonth,
+      withinSalesWindow,
       isLockedUpcoming: notStarted && notCancelled && Boolean(showtime.isLocked),
-      isBeyondSalesWindowUpcoming: isBookableUpcoming && !withinSalesMonth,
+      isBeyondSalesWindowUpcoming: isBookableUpcoming && !withinSalesWindow,
       isMissingSeatsUpcoming: notStarted && notCancelled && notLocked && !hasSeatRecords,
     };
   }
@@ -404,10 +404,11 @@ class StatisticsService {
    *   + completedUnsoldSeats (ghế trống của suất đã kết thúc / đang chiếu / đang dọn phòng - KHÔNG còn đặt được)
    *   + lockedUpcomingSeats (ghế của suất sắp chiếu nhưng bị Admin khóa isLocked=true - KHÔNG còn đặt được)
    *   + upcomingAvailableSeats (ghế thực sự còn được phép đặt của suất sắp chiếu: chưa bắt đầu, chưa hủy, không bị khóa, phòng ACTIVE, có bản ghi ShowtimeSeat hợp lệ, không BOOKED và không HOLDING còn hạn)
-   *   + immediateWindowBookableSeats (ghế còn đặt được ngay trong cửa sổ mở bán 7 ngày của bookingPolicy)
+   *   + immediateWindowBookableSeats (ghế còn đặt được ngay trong cửa sổ mở bán đã cấu hình)
    * - Nếu suất chiếu thiếu bản ghi ShowtimeSeat: cảnh báo missingSeatShowtimesCount và KHÔNG dùng fallback 88 ghế để khẳng định suất đó có 88 ghế khả dụng thực tế.
    */
   async computeShowtimeSeatStats(showtimes, roomMap, now = new Date()) {
+    const policy = await getBookingPolicy();
     const activeShowtimes = showtimes.filter(
       (st) => !st.cancelledAt && st.lifecycleStatus !== 'CANCELLED'
     );
@@ -502,6 +503,7 @@ class StatisticsService {
       const holdingSeats = hasSeatRecords ? agg.holdingSeats : 0;
 
       const bookability = this.evaluateShowtimeBookability(st, {
+        policy,
         lifecycle,
         hasSeatRecords,
         roomDoc,
@@ -556,7 +558,7 @@ class StatisticsService {
         isLocked: Boolean(st.isLocked),
         isBookableUpcoming: bookability.isBookableUpcoming,
         isWithinImmediateSalesWindow: bookability.isWithinImmediateSalesWindow,
-        withinSalesMonth: bookability.withinSalesMonth,
+        withinSalesWindow: bookability.withinSalesWindow,
         bookableAvailableSeats: bookability.isWithinImmediateSalesWindow ? bookableAvailableSeats : 0,
         unopenedSeats: bookability.isBeyondSalesWindowUpcoming ? bookableAvailableSeats : 0,
         lockedUpcomingUnsoldSeats,
@@ -3745,6 +3747,7 @@ class StatisticsService {
       : 0;
     const availableCount = Math.max(0, totalRoomSeats - bookedCount - holdingCount);
     const bookability = this.evaluateShowtimeBookability(showtime, {
+      policy: await getBookingPolicy(),
       lifecycle,
       hasSeatRecords,
       roomDoc: showtime.roomId,

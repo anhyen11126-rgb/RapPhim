@@ -1,3 +1,4 @@
+import BookingPolicyConfig, { POLICY_ID } from '../models/BookingPolicyConfig.js';
 import { computeShowtimeLifecycle } from './showtimeLifecycleService.js';
 
 const vietnamDate = new Intl.DateTimeFormat('sv-SE', {
@@ -22,16 +23,44 @@ export function nextBusinessMonth(month) {
   return number === 12 ? String(year + 1).padStart(4, '0') + '-01' : month.slice(0, 5) + String(number + 1).padStart(2, '0');
 }
 
-export function startsAfterSalesMonth(start, now = new Date()) {
-  return businessDate(new Date(start)).slice(0, 7) > businessDate(now).slice(0, 7);
+const HOUR_MS = 3600000;
+
+export const DEFAULT_BOOKING_POLICY = Object.freeze({
+  salesLeadHours: 72, cancelCutoffHours: 24, exchangeCutoffHours: 24, version: 0,
+});
+
+export function policyValues(policy) {
+  const { salesLeadHours, cancelCutoffHours, exchangeCutoffHours, version } = policy;
+  return { salesLeadHours, cancelCutoffHours, exchangeCutoffHours, version };
+}
+
+export async function getBookingPolicy(session = null) {
+  const policy = await BookingPolicyConfig.findById(POLICY_ID).session(session).lean();
+  return policy ?? DEFAULT_BOOKING_POLICY;
+}
+
+export function isBeforeSalesWindow(start, now, policy = DEFAULT_BOOKING_POLICY) {
+  return +now < +bookingOpenTime(start, policy);
+}
+
+export function bookingOpenTime(start, policy = DEFAULT_BOOKING_POLICY) {
+  return new Date(+new Date(start) - policy.salesLeadHours * HOUR_MS);
+}
+
+export function bookingPolicySnapshot(policy, capturedAt) {
+  return { ...policyValues(policy), capturedAt };
+}
+
+export function ticketChangeDeadline(start, cutoffHours) {
+  return new Date(+new Date(start) - cutoffHours * HOUR_MS);
+}
+
+export function canChangeTicket(start, now, cutoffHours) {
+  return +now < +new Date(start) && +now <= +ticketChangeDeadline(start, cutoffHours);
 }
 
 export function startsAfterPublicMonth(start, now = new Date()) {
   return businessDate(new Date(start)).slice(0, 7) > nextBusinessMonth(businessDate(now).slice(0, 7));
-}
-
-export function monthlyBookingOpenTime(start) {
-  return new Date(businessDate(new Date(start)).slice(0, 7) + '-01T00:00:00+07:00');
 }
 
 export function isMoviePublic(movie, releaseStatus, now = new Date()) {

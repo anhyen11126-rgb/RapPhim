@@ -30,7 +30,7 @@
 ## Nghiệp vụ cần giữ
 
 - Lịch hàng loạt xét từng ngày theo giờ Việt Nam và tháng khởi chiếu. Suất bắt đầu trong 08:00–22:30, hoàn tất chiếu và vệ sinh trước hoặc đúng 02:00 hôm sau. Kiểm tra chồng lấn theo phòng. Preview và xác nhận dùng cùng quy tắc.
-- Backend chỉ mở bán suất chiếu chưa bắt đầu thuộc tháng hiện tại theo giờ Việt Nam. Quy tắc mở bán trước 168 giờ được lưu để xem xét cho phiên bản sau. Khách hủy hoặc đổi vé khi còn ít nhất 24 giờ, theo điều kiện của đơn. Chọn ghế không tạo khóa giữ ghế. Checkout định giá ở backend, dùng transaction cho ghế và đơn, và giữ index duy nhất `(showtimeId, seatNumber)`.
+- Backend mở bán suất chưa bắt đầu trong cửa sổ do Admin cấu hình (mặc định 72 giờ), kể cả khi suất thuộc tháng kế tiếp và đúng kỳ phát hành của phim. Hạn hủy và đổi theo chính sách lưu trên đơn, mặc định 24 giờ. Đơn cũ thiếu snapshot dùng hạn 24 giờ. Chọn ghế không tạo khóa giữ ghế. Checkout định giá ở backend, dùng transaction cho ghế và đơn, và giữ index duy nhất `(showtimeId, seatNumber)`.
 - Sau khi chuyển đổi được phê duyệt, bản chính tạm dùng thanh toán mô phỏng để hoàn thành CDIO. Gắn nhãn giao dịch và doanh thu mô phỏng, tách khỏi giao dịch và doanh thu đã xác minh. Khi thay module mô phỏng bằng thanh toán thật, giữ nguyên phân loại lịch sử và chỉ cấp vé thanh toán qua cổng sau IPN hoặc QueryDR đã xác minh. Sandbox chỉ dùng để kiểm thử tích hợp.
 
 ## Kiểm thử

@@ -1,6 +1,6 @@
 import { isPublicReview, isVerifiedRating, summarizeMovieReviews, summarizeReviews, verifyMovieReviewAttendance } from '../services/reviewSummary.js';
 import mongoose from 'mongoose';
-import { monthlyBookingOpenTime, businessDate, getEffectiveReleaseDate, getMovieReleaseStatus, isMovieInReleaseWindow, isMoviePublic, startsAfterPublicMonth, startsAfterSalesMonth } from '../services/bookingPolicy.js';
+import { bookingOpenTime, getBookingPolicy, businessDate, getEffectiveReleaseDate, getMovieReleaseStatus, isMovieInReleaseWindow, isMoviePublic, startsAfterPublicMonth, isBeforeSalesWindow } from '../services/bookingPolicy.js';
 import Movie from '../models/Movie.js';
 import Showtime from '../models/Showtime.js';
 import Booking from '../models/Booking.js';
@@ -165,6 +165,7 @@ export const extractMovieSearchQuery = (raw = '') => {
 // Lấy danh sách phim (kèm lọc theo trạng thái / thể loại / tìm kiếm tiếng Việt không dấu)
 export const getMovies = async (req, res) => {
   try {
+    const policy = await getBookingPolicy();
     const { status, genre, search } = req.query;
     const admin = res.locals.adminMovieCatalog === true;
     const rawMovies = await Movie.find({}).sort({ releaseDate: 1, _id: 1 }).lean();
@@ -284,6 +285,8 @@ export const getMovies = async (req, res) => {
           roomName: st.roomId?.name || st.roomName || 'Phòng IMAX Laser',
           roomType: canonicalRoomType,
           format: st.formatFeature || st.roomId?.formatFeature || canonicalRoomType,
+          saleStatus: isBeforeSalesWindow(st.startTime, now, policy) ? 'COMING_SOON' : 'OPEN_FOR_SALE',
+          bookingOpenTime: bookingOpenTime(st.startTime, policy),
           price: calculatePricesFromConfig({ ...st, room: st.roomId, roomType: canonicalRoomType }, pricing).priceStandard,
         };
       });
@@ -309,10 +312,10 @@ export const getMovies = async (req, res) => {
       // Tìm suất 19:30 thuộc công nghệ IMAX Laser làm firstShowtimeId
       const primeImax = formattedShowtimes.find(
         (st) => st.time === '19:30' && st.roomType === ROOM_TYPES_ENUM.IMAX_LASER
-          && st.date.slice(0, 7) === businessDate(now).slice(0, 7)
+          && st.saleStatus === 'OPEN_FOR_SALE'
       );
       const resolvedFirstId = primeImax?.id || formattedShowtimes.find(st =>
-        st.date.slice(0, 7) === businessDate(now).slice(0, 7))?.id || null;
+        st.saleStatus === 'OPEN_FOR_SALE')?.id || null;
 
       const spec = resolveMovieFormatSpec(m);
       let revenue = 0;
@@ -337,7 +340,7 @@ export const getMovies = async (req, res) => {
           releaseMonths: m.releaseMonths.filter(month => month >= businessDate(now).slice(0, 7)),
         }),
         saleStatus: resolvedFirstId ? 'OPEN_FOR_SALE'
-          : startsAfterSalesMonth(getEffectiveReleaseDate(m, now) || now, now) ? 'COMING_SOON' : 'NO_SCHEDULE',
+          : cleanShowtimes.length || releaseStatus === 'COMING_SOON' ? 'COMING_SOON' : 'NO_SCHEDULE',
         releaseStatus,
         ...spec,
         ...statsAndReviews,
@@ -367,6 +370,7 @@ export const getMovies = async (req, res) => {
 // Lấy chi tiết 1 phim kèm danh sách suất chiếu
 export const getMovieSchedule = async (req, res) => {
   try {
+    const policy = await getBookingPolicy();
     const { id } = req.params;
     const { date } = req.query;
     const start = typeof date === 'string' ? new Date(date + 'T00:00:00+07:00') : new Date(NaN);
@@ -470,8 +474,8 @@ export const getMovieSchedule = async (req, res) => {
           priceMin: rates.length ? Math.min(...rates) : quote.priceStandard,
           priceMax: rates.length ? Math.max(...rates) : quote.priceStandard,
           isLocked, formatFeature,
-          bookingOpenTime: monthlyBookingOpenTime(startTime),
-          saleStatus: startsAfterSalesMonth(startTime, now) ? 'COMING_SOON' : 'OPEN_FOR_SALE',
+          bookingOpenTime: bookingOpenTime(startTime, policy),
+          saleStatus: isBeforeSalesWindow(startTime, now, policy) ? 'COMING_SOON' : 'OPEN_FOR_SALE',
           availableSeats,
           holdingSeats: row?.holding ?? 0,
           bookedSeats: row?.booked ?? 0,
@@ -487,6 +491,7 @@ export const getMovieSchedule = async (req, res) => {
 
 export const getMovieById = async (req, res) => {
   try {
+    const policy = await getBookingPolicy();
     const { id } = req.params;
 
     let movie = null;
@@ -544,8 +549,8 @@ export const getMovieById = async (req, res) => {
       releaseMonths: undefined,
       releaseDate: getEffectiveReleaseDate(movie, now),
       releaseStatus,
-      saleStatus: activeBookingShowtimes.some(st => !startsAfterSalesMonth(st.startTime, now)) ? 'OPEN_FOR_SALE'
-        : startsAfterSalesMonth(getEffectiveReleaseDate(movie, now) || now, now) ? 'COMING_SOON' : 'NO_SCHEDULE',
+      saleStatus: activeBookingShowtimes.some(st => !isBeforeSalesWindow(st.startTime, now, policy)) ? 'OPEN_FOR_SALE'
+        : (activeBookingShowtimes.length || releaseStatus === 'COMING_SOON') ? 'COMING_SOON' : 'NO_SCHEDULE',
       ...spec,
       ...statsAndReviews,
       viewerEligibility,

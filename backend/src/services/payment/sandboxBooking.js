@@ -1,3 +1,4 @@
+import Movie from '../../models/Movie.js';
 import mongoose from 'mongoose';
 import { randomBytes } from 'node:crypto';
 import Booking from '../../models/Booking.js';
@@ -6,7 +7,7 @@ import Room from '../../models/Room.js';
 import ShowtimeSeat from '../../models/ShowtimeSeat.js';
 import PaymentIntent from '../../models/PaymentIntent.js';
 import PaymentRefund from '../../models/PaymentRefund.js';
-import { startsAfterSalesMonth } from '../bookingPolicy.js';
+import { businessDate, isBeforeSalesWindow, isMovieInReleaseWindow } from '../bookingPolicy.js';
 import { claimConcessions, ConcessionUnavailable } from '../concessionInventory.js';
 import { gatewayDate, merchantRequest, paymentUrl, reference, requireSandbox, sandboxAvailable } from './vnpay.js';
 
@@ -33,6 +34,16 @@ export async function createIntent({ userId, key, signature, ticket, seatNumbers
       expiresAt: new Date(now + 15 * 60000), nextCheckAt: new Date(now + 60000),
     } }, { upsert: true, returnDocument: 'after' }
   );
+  return pendingPaymentResponse(intent, signature, ip);
+}
+
+export async function replayPendingIntent({ userId, key, signature, ip }) {
+  requireSandbox();
+  const intent = await PaymentIntent.findOne({ userId, requestKey: key });
+  return intent?.status === 'PENDING' ? pendingPaymentResponse(intent, signature, ip) : null;
+}
+
+function pendingPaymentResponse(intent, signature, ip) {
   if (intent.signature !== signature || intent.status !== 'PENDING' || intent.expiresAt <= new Date()) {
     throw new InventoryConflict('Yêu cầu thanh toán đã thay đổi hoặc đã hết hiệu lực.');
   }
@@ -71,7 +82,12 @@ export async function finalizePayment(id) {
         _id: ticket.showtimeId, roomId: ticket.roomId, movieId: ticket.movieId, isLocked: { $ne: true },
         cancelledAt: null, startTime: { $eq: ticket.showtimeStart, $gt: now },
       }, { $inc: { bookingRevision: 1 } }, { session });
-      if (!slot || startsAfterSalesMonth(slot.startTime, now)
+      if (!slot) throw new InventoryConflict();
+      const movie = await Movie.findById(ticket.movieId).session(session).lean();
+      const outsideSalesWindow = ticket.policySnapshot
+        ? isBeforeSalesWindow(slot.startTime, now, ticket.policySnapshot)
+        : businessDate(slot.startTime).slice(0, 7) > businessDate(now).slice(0, 7);
+      if (outsideSalesWindow || (movie && !isMovieInReleaseWindow(movie, businessDate(slot.startTime)))
         || !(await Room.exists({ _id: ticket.roomId, status: 'ACTIVE' }).session(session))) throw new InventoryConflict();
       const combos = await claimConcessions(ticket.priceSnapshot?.combos ?? [], session);
       const bookingId = new mongoose.Types.ObjectId();

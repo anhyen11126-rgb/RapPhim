@@ -377,7 +377,8 @@ export const generateChatResponse = async (
   }
 
   // 6. Kiểm tra FAQ do Admin huấn luyện (chỉ khớp khi độ tin cậy cao và không đè lên truy vấn động)
-  const matchedFaq = matchFaqRule(cleanMessage, botConfig?.faqs || [], intent, entities);
+  const matchedFaq = intent === INTENTS.BOOKING_GUIDE ? null
+    : matchFaqRule(cleanMessage, botConfig?.faqs || [], intent, entities);
   if (matchedFaq) {
     await saveChatLogSafe({
       userName: safeUserInfo.userName,

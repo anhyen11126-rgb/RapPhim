@@ -15,6 +15,7 @@ import Room from '../src/models/Room.js';
 import Showtime from '../src/models/Showtime.js';
 import ShowtimeSeat from '../src/models/ShowtimeSeat.js';
 import User from '../src/models/User.js';
+import BookingPolicyConfig, { POLICY_ID } from '../src/models/BookingPolicyConfig.js';
 import PaymentIntent from '../src/models/PaymentIntent.js';
 import PaymentRefund from '../src/models/PaymentRefund.js';
 import bookingRoutes from '../src/routes/bookingRoutes.js';
@@ -50,7 +51,7 @@ before(async () => {
   admin = await AdminUser.create({ name: 'Sandbox Admin', email: 'sandbox-admin@example.invalid', password: 'test-hash' });
   const cinema = await Cinema.create({ name: 'Isolated cinema', address: 'Isolated address' });
   room = await Room.create({ cinemaId: cinema._id, name: 'Isolated IMAX', roomType: 'IMAX Laser' });
-  movie = await Movie.create({ title: 'Sandbox feature', posterUrl: '/test.jpg', genre: 'test', duration: 90 });
+  movie = await Movie.create({ title: 'Sandbox feature', posterUrl: '/test.jpg', genre: 'test', duration: 90, releaseDate: null });
   const app = express().use(express.json()).use('/bookings', bookingRoutes).use('/payments/vnpay', vnpayRoutes);
   server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -143,8 +144,8 @@ test('PAY-01/05/06/07/08/09/10/12/17/20: signed callbacks, no holds, concurrency
   assert.equal(winner.paymentStatus, 'SANDBOX');
   assert.ok(['02', '00'].includes((await ipn(signed)).RspCode));
   assert.equal(await Booking.countDocuments({ showtimeId: slot._id }), 1);
-  const beyondSevenDays = await createSlot(new Date(Date.now() + 8 * 86400000));
-  assert.equal((await start(beyondSevenDays)).status, 'PENDING');
+  const beyondSalesWindow = await createSlot(new Date(Date.now() + 73 * 3600000));
+  assert.equal((await start(beyondSalesWindow)).code, 400);
   const nextMonth = nextBusinessMonth(businessDate(new Date()).slice(0, 7));
   assert.equal((await start(await createSlot(new Date(nextMonth + '-01T08:00:00+07:00')))).code, 400);
 });
@@ -221,4 +222,39 @@ test('PAY-13/14/15/18/19/22: sandbox refund outbox, signed acknowledgement stays
     });
     assert.equal(scan.status, 403);
   } finally { process.env.DB_MODE = 'SANDBOX'; }
+});
+
+
+test('verified VNPay preserves the intent policy through an Admin configuration change', async () => {
+  const slot = await createSlot();
+  const key = randomUUID();
+  const intent = await start(slot, user, key);
+  assert.equal(intent.ticket.policySnapshot.salesLeadHours, 72);
+  assert.equal(intent.ticket.policySnapshot.cancelCutoffHours, 24);
+  await BookingPolicyConfig.create({
+    _id: POLICY_ID, version: 1, salesLeadHours: 24, cancelCutoffHours: 6, exchangeCutoffHours: 12,
+  });
+  try {
+    assert.equal((await start(slot, user, key)).reference, intent.reference);
+    const payload = callback(intent, '799001');
+    await ipn(payload);
+    await ipn(payload);
+    const issued = await Booking.findOne({ paymentIntentId: intent._id }).lean();
+    assert.equal(await Booking.countDocuments({ paymentIntentId: intent._id }), 1);
+    assert.deepEqual(issued.policySnapshot, intent.ticket.policySnapshot);
+    assert.equal(issued.paymentStatus, 'SANDBOX');
+  } finally {
+    await BookingPolicyConfig.deleteOne({ _id: POLICY_ID });
+  }
+});
+
+
+test('a verified pre-policy intent keeps the legacy month rule and issues without a policy snapshot', async () => {
+  const slot = await createSlot();
+  const intent = await start(slot, user);
+  await PaymentIntent.updateOne({ _id: intent._id }, { $unset: { 'ticket.policySnapshot': 1 } });
+  await ipn(callback(intent, '799002'));
+  const issued = await Booking.findOne({ paymentIntentId: intent._id }).lean();
+  assert.equal(issued.paymentStatus, 'SANDBOX');
+  assert.equal(issued.policySnapshot, undefined);
 });

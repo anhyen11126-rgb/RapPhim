@@ -1,5 +1,5 @@
 import PaymentIntent from '../models/PaymentIntent.js';
-import { cancelSandboxPayment, createIntent, queueRefund } from '../services/payment/sandboxBooking.js';
+import { cancelSandboxPayment, createIntent, queueRefund, replayPendingIntent } from '../services/payment/sandboxBooking.js';
 import { sandboxAvailable } from '../services/payment/vnpay.js';
 import { checkoutMode, simulatePayment } from '../services/payment/paymentMode.js';
 import { getCancellationRefundUpdate } from '../services/bookingRefundService.js';
@@ -8,7 +8,7 @@ import Concession from '../models/Concession.js';
 import { claimConcessions, ConcessionUnavailable, releaseConcessions } from '../services/concessionInventory.js';
 import { calculatePricesFromConfig, ensurePricingConfig } from '../services/pricingConfigService.js';
 import { resolveVoucher } from './promotionController.js';
-import { businessDate, isMovieInReleaseWindow, startsAfterSalesMonth } from '../services/bookingPolicy.js';
+import { bookingPolicySnapshot, businessDate, canChangeTicket, DEFAULT_BOOKING_POLICY, getBookingPolicy, isBeforeSalesWindow, isMovieInReleaseWindow, ticketChangeDeadline } from '../services/bookingPolicy.js';
 import Movie from '../models/Movie.js';
 import mongoose from 'mongoose';
 import { createHash, randomBytes } from 'node:crypto';
@@ -25,10 +25,29 @@ import { normalizeSeatCode } from './showtimeController.js';
  */
 class BookingConflict extends Error {}
 
+function ticketChangePolicy(booking, start, currentPolicy = DEFAULT_BOOKING_POLICY) {
+  const { cancelCutoffHours, exchangeCutoffHours } = booking.policySnapshot ?? DEFAULT_BOOKING_POLICY;
+  return {
+    cancelCutoffHours, exchangeCutoffHours, salesLeadHours: currentPolicy.salesLeadHours,
+    cancelDeadline: start ? ticketChangeDeadline(start, cancelCutoffHours) : null,
+    exchangeDeadline: start ? ticketChangeDeadline(start, exchangeCutoffHours) : null,
+  };
+}
+
+async function assertChangeDeadline(booking, cutoffHours, session) {
+  const showtimeId = booking.showtimeId._id ?? booking.showtimeId;
+  const now = new Date();
+  const result = await Showtime.updateOne(
+    { _id: showtimeId, startTime: { $gte: new Date(+now + cutoffHours * 3600000), $gt: now } },
+    { $inc: { bookingRevision: 1 } }, { session },
+  );
+  if (result.modifiedCount !== 1) throw new BookingConflict('Đã quá hạn hoặc suất chiếu vừa thay đổi.');
+}
+
 async function assertSellableShowtime(showtime, session) {
   const result = await Showtime.updateOne({
     _id: showtime._id,
-    startTime: { $gt: new Date() },
+    startTime: { $eq: showtime.startTime, $gt: new Date() },
     roomId: showtime.roomId,
     price: showtime.price,
     isLocked: { $ne: true },
@@ -93,6 +112,37 @@ function bookingWriteError(res, error) {
   return res.status(503).json({ success: false, message: 'Chưa thể cập nhật vé. Vui lòng kiểm tra Vé của tôi trước khi thử lại.' });
 }
 
+async function sendCheckoutBooking(res, newBooking) {
+  // Truy vấn đầy đủ thông tin vé kèm phim và suất chiếu để trả về client
+  const showtime = await Showtime.findById(newBooking.showtimeId)
+    .populate('movieId')
+    .populate('cinemaId')
+    .lean();
+
+  const formattedBooking = {
+    ...newBooking.toObject({ transform: (_doc, ret) => { delete ret.requestSignature; return ret; } }),
+    id: newBooking._id.toString(),
+    showtime: showtime
+      ? {
+          ...showtime,
+          id: showtime._id.toString(),
+          movie: showtime.movieId
+            ? { ...showtime.movieId, id: showtime.movieId._id.toString() }
+            : null,
+          cinema: showtime.cinemaId
+            ? { ...showtime.cinemaId, id: showtime.cinemaId._id.toString() }
+            : null,
+        }
+      : null,
+  };
+
+  return res.status(201).json({
+    success: true,
+    message: 'Đặt vé thành công!',
+    booking: formattedBooking,
+  });
+}
+
 export const checkoutBooking = async (req, res) => {
   try {
     const {
@@ -131,6 +181,29 @@ export const checkoutBooking = async (req, res) => {
     // 1. Chuẩn hóa danh sách ghế: ["A1", "A2", ...]
     const normalizedSeats = [...new Set(seatNumbers.map((s) => normalizeSeatCode(s)))];
 
+    const requestKey = req.get('Idempotency-Key');
+    if (requestKey && !/^[a-f\d-]{36}$/i.test(requestKey)) {
+      return res.status(400).json({ success: false, message: 'Mã yêu cầu đặt vé không hợp lệ.' });
+    }
+    const bookingCode = requestKey
+      ? 'MTX-' + createHash('sha256').update(req.user.id + ':' + requestKey).digest('hex').slice(0, 32).toUpperCase()
+      : 'MTX-' + randomBytes(16).toString('hex').toUpperCase();
+    const requestSignature = createHash('sha256').update(JSON.stringify([
+      showtimeId, [...normalizedSeats].sort(), combos, popcornFlavor, voucherCode ?? null, paymentMethod,
+    ])).digest('hex');
+    const sandbox = sandboxAvailable();
+    if (requestKey && !sandbox && checkoutMode() === 'SIMULATED') {
+      const existing = await Booking.findOne({ bookingCode, userId: req.user._id }).select('+requestSignature');
+      if (existing) {
+        if (existing.requestSignature !== requestSignature) throw new BookingConflict('Mã yêu cầu đã dùng cho lựa chọn khác.');
+        return await sendCheckoutBooking(res, existing);
+      }
+    }
+    if (requestKey && sandbox) {
+      const payment = await replayPendingIntent({ userId: req.user._id, key: requestKey, signature: requestSignature, ip: req.ip });
+      if (payment) return res.status(202).json({ success: true, payment });
+    }
+
     // 2. Tìm suất chiếu trong Database
     const targetShowtime = await Showtime.findById(showtimeId);
 
@@ -148,18 +221,18 @@ export const checkoutBooking = async (req, res) => {
       });
     }
 
-    // Kiểm tra quy tắc mở bán: Thuộc tháng hiện tại và chưa bắt đầu
+    const policy = await getBookingPolicy();
     const now = new Date();
     const showtimeStart = new Date(targetShowtime.startTime);
-    const saleMovie = await Movie.findById(targetShowtime.movieId).select('releaseMonths status').lean();
-    if (saleMovie?.status === 'ENDED' || (saleMovie?.releaseMonths && !isMovieInReleaseWindow(saleMovie, businessDate(showtimeStart)))) {
+    const saleMovie = await Movie.findById(targetShowtime.movieId).select('releaseMonths releaseDate releaseEndDate status').lean();
+    if (saleMovie && !isMovieInReleaseWindow(saleMovie, businessDate(showtimeStart))) {
       return res.status(409).json({ success: false, message: 'Suất chiếu nằm ngoài đợt phát hành.' });
     }
 
-    if (startsAfterSalesMonth(showtimeStart, now)) {
+    if (isBeforeSalesWindow(showtimeStart, now, policy)) {
       return res.status(400).json({
         success: false,
-        message: 'Chưa mở bán vé. Rạp chỉ bán suất chiếu thuộc tháng hiện tại.',
+        message: 'Suất chiếu này chưa mở bán vé.',
       });
     }
 
@@ -179,7 +252,6 @@ export const checkoutBooking = async (req, res) => {
       return res.status(409).json({ success: false, message: 'Suất chiếu chưa có phòng được xác nhận.' });
     }
     const stId = targetShowtime._id;
-    const sandbox = sandboxAvailable();
     if (!checkoutMode()) {
       return res.status(503).json({
         success: false,
@@ -227,16 +299,6 @@ export const checkoutBooking = async (req, res) => {
     // 4. BƯỚC NGUYÊN TỬ (ATOMIC CONCURRENCY CHECK):
     // Sinh ID, mã vé và mã QR token duy nhất cho giao dịch này
     const tempBookingId = new mongoose.Types.ObjectId();
-    const requestKey = req.get('Idempotency-Key');
-    if (requestKey && !/^[a-f\d-]{36}$/i.test(requestKey)) {
-      return res.status(400).json({ success: false, message: 'Mã yêu cầu đặt vé không hợp lệ.' });
-    }
-    const bookingCode = requestKey
-      ? 'MTX-' + createHash('sha256').update(req.user.id + ':' + requestKey).digest('hex').slice(0, 32).toUpperCase()
-      : 'MTX-' + randomBytes(16).toString('hex').toUpperCase();
-    const requestSignature = createHash('sha256').update(JSON.stringify([
-      showtimeId, [...normalizedSeats].sort(), combos, popcornFlavor, voucherCode ?? null, paymentMethod,
-    ])).digest('hex');
     const qrToken = 'SIM-' + randomBytes(24).toString('hex');
 
     const ticket = {
@@ -262,7 +324,7 @@ export const checkoutBooking = async (req, res) => {
       if (targetShowtime.cancelledAt || seatDocs.some(seat => String(seat.roomId) !== String(targetShowtime.roomId) || (seat.status !== 'AVAILABLE' && !(seat.status === 'HOLDING' && seat.holdExpiresAt && seat.holdExpiresAt <= now)))) return res.sendStatus(409);
       const payment = await createIntent({
         userId: req.user._id, key: requestKey, signature: requestSignature,
-        ticket: { ...ticket, showtimeStart }, seatNumbers: normalizedSeats, ip: req.ip,
+        ticket: { ...ticket, showtimeStart, policySnapshot: bookingPolicySnapshot(policy, now) }, seatNumbers: normalizedSeats, ip: req.ip,
       });
       return res.status(202).json({ success: true, payment });
     }
@@ -275,43 +337,19 @@ export const checkoutBooking = async (req, res) => {
           return existing;
         }
       }
+      const currentPolicy = await getBookingPolicy(session);
+      const capturedAt = new Date();
+      if (isBeforeSalesWindow(showtimeStart, capturedAt, currentPolicy)) throw new BookingConflict('Suất chiếu này chưa mở bán vé.');
       await assertSellableShowtime(targetShowtime, session);
       const payment = simulatePayment(ticket.totalAmount);
       const claimedCombos = await claimConcessions(comboLines, session);
       await claimSeats(stId, targetShowtime.roomId, normalizedSeats, tempBookingId, session);
       const priceSnapshot = { ...ticket.priceSnapshot, combos: claimedCombos };
-      const [created] = await Booking.create([{ ...ticket, priceSnapshot, _id: tempBookingId, bookingCode, requestSignature, qrToken, ...payment }], { session });
+      const [created] = await Booking.create([{ ...ticket, priceSnapshot, policySnapshot: bookingPolicySnapshot(currentPolicy, capturedAt), _id: tempBookingId, bookingCode, requestSignature, qrToken, ...payment }], { session });
       return created;
     });
 
-    // Truy vấn đầy đủ thông tin vé kèm phim và suất chiếu để trả về client
-    const showtime = await Showtime.findById(stId)
-      .populate('movieId')
-      .populate('cinemaId')
-      .lean();
-
-    const formattedBooking = {
-      ...newBooking.toObject({ transform: (_doc, ret) => { delete ret.requestSignature; return ret; } }),
-      id: newBooking._id.toString(),
-      showtime: showtime
-        ? {
-            ...showtime,
-            id: showtime._id.toString(),
-            movie: showtime.movieId
-              ? { ...showtime.movieId, id: showtime.movieId._id.toString() }
-              : null,
-            cinema: showtime.cinemaId
-              ? { ...showtime.cinemaId, id: showtime.cinemaId._id.toString() }
-              : null,
-          }
-        : null,
-    };
-
-    return res.status(201).json({
-      success: true,
-      message: 'Đặt vé thành công!',
-      booking: formattedBooking,
-    });
+    return await sendCheckoutBooking(res, newBooking);
   } catch (error) {
     return bookingWriteError(res, error);
   }
@@ -320,6 +358,7 @@ export const checkoutBooking = async (req, res) => {
 // Lấy danh sách vé & lịch sử đặt vé của người dùng hiện tại
 export const getMyBookings = async (req, res) => {
   try {
+    const policy = await getBookingPolicy();
     const bookings = await Booking.find({ userId: req.user._id })
       .sort({ createdAt: -1 })
       .populate({
@@ -336,6 +375,7 @@ export const getMyBookings = async (req, res) => {
     const formatted = bookings.map((b) => ({
       ...b,
       id: b._id.toString(),
+      ticketChangePolicy: ticketChangePolicy(b, b.showtimeId?.startTime, policy),
       showtime: b.showtimeId
         ? {
             ...b.showtimeId,
@@ -376,6 +416,7 @@ export const getBookingByCode = async (req, res) => {
     const showtime = booking.showtimeId;
     const formattedBooking = {
       ...booking.toObject(),
+      ticketChangePolicy: ticketChangePolicy(booking, showtime?.startTime, await getBookingPolicy()),
       id: booking._id.toString(),
       showtime: showtime
         ? {
@@ -394,7 +435,7 @@ export const getBookingByCode = async (req, res) => {
 };
 
 /**
- * Hủy vé tự nguyện (Yêu cầu ít nhất 24 giờ trước giờ chiếu - Phần 10)
+ * Hủy vé tự nguyện theo chính sách của đơn
  */
 export const cancelBooking = async (req, res) => {
   try {
@@ -428,15 +469,10 @@ export const cancelBooking = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Không xác định được thời gian suất chiếu của vé.' });
     }
 
-    // Kiểm tra quy tắc 24 giờ chính xác
-    const now = new Date();
-    const showtimeStart = new Date(showtime.startTime);
-    const hoursRemaining = (showtimeStart.getTime() - now.getTime()) / (1000 * 60 * 60);
-
-    if (hoursRemaining < 24) {
+    const { cancelCutoffHours } = ticketChangePolicy(booking, showtime.startTime);
+    if (!canChangeTicket(showtime.startTime, new Date(), cancelCutoffHours)) {
       return res.status(400).json({
-        success: false,
-        message: `Chính sách rạp D'AVENOR chỉ cho phép hủy vé trước giờ chiếu ít nhất 24 giờ. Suất chiếu này chỉ còn ${hoursRemaining.toFixed(1)} giờ nữa là bắt đầu.`,
+        success: false, message: 'Đơn này chỉ được hủy trước giờ chiếu ít nhất ' + cancelCutoffHours + ' giờ.',
       });
     }
 
@@ -447,6 +483,7 @@ export const cancelBooking = async (req, res) => {
       };
       const current = await Booking.findOne(match).session(session).lean();
       if (!current) throw new BookingConflict('Đơn vừa thay đổi. Vui lòng tải lại.');
+      await assertChangeDeadline(current, cancelCutoffHours, session);
       const refund = current.paymentMode === 'SANDBOX'
         ? await cancelSandboxPayment(current, session)
         : getCancellationRefundUpdate(current);
@@ -473,7 +510,7 @@ export const cancelBooking = async (req, res) => {
 };
 
 /**
- * Đổi vé tự nguyện (Yêu cầu ít nhất 24 giờ trước giờ chiếu - Phần 11)
+ * Đổi vé tự nguyện theo chính sách của đơn
  */
 export const exchangeBooking = async (req, res) => {
   try {
@@ -503,19 +540,15 @@ export const exchangeBooking = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Vé đã được check-in tại quầy soát vé. Không thể đổi!' });
     }
 
-    // Kiểm tra quy tắc 24 giờ của vé cũ
+    const policy = await getBookingPolicy();
     const now = new Date();
-    const oldShowtimeStart = new Date(booking.showtimeId.startTime);
-    const hoursRemaining = (oldShowtimeStart.getTime() - now.getTime()) / (1000 * 60 * 60);
-
-    if (hoursRemaining < 24) {
+    const { exchangeCutoffHours } = ticketChangePolicy(booking, booking.showtimeId.startTime);
+    if (!canChangeTicket(booking.showtimeId.startTime, now, exchangeCutoffHours)) {
       return res.status(400).json({
-        success: false,
-        message: `Chính sách rạp chỉ hỗ trợ đổi vé trước giờ chiếu ít nhất 24 giờ. Suất cũ chỉ còn ${hoursRemaining.toFixed(1)} giờ.`,
+        success: false, message: 'Đơn này chỉ được đổi trước giờ chiếu ít nhất ' + exchangeCutoffHours + ' giờ.',
       });
     }
 
-    // Tìm suất chiếu mới
     const targetShowtime = await Showtime.findById(targetShowtimeId).populate('movieId').populate('cinemaId');
     if (!targetShowtime) {
       return res.status(404).json({ success: false, message: 'Không tìm thấy suất chiếu mới yêu cầu.' });
@@ -532,14 +565,14 @@ export const exchangeBooking = async (req, res) => {
 
     const newStart = new Date(targetShowtime.startTime);
     const saleMovie = targetShowtime.movieId;
-    if (saleMovie?.status === 'ENDED' || (saleMovie?.releaseMonths && !isMovieInReleaseWindow(saleMovie, businessDate(newStart)))) {
+    if (saleMovie && !isMovieInReleaseWindow(saleMovie, businessDate(newStart))) {
       return res.status(409).json({ success: false, message: 'Suất chiếu mới nằm ngoài đợt phát hành.' });
     }
     if (newStart.getTime() <= now.getTime()) {
       return res.status(400).json({ success: false, message: 'Suất chiếu mới đã bắt đầu hoặc đã qua.' });
     }
-    if (startsAfterSalesMonth(newStart, now)) {
-      return res.status(400).json({ success: false, message: 'Suất chiếu mới chưa mở bán trong tháng hiện tại.' });
+    if (isBeforeSalesWindow(newStart, now, policy)) {
+      return res.status(400).json({ success: false, message: 'Suất chiếu này chưa mở bán vé.' });
     }
 
     // Chuẩn hóa danh sách ghế mới
@@ -572,6 +605,10 @@ export const exchangeBooking = async (req, res) => {
     const newQrToken = (sandboxTicket ? 'SBX-' : 'SIM-') + randomBytes(24).toString('hex');
 
     const exchanged = await mongoose.connection.transaction(async session => {
+      await assertChangeDeadline(booking, exchangeCutoffHours, session);
+      if (isBeforeSalesWindow(newStart, new Date(), await getBookingPolicy(session))) {
+        throw new BookingConflict('Suất chiếu này chưa mở bán vé.');
+      }
       const updated = await Booking.findOneAndUpdate(
         { _id: booking._id, status: 'PAID', qrToken: booking.qrToken, isCheckedIn: { $ne: true } },
         {

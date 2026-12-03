@@ -27,7 +27,7 @@ import ShowtimeSeat from '../src/models/ShowtimeSeat.js';
 import User from '../src/models/User.js';
 import TicketPricingConfig from '../src/models/TicketPricingConfig.js';
 import { ensurePricingConfig } from '../src/services/pricingConfigService.js';
-import { businessDate, getMovieReleaseStatus, getReleaseMonthBounds, isMovieInReleaseWindow, monthlyBookingOpenTime, startsAfterSalesMonth } from '../src/services/bookingPolicy.js';
+import { businessDate, getMovieReleaseStatus, getReleaseMonthBounds, isMovieInReleaseWindow, bookingOpenTime, canChangeTicket, isBeforeSalesWindow } from '../src/services/bookingPolicy.js';
 import { canScheduleMovieInRange } from '../../frontend/src/utils/cinemaCalendar.js';
 
 let server;
@@ -44,13 +44,23 @@ let admin;
 const modulePath = process.env.DAVENOR_TEST_MONGO_MODULE || 'mongodb-memory-server';
 const skip = false;
 
-test('sales open at Vietnam month start, including across New Year', () => {
-  const start = new Date('2027-01-28T23:30:00+07:00');
-  const open = +monthlyBookingOpenTime(start);
-  assert.equal(open, +new Date('2027-01-01T00:00:00+07:00'));
-  assert.equal(startsAfterSalesMonth(start, new Date(open - 1)), true);
-  assert.equal(startsAfterSalesMonth(start, new Date(open)), false);
-  assert.equal(startsAfterSalesMonth(start, new Date(open + 1)), false);
+test('sales and ticket change boundaries work across Vietnam month and year', () => {
+  for (const start of [
+    new Date('2027-01-01T09:30:00+07:00'),
+    new Date('2028-03-01T09:30:00+07:00'),
+    new Date('2027-03-01T09:30:00+07:00'),
+  ]) {
+    const open = +bookingOpenTime(start);
+    assert.equal(open, +start - 72 * 3600000);
+    assert.equal(isBeforeSalesWindow(start, new Date(open - 1)), true);
+    assert.equal(isBeforeSalesWindow(start, new Date(open)), false);
+    assert.equal(isBeforeSalesWindow(start, new Date(open + 1)), false);
+    const cutoff = +start - 24 * 3600000;
+    assert.equal(canChangeTicket(start, new Date(cutoff - 1), 24), true);
+    assert.equal(canChangeTicket(start, new Date(cutoff), 24), true);
+    assert.equal(canChangeTicket(start, new Date(cutoff + 1), 24), false);
+    assert.equal(canChangeTicket(start, start, 24), false);
+  }
 });
 
 test('film release status follows Vietnam dates and published schedules', () => {
@@ -636,9 +646,9 @@ test('failed exchange keeps the original seat and successful exchange rotates QR
 });
 
 test('same-price exchange and cheaper exchange settle without charging real funds', async () => {
-  const source = await makeShowtime(76);
-  const samePrice = await makeShowtime(77);
-  const cheaper = await makeShowtime(78);
+  const source = await makeShowtime(60);
+  const samePrice = await makeShowtime(61);
+  const cheaper = await makeShowtime(62);
   await Showtime.updateOne({ _id: cheaper._id }, { $set: { price: 100000 } });
   const checkoutResult = await checkout(source, first, ['A1']);
   const id = checkoutResult.data.booking.id;
@@ -685,9 +695,9 @@ test('only one concurrent admin scan checks in the whole booking', { skip }, asy
 });
 
 test('physical room overlap is rejected and room identity cannot be edited', { skip }, async () => {
-  await makeShowtime(48);
+  const overlapRoom = await Room.create({ name: 'Overlap fixture room', cinemaId: cinema._id, roomType: 'IMAX Laser', totalSeats: 3 });
   const startTime = new Date(Date.now() + 60 * 3600000).toISOString();
-  const data = { movieId: String(movie._id), roomId: String(room._id), startTime };
+  const data = { movieId: String(movie._id), roomId: overlapRoom.id, startTime };
   const created = await request('/admin/showtimes', { method: 'POST', account: admin, data });
   assert.equal(created.status, 201, JSON.stringify(created.data));
   assert.equal(await ShowtimeSeat.countDocuments({ showtimeId: created.data.showtime.id }), 3);
@@ -712,9 +722,6 @@ test('a failed booking insert aborts claimed seats', { skip }, async () => {
 test('checkout rejects a past or unopened showtime and cancellation inside 24 hours', { skip }, async () => {
   const past = await makeShowtime(-1);
   const future = await makeShowtime(9 * 24);
-  const month = monthlyBookingOpenTime(new Date());
-  month.setUTCDate(month.getUTCDate() + 32);
-  await Showtime.updateOne({ _id: future._id }, { $set: { startTime: monthlyBookingOpenTime(month) } });
   const imminent = await makeShowtime(23);
   assert.equal((await checkout(past, first, ['A1'])).status, 400);
   assert.equal((await checkout(future, first, ['A1'])).status, 400);
@@ -1404,7 +1411,7 @@ test('STAT Phase 02: lifecycle, missing Room, bookability and chatbot on isolate
     { name: 'locked', start: 60, end: 160, isLocked: true, expected: 'UPCOMING' },
     { name: 'cancelled', start: 120, end: 220, cancelledAt: new Date(now), expected: 'CANCELLED' },
     { name: 'early', start: 32 * 1440, end: 32 * 1440 + 100, expected: 'UPCOMING' },
-    { name: 'open-later-in-month', start: 8 * 1440, end: 8 * 1440 + 100, expected: 'UPCOMING', bookable: 1 },
+    { name: 'open-later-in-month', start: 8 * 1440, end: 8 * 1440 + 100, expected: 'UPCOMING' },
     { name: 'open', start: 180, end: 280, expected: 'UPCOMING', bookable: 1 },
     { name: 'orphan', start: 240, end: 340, roomId: missingRoomId, expected: 'UPCOMING' },
   ];
@@ -1618,4 +1625,115 @@ test('Admin cancellation records only eligible refunds and commits exactly once 
     assert.ok(csv.data.includes('Chờ hoàn tiền,' + verifiedAmount + '\n'));
     assert.ok(csv.data.includes('Đơn thiếu số tiền hoàn,1\n'));
   }
+});
+
+
+test('Admin policy audit and cross-year checkout preserve new and legacy ticket terms', async t => {
+  const { default: BookingPolicyConfig, BookingPolicyAudit, POLICY_ID } = await import('../src/models/BookingPolicyConfig.js');
+  const { default: statistics } = await import('../src/services/statisticsService.js');
+  const { fetchCinemaContextOptimized } = await import('../src/services/ai/cinemaContextService.js');
+  const { generateChatResponse } = await import('../src/services/aiService.js');
+  const start = new Date('2031-01-01T12:00:00+07:00');
+  const hour = 3600000;
+  const opening = +start - 72 * hour;
+  t.mock.timers.enable({ apis: ['Date'], now: opening - 1 });
+  t.after(async () => {
+    await BookingPolicyConfig.deleteOne({ _id: POLICY_ID });
+    await BookingPolicyAudit.deleteMany({ adminId: admin._id });
+    await Movie.updateOne({ _id: movie._id }, { $unset: { releaseMonths: 1 } });
+  });
+
+  const path = '/admin/booking-policy';
+  const put = (data, account = admin) => request(path, { method: 'PUT', account, data });
+  assert.equal((await request(path)).status, 401);
+  assert.ok([401, 403].includes((await request(path, { account: first })).status));
+  assert.equal((await request(path, { account: admin })).data.salesLeadHours, 72);
+  assert.equal(await BookingPolicyConfig.countDocuments(), 0);
+  const initial = { version: 0, salesLeadHours: 72, cancelCutoffHours: 12, exchangeCutoffHours: 24 };
+  assert.equal((await put({ ...initial, salesLeadHours: 24 })).status, 400);
+  assert.equal((await put({ ...initial, salesLeadHours: 73 })).status, 400);
+  assert.equal((await put({ ...initial, cancelCutoffHours: 12.5 })).status, 400);
+  assert.ok([401, 403].includes((await put(initial, first)).status));
+  const results = await Promise.all([put(initial), put(initial)]);
+  assert.deepEqual(results.map(result => result.status).sort(), [200, 409]);
+  const [log] = await BookingPolicyAudit.find({ adminId: admin._id }).lean();
+  assert.equal(await BookingPolicyAudit.countDocuments({ adminId: admin._id }), 1);
+  assert.equal(log.before.cancelCutoffHours, 24);
+  assert.equal(log.after.cancelCutoffHours, 12);
+  assert.equal(String(log.adminId), admin.id);
+  assert.equal((await request(path, { account: admin })).data.version, 1);
+  const failingAudit = t.mock.method(BookingPolicyAudit, 'create', async () => { throw new Error('Isolated audit write failure'); });
+  try {
+    assert.equal((await put({ ...initial, version: 1, salesLeadHours: 120 })).status, 503);
+  } finally {
+    failingAudit.mock.restore();
+  }
+  assert.equal((await request(path, { account: admin })).data.salesLeadHours, 72);
+  const failingRead = t.mock.method(BookingPolicyConfig, 'findById', () => { throw new Error('Isolated read failure'); });
+  try {
+    assert.equal((await request(path, { account: admin })).status, 503);
+  } finally {
+    failingRead.mock.restore();
+  }
+
+  const slot = await makeShowtime(72 + 1 / hour);
+  const feature = await Movie.create({
+    title: 'Cross-year policy feature', posterUrl: '/test.jpg', genre: 'Test', duration: 100,
+    releaseMonths: ['2031-01'], status: 'COMING_SOON',
+  });
+  const outsideRelease = await makeShowtime(72 + 1 / hour);
+  const oldSlot = await makeShowtime(48 + 1 / hour);
+  await Movie.updateOne({ _id: movie._id }, { $set: { releaseMonths: ['2030-12'] } });
+  await Showtime.updateOne({ _id: slot._id }, { $set: { movieId: feature._id, startTime: start } });
+  const unpublished = await Movie.create({
+    title: 'Outside release feature', posterUrl: '/test.jpg', genre: 'Test', duration: 100,
+    releaseMonths: ['2031-02'], status: 'COMING_SOON',
+  });
+  await Showtime.updateOne({ _id: outsideRelease._id }, { $set: { movieId: unpublished._id, startTime: start } });
+  const schedulePath = '/movies/' + feature.id + '/schedule?date=2031-01-01';
+  const seatPath = '/showtimes/' + slot.id + '/seats';
+  const cinemaPath = '/cinemas/' + cinema.id + '/showtimes?date=2031-01-01&view=published';
+  const availability = async expected => {
+    assert.equal((await request(schedulePath)).data.showtimes[0].saleStatus, expected);
+    assert.equal((await request(seatPath)).data.saleStatus, expected);
+    const cinemaSlots = (await request(cinemaPath)).data.movies.flatMap(item => item.rooms.flatMap(entry => entry.showtimes));
+    assert.equal(cinemaSlots.find(found => found.id === slot.id).saleStatus, expected);
+    const context = await fetchCinemaContextOptimized({ targetMovieId: feature.id });
+    assert.equal(Boolean(context.movies[0].showtimes[0].bookingLink), expected === 'OPEN_FOR_SALE');
+    const detail = await statistics.getShowtimeDetailStats(slot.id);
+    assert.equal(detail.stats.bookableAvailableCount, expected === 'OPEN_FOR_SALE' ? 3 : 0);
+  };
+  await availability('COMING_SOON');
+  assert.equal((await checkout(slot, first, ['A1'])).status, 400);
+  t.mock.timers.setTime(opening);
+  await availability('OPEN_FOR_SALE');
+  assert.equal((await checkout(outsideRelease, first, ['A1'])).status, 409);
+  const key = randomUUID();
+  const purchased = await checkout(slot, first, ['A1'], {}, key);
+  assert.equal(purchased.status, 201, JSON.stringify(purchased.data));
+  assert.equal(purchased.data.booking.policySnapshot.cancelCutoffHours, 12);
+  const toExchange = await checkout(oldSlot, first, ['A1']);
+  assert.equal(toExchange.status, 201);
+  const legacy = await checkout(slot, second, ['A2']);
+  assert.equal(legacy.status, 201);
+  await Booking.updateOne({ _id: legacy.data.booking.id }, { $unset: { policySnapshot: 1 } });
+  assert.equal((await checkout(slot, first, ['A1'], {}, key)).data.booking.id, purchased.data.booking.id);
+  assert.equal((await put({ ...initial, version: 1, salesLeadHours: 48, cancelCutoffHours: 6, exchangeCutoffHours: 12 })).status, 200);
+  const answer = await generateChatResponse('Chính sách hủy vé ra sao?', { skipLog: true });
+  assert.match(answer.reply, /12 giờ/);
+  assert.equal((await checkout(slot, first, ['A1'], {}, key)).data.booking.id, purchased.data.booking.id);
+
+  t.mock.timers.setTime(+start - 48 * hour);
+  const target = { targetShowtimeId: slot.id, newSeatNumbers: ['B1'], confirmedAmount: 0 };
+  const exchanged = await request('/bookings/' + toExchange.data.booking.id + '/exchange', {
+    method: 'POST', account: first, data: target,
+  });
+  assert.equal(exchanged.status, 200, JSON.stringify(exchanged.data));
+  assert.equal(exchanged.data.booking.policySnapshot.exchangeCutoffHours, 24);
+  assert.equal(String(exchanged.data.booking.showtimeId), slot.id);
+
+  t.mock.timers.setTime(+start - 12 * hour);
+  const cancel = (booking, account) => request('/bookings/' + booking.id + '/cancel', { method: 'POST', account });
+  assert.equal((await cancel(legacy.data.booking, second)).status, 400);
+  assert.equal((await cancel(purchased.data.booking, first)).status, 200);
 });

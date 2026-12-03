@@ -18,6 +18,103 @@ const TIME_SLOT_LABELS = [
   { key: 'lateNight', label: 'Suất khuya (từ 22:00)' },
 ];
 
+const policyFields = [
+  ['salesLeadHours', 'Mở bán trước giờ chiếu', 'salesLeadHours'],
+  ['cancelCutoffHours', 'Hạn hủy vé trước giờ chiếu', 'changeHours'],
+  ['exchangeCutoffHours', 'Hạn đổi vé trước giờ chiếu', 'changeHours'],
+];
+
+function BookingPolicySettings() {
+  const [policy, setPolicy] = useState(null);
+  const [savedPolicy, setSavedPolicy] = useState(null);
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState('');
+
+  async function loadPolicy() {
+    setPending(true);
+    setMessage('');
+    try {
+      const { data } = await api.get('/admin/booking-policy');
+      setPolicy(data);
+      setSavedPolicy(data);
+    } catch {
+      setMessage('Không tải được chính sách đặt vé.');
+    } finally {
+      setPending(false);
+    }
+  }
+
+  useEffect(() => { void loadPolicy(); }, []);
+  const valid = policy && policy.salesLeadHours > Math.max(policy.cancelCutoffHours, policy.exchangeCutoffHours);
+  const changed = policy && policyFields.some(([key]) => policy[key] !== savedPolicy[key]);
+
+  async function savePolicy(event) {
+    event.preventDefault();
+    if (!valid || !changed || pending) return;
+    const changes = policyFields.filter(([key]) => policy[key] !== savedPolicy[key])
+      .map(([key, label]) => label + ': ' + savedPolicy[key] + ' → ' + policy[key] + ' giờ');
+    if (!window.confirm('Xác nhận lưu chính sách đặt vé?\n' + changes.join('\n'))) return;
+    setPending(true);
+    setMessage('');
+    try {
+      const { salesLeadHours, cancelCutoffHours, exchangeCutoffHours, version } = policy;
+      const { data } = await api.put('/admin/booking-policy', { salesLeadHours, cancelCutoffHours, exchangeCutoffHours, version });
+      setPolicy(data);
+      setSavedPolicy(data);
+      setMessage('Đã lưu chính sách đặt vé.');
+    } catch (error) {
+      setMessage(error.response?.data?.message || 'Không lưu được chính sách đặt vé.');
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <section aria-labelledby="booking-policy-heading" className="mt-6 rounded-2xl border border-slate-700 bg-slate-900 p-5">
+      <h2 id="booking-policy-heading" className="text-lg font-bold text-white">Chính sách đặt vé</h2>
+      {policy ? (
+        <form onSubmit={savePolicy} className="mt-4 space-y-4">
+          <div className="grid gap-4 md:grid-cols-3">
+            {policyFields.map(([key, label, optionKey]) => (
+              <label className="grid gap-2 text-sm text-slate-200" key={key}>
+                {label}
+                <select className="rounded-lg border border-slate-700 bg-slate-950 p-2" disabled={pending} value={policy[key]}
+                  onChange={event => setPolicy({ ...policy, [key]: Number(event.target.value) })}>
+                  {policy.options[optionKey].map(hours => <option key={hours} value={hours}>{hours} giờ</option>)}
+                </select>
+              </label>
+            ))}
+          </div>
+          {!valid && <p className="text-sm text-amber-300">Giờ mở bán phải lớn hơn cả hạn hủy và hạn đổi.</p>}
+          <button type="submit" disabled={pending || !valid || !changed}
+            className="rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
+            Lưu chính sách
+          </button>
+        </form>
+      ) : pending ? <p className="text-sm text-slate-300">Đang tải chính sách…</p> : null}
+      {savedPolicy?.history.length > 0 && (
+        <details className="mt-4 text-sm text-slate-200">
+          <summary className="cursor-pointer">Nhật ký thay đổi gần đây</summary>
+          <ul className="mt-2 space-y-2">
+            {savedPolicy.history.map(entry => (
+              <li key={entry._id}>
+                <strong>{entry.adminName || entry.adminId}</strong>
+                {' · '}{new Date(entry.changedAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}
+                <div>{policyFields.filter(([key]) => entry.before[key] !== entry.after[key]).map(([key, label]) =>
+                  label + ': ' + entry.before[key] + ' → ' + entry.after[key] + ' giờ').join(' · ')}</div>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {message && <p role="status" className="mt-3 text-sm text-slate-200">{message}</p>}
+      {(!policy || message) && !pending && (
+        <button type="button" onClick={loadPolicy} className="mt-2 text-sm text-slate-200 underline">Tải lại chính sách</button>
+      )}
+    </section>
+  );
+}
+
 const PricingManagePage = () => {
   const [config, setConfig] = useState(DEFAULT_PRICING_CONFIG);
   const [activeFormats, setActiveFormats] = useState([]);
@@ -368,6 +465,7 @@ const PricingManagePage = () => {
               </div>
             </form>
           )}
+          <BookingPolicySettings />
         </main>
       </div>
     </div>

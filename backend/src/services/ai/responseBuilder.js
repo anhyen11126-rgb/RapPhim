@@ -1,3 +1,4 @@
+import { DEFAULT_BOOKING_POLICY } from '../bookingPolicy.js';
 import { INTENTS, removeVietnameseTones } from './intentService.js';
 import { calculateTicketQuote, formatVND } from './pricingService.js';
 import { getDailyDealForDate } from './dailyPromotionService.js';
@@ -1892,7 +1893,7 @@ export const buildVerifiedDatabaseResponse = ({
 
     if (matchedPairs.length === 0) {
       // Nếu khách hỏi RIÊNG lịch chiếu của 1 bộ phim Sắp chiếu (COMING_SOON) -> Báo rõ trạng thái Sắp chiếu & ngày khởi chiếu
-      if (entities.matchedMovie && entities.matchedMovie.status === 'COMING_SOON') {
+      if (entities.matchedMovie && entities.matchedMovie.status === 'COMING_SOON' && !entities.matchedMovie.showtimes?.some(slot => slot.bookingLink)) {
         const rel = entities.matchedMovie.releaseDate;
         return {
           reply: isEn
@@ -2033,11 +2034,12 @@ export const buildVerifiedDatabaseResponse = ({
   // 9. BOOKING_GUIDE (Xin link đặt vé / chính sách đổi trả / hỏi muốn đặt vé chung)
   // =========================================================================
   if (intent === INTENTS.BOOKING_GUIDE) {
-    if (/\b(hoàn\s+vé|đổi\s+vé|hủy\s+vé|trả\s+vé|hoàn\s+tiền|refund|exchange\s+ticket|cancel\s+ticket)\b/i.test(lower)) {
+    const { cancelCutoffHours, exchangeCutoffHours } = contextData.bookingPolicy ?? DEFAULT_BOOKING_POLICY;
+    if (/(hoàn\s+vé|đổi\s+vé|hủy\s+vé|trả\s+vé|hoàn\s+tiền|\brefund\b|\bexchange\s+ticket\b|\bcancel\s+ticket\b)/i.test(lower)) {
       return {
         reply: isEn
-          ? `📌 **Ticket Cancellation & Exchange Policy at ${cinemaName}:**\n• Paid tickets are non-refundable in cash, except online cancellations/exchanges requested at least **24 hours** before showtime in [My Tickets ➔](/my-tickets) or showtime exchanges supported at the counter up to **60 minutes** prior via Hotline **${cinemaHotline}**.`
-          : `📌 **Chính sách Đổi / Hủy vé tại ${cinemaName}:**\n• Hệ thống hỗ trợ đổi/hủy đơn trực tuyến trước giờ chiếu tối thiểu **24 giờ** tại mục [Vé của tôi ➔](/my-tickets), hoặc hỗ trợ đổi suất tại quầy trước **60 phút** qua Hotline **${cinemaHotline}**.`,
+          ? `📌 **Ticket Cancellation & Exchange Policy at ${cinemaName}:**\n• Paid tickets are non-refundable in cash, except online cancellations requested at least **${cancelCutoffHours} hours** and exchanges at least **${exchangeCutoffHours} hours** before showtime in [My Tickets ➔](/my-tickets) or showtime exchanges supported at the counter up to **60 minutes** prior via Hotline **${cinemaHotline}**. Check your ticket for the deadline on an existing order.`
+          : `📌 **Chính sách Đổi / Hủy vé tại ${cinemaName}:**\n• Hệ thống hỗ trợ hủy đơn trực tuyến trước giờ chiếu tối thiểu **${cancelCutoffHours} giờ** và đổi vé tối thiểu **${exchangeCutoffHours} giờ** tại mục [Vé của tôi ➔](/my-tickets), hoặc hỗ trợ đổi suất tại quầy trước **60 phút** qua Hotline **${cinemaHotline}**. Với đơn đã mua, xem hạn áp dụng trên vé.`,
         movieCard: null,
         movieCards: [],
         quickReplies: [],
@@ -2094,7 +2096,7 @@ export const buildVerifiedDatabaseResponse = ({
       };
     }
 
-    const showingForBooking = movies.filter((m) => m.status === 'NOW_SHOWING');
+    const showingForBooking = movies.filter((m) => m.showtimes?.some(slot => slot.bookingLink));
     if (showingForBooking.length > 0) {
       const movieListLines = showingForBooking.map((m, idx) => {
         const { daySlots, dayLabel } = selectDayShowtimesAndOtherDates(m.showtimes || [], entities, isEn);

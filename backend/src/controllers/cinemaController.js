@@ -11,7 +11,7 @@ import {
 } from '../services/pricingConfigService.js';
 import { ACTIVE_CINEMA_ROOM_TYPES, resolveCanonicalRoomType } from '../utils/roomLayoutConfig.js';
 import { computeShowtimeLifecycle } from '../services/showtimeLifecycleService.js';
-import { monthlyBookingOpenTime, businessDate, getMovieReleaseStatus, isMovieInReleaseWindow, isMoviePublic, startsAfterPublicMonth, startsAfterSalesMonth } from '../services/bookingPolicy.js';
+import { bookingOpenTime, getBookingPolicy, businessDate, getMovieReleaseStatus, isMovieInReleaseWindow, isMoviePublic, startsAfterPublicMonth, isBeforeSalesWindow } from '../services/bookingPolicy.js';
 import { summarizeReviews, verifyMovieReviewAttendance } from '../services/reviewSummary.js';
 
 export const DEFAULT_CINEMA_BANNER = '/images/cinemas/davenor-flagship-cinema.jpg';
@@ -239,6 +239,7 @@ export const ensure3DShowtimesSynced = async () => {
 // Lấy chi tiết 1 rạp kèm toàn bộ lịch chiếu & số ghế trống thực tế
 export const getCinemaShowtimes = async (req, res) => {
   try {
+    const policy = await getBookingPolicy();
     const published = req.query.view === 'published';
     const { id } = req.params;
     const { date } = req.query; // YYYY-MM-DD (tùy chọn)
@@ -460,7 +461,7 @@ export const getCinemaShowtimes = async (req, res) => {
         minute: '2-digit',
         timeZone: 'Asia/Ho_Chi_Minh',
       });
-      const opensLater = startsAfterSalesMonth(st.startTime, now);
+      const opensLater = isBeforeSalesWindow(st.startTime, now, policy);
 
       movieEntry.roomsMap.get(roomName).showtimes.push({
         id: st._id.toString(),
@@ -472,7 +473,7 @@ export const getCinemaShowtimes = async (req, res) => {
         totalSeats: totalSeatsCount,
         opensLater,
         saleStatus: opensLater ? 'COMING_SOON' : 'OPEN_FOR_SALE',
-        bookingOpenTime: monthlyBookingOpenTime(st.startTime),
+        bookingOpenTime: bookingOpenTime(st.startTime, policy),
         seatText: opensLater ? 'Sắp mở bán' : `còn ${availableSeatsCount} chỗ`,
         statusColor: availableSeatsCount <= 10 ? 'text-amber-400' : 'text-emerald-400',
       });

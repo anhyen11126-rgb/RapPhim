@@ -283,7 +283,7 @@ const HomeQuickBooking = ({
       }));
   }, [isPastDate, schedule, showtimeKey]);
 
-  const isAdvanceBooking = currentMonth > todayMonth;
+  const isAdvanceBooking = currentMonth > todayMonth && !allDayShowtimes.some(slot => !slot.opensLater);
 
   const availableShowtimes = useMemo(
     () => allDayShowtimes.filter((slot) => !slot.isSoldOut && !slot.opensLater),

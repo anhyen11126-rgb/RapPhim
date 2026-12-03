@@ -734,9 +734,9 @@ test('20. Không có bất kỳ Showtime nào thiếu ghế (orphan showtime) n�
 });
 
 // 21. Khách hàng có thể tải sơ đồ ghế và giữ ghế từ suất được tạo bằng lặp lịch
-test('21. Khách hàng tải được sơ đồ 88 ghế và suất lặp mở bán trong tháng hiện tại', async t => {
+test('21. Khách hàng tải được sơ đồ 88 ghế và suất lặp mở bán trong cửa sổ 72 giờ', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-01T09:00:00+07:00') });
-  const dateStr = '2026-12-10';
+  const dateStr = '2026-12-03';
   const dow = new Date(`${dateStr}T12:00:00+07:00`).getUTCDay();
 
   const commitRes = await apiReq('/api/admin/showtimes/recurring/commit', {

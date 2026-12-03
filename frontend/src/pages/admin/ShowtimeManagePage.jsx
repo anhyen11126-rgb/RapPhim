@@ -489,15 +489,26 @@ const ShowtimeManagePage = () => {
     return { text: 'Không trùng lịch (Sẵn sàng mở bán)', tone: 'success' };
   }, [slotsLoading, formData.roomId, formData.startTime, selectedMovie, showtimes, liveNowMs]);
 
+  const [salesLeadHours, setSalesLeadHours] = useState(null);
+  useEffect(() => {
+    if (!isModalOpen) return;
+    const request = new AbortController();
+    api.get('/admin/booking-policy', { signal: request.signal })
+      .then(({ data }) => { if (!request.signal.aborted) setSalesLeadHours(data.salesLeadHours); })
+      .catch(() => { if (!request.signal.aborted) setSalesLeadHours(null); });
+    return () => { request.abort(); setSalesLeadHours(null); };
+  }, [isModalOpen]);
+
   const openSaleInfo = useMemo(() => {
     if (!formData.startTime) return { text: 'Chưa chọn ngày', tone: 'muted' };
-    const slotMonth = formData.startTime.slice(0, 7);
     const start = new Date(formData.startTime + '+07:00');
-    if (start <= new Date(liveNowMs)) return { text: 'Suất chiếu trong quá khứ', tone: 'danger' };
-    return slotMonth === cinemaDate(liveNowMs).slice(0, 7)
-      ? { text: 'Mở bán trong tháng hiện tại', tone: 'success' }
-      : { text: 'Mở bán từ ngày 01/' + slotMonth.slice(5) + '/' + slotMonth.slice(0, 4), tone: 'info' };
-  }, [formData.startTime, liveNowMs]);
+    if (+start <= liveNowMs) return { text: 'Suất chiếu trong quá khứ', tone: 'danger' };
+    if (salesLeadHours == null) return { text: 'Chưa tải được chính sách mở bán', tone: 'muted' };
+    const opens = new Date(+start - salesLeadHours * 3600000);
+    return +opens <= liveNowMs
+      ? { text: 'Trong cửa sổ mở bán', tone: 'success' }
+      : { text: 'Mở bán từ ' + opens.toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }), tone: 'info' };
+  }, [formData.startTime, liveNowMs, salesLeadHours]);
 
   // ── Recurring helpers ──────────────────────────────────────────────────────
   const recurringDayLabels = [

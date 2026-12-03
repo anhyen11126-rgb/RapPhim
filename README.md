@@ -6,7 +6,7 @@
 
 - Cinema Flagship có 9 phòng, gồm 3 IMAX Laser, 3 Dolby Atmos và 3 Gold Class. Mỗi phòng có 88 ghế, với hai hạng STANDARD và VIP PRIME (mã `VIP` trong dữ liệu).
 - Chọn ghế không tạo khóa giữ ghế tạm. Backend tính giá và kiểm tra ghế khi checkout, sau đó dùng transaction để lưu đơn và cập nhật ghế.
-- Backend mở bán suất chưa bắt đầu thuộc tháng hiện tại theo giờ Việt Nam. Mở bán trước 168 giờ là quy tắc đang được xem xét cho phiên bản sau.
+- Backend mở bán suất chưa bắt đầu trong cửa sổ do Admin cấu hình, mặc định 72 giờ. Suất tháng sau có thể mở bán nếu nằm trong cửa sổ và đúng kỳ phát hành của phim. Hạn hủy/đổi mặc định 24 giờ và được lưu theo đơn.
 - OTP qua email dùng Brevo.
 - Bản CDIO được phê duyệt dùng checkout `SIMULATED`. Đơn và doanh thu mô phỏng có phân loại riêng với giao dịch đã xác minh. VNPay Sandbox dùng môi trường và database riêng.
 

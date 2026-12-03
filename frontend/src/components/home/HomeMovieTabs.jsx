@@ -58,7 +58,7 @@ const HomeMovieTabs = ({ moviesList }) => {
 
   const nowShowingMovies = moviesList.filter(movie => (movie.releaseStatus || movie.status) === 'NOW_SHOWING' && movie.saleStatus === 'OPEN_FOR_SALE');
   const comingSoonMovies = useMemo(() => moviesList
-    .filter(movie => movie.saleStatus === 'COMING_SOON')
+    .filter(movie => movie.saleStatus === 'COMING_SOON' || (movie.releaseStatus || movie.status) === 'COMING_SOON')
     .sort((a, b) => cinemaDate(a.releaseDate).localeCompare(cinemaDate(b.releaseDate))), [moviesList]);
   const activeTab = selectedTab ?? (nowShowingMovies.length || !comingSoonMovies.length ? 'NOW_SHOWING' : 'COMING_SOON');
 

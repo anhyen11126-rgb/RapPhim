@@ -4,7 +4,7 @@ import { cinemaDate } from '../../utils/cinemaCalendar';
 
 const clock = new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit' });
 const money = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' });
-const dayMs = 86400000;
+const hourMs = 3600000;
 
 export default function TicketChanges({ booking, onChanged }) {
   const [open, setOpen] = useState(false);
@@ -17,17 +17,21 @@ export default function TicketChanges({ booking, onChanged }) {
   const [loading, setLoading] = useState(false);
   const [pending, setPending] = useState(false);
   const movieId = booking.showtime?.movie?.id;
-  const canChange = booking.status === 'PAID' && !booking.isCheckedIn && booking.paymentStatus === 'SIMULATED'
-    && Date.parse(booking.showtime?.startTime) - Date.now() >= dayMs;
+  const { cancelCutoffHours = 24, exchangeCutoffHours = 24, salesLeadHours = 72 } = booking.ticketChangePolicy ?? {};
+  const sandbox = booking.paymentMode === 'SANDBOX' && booking.paymentStatus === 'SANDBOX';
+  const eligible = booking.status === 'PAID' && !booking.isCheckedIn && (booking.paymentStatus === 'SIMULATED' || sandbox);
+  const remaining = Date.parse(booking.showtime?.startTime) - Date.now();
+  const canCancel = eligible && remaining >= cancelCutoffHours * hourMs;
+  const canExchange = eligible && remaining >= exchangeCutoffHours * hourMs;
 
   useEffect(() => {
-    if (!open || !date || !movieId) return;
+    if (!open || !canExchange || !date || !movieId) return;
     const request = new AbortController();
     api.get(`/movies/${movieId}/schedule`, { params: { date }, signal: request.signal })
       .then(({ data }) => {
         if (request.signal.aborted) return;
         setSlots((data.showtimes || []).filter(slot =>
-          slot.id !== booking.showtime?.id && slot.roomId && !slot.isLocked &&
+          slot.id !== booking.showtime?.id && slot.roomId && slot.saleStatus === 'OPEN_FOR_SALE' && !slot.isLocked &&
           Number(slot.availableSeats) > 0 && Date.parse(slot.startTime) > Date.now()
         ));
         setLoading(false);
@@ -36,7 +40,7 @@ export default function TicketChanges({ booking, onChanged }) {
         if (!request.signal.aborted) { setMessage('Không tải được suất chiếu.'); setLoading(false); }
       });
     return () => request.abort();
-  }, [open, date, movieId, booking.showtime?.id]);
+  }, [open, canExchange, date, movieId, booking.showtime?.id]);
 
   async function selectSlot(id) {
     setSlotId(id);
@@ -47,7 +51,7 @@ export default function TicketChanges({ booking, onChanged }) {
     setPending(true);
     try {
       const { data } = await api.get(`/showtimes/${id}/seats`);
-      setSeats((data.seats || []).filter(seat => seat.status === 'AVAILABLE'));
+      setSeats(data.saleStatus === 'OPEN_FOR_SALE' ? (data.seats || []).filter(seat => seat.status === 'AVAILABLE') : []);
     } catch {
       setMessage('Không tải được ghế cho suất đã chọn.');
     } finally {
@@ -57,7 +61,7 @@ export default function TicketChanges({ booking, onChanged }) {
 
   async function submit(action) {
     const cancel = action === 'cancel';
-    if (pending || (!cancel && (!slotId || !selection.length))) return;
+    if (pending || (cancel ? !canCancel : !canExchange || !slotId || !selection.length)) return;
     if (cancel && !window.confirm('Hủy đơn và giải phóng toàn bộ ghế trong đơn?')) return;
     setPending(true);
     setMessage('');
@@ -67,14 +71,14 @@ export default function TicketChanges({ booking, onChanged }) {
       if (!cancel) {
         const { data: quote } = await api.post(path, { ...payload, quote: true });
         const text = quote.priceDiff > 0 ? `Thanh toán mô phỏng thêm ${money.format(quote.priceDiff)}?`
-          : quote.priceDiff < 0 ? `Đổi vé và nhận hoàn tiền mô phỏng ${money.format(-quote.priceDiff)}?`
+          : quote.priceDiff < 0 ? `Đổi vé và ${sandbox ? 'yêu cầu hoàn tiền Sandbox' : 'nhận hoàn tiền mô phỏng'} ${money.format(-quote.priceDiff)}?`
           : 'Xác nhận đổi vé cùng giá?';
         if (!window.confirm(text)) return;
         payload.confirmedAmount = quote.priceDiff;
       }
       const { data } = await api.post(path, payload);
       setMessage(cancel ? data.message : data.priceDiff > 0 ? `Đã đổi vé và thanh toán mô phỏng thêm ${money.format(data.priceDiff)}.`
-        : data.priceDiff < 0 ? `Đã đổi vé và hoàn tiền mô phỏng ${money.format(-data.priceDiff)}.` : 'Đã đổi vé cùng giá.');
+        : data.priceDiff < 0 ? `Đã đổi vé và ${sandbox ? 'ghi nhận yêu cầu hoàn tiền Sandbox' : 'hoàn tiền mô phỏng'} ${money.format(-data.priceDiff)}.` : 'Đã đổi vé cùng giá.');
       setOpen(false);
       onChanged();
     } catch (error) {
@@ -84,19 +88,19 @@ export default function TicketChanges({ booking, onChanged }) {
     }
   }
 
-  if (!canChange && !message) return null;
+  if (!canCancel && !canExchange && !message) return null;
   const button = 'rounded-lg border border-slate-600 px-3 py-2 text-xs font-semibold disabled:opacity-50';
   return <section aria-label="Đổi hoặc hủy vé" className="space-y-3 rounded-xl border border-slate-700 p-3">
-    {canChange && <>
-      <p className="text-xs text-slate-300">Đổi hoặc hủy trước giờ chiếu ít nhất 24 giờ.</p>
+    {(canCancel || canExchange) && <>
+      <p className="text-xs text-slate-300">Đổi trước ít nhất {exchangeCutoffHours} giờ, hủy trước ít nhất {cancelCutoffHours} giờ.</p>
       <div className="flex gap-2">
-        <button type="button" className={button} disabled={pending || !movieId}
+        <button type="button" className={button} disabled={pending || !canExchange || !movieId}
           onClick={() => { if (!open) { setLoading(true); setMessage(''); } setOpen(value => !value); }}>Đổi vé</button>
-        <button type="button" className={button + ' text-rose-300'} disabled={pending} onClick={() => submit('cancel')}>Hủy vé</button>
+        <button type="button" className={button + ' text-rose-300'} disabled={pending || !canCancel} onClick={() => submit('cancel')}>Hủy vé</button>
       </div>
-      {open && <div className="space-y-3">
+      {open && canExchange && <div className="space-y-3">
         <label className="block text-sm">Ngày chiếu mới
-          <input type="date" min={cinemaDate()} max={cinemaDate(Date.now() + 7 * dayMs)} value={date}
+          <input type="date" min={cinemaDate()} max={cinemaDate(Date.now() + salesLeadHours * hourMs)} value={date}
             onChange={event => {
               setDate(event.target.value); setSlotId(''); setSlots([]); setSeats([]); setSelection([]);
               setLoading(Boolean(event.target.value)); setMessage('');

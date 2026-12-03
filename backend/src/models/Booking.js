@@ -57,6 +57,16 @@ const bookingSchema = new mongoose.Schema(
       enum: ['PENDING', 'SIMULATED', 'SANDBOX', 'VERIFIED', 'FAILED', 'LEGACY_UNVERIFIED'],
       default: 'LEGACY_UNVERIFIED',
     },
+    policySnapshot: {
+      type: new mongoose.Schema({
+        version: Number,
+        salesLeadHours: Number,
+        cancelCutoffHours: Number,
+        exchangeCutoffHours: Number,
+        capturedAt: Date,
+      }, { _id: false }),
+      default: undefined,
+    },
     priceSnapshot: {
       tickets: [{ _id: false, seatNumber: String, price: Number }],
       combos: [{ _id: false, concessionId: mongoose.Schema.Types.ObjectId, name: String, flavor: String, quantity: Number, price: Number, stockTracked: Boolean }],

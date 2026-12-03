@@ -262,8 +262,10 @@ test('Case 1 & 2: Bulk select & delete 5 and 10+ unbooked showtimes in a single 
 });
 
 test('Case 3 & 4: Select all by date/room/movie and protect showtimes that have customer bookings or active seat holds', async () => {
-  const targetDay = new Date(Date.now() + 72 * 3600000);
+  const targetDay = new Date(Date.now() + 48 * 3600000);
   const dateStr = targetDay.toLocaleDateString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' });
+
+  await Movie.updateMany({ _id: { $in: [movieA._id, movieB._id] } }, { $set: { releaseMonths: [dateStr.slice(0, 7)] } });
 
   const stEmpty1 = await seedShowtimeWithSeats({
     movieDoc: movieA,

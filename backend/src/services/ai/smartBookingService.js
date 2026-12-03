@@ -308,7 +308,7 @@ export const handleSmartBookingTurn = async ({
       }
 
       // Nếu khách hỏi đặt vé CHUNG (VD: "đặt vé phim", "tôi muốn đặt vé") -> hỏi số lượng vé & ngày xem, gợi ý phim đang chiếu
-      const showingNow = movies.filter((m) => m.status === 'NOW_SHOWING');
+      const showingNow = movies.filter((m) => m.showtimes?.some(slot => slot.bookingLink));
       const previewCards = buildInteractiveMovieCards(
         showingNow.map((m) => ({ movie: m, showtimes: m.showtimes || [] })),
         nowDate
@@ -369,11 +369,11 @@ export const handleSmartBookingTurn = async ({
     };
 
     let matchingMovies = movies
-      .filter((m) => m.status === 'NOW_SHOWING')
+      .filter((m) => m.showtimes?.some(slot => slot.bookingLink))
       .map((m) => ({
         movie: m,
         slots: filterShowtimesByEntities(m.showtimes || [], filterEntities).filter(
-          (s) => s.availableSeats >= prevFlow.ticketQuantity
+          (s) => s.bookingLink && s.availableSeats >= prevFlow.ticketQuantity
         ),
       }))
       .filter((g) => g.slots.length > 0);
@@ -382,11 +382,11 @@ export const handleSmartBookingTurn = async ({
     let relaxedTimeNote = '';
     if (matchingMovies.length === 0 && prevFlow.timeFilter) {
       matchingMovies = movies
-        .filter((m) => m.status === 'NOW_SHOWING')
+        .filter((m) => m.showtimes?.some(slot => slot.bookingLink))
         .map((m) => ({
           movie: m,
           slots: (m.showtimes || []).filter(
-            (s) => s.dateKey === prevFlow.dateKey && s.availableSeats >= prevFlow.ticketQuantity
+            (s) => s.dateKey === prevFlow.dateKey && s.bookingLink && s.availableSeats >= prevFlow.ticketQuantity
           ),
         }))
         .filter((g) => g.slots.length > 0);
@@ -404,7 +404,7 @@ export const handleSmartBookingTurn = async ({
         ...new Set(
           movies.flatMap((m) =>
             (m.showtimes || [])
-              .filter((s) => s.availableSeats >= prevFlow.ticketQuantity)
+              .filter((s) => s.bookingLink && s.availableSeats >= prevFlow.ticketQuantity)
               .map((s) => s.shortDate || s.date)
           )
         ),
@@ -540,7 +540,7 @@ export const handleSmartBookingTurn = async ({
   // =========================================================================
   if (!prevFlow.showtimeId) {
     prevFlow.step = 'ASK_SHOWTIME';
-    const openSlots = movieDaySlots.filter((s) => s.availableSeats >= prevFlow.ticketQuantity);
+    const openSlots = movieDaySlots.filter((s) => s.bookingLink && s.availableSeats >= prevFlow.ticketQuantity);
 
     if (openSlots.length === 0) {
       prevFlow.movieId = null;

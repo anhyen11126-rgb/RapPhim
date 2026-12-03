@@ -1,3 +1,4 @@
+import { getAdminBookingPolicy, updateAdminBookingPolicy } from '../controllers/bookingPolicyController.js';
 import {
   previewBulkDeleteShowtimes,
   commitBulkDeleteShowtimes,
@@ -117,6 +118,8 @@ router.delete('/showtimes/:id', authenticateAdmin, deleteShowtimeSafe);
 // Quản lý Bảng giá vé (Cấu hình động từ MongoDB)
 router.get('/pricing', authenticateAdmin, getAdminPricingConfig);
 router.put('/pricing', authenticateAdmin, updateAdminPricingConfig);
+router.get('/booking-policy', authenticateAdmin, getAdminBookingPolicy);
+router.put('/booking-policy', authenticateAdmin, updateAdminBookingPolicy);
 
 // Quản lý Đặt vé
 router.get('/bookings', authenticateAdmin, getAdminBookings);

@@ -1,4 +1,4 @@
-import { monthlyBookingOpenTime, getMovieReleaseStatus, isMoviePublic, startsAfterPublicMonth, startsAfterSalesMonth } from '../services/bookingPolicy.js';
+import { bookingOpenTime, getBookingPolicy, businessDate, getMovieReleaseStatus, isMovieInReleaseWindow, isMoviePublic, startsAfterPublicMonth, isBeforeSalesWindow } from '../services/bookingPolicy.js';
 import { checkoutMode } from '../services/payment/paymentMode.js';
 import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
@@ -34,7 +34,8 @@ export const getStoredShowtimeSeats = showtimeId =>
     .lean();
 
 const isPublicSlot = slot => slot && !startsAfterPublicMonth(slot.startTime)
-  && (!slot.movieId || isMoviePublic(slot.movieId, getMovieReleaseStatus(slot.movieId, [slot])));
+  && (!slot.movieId || (isMovieInReleaseWindow(slot.movieId, businessDate(slot.startTime))
+    && isMoviePublic(slot.movieId, getMovieReleaseStatus(slot.movieId, [slot]))));
 
 // Lấy thông tin 1 suất chiếu
 export const getShowtimeById = async (req, res) => {
@@ -71,6 +72,7 @@ export const getShowtimeById = async (req, res) => {
 // Lấy sơ đồ 88 ghế thực tế và trạng thái đặt ghế độc lập theo suất chiếu
 export const getShowtimeSeats = async (req, res) => {
   try {
+    const policy = await getBookingPolicy();
     const { id } = req.params;
     if (!mongoose.isObjectIdOrHexString(id)) return res.sendStatus(400);
     const isLite = req.query.lite === '1' || req.query.lite === 'true';
@@ -122,7 +124,7 @@ export const getShowtimeSeats = async (req, res) => {
     }
     const occupancyRate = ((totalSeats ? bookedSeatsCount / totalSeats : 0) * 100).toFixed(1) + '%';
 
-    // Xác định trạng thái mở bán (Tháng hiện tại và giờ chiếu)
+    // Xác định trạng thái mở bán theo cửa sổ và giờ chiếu
     const stStart = new Date(targetShowtime.startTime);
     const diffMs = stStart.getTime() - now.getTime();
 
@@ -135,7 +137,7 @@ export const getShowtimeSeats = async (req, res) => {
     } else if (diffMs <= 0) {
       saleStatus = 'STARTED';
       saleMessage = 'Suất chiếu đã bắt đầu hoặc đã kết thúc';
-    } else if (startsAfterSalesMonth(stStart, now)) {
+    } else if (isBeforeSalesWindow(stStart, now, policy)) {
       saleStatus = 'COMING_SOON';
       saleMessage = 'Chưa mở bán vé.';
     } else if (targetShowtime.isLocked || targetShowtime.roomId?.status === 'MAINTENANCE' || !rawSeats.length) {
@@ -179,7 +181,7 @@ export const getShowtimeSeats = async (req, res) => {
         availableSeatsCount,
         occupancyRate,
         saleStatus,
-        bookingOpenTime: monthlyBookingOpenTime(stStart),
+        bookingOpenTime: bookingOpenTime(stStart, policy),
         saleMessage,
         seats: liteSeats,
       });
@@ -240,7 +242,7 @@ export const getShowtimeSeats = async (req, res) => {
       availableSeatsCount,
       occupancyRate,
       saleStatus,
-      bookingOpenTime: monthlyBookingOpenTime(stStart),
+      bookingOpenTime: bookingOpenTime(stStart, policy),
       saleMessage,
       ticketPrices,
       checkoutAvailable: Boolean(checkoutMode()),
@@ -278,6 +280,7 @@ export const getShowtimeSeats = async (req, res) => {
  */
 export const recommendSeats = async (req, res) => {
   try {
+    const policy = await getBookingPolicy();
     const { id } = req.params;
     const count = Math.min(4, Math.max(1, parseInt(req.query.count, 10) || 2));
     const preference = (req.query.preference || 'CENTER').toUpperCase(); // 'CENTER' | 'VIP' | 'NEAR_SCREEN' | 'FAR_SCREEN'
@@ -286,7 +289,9 @@ export const recommendSeats = async (req, res) => {
     const targetShowtime = await Showtime.findById(id)
       .populate('movieId', 'duration releaseDate releaseEndDate releaseMonths status');
 
-    if (!isPublicSlot(targetShowtime) || startsAfterSalesMonth(targetShowtime.startTime)) {
+    const checkedAt = new Date();
+    if (!isPublicSlot(targetShowtime) || +targetShowtime.startTime <= +checkedAt
+      || isBeforeSalesWindow(targetShowtime.startTime, checkedAt, policy)) {
       return res.status(404).json({ success: false, message: 'Không tìm thấy suất chiếu' });
     }
 
