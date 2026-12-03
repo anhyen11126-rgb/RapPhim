@@ -99,6 +99,7 @@ export function getEffectiveReleaseDate(movie, now = new Date()) {
 }
 
 export function getMovieReleaseStatus(movie, showtimes, now = new Date()) {
+  if (movie.status === 'ENDED') return 'ENDED';
   const today = businessDate(now);
   const overnight = showtimes.some(slot => {
     if (!slot.startTime || slot.cancelledAt || new Date(slot.startTime) >= now) return false;
@@ -106,7 +107,6 @@ export function getMovieReleaseStatus(movie, showtimes, now = new Date()) {
     return day !== today && computeShowtimeLifecycle({ ...slot, movieDuration: movie.duration }, now).cleaningEndTime > now;
   });
   if (overnight) return 'NOW_SHOWING';
-  if (movie.status === 'ENDED') return 'ENDED';
   if (movie.releaseMonths) {
     const month = today.slice(0, 7);
     const scheduled = movie.releaseMonths.includes(month) && showtimes.some(slot =>

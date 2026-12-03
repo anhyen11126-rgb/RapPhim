@@ -66,6 +66,11 @@ const MovieDetailPage = () => {
   const [loading, setLoading] = useState(true);
   const [errorState, setErrorState] = useState(null); // { type: 'NOT_FOUND'|'INVALID_ID'|'NETWORK'|'SERVER', title, message }
   const [retryCount, setRetryCount] = useState(0);
+  useEffect(() => {
+    const refreshViewer = () => setRetryCount(count => count + 1);
+    window.addEventListener('authChange', refreshViewer);
+    return () => window.removeEventListener('authChange', refreshViewer);
+  }, []);
 
   // Modal Trailer & Trạng thái yêu thích
   const [isTrailerModalOpen, setIsTrailerModalOpen] = useState(false);

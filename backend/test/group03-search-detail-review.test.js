@@ -1,3 +1,7 @@
+import adminRoutes from '../src/routes/adminRoutes.js';
+import statisticsRoutes from '../src/routes/statisticsRoutes.js';
+import cinemaRoutes from '../src/routes/cinemaRoutes.js';
+import AdminUser from '../src/models/AdminUser.js';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
@@ -126,6 +130,9 @@ before(async () => {
   const app = express();
   app.use(express.json());
   app.use('/api/movies', movieRoutes);
+  app.use('/api/admin/statistics', statisticsRoutes);
+  app.use('/api/admin', adminRoutes);
+  app.use('/api/cinemas', cinemaRoutes);
   server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   url = `http://127.0.0.1:${server.address().port}`;
@@ -439,4 +446,92 @@ test('DISCUSSION UPGRADE: Comment vs Star Rating permissions, likes, replies, ed
   const refreshedDetail = await apiCall(`/api/movies/${movieBoGia._id}`);
   assert.equal(refreshedDetail.body.rating, null);
   assert.ok(!refreshedDetail.body.reviews.some(review => review._id === reviewId));
+});
+
+
+test('review rights and scores follow tickets across films, rooms, and re-releases', async t => {
+  assert.equal(mongoose.connection.name, 'davenor_group03');
+  const now = new Date('2030-11-30T18:00:00+07:00');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const manager = await AdminUser.create({ name: 'Review fixture admin', email: 'review-admin@example.test', password: 'fixture-hash' });
+  const call = async (path, user, method = 'GET', body) => {
+    const response = await fetch(url + '/api' + path, {
+      method,
+      headers: { 'content-type': 'application/json', ...(user ? { authorization: 'Bearer ' + makeToken(user) } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return { status: response.status, data: response.headers.get('content-type')?.includes('json') ? await response.json() : null };
+  };
+  const newMovie = await call('/admin/movies', manager, 'POST', {
+    title: 'Review fixture premiere', genre: 'Fixture', duration: 100, releaseMonth: '2030-12',
+  });
+  assert.equal(newMovie.status, 201, JSON.stringify(newMovie.data));
+  const newPath = '/movies/' + newMovie.data.id;
+  assert.equal((await call(newPath + '/reviews', userNoTicket, 'POST', { comment: 'Fixture discussion before any screening' })).status, 201);
+  const invalid = await call(newPath + '/reviews', userNoTicket, 'POST', { rating: 5, comment: 'Fixture rating attempt without ticket' });
+  assert.equal(invalid.status, 403);
+  assert.match(invalid.data.message, /vé hợp lệ/);
+  assert.equal((await call(newPath, userNoTicket)).data.verifiedRatingCount, 0);
+
+  const fixtures = [
+    [room, 'Moana 2', userCheckedIn, 'SIMULATED', 5],
+    [await Room.create({ cinemaId: cinema._id, name: 'Fixture Dolby', roomType: 'Dolby Atmos' }), 'Review fixture Dolby', userOtherMovie, 'VERIFIED', 4],
+    [await Room.create({ cinemaId: cinema._id, name: 'Fixture Gold', roomType: 'Gold Class' }), 'Review fixture Gold', userCheckedIn, 'SIMULATED', 3],
+  ];
+  const { fetchCinemaContextOptimized } = await import('../src/services/ai/cinemaContextService.js');
+  for (const [screen, title, viewer, paymentStatus, rating] of fixtures) {
+    const feature = await Movie.create({
+      title, genre: 'Fixture', duration: 100, posterUrl: '/fixture.jpg',
+      status: 'COMING_SOON', releaseDate: new Date('2030-12-01T00:00:00+07:00'),
+      releaseMonths: ['2030-10', '2030-12'],
+    });
+    const [past, upcoming] = await Showtime.create([
+      { movieId: feature.id, cinemaId: cinema.id, roomId: screen.id, roomName: screen.name,
+        startTime: new Date('2030-10-20T15:00:00+07:00'), endTime: new Date('2030-10-20T16:40:00+07:00') },
+      { movieId: feature.id, cinemaId: cinema.id, roomId: screen.id, roomName: screen.name,
+        startTime: new Date('2030-12-01T18:00:00+07:00'), price: 100000 },
+    ]);
+    const ticket = {
+      roomId: screen.id, customerName: viewer.name, customerPhone: viewer.phone,
+      seats: 'A1', totalAmount: 100000, status: 'PAID', paymentStatus,
+    };
+    await Booking.create([
+      { ...ticket, bookingCode: 'RV-W-' + feature.id, userId: viewer.id, showtimeId: past.id,
+        isCheckedIn: true, checkedInAt: new Date('2030-10-20T14:50:00+07:00') },
+      { ...ticket, bookingCode: 'RV-U-' + feature.id, userId: userUnchecked.id, movieId: feature.id, showtimeId: upcoming.id },
+      { ...ticket, bookingCode: 'RV-F-' + feature.id, userId: userNoTicket.id, movieId: feature.id, showtimeId: past.id,
+        isCheckedIn: true, checkedInAt: new Date(+now + 60000), paymentStatus: 'FAILED' },
+    ]);
+    const path = '/movies/' + feature.id;
+    const canRate = await call(path, viewer);
+    assert.equal(canRate.data.releaseStatus, 'COMING_SOON');
+    assert.equal(canRate.data.viewerEligibility.canRate, true, screen.roomType);
+    assert.equal((await call(path, userUnchecked)).data.viewerEligibility.ratingRestriction, 'NOT_CHECKED_IN');
+    assert.equal((await call(path, userNoTicket)).data.viewerEligibility.ratingRestriction, 'NO_TICKET');
+    const vote = await call(path + '/reviews', viewer, 'POST', { rating, comment: 'Fixture attendance review' });
+    assert.equal(vote.status, 201, JSON.stringify(vote.data));
+    const catalog = await call('/movies?genre=Fixture');
+    const listed = catalog.data.find(item => item.id === feature.id);
+    const stats = await call('/admin/statistics/reviews', manager);
+    const adminEntry = stats.data.data.movies.find(item => item.id === feature.id);
+    const cinemaSchedule = await call('/cinemas/' + cinema.id + '/showtimes?date=2030-12-01&view=published');
+    const cinemaEntry = cinemaSchedule.data.movies.find(item => item.id === feature.id || item.movieId === feature.id);
+    const context = await fetchCinemaContextOptimized({ targetMovieId: feature.id, nowDate: now });
+    assert.equal((await call(path)).data.rating, rating);
+    assert.equal(listed.rating, rating);
+    assert.equal(listed.verifiedRatingCount, 1);
+    assert.equal(adminEntry.rating, rating);
+    assert.equal(adminEntry.totalReviews, 1);
+    assert.equal(cinemaEntry?.rating, rating);
+    assert.equal(context.movies[0].rating, rating);
+    assert.equal(context.movies[0].verifiedRatingCount, 1);
+    assert.equal((await call('/admin/movies/' + feature.id, manager, 'DELETE')).status, 200);
+    assert.equal((await call(path, viewer)).status, 404);
+    assert.equal((await call(path + '/reviews', viewer, 'POST', { comment: 'Archived attempt' })).status, 404);
+    assert.equal((await call(path + '/reviews/' + vote.data.review._id, viewer, 'DELETE')).status, 404);
+    assert.equal((await call('/admin/movies?status=ENDED', userNoTicket)).status, 403);
+    assert.ok((await call('/admin/movies?status=ENDED', manager)).data.some(item => item.id === feature.id));
+    assert.equal((await Movie.findById(feature.id)).reviews.length, 1);
+    assert.equal(await Booking.countDocuments({ showtimeId: past.id }), 2);
+  }
 });

@@ -33,7 +33,7 @@ const MovieOverviewHighlights = ({ movie, ageBadge, isFavorite, onToggleFavorite
         <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-b border-[var(--border-default)]/80 pb-5">
           <div className="flex flex-wrap items-center gap-6">
             {/* Rating MovieTix (đồng bộ trực tiếp từ điểm đánh giá khách hàng) */}
-            {(movie.releaseStatus || movie.status) !== 'COMING_SOON' && movie.rating != null && (
+            {movie.rating != null && (
             <div className="flex items-center space-x-2">
               <span className="text-2xl font-black text-[#fbbf24]">★ {Number(movie.rating).toFixed(1)}</span>
               <span className="text-xs text-slate-400 font-medium">
