@@ -1,12 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
-import { Eye, MoreVertical, Copy, FileSpreadsheet, RefreshCw, Search } from 'lucide-react';
+import { ChevronDown, Eye, MoreVertical, Copy, FileSpreadsheet, RefreshCw, Search } from 'lucide-react';
 import AdminSectionTabs from '../../components/admin/AdminSectionTabs';
 import SidebarAdmin from '../../components/admin/SidebarAdmin';
 import TopbarAdmin from '../../components/admin/TopbarAdmin';
 import BookingDetailDrawer from './BookingDetailDrawer';
 import api from '../../services/api';
+import { cinemaDate } from '../../utils/cinemaCalendar';
 import { formatBookingDate, orderLabels, paymentLabels, paymentMethods } from './bookingDisplay';
 
 const money = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' });
@@ -22,13 +23,86 @@ const vnShortDt = new Intl.DateTimeFormat('vi-VN', {
 
 const fmtShort = (val) => (val && Number.isFinite(+new Date(val)) ? vnShortDt.format(new Date(val)).replace(',', '') : '—');
 
-const dateFilters = [
-  ['bookedFrom', 'Ngày đặt từ'], ['bookedTo', 'Ngày đặt đến'],
-  ['showFrom', 'Ngày chiếu từ'], ['showTo', 'Ngày chiếu đến'],
+const datePeriods = [
+  ['', 'Tất cả thời gian'],
+  ['today', 'Hôm nay'],
+  ['last7', '7 ngày gần đây'],
+  ['month', 'Tháng này'],
+  ['previousMonth', 'Tháng trước'],
+  ['custom', 'Tùy chỉnh'],
 ];
 const roomGroups = ['IMAX Laser', 'Dolby Atmos', 'Gold Class'];
 const filterClass = 'min-w-0 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-white';
 const menuItemClass = 'w-full px-3 py-1.5 text-left hover:bg-slate-800 text-slate-200';
+
+function bookingFilterParams(filters) {
+  const { axis, period, from, to, ...values } = filters;
+  const params = Object.fromEntries(Object.entries(values).filter(([, value]) => value));
+  if (!period) return params;
+
+  const today = cinemaDate();
+  const day = new Date(today + 'T00:00:00Z');
+  const year = day.getUTCFullYear();
+  const month = day.getUTCMonth();
+  const calendarDay = date => date.toISOString().slice(0, 10);
+  const ranges = {
+    today: [today, today],
+    last7: [calendarDay(new Date(+day - 6 * 86400000)), today],
+    month: [today.slice(0, 7) + '-01', calendarDay(new Date(Date.UTC(year, month + 1, 0)))],
+    previousMonth: [
+      calendarDay(new Date(Date.UTC(year, month - 1, 1))),
+      calendarDay(new Date(Date.UTC(year, month, 0))),
+    ],
+    custom: [from, to],
+  };
+  const [start, end] = ranges[period];
+  if (start) params[axis + 'From'] = start;
+  if (end) params[axis + 'To'] = end;
+  return params;
+}
+
+function BookingMovieFilter({ movies, value, onChange }) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef(null);
+  const label = movies.find(movie => movie._id === value)?.title ?? 'Tất cả phim';
+  const choose = (id) => {
+    onChange(id);
+    setOpen(false);
+    trigger.current.focus();
+  };
+
+  return (
+    <div
+      className="relative min-w-0"
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}
+      onKeyDown={event => {
+        if (event.key !== 'Escape' || !open) return;
+        setOpen(false);
+        trigger.current.focus();
+      }}
+    >
+      <button ref={trigger} type="button" aria-label={`Lọc phim: ${label}`}
+        aria-expanded={open} aria-controls={open ? 'booking-movie-options' : undefined}
+        className={`${filterClass} flex h-full w-full items-center justify-between gap-2 text-left`}
+        onClick={() => setOpen(!open)}>
+        <span className="truncate">{label}</span>
+        <ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0" />
+      </button>
+      {open && (
+        <div id="booking-movie-options" role="group" aria-label="Danh sách phim"
+          className="absolute inset-x-0 top-full z-30 mt-1 max-h-64 overflow-y-auto overscroll-contain rounded-lg border border-slate-700 bg-slate-900 py-1 shadow-xl">
+          {[{ _id: '', title: 'Tất cả phim' }, ...movies].map(movie => (
+            <button key={movie._id} type="button" aria-pressed={movie._id === value}
+              className={`${menuItemClass} break-words aria-pressed:bg-cyan-500/15`}
+              onClick={() => choose(movie._id)}>
+              {movie.title}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function positionMenu(anchor, menu) {
   const rect = anchor.getBoundingClientRect();
@@ -55,16 +129,17 @@ const statusBadge = {
 export default function BookingManagePage() {
   const [filters, setFilters] = useState({
     search: '',
-    bookedFrom: '',
-    bookedTo: '',
-    showFrom: '',
-    showTo: '',
+    axis: 'booked',
+    period: '',
+    from: '',
+    to: '',
     movieId: '',
     roomId: '',
     roomType: '',
     status: '',
     paymentStatus: '',
   });
+  const queryParams = useMemo(() => bookingFilterParams(filters), [filters]);
   const [filterOptions, setFilterOptions] = useState({ movies: [], rooms: [], roomTypes: [] });
   const [page, setPage] = useState(1);
   const [result, setResult] = useState(null);
@@ -137,13 +212,10 @@ export default function BookingManagePage() {
     const timeout = setTimeout(async () => {
       try {
         setLoading(true);
-        const params = { page };
-        Object.entries(filters).forEach(([k, v]) => {
-          if (v) params[k] = v;
-        });
+        const params = { ...queryParams, page };
         const { data } = await api.get('/admin/bookings', { params, signal: controller.signal });
         if (!controller.signal.aborted) {
-          setResult(data);
+          setResult({ ...data, queryParams });
           setError('');
         }
       } catch (err) {
@@ -155,7 +227,7 @@ export default function BookingManagePage() {
       }
     }, 200);
     return () => { clearTimeout(timeout); controller.abort(); };
-  }, [filters, page, retry]);
+  }, [queryParams, page, retry]);
 
   const updateFilter = (key, value) => {
     setFilters((prev) => ({ ...prev, [key]: value }));
@@ -187,14 +259,7 @@ export default function BookingManagePage() {
   };
 
   const handleExport = async (singleId = '') => {
-    const params = new URLSearchParams();
-    if (singleId) {
-      params.set('id', singleId);
-    } else {
-      Object.entries(filters).forEach(([k, v]) => {
-        if (v) params.set(k, v);
-      });
-    }
+    const params = new URLSearchParams(singleId ? { id: singleId } : queryParams);
     const { data } = await api.get(`/admin/bookings/export?${params.toString()}`, { responseType: 'blob' });
     const url = URL.createObjectURL(data);
     const a = document.createElement('a');
@@ -235,7 +300,8 @@ export default function BookingManagePage() {
               <button
                 type="button"
                 onClick={() => handleExport()}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-xs font-semibold text-emerald-300 cursor-pointer"
+                disabled={loading || result?.queryParams !== queryParams}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-xs font-semibold text-emerald-300 cursor-pointer disabled:opacity-50"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5" /> Xuất Excel
               </button>
@@ -279,10 +345,7 @@ export default function BookingManagePage() {
                 className="w-full rounded-lg border border-slate-700 bg-slate-900 pl-8 pr-3 py-2 text-white focus:outline-none focus:border-cyan-400"
               />
             </div>
-            <select value={filters.movieId} onChange={(e) => updateFilter('movieId', e.target.value)} className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-white">
-              <option value="">Tất cả phim</option>
-              {filterOptions.movies.map((m) => <option key={m._id} value={m._id}>{m.title}</option>)}
-            </select>
+            <BookingMovieFilter movies={filterOptions.movies} value={filters.movieId} onChange={id => updateFilter('movieId', id)} />
             <select aria-label="Nhóm hoặc phòng chiếu" value={selectedRoom} onChange={(e) => updateRoom(e.target.value)} className={filterClass}>
               <option value="">Tất cả phòng</option>
               {[...roomGroups, ...otherRoomTypes].map((type) => (
@@ -298,19 +361,33 @@ export default function BookingManagePage() {
               ))}
             </select>
 
-            {dateFilters.map(([key, label]) => (
-              <label key={key} className="grid gap-1 text-slate-300">
-                {label}
-                <input type="date" value={filters[key]} onChange={(e) => updateFilter(key, e.target.value)} className={filterClass} />
-              </label>
-            ))}
+            <select aria-label="Lọc theo ngày" value={filters.axis} onChange={(e) => updateFilter('axis', e.target.value)} className={filterClass}>
+              <option value="booked">Ngày đặt</option>
+              <option value="show">Ngày chiếu</option>
+            </select>
+            <select aria-label="Kỳ lọc" value={filters.period} onChange={(e) => updateFilter('period', e.target.value)} className={filterClass}>
+              {datePeriods.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+            {filters.period === 'custom' && (
+              <div className="col-span-full grid gap-3 sm:grid-cols-2 lg:col-span-2">
+                <label className="grid gap-1 text-slate-300">
+                  Từ ngày
+                  <input type="date" value={filters.from} onChange={(e) => updateFilter('from', e.target.value)} className={filterClass} />
+                </label>
+                <label className="grid gap-1 text-slate-300">
+                  Đến ngày
+                  <input type="date" value={filters.to} onChange={(e) => updateFilter('to', e.target.value)} className={filterClass} />
+                </label>
+              </div>
+            )}
             <select aria-label="Trạng thái đơn" value={filters.status} onChange={(e) => updateFilter('status', e.target.value)} className={filterClass}>
               <option value="">Trạng thái đơn</option>
               {Object.entries(orderLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
             <select aria-label="Trạng thái thanh toán" value={filters.paymentStatus} onChange={(e) => updateFilter('paymentStatus', e.target.value)} className={filterClass}>
-              <option value="">Thanh toán</option>
-              {Object.entries(paymentLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              <option value="">Tất cả thanh toán</option>
+              <option value="SIMULATED">Mô phỏng</option>
+              <option value="VERIFIED">Thanh toán thật đã xác minh</option>
             </select>
           </div>
 

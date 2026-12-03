@@ -6,6 +6,7 @@ import Movie from '../models/Movie.js';
 import Room from '../models/Room.js';
 import PaymentIntent from '../models/PaymentIntent.js';
 import PaymentRefund from '../models/PaymentRefund.js';
+import { getMovieReleaseStatus } from '../services/bookingPolicy.js';
 
 const LIMIT = 30;
 const SORT = { createdAt: -1, _id: -1 };
@@ -164,12 +165,37 @@ function requestFailed(res, error) {
 
 export async function getAdminBookingFilters(_req, res) {
   try {
-    const [movies, rooms] = await Promise.all([
-      Movie.find().select('title').sort({ title: 1 }).lean(),
+    const [movies, rooms, showtimes, bookedMovieRefs] = await Promise.all([
+      Movie.find().select('title status releaseDate releaseEndDate releaseMonths duration').sort({ title: 1 }).lean(),
       Room.find().select('name roomType').sort({ roomNumber: 1, name: 1 }).lean(),
+      Showtime.find({ cancelledAt: null, lifecycleStatus: { $ne: 'CANCELLED' } })
+        .select('movieId startTime endTime cleaningEndTime cleaningMinutes isLocked').lean(),
+      Booking.aggregate([
+        { $group: { _id: {
+          movieId: '$movieId',
+          legacyShowtimeId: { $cond: [{ $ifNull: ['$movieId', false] }, null, '$showtimeId'] },
+        } } },
+        ...lookup(Showtime, '_id.legacyShowtimeId', 'slot', { movieId: 1 }),
+        { $group: { _id: { $ifNull: ['$_id.movieId', '$slot.movieId'] } } },
+      ]),
     ]);
+    const bookedMovieIds = new Set(bookedMovieRefs.map(({ _id }) => String(_id)));
+    const slotsByMovie = new Map();
+    for (const slot of showtimes) {
+      const key = String(slot.movieId);
+      if (!slotsByMovie.has(key)) slotsByMovie.set(key, []);
+      slotsByMovie.get(key).push(slot);
+    }
+    const now = new Date();
+    const eligibleMovies = movies.filter(movie => {
+      const id = String(movie._id);
+      if (bookedMovieIds.has(id)) return true;
+      const slots = slotsByMovie.get(id) ?? [];
+      return slots.some(slot => slot.startTime && slot.startTime <= now)
+        || getMovieReleaseStatus(movie, slots, now) !== 'COMING_SOON';
+    });
     res.json({
-      movies,
+      movies: eligibleMovies.map(({ _id, title }) => ({ _id, title })),
       rooms: rooms.map(room => ({ ...room, displayName: roomDisplayNames.get(String(room._id)) || room.name })),
       roomTypes: [...new Set(rooms.map(room => room.roomType).filter(Boolean))],
     });
