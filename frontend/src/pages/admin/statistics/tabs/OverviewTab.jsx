@@ -265,7 +265,7 @@ const OverviewTab = ({
 
         {/* KPI 6: Lợi Nhuận Rạp */}
         <StatisticCard
-          title={planned ? 'Lợi nhuận mô phỏng' : 'Lợi nhuận thực tế'}
+          title={data?.financialPresentation?.profitLabel || 'Lợi nhuận tạm tính'}
           value={kpis.profit?.value == null ? 'Chưa xác định' : kpis.profit.formatted}
           valueTitle={kpis.profit?.value == null ? undefined : formatExactCurrency(kpis.profit.value)}
           exactValue={kpis.profit?.exactFormatted || ''}

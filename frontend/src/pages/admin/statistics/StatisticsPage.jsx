@@ -374,18 +374,21 @@ const StatisticsPage = () => {
           {finance && (
             <div className="grid gap-3 sm:grid-cols-2" aria-label="Đối chiếu tài chính">
               {[
-                ['Thực tế · VERIFIED', 'Chi phí thực tế', 'Lợi nhuận thực tế', finance.actual],
-                ['Mô phỏng · SIMULATED', 'Chi phí dự kiến', 'Lợi nhuận mô phỏng', finance.simulated],
-              ].map(([source, costLabel, profitLabel, values]) => (
+                ['Thực tế · VERIFIED', 'Chi phí thực tế', finance.actual],
+                ['Mô phỏng · SIMULATED', 'Chi phí dự kiến', finance.simulated],
+              ].map(([source, costLabel, values]) => (
                 <section key={source} aria-label={source} className="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4">
                   <h3 className="mb-2 text-sm font-bold text-white">{source}</h3>
                   <dl className="grid grid-cols-3 gap-2 text-xs">
                     <div><dt className="text-slate-400">Doanh thu</dt><dd>{formatExactCurrency(values.revenue)}</dd></div>
                     <div><dt className="text-slate-400">{costLabel}</dt><dd>{values.cost == null ? 'Chưa ghi nhận' : formatExactCurrency(values.cost)}</dd></div>
-                    <div><dt className="text-slate-400">{profitLabel}</dt><dd>{values.profit == null ? 'Chưa xác định' : formatExactCurrency(values.profit)}</dd></div>
+                    <div><dt className="text-slate-400">Lợi nhuận tạm tính</dt><dd>{values.profit == null ? 'Chưa xác định' : formatExactCurrency(values.profit)}</dd></div>
                   </dl>
                 </section>
               ))}
+              <p className="text-xs text-slate-400 sm:col-span-2">
+                Lợi nhuận tạm tính dựa trên chi phí của từng nguồn trong kỳ. Chưa có chỉ số lợi nhuận ròng.
+              </p>
             </div>
           )}
 

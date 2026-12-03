@@ -8,7 +8,7 @@ const MovieDetailDrawer = ({ movieId, filters = {}, onClose, onSelectShowtime })
 
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
-  const { timeRange, month, year, customStart, customEnd, roomId, roomType, cinemaId } = filters;
+  const { timeRange, month, quarter, year, customStart, customEnd, roomId, roomType, cinemaId } = filters;
   useEffect(() => {
     if (!movieId) return;
     const controller = new AbortController();
@@ -16,7 +16,7 @@ const MovieDetailDrawer = ({ movieId, filters = {}, onClose, onSelectShowtime })
     setData(null);
     setError('');
     statisticsApi.getMovieDetail(movieId, {
-      timeRange, month, year, customStart, customEnd, roomId, roomType, cinemaId,
+      timeRange, month, quarter, year, customStart, customEnd, roomId, roomType, cinemaId,
     }, controller.signal).then((response) => {
       if (controller.signal.aborted) return;
       if (!response.data?.data) throw new Error('Thiếu dữ liệu phim');
@@ -27,7 +27,7 @@ const MovieDetailDrawer = ({ movieId, filters = {}, onClose, onSelectShowtime })
       if (!controller.signal.aborted) setLoading(false);
     });
     return () => controller.abort();
-  }, [movieId, timeRange, month, year, customStart, customEnd, roomId, roomType, cinemaId, retry]);
+  }, [movieId, timeRange, month, quarter, year, customStart, customEnd, roomId, roomType, cinemaId, retry]);
 
   if (!movieId) return null;
 
@@ -181,7 +181,7 @@ const MovieDetailDrawer = ({ movieId, filters = {}, onClose, onSelectShowtime })
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
                 <div className="bg-slate-950/60 border border-[var(--border-default)] p-2.5 rounded-xl">
-                  <span className="text-[10px] text-slate-400 block">Doanh thu thuần</span>
+                  <span className="text-[10px] text-slate-400 block">Doanh thu vận hành (VERIFIED + SIMULATED)</span>
                   <strong className="text-emerald-400 text-xs block mt-0.5">
                     {data.stats.revenueFormatted}
                   </strong>
@@ -199,7 +199,7 @@ const MovieDetailDrawer = ({ movieId, filters = {}, onClose, onSelectShowtime })
                   </strong>
                 </div>
                 <div className="bg-slate-950/60 border border-[var(--border-default)] p-2.5 rounded-xl">
-                  <span className="text-[10px] text-slate-400 block">Lợi nhuận tạm tính</span>
+                  <span className="text-[10px] text-slate-400 block">Lợi nhuận tạm tính từ tổng vận hành</span>
                   <strong
                     className={`text-xs block mt-0.5 font-black ${
                       !data.stats.hasExpenseData

@@ -359,7 +359,7 @@ const RevenueTab = ({
         />
 
         <StatisticCard
-          title={planned ? 'Lợi nhuận mô phỏng' : 'Lợi nhuận thực tế'}
+          title={data?.financialPresentation?.profitLabel || 'Lợi nhuận tạm tính'}
           value={metrics.profit == null ? 'Chưa xác định' : keepCurrencyUnit(metrics.profitFormatted)}
           valueColor={
             !metrics.hasExpenseData
@@ -753,7 +753,7 @@ const RevenueTab = ({
                   <th className="py-3 px-3">Phim / Phòng gắn kết</th>
                   <th className="py-3 px-2 text-center">Kỳ áp dụng</th>
                   <th className="py-3 px-2 text-center">Ngày chi</th>
-                  <th className="py-3 px-3 text-right font-black text-rose-400">Số tiền (VNĐ)</th>
+                  <th className="py-3 px-3 text-right font-black text-rose-400">Chi phí trong phạm vi (VNĐ)</th>
                   <th className="py-3 px-3 text-right">Thao tác</th>
                 </tr>
               </thead>
@@ -797,7 +797,10 @@ const RevenueTab = ({
                         {new Date(exp.date).toLocaleDateString('vi-VN')}
                       </td>
                       <td className="py-3 px-3 text-right font-black text-rose-400">
-                        {formatCurrency(exp.amount)}
+                        {formatCurrency(exp.scopedAmount ?? exp.amount)}
+                        {exp.scopedAmount != null && exp.scopedAmount !== exp.amount && (
+                          <span className="block text-[10px] font-normal text-slate-400">Khoản chi gốc: {formatCurrency(exp.amount)}</span>
+                        )}
                       </td>
                       <td className="py-3 px-3 text-right">
                         <div className="flex items-center justify-end space-x-1.5">
@@ -842,7 +845,7 @@ const RevenueTab = ({
                   <th className="py-3 px-3 text-center">Suất chiếu</th>
                   <th className="py-3 px-4 text-right">Doanh thu thuần</th>
                   <th className="py-3 px-4 text-right text-rose-300">Tổng chi phí</th>
-                  <th className="py-3 px-4 text-right font-black text-emerald-400">Lợi nhuận (Lãi/Lỗ)</th>
+                  <th className="py-3 px-4 text-right font-black text-emerald-400">Lợi nhuận tạm tính</th>
                   <th className="py-3 px-3 text-center">Biên LN</th>
                   <th className="py-3 px-3 text-center">Trạng thái</th>
                 </tr>
@@ -908,7 +911,7 @@ const RevenueTab = ({
                   <th className="py-3 px-4 text-right text-amber-400">Bắp nước</th>
                   <th className="py-3 px-4 text-right font-bold text-slate-200">Doanh thu thuần</th>
                   <th className="py-3 px-4 text-right text-rose-400">Chi phí</th>
-                  <th className="py-3 px-4 text-right font-black text-emerald-400">Chênh lệch ngày</th>
+                  <th className="py-3 px-4 text-right font-black text-emerald-400">Lợi nhuận tạm tính</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800 font-medium">
@@ -1103,6 +1106,7 @@ const RevenueTab = ({
                     type="number"
                     min="1"
                     max="12"
+                    readOnly={planned}
                     value={expenseForm.month}
                     onChange={(e) => setExpenseForm({ ...expenseForm, month: Number(e.target.value) })}
                     className="w-full bg-[var(--bg-surface)] border border-slate-700 rounded-xl px-3 py-2 text-white outline-none focus:border-cyan-400 font-mono"
@@ -1114,6 +1118,7 @@ const RevenueTab = ({
                     type="number"
                     min="2020"
                     max="2035"
+                    readOnly={planned}
                     value={expenseForm.year}
                     onChange={(e) => setExpenseForm({ ...expenseForm, year: Number(e.target.value) })}
                     className="w-full bg-[var(--bg-surface)] border border-slate-700 rounded-xl px-3 py-2 text-white outline-none focus:border-cyan-400 font-mono"

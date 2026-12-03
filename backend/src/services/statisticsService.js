@@ -56,14 +56,27 @@ const selectedFinanceMode = filters => validPayments.$in.includes(filters.financ
 const expenseChartEnd = (end, expenses) => expenses.reduce((last, expense) =>
   new Date(expense.date) > last ? new Date(expense.date) : last, end);
 
+function financialPresentation(mode) {
+  const source = mode ?? 'MIXED_OPERATIONAL';
+  const label = mode ?? 'vận hành: VERIFIED + SIMULATED';
+  return {
+    source,
+    revenueLabel: `Doanh thu (${label})`,
+    profitLabel: `Lợi nhuận tạm tính (${label})`,
+    profitKind: 'ESTIMATE',
+  };
+}
+
 function financeCsv(summary) {
-  if (!summary) return '';
+  if (!summary) return 'Nguồn chi tiết,Tổng vận hành VERIFIED + SIMULATED\n'
+    + 'Cơ sở lợi nhuận,Tạm tính từ tổng vận hành và chi phí ghi nhận; lợi nhuận ròng chưa xác định\n\n';
   const label = summary.mode === 'SIMULATED' ? 'SIMULATED · Dự kiến' : 'VERIFIED · Thực tế';
   return `Nguồn chi tiết,${label}\n`
     + 'Nguồn,Doanh thu,Chi phí,Lợi nhuận\n'
     + [['VERIFIED · Thực tế', summary.actual], ['SIMULATED · Dự kiến', summary.simulated]]
       .map(([source, row]) => `${source},${row.revenue},${row.cost ?? 'Chưa ghi nhận'},${row.profit ?? 'Chưa xác định'}\n`).join('')
-    + 'Cơ sở,Đơn PAID theo ngày tạo đơn; hoàn tiền trình bày riêng\n\n';
+    + 'Cơ sở,Đơn PAID theo ngày tạo đơn; hoàn tiền trình bày riêng\n'
+    + 'Cơ sở lợi nhuận,Tạm tính theo chi phí của từng nguồn; lợi nhuận ròng chưa xác định\n\n';
 }
 const sumRefunds = (bookings, financeMode) => {
   const result = {
@@ -1597,6 +1610,7 @@ class StatisticsService {
     return {
       timeRangeLabel: label,
       finance,
+      financialPresentation: financialPresentation(financeMode),
       dbMode,
       databaseName: mongoose.connection?.name || 'movietix_db',
       wasClampedToOperationStart: false,
@@ -1719,7 +1733,7 @@ class StatisticsService {
           refundedAmount: totalRefunded,
           growth: revenueGrowth,
           subtitle: !hasValidPreviousPeriod ? 'Tháng đầu vận hành' : undefined,
-          title: 'Doanh thu thuần',
+          title: financialPresentation(financeMode).revenueLabel,
           tooltip: `Vé: ${formatExactCurrency(totalTicketRevenue)} • Bắp nước: ${formatExactCurrency(totalConcessionRevenue)} • Hoàn tiền: ${formatExactCurrency(totalRefunded)}`,
         },
         // 2. Doanh thu vé
@@ -1803,7 +1817,7 @@ class StatisticsService {
           roi: totalExpenses > 0 ? Number(((profit / totalExpenses) * 100).toFixed(1)) : null,
           status: profitStatus,
           statusLabel: profitStatusLabel,
-          title: 'Lợi nhuận tạm tính',
+          title: financialPresentation(financeMode).profitLabel,
           hasExpenseData,
           tooltip: hasExpenseData
             ? `Lợi nhuận = Doanh thu thuần (${formatExactCurrency(netRevenue)}) - Chi phí (${formatExactCurrency(totalExpenses)}), theo chi phí đã ghi nhận`
@@ -2462,6 +2476,7 @@ class StatisticsService {
     return {
       timeRangeLabel: label,
       finance,
+      financialPresentation: financialPresentation(financeMode),
       revenuePeriodBasis: 'BOOKING_CREATED_AT',
       capacityPeriodBasis: 'SHOWTIME_START_TIME',
       schedulePolicyWarning,
@@ -4149,7 +4164,7 @@ class StatisticsService {
       csvContent += `Doanh thu vé xem phim,${data.metrics.ticketRevenue}\n`;
       csvContent += `Doanh thu bắp nước,${data.metrics.concessionRevenue}\n`;
       csvContent += `Tổng chi phí phát sinh,${data.metrics.hasExpenseData ? data.metrics.totalExpenses : 'Chưa ghi nhận'}\n`;
-      csvContent += `Lợi nhuận rạp (Lãi/Lỗ),${data.metrics.profit ?? 'Chưa đủ dữ liệu'}\n`;
+      csvContent += `${data.financialPresentation.profitLabel},${data.metrics.profit ?? 'Chưa xác định'}\n`;
       csvContent += `Tỷ suất lợi nhuận (%),${data.metrics.profitMargin != null ? data.metrics.profitMargin + '%' : 'Chưa đủ dữ liệu'}\n`;
       csvContent += `Trạng thái kinh doanh,${data.metrics.profitStatusLabel}\n`;
       csvContent += `Tổng số vé bán ra,${data.metrics.totalTicketsSold}\n\n`;

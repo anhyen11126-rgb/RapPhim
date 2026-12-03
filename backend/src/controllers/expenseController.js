@@ -51,7 +51,7 @@ export const getExpenses = async (req, res) => {
     }
 
     const { match } = await statisticsService.buildShowtimeFilter(req.query);
-    const entries = period ? await statisticsService.findExpensesInPeriod({
+    let entries = period ? await statisticsService.findExpensesInPeriod({
       start: period.start, end: period.end, match, model,
     }) : null;
     if (entries) {
@@ -60,8 +60,8 @@ export const getExpenses = async (req, res) => {
       const { _id: showtimeId, ...entityMatch } = match;
       Object.assign(query, entityMatch);
       if (showtimeId) {
-        const scoped = statisticsService.scopeExpenses(await statisticsService.loadExpenseAllocation({ model }), match);
-        query._id = { $in: scoped.map(entry => entry._id) };
+        entries = statisticsService.scopeExpenses(await statisticsService.loadExpenseAllocation({ model }), match);
+        query._id = { $in: entries.map(entry => entry._id) };
       }
     }
     if (type && type !== 'ALL') {
@@ -88,9 +88,11 @@ export const getExpenses = async (req, res) => {
       .limit(Number(limit))
       .lean();
 
+    const scopedAmounts = new Map((entries ?? []).map(entry => [String(entry._id), entry.amount]));
     const items = rawItems.map((item) => ({
       ...item,
       id: item._id.toString(),
+      scopedAmount: scopedAmounts.get(String(item._id)) ?? item.amount,
       categoryLabel: EXPENSE_CATEGORY_LABELS[item.type] || item.type,
       isDirectMovieCost: Boolean(item.movieId) || DIRECT_MOVIE_EXPENSE_TYPES.includes(item.type),
     }));
@@ -211,8 +213,8 @@ export const createExpense = async (req, res) => {
 
     const expenseDate = date ? new Date(date) : new Date();
     const vnParts = getVietnamParts(expenseDate);
-    const month = reqMonth ? Number(reqMonth) : vnParts.month;
-    const year = reqYear ? Number(reqYear) : vnParts.year;
+    const month = model === PlannedExpense || !reqMonth ? vnParts.month : Number(reqMonth);
+    const year = model === PlannedExpense || !reqYear ? vnParts.year : Number(reqYear);
 
     if (
       year < CINEMA_OPERATION_START_YEAR ||
@@ -326,9 +328,11 @@ export const updateExpense = async (req, res) => {
 
     if (date) {
       expense.date = new Date(date);
+    }
+    if (date || model === PlannedExpense) {
       const vnParts = getVietnamParts(expense.date);
-      expense.month = reqMonth ? Number(reqMonth) : vnParts.month;
-      expense.year = reqYear ? Number(reqYear) : vnParts.year;
+      expense.month = model === PlannedExpense || !reqMonth ? vnParts.month : Number(reqMonth);
+      expense.year = model === PlannedExpense || !reqYear ? vnParts.year : Number(reqYear);
     } else {
       if (reqMonth) expense.month = Number(reqMonth);
       if (reqYear) expense.year = Number(reqYear);
