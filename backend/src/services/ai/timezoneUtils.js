@@ -188,7 +188,7 @@ export const parseVietnameseDateFromText = (text = '', nowDate = new Date()) => 
 
   // 4. Hôm nay / tối nay / chiều nay / sáng nay / trưa nay / đêm nay / bây giờ / today / tonight
   if (
-    /\b(hom\s+nay|toi\s+nay|chieu\s+nay|sang\s+nay|trua\s+nay|dem\s+nay|bay\s+gio|hien\s+tai|today|tonight|this\s+evening|this\s+afternoon|this\s+morning)\b/i.test(
+    /\b(hom\s+nay|toi\s+nay|chieu\s+nay|sang\s+nay|trua\s+nay|dem\s+nay|bay\s+gio|hien\s+tai|today|tonight|2day|2nite|this\s+evening|this\s+afternoon|this\s+morning)\b/i.test(
       noTone
     )
   ) {
@@ -203,6 +203,139 @@ export const parseVietnameseDateFromText = (text = '', nowDate = new Date()) => 
       labelEn: `today (${nowParts.displayShortDate})`,
       ...bounds,
     };
+  }
+
+  //Helper tạo DATE_RANGE theo giờ Việt Nam
+  const buildDateRange = (type, startOffsetDays, endOffsetDays, label, labelEn) => {
+    const startTarget = new Date(nowDate.getTime() + startOffsetDays * 24 * 60 * 60 * 1000);
+    const endTarget = new Date(nowDate.getTime() + endOffsetDays * 24 * 60 * 60 * 1000);
+    const startParts = getVNDateParts(startTarget);
+    const endParts = getVNDateParts(endTarget);
+    const startBounds = getVNDayBounds(startParts.year, startParts.month, startParts.day);
+    const endBounds = getVNDayBounds(endParts.year, endParts.month, endParts.day);
+    return {
+      type,
+      isPastDate: false,
+      dateKey: startParts.dateKey === endParts.dateKey ? startParts.dateKey : null,
+      startDateKey: startParts.dateKey,
+      endDateKey: endParts.dateKey,
+      displayDate:
+        startParts.dateKey === endParts.dateKey
+          ? startParts.displayDate
+          : `${startParts.displayShortDate} - ${endParts.displayDate}`,
+      displayShortDate:
+        startParts.dateKey === endParts.dateKey
+          ? startParts.displayShortDate
+          : `${startParts.displayShortDate} - ${endParts.displayShortDate}`,
+      label,
+      labelEn,
+      startOfDay: startBounds.startOfDay,
+      endOfDay: endBounds.endOfDay,
+    };
+  };
+
+  // 5. Cuối tuần sau / Next weekend
+  if (/\b(cuoi\s+tuan\s+(sau|toi)|next\s+(?:week\s*end|wknd))\b/i.test(noTone)) {
+    const dow = nowParts.dayOfWeek; // 0 = CN, 6 = T7
+    const daysToThisSat = dow === 6 ? 0 : (6 - dow + 7) % 7;
+    const satOffset = dow === 0 ? 6 : daysToThisSat + 7;
+    const sunOffset = satOffset + 1;
+    const satP = getVNDateParts(new Date(nowDate.getTime() + satOffset * 24 * 60 * 60 * 1000));
+    const sunP = getVNDateParts(new Date(nowDate.getTime() + sunOffset * 24 * 60 * 60 * 1000));
+    return buildDateRange(
+      'DATE_RANGE',
+      satOffset,
+      sunOffset,
+      `cuối tuần sau (${satP.displayShortDate} - ${sunP.displayShortDate})`,
+      `next weekend (${satP.displayShortDate} - ${sunP.displayShortDate})`
+    );
+  }
+
+  // 6. Cuối tuần này / Cuối tuần / This weekend
+  if (/\b(cuoi\s+tuan(?:\s+nay)?|this\s+(?:week\s*end|wknd)|week\s*end|wknd)\b/i.test(noTone)) {
+    const dow = nowParts.dayOfWeek;
+    const startOffset = dow === 6 || dow === 0 ? 0 : 6 - dow;
+    const endOffset = dow === 0 ? 0 : 7 - dow;
+    const startP = getVNDateParts(new Date(nowDate.getTime() + startOffset * 24 * 60 * 60 * 1000));
+    const endP = getVNDateParts(new Date(nowDate.getTime() + endOffset * 24 * 60 * 60 * 1000));
+    const spanVi = startOffset === endOffset ? startP.displayShortDate : `${startP.displayShortDate} - ${endP.displayShortDate}`;
+    return buildDateRange(
+      'DATE_RANGE',
+      startOffset,
+      endOffset,
+      `cuối tuần (${spanVi})`,
+      `this weekend (${spanVi})`
+    );
+  }
+
+  // 7. Tuần sau / Tuần tới / Next week
+  if (/\b(tuan\s+(sau|toi)|next\s+week|nxt\s+week)\b/i.test(noTone)) {
+    const dow = nowParts.dayOfWeek;
+    const nextMonOffset = dow === 0 ? 1 : 8 - dow;
+    const nextSunOffset = nextMonOffset + 6;
+    const monP = getVNDateParts(new Date(nowDate.getTime() + nextMonOffset * 24 * 60 * 60 * 1000));
+    const sunP = getVNDateParts(new Date(nowDate.getTime() + nextSunOffset * 24 * 60 * 60 * 1000));
+    return buildDateRange(
+      'DATE_RANGE',
+      nextMonOffset,
+      nextSunOffset,
+      `tuần sau (${monP.displayShortDate} - ${sunP.displayShortDate})`,
+      `next week (${monP.displayShortDate} - ${sunP.displayShortDate})`
+    );
+  }
+
+  // 8. Tuần này / This week
+  if (/\b(tuan\s+nay|this\s+week)\b/i.test(noTone)) {
+    const dow = nowParts.dayOfWeek;
+    const endOffset = dow === 0 ? 0 : 7 - dow;
+    const endP = getVNDateParts(new Date(nowDate.getTime() + endOffset * 24 * 60 * 60 * 1000));
+    return buildDateRange(
+      'DATE_RANGE',
+      0,
+      endOffset,
+      `tuần này (${nowParts.displayShortDate} - ${endP.displayShortDate})`,
+      `this week (${nowParts.displayShortDate} - ${endP.displayShortDate})`
+    );
+  }
+
+  // 9. Thứ trong tuần (tránh bắt nhầm số thứ tự như "phim thứ 2", "suất thứ 3", "cái thứ 2")
+  const isOrdinalItemRef =
+    /\b(?:phim|bo\s+phim|bo|cai|lua\s+chon|muc|suat|ca|khung\s+gio)(?:\s+chieu)?\s+thu\s+\d+\b/i.test(noTone) &&
+    !/\b(vao|ngay|trong|dip|tuan)\s+thu\b/i.test(noTone);
+  if (!isOrdinalItemRef) {
+    const weekdayPatterns = [
+      { dow: 1, label: 'Thứ 2', labelEn: 'Monday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:thu\s*(?:2|hai)|t2|monday|mon)\b/i },
+      { dow: 2, label: 'Thứ 3', labelEn: 'Tuesday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:thu\s*(?:3|ba)|t3|tuesday|tue)\b/i },
+      { dow: 3, label: 'Thứ 4', labelEn: 'Wednesday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:thu\s*(?:4|tu)|t4|wednesday|wed)\b/i },
+      { dow: 4, label: 'Thứ 5', labelEn: 'Thursday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:thu\s*(?:5|nam)|t5|thursday|thu)\b/i },
+      { dow: 5, label: 'Thứ 6', labelEn: 'Friday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:thu\s*(?:6|sau)|t6|friday|fri)\b/i },
+      { dow: 6, label: 'Thứ 7', labelEn: 'Saturday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:thu\s*(?:7|bay)|t7|saturday|sat)\b/i },
+      { dow: 0, label: 'Chủ Nhật', labelEn: 'Sunday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:chu\s*nhat|cn|sunday|sun)\b/i },
+    ];
+    // Chỉ khớp "thứ 2/3/4/5" bằng chữ nếu có giới từ thời gian hoặc dạng viết tắt t2..t7/English/Chủ Nhật/Thứ 6/7
+    for (const wp of weekdayPatterns) {
+      const m = noTone.match(wp.regex);
+      if (!m) continue;
+      const matchedStr = m[0].toLowerCase();
+      const isAmbiguousWordOrdinal = /^thu\s+(hai|ba|tu|nam|sau|bay)$/i.test(matchedStr.trim());
+      if (isAmbiguousWordOrdinal && !/\b(vao|ngay|tuan|lich|phim\s+nao|uu\s+dai|khuyen\s+mai|dong\s+gia|chieu\s+thu)\b/i.test(noTone)) {
+        continue;
+      }
+      const offsetDays = (wp.dow - nowParts.dayOfWeek + 7) % 7;
+      const target = new Date(nowDate.getTime() + offsetDays * 24 * 60 * 60 * 1000);
+      const parts = getVNDateParts(target);
+      const bounds = getVNDayBounds(parts.year, parts.month, parts.day);
+      return {
+        type: 'WEEKDAY',
+        isPastDate: false,
+        dateKey: parts.dateKey,
+        displayDate: parts.displayDate,
+        displayShortDate: parts.displayShortDate,
+        label: `${wp.label} (${parts.displayShortDate})`,
+        labelEn: `${wp.labelEn} (${parts.displayShortDate})`,
+        ...bounds,
+      };
+    }
   }
 
   return null;
@@ -347,7 +480,7 @@ export const parseTimeFilterFromText = (text = '') => {
       labelEn: 'late night (from 22:00)',
     };
   }
-  if (/\b(buoi\s+toi|toi\s+nay|toi\s+mai|tonight|this\s+evening|tomorrow\s+night|tomorrow\s+evening|in\s+the\s+evening)\b/i.test(noTone)) {
+  if (/\b(buoi\s+toi|toi\s+nay|toi\s+mai|tonight|2nite|this\s+evening|tomorrow\s+night|tomorrow\s+evening|in\s+the\s+evening)\b/i.test(noTone)) {
     return {
       type: 'PERIOD',
       period: 'EVENING',

@@ -333,7 +333,6 @@ const BookingSuccessPage = () => {
                   </div>
                   <div>
                     <span className="font-bold text-white block text-xs sm:text-sm">Có mặt trước giờ chiếu 15 phút</span>
-                    <span className="text-[11px] text-[var(--text-muted)] block mt-0.5">Cửa rạp mở lúc 19:00 để ổn định vị trí</span>
                   </div>
                 </div>
 

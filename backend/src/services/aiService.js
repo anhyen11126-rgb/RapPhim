@@ -28,6 +28,7 @@ import {
   matchMovieFromText,
   extractEntities,
   classifyIntent,
+  detectSecondaryIntents,
   resolveMultiTurnContext,
 } from './ai/intentService.js';
 import { matchFaqRule } from './ai/faqService.js';
@@ -230,7 +231,8 @@ export const generateChatResponse = async (
   // 4. Lấy ngữ cảnh dữ liệu rạp chiếu thực tế từ MongoDB
   const needsDetailedSeats =
     Boolean(prevSession.bookingFlow?.active) ||
-    /\b(liền\s+nhau|cạnh\s+nhau|sát\s+nhau|lien\s+nhau|canh\s+nhau|ghế\s+trống|ghe\s+trong|còn\s+ghế|con\s+ghe|còn\s+\d+\s+ghế|sơ\s+đồ\s+ghế|so\s+do\s+ghe|adjacent|next\s+to\s+each\s+other|side\s+by\s+side|together|contiguous|available\s+seats?|how\s+many\s+seats?|seat\s+map|muốn\s+đặt|muon\s+dat|want\s+to\s+book)\b/i.test(
+    /\b([a-h](?:1[0-2]|0?[1-9]))\b/i.test(cleanMessage) ||
+    /\b(liền\s+nhau|cạnh\s+nhau|sát\s+nhau|lien\s+nhau|canh\s+nhau|ghế\s+trống|ghe\s+trong|còn\s+ghế|con\s+ghe|còn\s+\d+\s+ghế|sơ\s+đồ\s+ghế|so\s+do\s+ghe|ghế\s+đẹp|ghe\s+dep|chỗ\s+nào\s+đẹp|cho\s+nao\s+dep|ngồi\s+đâu|ngoi\s+dau|adjacent|next\s+to\s+each\s+other|side\s+by\s+side|together|contiguous|available\s+seats?|how\s+many\s+seats?|seat\s+map|best\s+seats?|where\s+(?:should\s+i|to)\s+sit|seats?|muốn\s+đặt|muon\s+dat|want\s+to\s+book)\b/i.test(
       cleanMessage
     );
 
@@ -416,7 +418,7 @@ export const generateChatResponse = async (
     });
   }
 
-  // 7. Xây dựng câu trả lời xác thực từ Database
+  // 7. Xây dựng câu trả lời xác thực từ Database (hỗ trợ câu hỏi nhiều ý - Multi-intent)
   const dbVerified = buildVerifiedDatabaseResponse({
     userMessage: cleanMessage,
     intent,
@@ -427,6 +429,34 @@ export const generateChatResponse = async (
     handoffTicket,
   });
 
+  const secondaryIntents = detectSecondaryIntents(cleanMessage, intent, entities);
+  if (secondaryIntents.length > 0 && !entities.unmatchedMovieTitle) {
+    const extraReplies = [];
+    for (const secIntent of secondaryIntents) {
+      const secRes = buildVerifiedDatabaseResponse({
+        userMessage: cleanMessage,
+        intent: secIntent,
+        entities,
+        contextData,
+        userInfo: safeUserInfo,
+        nowDate,
+        handoffTicket: null,
+      });
+      if (secRes?.reply && secRes.reply !== dbVerified.reply) {
+        extraReplies.push(secRes.reply);
+        if ((!dbVerified.movieCards || dbVerified.movieCards.length === 0) && secRes.movieCards?.length > 0) {
+          dbVerified.movieCards = secRes.movieCards;
+        }
+        if (!dbVerified.movieCard && secRes.movieCard) {
+          dbVerified.movieCard = secRes.movieCard;
+        }
+      }
+    }
+    if (extraReplies.length > 0) {
+      dbVerified.reply = `${dbVerified.reply}\n\n---\n\n${extraReplies.join('\n\n---\n\n')}`;
+    }
+  }
+
   const resolvedMovieCards =
     Array.isArray(dbVerified.movieCards) && dbVerified.movieCards.length > 0
       ? dbVerified.movieCards
@@ -435,11 +465,13 @@ export const generateChatResponse = async (
         : [];
 
   const nextMovieIds =
-    resolvedMovieCards.length > 0
-      ? resolvedMovieCards.map((c) => c.movieId).filter(Boolean)
-      : Array.isArray(prevSession.lastMovieIds)
-        ? prevSession.lastMovieIds
-        : [];
+    Array.isArray(dbVerified.listedMovieIds) && dbVerified.listedMovieIds.length > 0
+      ? dbVerified.listedMovieIds
+      : resolvedMovieCards.length > 0
+        ? resolvedMovieCards.map((c) => c.movieId).filter(Boolean)
+        : Array.isArray(prevSession.lastMovieIds)
+          ? prevSession.lastMovieIds
+          : [];
 
   // Chỉ lưu activeMovieId / activeShowtimeId khi lượt hội thoại thực sự xoay quanh ĐÚNG 1 bộ phim cụ thể!
   // Nếu là câu hỏi chung toàn rạp (isGeneralScopeQuery) hoặc trả về danh sách nhiều phim -> reset về null để tránh nhiễm ngữ cảnh sang câu sau.
@@ -449,6 +481,11 @@ export const generateChatResponse = async (
     intent !== INTENTS.MOVIE_RECOMMENDATION &&
     (Boolean(entities.matchedMovie) || resolvedMovieCards.length === 1);
 
+  const isMovieListTurn =
+    intent === INTENTS.MOVIE_SEARCH ||
+    intent === INTENTS.MOVIE_RECOMMENDATION ||
+    (intent === INTENTS.SHOWTIME_SEARCH && !entities.matchedMovie);
+
   const nextActiveMovieId = isSingleMovieTurn
     ? String(entities.matchedMovie?._id || resolvedMovieCards[0]?.movieId || '') || null
     : null;
@@ -456,6 +493,13 @@ export const generateChatResponse = async (
   const nextActiveShowtimeId = isSingleMovieTurn
     ? dbVerified.movieCard?.showtimeId || entities.contextShowtimeId || null
     : null;
+
+  const nextShowtimeIds =
+    isSingleMovieTurn && resolvedMovieCards.length === 1 && Array.isArray(resolvedMovieCards[0].showtimes)
+      ? resolvedMovieCards[0].showtimes.map((s) => String(s.showtimeId || '')).filter(Boolean)
+      : isSingleMovieTurn
+        ? prevSession.lastShowtimeIds || []
+        : [];
 
   const nextSessionContext = {
     activeLanguage: entities.language || detectedLang,
@@ -466,6 +510,32 @@ export const generateChatResponse = async (
     activeFormat: isSingleMovieTurn ? entities.format || null : null,
     activeShowtimeId: nextActiveShowtimeId,
     lastMovieIds: nextMovieIds,
+    lastShowtimeIds: nextShowtimeIds,
+    lastListDateFilter: isMovieListTurn
+      ? entities.dateFilter || null
+      : isSingleMovieTurn
+        ? prevSession.lastListDateFilter || null
+        : null,
+    lastListTimeFilter: isMovieListTurn
+      ? entities.timeFilter || null
+      : isSingleMovieTurn
+        ? prevSession.lastListTimeFilter || null
+        : null,
+    lastTicketQuantity: isSingleMovieTurn
+      ? entities.ticketQuantity || prevSession.lastTicketQuantity || null
+      : null,
+    lastSuggestedSeats:
+      isSingleMovieTurn && Array.isArray(dbVerified.suggestedSeats) && dbVerified.suggestedSeats.length > 0
+        ? dbVerified.suggestedSeats
+        : isSingleMovieTurn
+          ? prevSession.lastSuggestedSeats || []
+          : [],
+    lastSuggestedSeatType:
+      isSingleMovieTurn && dbVerified.suggestedSeatType
+        ? dbVerified.suggestedSeatType
+        : isSingleMovieTurn
+          ? prevSession.lastSuggestedSeatType || null
+          : null,
     bookingFlow: null,
   };
 
@@ -492,12 +562,15 @@ export const generateChatResponse = async (
 
       if (geminiReply && geminiReply.trim().length > 0) {
         const needsStaffButton =
-          (intent === INTENTS.UNKNOWN || intent === INTENTS.OUT_OF_SCOPE) &&
+          intent === INTENTS.UNKNOWN &&
+          /\b(vé|đặt\s*vé|thanh\s*toán|hoàn|đổi|lỗi|sự\s*cố|tài\s*khoản|mã\s*vé|ticket|book|pay|refund|exchange|error|issue|account|support)\b/i.test(
+            cleanMessage
+          ) &&
           !geminiReply.includes('#live-staff-chat');
         const staffCta = needsStaffButton
           ? detectedLang === 'en'
-            ? '\n\n[🎧 Chat with CSKH Staff ➔](#live-staff-chat)'
-            : '\n\n[🎧 Nhắn tin với nhân viên CSKH ➔](#live-staff-chat)'
+            ? '\n\n[Contact Customer Support](#live-staff-chat)'
+            : '\n\n[Liên hệ Chăm sóc khách hàng](#live-staff-chat)'
           : '';
         const finalGeminiReply = `${geminiReply.trim()}${staffCta}`;
 

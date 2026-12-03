@@ -5,7 +5,44 @@ import { getDailyDealForDate } from './dailyPromotionService.js';
 import {
   findContiguousAvailableSeats,
   isValidShowtimeForBooking,
+  isSeatAvailableAt,
 } from './cinemaContextService.js';
+import { SEAT_GRID_CONFIG } from '../../utils/roomLayoutConfig.js';
+
+/**
+ * Nút chuyển tiếp CSKH dùng chung (mở khung chat nhân viên hiện có qua #live-staff-chat), nhãn theo ngôn ngữ khách.
+ */
+export const buildCskhButton = (lang = 'vi') =>
+  lang === 'en'
+    ? '[Contact Customer Support](#live-staff-chat)'
+    : '[Liên hệ Chăm sóc khách hàng](#live-staff-chat)';
+
+/**
+ * Chỉ trả về chuỗi giá khi giá thực sự được cấu hình (> 0). Không bao giờ hiển thị 0đ cho hạng ghế không tồn tại.
+ */
+const validPriceList = (arr = []) =>
+  [...new Set(arr.map(Number).filter((p) => Number.isFinite(p) && p > 0))].sort((a, b) => a - b);
+
+const formatPriceRange = (arr = []) => {
+  const list = validPriceList(arr);
+  if (list.length === 0) return null;
+  return list.length === 1 ? formatVND(list[0]) : `${formatVND(list[0])} – ${formatVND(list[list.length - 1])}`;
+};
+
+const hasValidPrice = (v) => Number.isFinite(Number(v)) && Number(v) > 0;
+
+/**
+ * Chấm điểm vị trí ghế theo sơ đồ phòng chiếu thực tế (SEAT_GRID_CONFIG): hàng trung tâm + cột giữa được ưu tiên.
+ */
+const scoreSeatPosition = (seat = {}) => {
+  const code = String(seat.seatNumber || '').toUpperCase();
+  const row = String(seat.row || code.match(/^[A-Z]+/)?.[0] || '').toUpperCase();
+  const col = Number(seat.col) > 0 ? Number(seat.col) : Number(code.replace(/^[A-Z]+/, ''));
+  const rowCols = SEAT_GRID_CONFIG.rowColsMap?.[row] || SEAT_GRID_CONFIG.colsPerRow;
+  const center = (rowCols + 1) / 2;
+  const base = SEAT_GRID_CONFIG.rowBaseScores?.[row] ?? 50;
+  return base - Math.abs((Number.isFinite(col) ? col : center) - center) * 4;
+};
 
 /**
  * Tạo đối tượng `movieCard` đơn (giữ nguyên tương thích ngược API Frontend).
@@ -245,8 +282,18 @@ export const filterShowtimesByEntities = (showtimes = [], entities = {}) => {
   if (!Array.isArray(showtimes) || showtimes.length === 0) return [];
 
   return showtimes.filter((st) => {
-    if (entities.dateFilter?.dateKey && st.dateKey !== entities.dateFilter.dateKey) {
-      return false;
+    if (entities.dateFilter) {
+      if (entities.dateFilter.dateKey && st.dateKey !== entities.dateFilter.dateKey) {
+        return false;
+      }
+      if (
+        !entities.dateFilter.dateKey &&
+        entities.dateFilter.startDateKey &&
+        entities.dateFilter.endDateKey &&
+        (st.dateKey < entities.dateFilter.startDateKey || st.dateKey > entities.dateFilter.endDateKey)
+      ) {
+        return false;
+      }
     }
     if (entities.format && st.format !== entities.format) {
       return false;
@@ -288,7 +335,10 @@ const formatShowtimeLine = (st, includeMovieTitle = false, movieTitle = '', isEn
         : `**SOLD OUT (0/${totalSeats})**`;
     const linkMarkdown =
       st.bookingLink && st.availableSeats > 0 ? ` — [Book now ➔](${st.bookingLink})` : '';
-    return `• ${prefix}**${st.time}** (${st.date}) | Room: **${st.roomName}** | Format: **${fmtDisplay}** | Price: **${st.priceFormatted}** | ${seatStatus}${linkMarkdown}`;
+    const pricePartEn = hasValidPrice(st.priceStandard)
+      ? `Price: **${st.priceFormatted}**${hasValidPrice(st.priceVip) ? ` (VIP: ${st.priceVipFormatted})` : ''}`
+      : 'Price: unavailable';
+    return `• ${prefix}**${st.time}** (${st.date}) | Room: **${st.roomName}** | Format: **${fmtDisplay}** | ${pricePartEn} | ${seatStatus}${linkMarkdown}`;
   }
 
   const seatStatus =
@@ -297,8 +347,11 @@ const formatShowtimeLine = (st, includeMovieTitle = false, movieTitle = '', isEn
       : `**HẾT GHẾ (0/${totalSeats} ghế)**`;
   const linkMarkdown =
     st.bookingLink && st.availableSeats > 0 ? ` — [Đặt vé ngay ➔](${st.bookingLink})` : '';
+  const pricePart = hasValidPrice(st.priceStandard)
+    ? `Giá từ: **${st.priceFormatted}**${hasValidPrice(st.priceVip) ? ` (VIP: ${st.priceVipFormatted})` : ''}`
+    : 'Giá: chưa có thông tin chính xác';
 
-  return `• ${prefix}**${st.time}** (${st.relativeDayLabel} - ${st.date}) | Phòng: **${st.roomName}** | Định dạng: **${fmtDisplay}** | Giá từ: **${st.priceFormatted}** (VIP: ${st.priceVipFormatted}) | ${seatStatus}${linkMarkdown}`;
+  return `• ${prefix}**${st.time}** (${st.relativeDayLabel} - ${st.date}) | Phòng: **${st.roomName}** | Định dạng: **${fmtDisplay}** | ${pricePart} | ${seatStatus}${linkMarkdown}`;
 };
 
 const buildAdvisoryReason = (movie, entities = {}, isEn = false) => {
@@ -372,7 +425,8 @@ export const buildVerifiedDatabaseResponse = ({
   };
   const cinemaName = primaryCinema.name || "D'AVENOR Thanh Khê Plaza";
   const cinemaHotline = primaryCinema.hotline || '1900 8899';
-  const cinemaHours = primaryCinema.openingHours || '08:00 - 02:00 sáng';
+  const rawCinemaHours = primaryCinema.openingHours || '08:00 - 02:00 sáng';
+  const cinemaHours = isEn ? String(rawCinemaHours).replace(/sáng/gi, 'AM').trim() : rawCinemaHours;
   const displayName =
     userInfo?.userName && userInfo.userName !== 'Khách vãng lai'
       ? userInfo.userName
@@ -384,11 +438,12 @@ export const buildVerifiedDatabaseResponse = ({
   // =========================================================================
   // -1. OUT_OF_SCOPE (Câu hỏi ngoài phạm vi phim/rạp -> kèm nút nhắn nhân viên CSKH)
   // =========================================================================
+  // Câu hỏi ngoài phạm vi thông thường -> từ chối lịch sự, KHÔNG hiển thị nút CSKH (Mục VII.2 & VIII)
   if (intent === INTENTS.OUT_OF_SCOPE) {
     return {
       reply: isEn
-        ? `This topic is outside my automated movie & showtime lookup at **${cinemaName}**. If you need further assistance, please click below to message our CSKH staff directly:\n\n[🎧 Chat with CSKH Staff ➔](#live-staff-chat)`
-        : `Dạ nội dung này nằm ngoài phạm vi tra cứu phim và lịch chiếu tự động tại **${cinemaName}**. Bạn có thể bấm vào nút bên dưới để nhắn tin trực tiếp với **Nhân viên CSKH** hỗ trợ cho mình nhé:\n\n[🎧 Nhắn tin với nhân viên CSKH ➔](#live-staff-chat)`,
+        ? `I'd love to help, but I'm the AI assistant for **${cinemaName}** cinema services, so I can't assist with this topic. Feel free to ask me about movies, showtimes, ticket booking, seats, or cinema services!`
+        : `Mình rất sẵn lòng hỗ trợ bạn, tuy nhiên mình là trợ lý AI chuyên hỗ trợ các dịch vụ của rạp **${cinemaName}** nên chưa thể hỗ trợ nội dung này. Bạn có thể hỏi mình về phim, lịch chiếu, đặt vé, ghế ngồi hoặc các dịch vụ của rạp nhé!`,
       movieCard: null,
       movieCards: [],
       quickReplies: [],
@@ -739,6 +794,149 @@ export const buildVerifiedDatabaseResponse = ({
   // 3. SEAT_AVAILABILITY (Mục 5.1 Ghế cạnh nhau toàn rạp & Mục 5.2 Số ghế trống)
   // =========================================================================
   if (intent === INTENTS.SEAT_AVAILABILITY) {
+    // 3a. Câu "Có chỗ nào đẹp để xem không?" khi chưa đủ ngữ cảnh -> hỏi làm rõ đúng 1 câu
+    if (entities.seatAdviceMode === 'CLARIFY_SEAT_ADVICE') {
+      return {
+        reply: isEn
+          ? `Do you mean the best **seats** to watch a movie in the auditorium, or the **location** of the cinema? If it's seats, tell me the movie and showtime and I'll suggest the best available ones.`
+          : `Bạn đang hỏi **vị trí ghế ngồi đẹp** trong phòng chiếu, hay hỏi **địa điểm của rạp** ạ? Nếu là ghế ngồi, bạn cho mình biết phim và suất chiếu để mình gợi ý ghế đẹp còn trống nhé!`,
+        movieCard: null,
+        movieCards: [],
+        quickReplies: [],
+        recommendedMovie: '',
+      };
+    }
+
+    // 3b. Tư vấn vị trí ghế đẹp dựa trên sơ đồ phòng chiếu thực tế & trạng thái ghế realtime
+    if (entities.seatAdviceMode === 'SEAT_ADVICE') {
+      const tip = isEn
+        ? `💡 **Seat tips at ${cinemaName}:** Rows **D – F** in the middle columns give the most balanced view and sound; rows **E – H** are **VIP** seats; rows **A – B** are close to the screen.`
+        : `💡 **Gợi ý vị trí ghế tại ${cinemaName}:** Hàng **D – F** ở khu cột giữa cho góc nhìn cân đối và âm thanh tốt nhất; hàng **E – H** là ghế **VIP**; hàng **A – B** khá gần màn hình.`;
+
+      let targetPair = null;
+      if (entities.contextShowtimeId) {
+        for (const m of movies) {
+          const st = (m.showtimes || []).find((s) => String(s.showtimeId) === String(entities.contextShowtimeId));
+          if (st) {
+            targetPair = { movie: m, showtime: st };
+            break;
+          }
+        }
+      }
+      let movieSlots = [];
+      if (!targetPair && entities.matchedMovie) {
+        movieSlots = filterShowtimesByEntities(entities.matchedMovie.showtimes || [], entities).filter(
+          (s) => s.availableSeats > 0
+        );
+        if (movieSlots.length === 1) targetPair = { movie: entities.matchedMovie, showtime: movieSlots[0] };
+      }
+
+      if (targetPair) {
+        const { movie, showtime } = targetPair;
+        const raw = Array.isArray(showtime.rawSeats) ? showtime.rawSeats : [];
+        const linkPart = showtime.bookingLink
+          ? isEn
+            ? `\n\n👉 [Select seats ➔](${showtime.bookingLink})`
+            : `\n\n👉 [Chọn ghế ngay ➔](${showtime.bookingLink})`
+          : '';
+        const slotLabel = isEn
+          ? `**${movie.title}** — **${showtime.time}** (${showtime.date}, ${showtime.roomName})`
+          : `**${movie.title}** — suất **${showtime.time}** (${showtime.relativeDayLabel}, ${showtime.roomName})`;
+
+        if (raw.length === 0) {
+          return {
+            reply: isEn
+              ? `${tip}\n\nI couldn't load the detailed seat map for ${slotLabel} right now, so I can't confirm which of those seats are free.${linkPart}`
+              : `${tip}\n\nMình chưa tải được sơ đồ ghế chi tiết của ${slotLabel} nên chưa xác nhận được ghế nào trong khu vực trên còn trống.${linkPart}`,
+            movieCard: buildSafeMovieCard(showtime, movie, nowDate),
+            movieCards: [],
+            quickReplies: [],
+            recommendedMovie: movie.title,
+          };
+        }
+
+        const reqQty = entities.ticketQuantity || 1;
+        const scoreMap = new Map(raw.map((s) => [String(s.seatNumber).toUpperCase(), scoreSeatPosition(s)]));
+        let suggestions = [];
+        let firstPickedSeats = [];
+        if (reqQty >= 2) {
+          const blocks = findContiguousAvailableSeats(raw, reqQty, nowDate, entities.seatType)
+            .map((block) => ({
+              block,
+              label: block.join(', '),
+              score: block.reduce((sum, c) => sum + (scoreMap.get(String(c).toUpperCase()) || 0), 0) / block.length,
+            }))
+            .sort((a, b) => b.score - a.score);
+          firstPickedSeats = blocks[0]?.block || [];
+          suggestions = blocks.slice(0, 3).map((x) => x.label);
+        } else {
+          const topSeats = raw
+            .filter((s) => isSeatAvailableAt(s, nowDate))
+            .filter((s) => !entities.seatType || String(s.type || '').toUpperCase() === entities.seatType)
+            .sort((a, b) => scoreSeatPosition(b) - scoreSeatPosition(a))
+            .slice(0, 5);
+          firstPickedSeats = topSeats[0] ? [String(topSeats[0].seatNumber).toUpperCase()] : [];
+          suggestions = topSeats.map((s) => String(s.seatNumber).toUpperCase());
+        }
+
+        if (suggestions.length === 0) {
+          return {
+            reply: isEn
+              ? `${tip}\n\nUnfortunately ${slotLabel} has no available seats matching your request right now.`
+              : `${tip}\n\nRất tiếc ${slotLabel} hiện không còn ghế trống phù hợp với yêu cầu của bạn.`,
+            movieCard: null,
+            movieCards: [],
+            quickReplies: [],
+            recommendedMovie: movie.title,
+          };
+        }
+
+        const seatTypeLookup = new Map(
+          raw.map((s) => [String(s.seatNumber || '').toUpperCase(), String(s.type || 'STANDARD').toUpperCase()])
+        );
+        const suggestedSeatType =
+          firstPickedSeats.length > 0 ? seatTypeLookup.get(String(firstPickedSeats[0]).toUpperCase()) || 'STANDARD' : null;
+
+        return {
+          reply: isEn
+            ? `💺 **Best available seats for ${slotLabel}:** **${suggestions.join('** | **')}**\n(based on the real seat map — booked and held seats are excluded)\n\n${tip}${linkPart}`
+            : `💺 **Ghế đẹp còn trống cho ${slotLabel}:** **${suggestions.join('** | **')}**\n(dựa trên sơ đồ ghế thực tế, đã loại ghế đã đặt và ghế đang được giữ)\n\n${tip}${linkPart}`,
+          movieCard: buildSafeMovieCard(showtime, movie, nowDate),
+          movieCards: [],
+          quickReplies: [],
+          recommendedMovie: movie.title,
+          suggestedSeats: firstPickedSeats,
+          suggestedSeatType,
+        };
+      }
+
+      if (entities.matchedMovie && movieSlots.length > 1) {
+        const slotList = movieSlots
+          .slice(0, 6)
+          .map((s) => `**${s.time}** (${isEn ? s.date : s.relativeDayLabel})`)
+          .join(', ');
+        return {
+          reply: isEn
+            ? `${tip}\n\n**${entities.matchedMovie.title}** has several open showtimes: ${slotList}. Which one would you like me to check the best free seats for?`
+            : `${tip}\n\nPhim **${entities.matchedMovie.title}** đang có nhiều suất: ${slotList}. Bạn muốn mình kiểm tra ghế đẹp còn trống cho suất nào ạ?`,
+          movieCard: null,
+          movieCards: buildInteractiveMovieCards([{ movie: entities.matchedMovie, showtimes: movieSlots }], nowDate),
+          quickReplies: [],
+          recommendedMovie: entities.matchedMovie.title,
+        };
+      }
+
+      return {
+        reply: isEn
+          ? `${tip}\n\nTell me the **movie** and **showtime** and I'll check which of those seats are still free.`
+          : `${tip}\n\nBạn cho mình biết **phim** và **suất chiếu** để mình kiểm tra những ghế đẹp nào còn trống nhé!`,
+        movieCard: null,
+        movieCards: [],
+        quickReplies: [],
+        recommendedMovie: '',
+      };
+    }
+
     // 5.2: Nếu khách hỏi "Suất chiếu này còn bao nhiêu ghế trống?" / "How many seats are available?"
     // mà chưa cung cấp phim/giờ chiếu và không có ngữ cảnh suất chiếu trước đó -> chủ động hỏi lại!
     const hasSpecificTarget = Boolean(
@@ -807,6 +1005,96 @@ export const buildVerifiedDatabaseResponse = ({
 
     const reqCount = entities.ticketQuantity || (entities.requireContiguousSeats ? 2 : 1);
 
+    // 5.0: Kiểm tra đích danh các mã ghế khách hỏi (VD: "Còn ghế A05 và A06 không?", "Are seats A05 and A06 available?")
+    if (Array.isArray(entities.selectedSeatCodes) && entities.selectedSeatCodes.length > 0) {
+      const normalizeCode = (raw = '') => {
+        const clean = String(raw || '').trim().toUpperCase();
+        const m = clean.match(/^([A-Z])0*(\d+)$/);
+        return m ? `${m[1]}${parseInt(m[2], 10)}` : clean;
+      };
+      const targetPairForSeats = candidatePairs.find((p) => Array.isArray(p.showtime.rawSeats) && p.showtime.rawSeats.length > 0) || candidatePairs[0];
+      const { movie, showtime } = targetPairForSeats;
+      const total = Number(showtime.totalSeats) > 0 ? showtime.totalSeats : 88;
+      const avail = Math.max(0, Number(showtime.availableSeats) || 0);
+      const rawSeats = Array.isArray(showtime.rawSeats) ? showtime.rawSeats : [];
+
+      if (rawSeats.length > 0) {
+        const seatLookup = new Map(rawSeats.map((s) => [normalizeCode(s.seatNumber), s]));
+        const availableReq = [];
+        const bookedReq = [];
+        const holdingReq = [];
+        const missingReq = [];
+
+        for (const reqCode of entities.selectedSeatCodes) {
+          const norm = normalizeCode(reqCode);
+          const doc = seatLookup.get(norm);
+          if (!doc) {
+            missingReq.push(norm);
+          } else if (isSeatAvailableAt(doc, nowDate)) {
+            availableReq.push(norm);
+          } else if (String(doc.status || '').toUpperCase() === 'HOLDING') {
+            holdingReq.push(norm);
+          } else {
+            bookedReq.push(norm);
+          }
+        }
+
+        const unavailableReq = [...bookedReq, ...holdingReq];
+        const statusPartsVi = [];
+        const statusPartsEn = [];
+
+        if (availableReq.length > 0) {
+          statusPartsVi.push(`✅ Ghế **${availableReq.join(', ')}** hiện **CÒN TRỐNG**`);
+          statusPartsEn.push(`✅ Seat(s) **${availableReq.join(', ')}** are **AVAILABLE**`);
+        }
+        if (bookedReq.length > 0) {
+          statusPartsVi.push(`❌ Ghế **${bookedReq.join(', ')}** **không còn khả dụng** (đã được đặt)`);
+          statusPartsEn.push(`❌ Seat(s) **${bookedReq.join(', ')}** are **no longer available** (already booked)`);
+        }
+        if (holdingReq.length > 0) {
+          statusPartsVi.push(`⏳ Ghế **${holdingReq.join(', ')}** **không còn khả dụng** (đang được giữ chỗ)`);
+          statusPartsEn.push(`⏳ Seat(s) **${holdingReq.join(', ')}** are **unavailable** (currently being held)`);
+        }
+        if (missingReq.length > 0) {
+          statusPartsVi.push(`⚠️ Mã ghế **${missingReq.join(', ')}** không tồn tại trong phòng chiếu này`);
+          statusPartsEn.push(`⚠️ Seat(s) **${missingReq.join(', ')}** do not exist in this room`);
+        }
+
+        let altSuggestionVi = '';
+        let altSuggestionEn = '';
+        let nextSuggestedSeats = availableReq.length === entities.selectedSeatCodes.length ? availableReq : [];
+        if (unavailableReq.length > 0 && avail >= entities.selectedSeatCodes.length) {
+          const altBlocks = findContiguousAvailableSeats(rawSeats, entities.selectedSeatCodes.length, nowDate);
+          if (altBlocks.length > 0) {
+            altSuggestionVi = `\n💡 **Gợi ý ghế trống thay thế:** **${altBlocks.slice(0, 2).map((b) => b.join(', ')).join('** | **')}**`;
+            altSuggestionEn = `\n💡 **Suggested available alternatives:** **${altBlocks.slice(0, 2).map((b) => b.join(', ')).join('** | **')}**`;
+            nextSuggestedSeats = altBlocks[0];
+          }
+        }
+
+        const linkStr =
+          showtime.bookingLink && avail > 0
+            ? isEn
+              ? `\n\n👉 [Select seats ➔](${showtime.bookingLink})`
+              : `\n\n👉 [Chọn ghế trên sơ đồ ➔](${showtime.bookingLink})`
+            : '';
+
+        const countLineVi = `\n• Tổng ghế còn trống hiện tại: **${avail}/${total}** ghế`;
+        const countLineEn = `\n• Current available seats: **${avail}/${total}**`;
+
+        return {
+          reply: isEn
+            ? `💺 **Seat Check — ${movie.title} (${showtime.time}, ${showtime.roomName}):**\n${statusPartsEn.join('\n')}${countLineEn}${altSuggestionEn}${linkStr}`
+            : `💺 **Kiểm tra ghế thực tế — ${movie.title} (Suất ${showtime.time}, ${showtime.roomName}):**\n${statusPartsVi.join('\n')}${countLineVi}${altSuggestionVi}${linkStr}`,
+          movieCard: avail > 0 ? buildSafeMovieCard(showtime, movie, nowDate) : null,
+          movieCards: avail > 0 ? buildInteractiveMovieCards([{ movie, showtimes: [showtime] }], nowDate) : [],
+          quickReplies: [],
+          recommendedMovie: movie.title,
+          suggestedSeats: nextSuggestedSeats,
+        };
+      }
+    }
+
     // 5.1: Tìm ghế trống nằm cạnh nhau
     if (entities.requireContiguousSeats) {
       // Trường hợp khách hỏi đúng 1 suất chiếu cụ thể (VD: "Còn 4 ghế liền nhau cho suất 21:15 không?")
@@ -870,6 +1158,10 @@ export const buildVerifiedDatabaseResponse = ({
               : `\n\n👉 [Chọn ghế ngay cho suất ${showtime.time} ➔](${showtime.bookingLink})`
             : '';
 
+          const firstSuggestedBlock = contiguousBlocks[0] || [];
+          const firstSeatDoc = showtime.rawSeats.find(
+            (s) => String(s.seatNumber || '').toUpperCase() === String(firstSuggestedBlock[0] || '').toUpperCase()
+          );
           return {
             reply: isEn
               ? `✅ **${movie.title}** at **${showtime.time}** (${showtime.date}) in **${showtime.roomName}** has **${showtime.availableSeats}/${total} available seats** with **${reqCount} adjacent seats**!\n\n💺 **Available adjacent seats:** **${sampleBlock}**${secondBlock}\n💵 **Price:** Standard ${showtime.priceFormatted} | VIP ${showtime.priceVipFormatted}${linkPart}`
@@ -878,6 +1170,8 @@ export const buildVerifiedDatabaseResponse = ({
             movieCards: buildInteractiveMovieCards([{ movie, showtimes: [showtime] }], nowDate),
             quickReplies: [],
             recommendedMovie: movie.title,
+            suggestedSeats: firstSuggestedBlock,
+            suggestedSeatType: firstSeatDoc ? String(firstSeatDoc.type || 'STANDARD').toUpperCase() : 'STANDARD',
           };
         }
 
@@ -974,7 +1268,7 @@ export const buildVerifiedDatabaseResponse = ({
       if (avail <= 0) {
         return {
           reply: isEn
-            ? `💺 **${movie.title}** — **${showtime.time}** (${showtime.date}, **${showtime.roomName}**): **SOLD OUT (0 available seats)**.\n• Total seats: **${total}** | Booked/Held: **${total}** | Available: **0**`
+            ? `💺 **${movie.title}** — **${showtime.time}** (${showtime.date}, **${showtime.roomName}**): **SOLD OUT (0 available seats)**.\n• Total seats: **${total}** | Booked: **${booked}**${holding > 0 ? ` | Holding: **${holding}**` : ''} | Available: **0**`
             : `💺 Suất chiếu phim **${movie.title}** lúc **${showtime.time}** (${showtime.relativeDayLabel}, **${showtime.roomName}**): **HẾT GHẾ (0 ghế trống)**.\n• Tổng số ghế: **${total}** | Đã đặt: **${booked}**${holding > 0 ? ` | Đang giữ chỗ: **${holding}**` : ''} | Còn trống: **0**`,
           movieCard: null,
           movieCards: [],
@@ -1029,11 +1323,12 @@ export const buildVerifiedDatabaseResponse = ({
     const seatLines = candidatePairs.map(({ movie, showtime }) => {
       const total = Number(showtime.totalSeats) > 0 ? showtime.totalSeats : 88;
       const avail = Math.max(0, Number(showtime.availableSeats) || 0);
-      const booked = Math.max(0, total - avail);
+      const holding = Math.max(0, Number(showtime.holdingSeats) || 0);
+      const booked = Math.max(0, total - avail - holding);
       if (avail <= 0) {
         return isEn
-          ? `• **${movie.title}** — **${showtime.time}** (${showtime.roomName}): **SOLD OUT (0/${total} available, ${booked} booked)**`
-          : `• **${movie.title}** — Suất **${showtime.time}** (${showtime.relativeDayLabel}, ${showtime.roomName}): **HẾT GHẾ (0/${total} ghế trống, đã đặt ${booked})**`;
+          ? `• **${movie.title}** — **${showtime.time}** (${showtime.roomName}): **SOLD OUT (0/${total} available, ${booked} booked${holding > 0 ? `, ${holding} holding` : ''})**`
+          : `• **${movie.title}** — Suất **${showtime.time}** (${showtime.relativeDayLabel}, ${showtime.roomName}): **HẾT GHẾ (0/${total} ghế trống, đã đặt ${booked}${holding > 0 ? `, đang giữ ${holding}` : ''})**`;
       }
       const linkStr = showtime.bookingLink
         ? isEn
@@ -1041,8 +1336,8 @@ export const buildVerifiedDatabaseResponse = ({
           : ` — [Chọn ghế ➔](${showtime.bookingLink})`
         : '';
       return isEn
-        ? `• **${movie.title}** — **${showtime.time}** (${showtime.roomName}): **${avail}/${total}** available (${booked} booked)${linkStr}`
-        : `• **${movie.title}** — Suất **${showtime.time}** (${showtime.relativeDayLabel}, ${showtime.roomName}): Còn **${avail}/${total}** ghế trống (đã đặt ${booked})${linkStr}`;
+        ? `• **${movie.title}** — **${showtime.time}** (${showtime.roomName}): **${avail}/${total}** available (${booked} booked${holding > 0 ? `, ${holding} holding` : ''})${linkStr}`
+        : `• **${movie.title}** — Suất **${showtime.time}** (${showtime.relativeDayLabel}, ${showtime.roomName}): Còn **${avail}/${total}** ghế trống (đã đặt ${booked}${holding > 0 ? `, đang giữ ${holding}` : ''})${linkStr}`;
     });
 
     const firstOpen = candidatePairs.find(({ showtime }) => showtime.availableSeats > 0);
@@ -1110,16 +1405,41 @@ export const buildVerifiedDatabaseResponse = ({
         };
       }
 
-      const stdPrices = [...new Set(formatSlots.map((s) => s.priceStandard))].sort((a, b) => a - b);
-      const vipPrices = [...new Set(formatSlots.map((s) => s.priceVip))].sort((a, b) => a - b);
-      const sweetPrices = [...new Set(formatSlots.map((s) => s.priceSweetbox))].sort((a, b) => a - b);
-      const fmtRange = (arr) =>
-        arr.length === 1 ? formatVND(arr[0]) : `${formatVND(arr[0])} – ${formatVND(arr[arr.length - 1])}`;
+      const stdRange = formatPriceRange(formatSlots.map((s) => s.priceStandard));
+      const vipRange = formatPriceRange(formatSlots.map((s) => s.priceVip));
+      if (!stdRange && !vipRange) {
+        return {
+          reply: isEn
+            ? `I don't have accurate **${fmtLabel}** ticket price information in the system yet.`
+            : `Hiện hệ thống chưa có thông tin giá vé chính xác cho phòng chiếu **${fmtLabel}**.`,
+          movieCard: null,
+          movieCards: [],
+          quickReplies: [],
+          recommendedMovie: '',
+        };
+      }
+      const linesEn = [
+        stdRange ? `• **Standard:** **${stdRange} / ticket**` : null,
+        vipRange ? `• **VIP (Rows E–H):** **${vipRange} / ticket**` : null,
+      ].filter(Boolean);
+      const linesVi = [
+        stdRange ? `• **Ghế Thường (Standard):** **${stdRange} / vé**` : null,
+        vipRange ? `• **Ghế VIP (Hàng E–H):** **${vipRange} / vé**` : null,
+      ].filter(Boolean);
+
+      const unsupportedNoteVi =
+        entities.seatType === 'SWEETBOX'
+          ? '*(Lưu ý: Hệ thống chỉ có 2 hạng ghế **Thường (Standard)** và **VIP**, không có ghế Sweetbox / ghế đôi.)*\n\n'
+          : '';
+      const unsupportedNoteEn =
+        entities.seatType === 'SWEETBOX'
+          ? '*(Note: Only **Standard** and **VIP** seats are available — Sweetbox/couple seats are not offered.)*\n\n'
+          : '';
 
       return {
         reply: isEn
-          ? `🎟️ **${fmtLabel} Ticket Prices at ${cinemaName}**${qty > 1 ? ` (for ${qty} tickets: ×${qty})` : ''}:\n• **Standard:** **${fmtRange(stdPrices)} / ticket**\n• **VIP (Rows E–H):** **${fmtRange(vipPrices)} / ticket**`
-          : `🎟️ **Giá vé phòng chiếu ${fmtLabel} thực tế tại ${cinemaName}**${qty > 1 ? ` (nếu đặt ${qty} vé sẽ nhân tương ứng theo hạng ghế)` : ''}:\n• **Ghế Thường (Standard):** **${fmtRange(stdPrices)} / vé**\n• **Ghế VIP (Hàng E–H):** **${fmtRange(vipPrices)} / vé**`,
+          ? `${unsupportedNoteEn}🎟️ **${fmtLabel} Ticket Prices at ${cinemaName}**${qty > 1 ? ` (for ${qty} tickets: ×${qty})` : ''}:\n${linesEn.join('\n')}`
+          : `${unsupportedNoteVi}🎟️ **Giá vé phòng chiếu ${fmtLabel} thực tế tại ${cinemaName}**${qty > 1 ? ` (nếu đặt ${qty} vé sẽ nhân tương ứng theo hạng ghế)` : ''}:\n${linesVi.join('\n')}`,
         movieCard: null,
         movieCards: [],
         quickReplies: [],
@@ -1143,6 +1463,39 @@ export const buildVerifiedDatabaseResponse = ({
               ? '\n\n⚠️ *Note: This showtime is currently sold out (0 seats left).*'
               : '\n\n⚠️ *Lưu ý: Suất chiếu này hiện đã hết ghế (0 ghế trống).*'
             : '';
+
+      if (!quoteStandard.hasValidPrice && !quoteVip.hasValidPrice) {
+        return {
+          reply: isEn
+            ? `I don't have accurate ticket price information for **${targetMovie.title}** at **${targetShowtime.time}** yet.`
+            : `Hiện hệ thống chưa có thông tin giá vé chính xác cho suất **${targetShowtime.time}** của phim **${targetMovie.title}**.`,
+          movieCard: null,
+          movieCards: [],
+          quickReplies: [],
+          recommendedMovie: targetMovie.title,
+        };
+      }
+
+      // Khách hỏi hạng ghế không tồn tại (VD: Sweetbox / ghế đôi) -> báo rõ chỉ có Thường & VIP, không hiển thị giá 0đ
+      if (primaryQuote.isUnsupportedTier) {
+        const tierLinesVi = [
+          quoteStandard.hasValidPrice ? `• Ghế Thường (Standard): ${qty} × ${quoteStandard.unitPriceFormatted} = **${quoteStandard.totalPriceFormatted}**` : null,
+          quoteVip.hasValidPrice ? `• Ghế VIP (Hàng E–H): ${qty} × ${quoteVip.unitPriceFormatted} = **${quoteVip.totalPriceFormatted}**` : null,
+        ].filter(Boolean);
+        const tierLinesEn = [
+          quoteStandard.hasValidPrice ? `• Standard: ${qty} × ${quoteStandard.unitPriceFormatted} = **${quoteStandard.totalPriceFormatted}**` : null,
+          quoteVip.hasValidPrice ? `• VIP (Rows E–H): ${qty} × ${quoteVip.unitPriceFormatted} = **${quoteVip.totalPriceFormatted}**` : null,
+        ].filter(Boolean);
+        return {
+          reply: isEn
+            ? `This showtime only has **Standard** and **VIP** seats (no ${primaryQuote.seatType} seats). Prices for **${targetMovie.title}** (**${targetShowtime.time}**):\n${tierLinesEn.join('\n')}${linkPart}`
+            : `Suất chiếu này chỉ có 2 hạng ghế **Thường** và **VIP** (không có ghế ${primaryQuote.seatType}). Giá vé phim **${targetMovie.title}** suất **${targetShowtime.time}**:\n${tierLinesVi.join('\n')}${linkPart}`,
+          movieCard: buildSafeMovieCard(targetShowtime, targetMovie, nowDate),
+          movieCards: [],
+          quickReplies: [],
+          recommendedMovie: targetMovie.title,
+        };
+      }
 
       if (qty > 1 || entities.seatType) {
         return {
@@ -1180,25 +1533,47 @@ export const buildVerifiedDatabaseResponse = ({
         byFormat.get(fmtKey).push(showtime);
       }
 
-      const formatLines = [...byFormat.entries()].map(([fmtName, slots]) => {
-        const stdArr = [...new Set(slots.map((s) => s.priceStandard))].sort((a, b) => a - b);
-        const vipArr = [...new Set(slots.map((s) => s.priceVip))].sort((a, b) => a - b);
-        const swArr = [...new Set(slots.map((s) => s.priceSweetbox))].sort((a, b) => a - b);
-        const r = (arr) =>
-          arr.length === 1 ? formatVND(arr[0]) : `${formatVND(arr[0])} – ${formatVND(arr[arr.length - 1])}`;
-        return isEn
-          ? `• **${fmtName}:** Standard **${r(stdArr)}** | VIP **${r(vipArr)}** | Sweetbox **${r(swArr)}**`
-          : `• **Phòng ${fmtName}:** Ghế thường **${r(stdArr)}** | Ghế VIP **${r(vipArr)}** | Sweetbox **${r(swArr)}**`;
-      });
+      // Chỉ hiển thị các hạng ghế thực sự được cấu hình (STANDARD / VIP) và có giá > 0
+      const formatLines = [...byFormat.entries()]
+        .map(([fmtName, slots]) => {
+          const stdR = formatPriceRange(slots.map((s) => s.priceStandard));
+          const vipR = formatPriceRange(slots.map((s) => s.priceVip));
+          if (!stdR && !vipR) return null;
+          const partsEn = [stdR ? `Standard **${stdR}**` : null, vipR ? `VIP **${vipR}**` : null].filter(Boolean);
+          const partsVi = [stdR ? `Ghế thường **${stdR}**` : null, vipR ? `Ghế VIP **${vipR}**` : null].filter(Boolean);
+          return isEn ? `• **${fmtName}:** ${partsEn.join(' | ')}` : `• **Phòng ${fmtName}:** ${partsVi.join(' | ')}`;
+        })
+        .filter(Boolean);
+
+      if (formatLines.length === 0) {
+        return {
+          reply: isEn
+            ? `I don't have accurate ticket price information in the system yet.`
+            : `Hiện hệ thống chưa có thông tin giá vé chính xác để báo giá cho bạn.`,
+          movieCard: null,
+          movieCards: [],
+          quickReplies: [],
+          recommendedMovie: '',
+        };
+      }
 
       const askWhich = isEn
         ? '\n\nWhich movie and showtime would you like me to calculate the exact price for?'
         : '\n\nBạn muốn mình báo giá chi tiết cho **bộ phim** và **khung giờ** nào ạ?';
 
+      const unsupportedNoteVi =
+        entities.seatType === 'SWEETBOX'
+          ? '*(Lưu ý: Hệ thống chỉ có 2 hạng ghế **Thường (Standard)** và **VIP**, không có ghế Sweetbox / ghế đôi.)*\n\n'
+          : '';
+      const unsupportedNoteEn =
+        entities.seatType === 'SWEETBOX'
+          ? '*(Note: Only **Standard** and **VIP** seats are available — Sweetbox/couple seats are not offered.)*\n\n'
+          : '';
+
       return {
         reply: isEn
-          ? `🎟️ **Current Ticket Prices by Room Format at ${cinemaName}:**\n\n${formatLines.join('\n')}${askWhich}`
-          : `🎟️ **Bảng giá vé thực tế theo loại phòng chiếu tại ${cinemaName}:**\n\n${formatLines.join('\n')}${askWhich}`,
+          ? `${unsupportedNoteEn}🎟️ **Current Ticket Prices by Room Format at ${cinemaName}:**\n\n${formatLines.join('\n')}${askWhich}`
+          : `${unsupportedNoteVi}🎟️ **Bảng giá vé thực tế theo loại phòng chiếu tại ${cinemaName}:**\n\n${formatLines.join('\n')}${askWhich}`,
         movieCard: null,
         movieCards: [],
         quickReplies: [],
@@ -1275,6 +1650,19 @@ export const buildVerifiedDatabaseResponse = ({
           recommendedMovie: '',
         };
       }
+    }
+
+    // Lọc theo thời lượng nếu khách yêu cầu ("dưới 120 phút", "dưới 2 tiếng", "ngắn nhất")
+    if (entities.maxDuration !== null && Number.isFinite(entities.maxDuration)) {
+      candidates = candidates.filter((m) => Number(m.duration) > 0 && Number(m.duration) <= entities.maxDuration);
+    }
+    if (entities.minDuration !== null && Number.isFinite(entities.minDuration)) {
+      candidates = candidates.filter((m) => Number(m.duration) >= entities.minDuration);
+    }
+    if (entities.durationSort === 'SHORTEST') {
+      candidates = [...candidates].sort((a, b) => (Number(a.duration) || 999) - (Number(b.duration) || 999));
+    } else if (entities.durationSort === 'LONGEST') {
+      candidates = [...candidates].sort((a, b) => (Number(b.duration) || 0) - (Number(a.duration) || 0));
     }
 
     if (candidates.length === 0) {
@@ -1391,6 +1779,7 @@ export const buildVerifiedDatabaseResponse = ({
         ? buildSafeMovieCard(firstOpenSlot, firstGroupWithOpenSlot.movie, nowDate)
         : null,
       movieCards,
+      listedMovieIds: displayGroups.map((g) => String(g.movie._id)).filter(Boolean),
       quickReplies: [],
       recommendedMovie: firstGroupWithOpenSlot
         ? firstGroupWithOpenSlot.movie.title
@@ -1689,6 +2078,7 @@ export const buildVerifiedDatabaseResponse = ({
           : `📅 **Danh sách phim ${label} (${moviesInMonth.length} phim) tại ${cinemaName}:**\n\n${monthLines.join('\n\n')}`,
         movieCard: null,
         movieCards: [],
+        listedMovieIds: moviesInMonth.map((m) => String(m._id)).filter(Boolean),
         quickReplies: [],
         recommendedMovie: moviesInMonth[0]?.title || '',
       };
@@ -1730,6 +2120,7 @@ export const buildVerifiedDatabaseResponse = ({
           : `🎞️ **Danh sách đầy đủ phim Sắp chiếu tại ${cinemaName} (${comingSoonMovies.length} bộ phim — chưa mở bán như nhóm Đang chiếu):**\n\n${comingLines.join('\n\n')}`,
         movieCard: null,
         movieCards: [],
+        listedMovieIds: comingSoonMovies.map((m) => String(m._id)).filter(Boolean),
         quickReplies: [],
         recommendedMovie: comingSoonMovies[0]?.title || '',
       };
@@ -1795,6 +2186,7 @@ export const buildVerifiedDatabaseResponse = ({
           ? buildSafeMovieCard(firstOpenPair.showtime, firstOpenPair.movie, nowDate)
           : null,
         movieCards,
+        listedMovieIds: moviesOnDate.map((item) => String(item.movie._id)).filter(Boolean),
         quickReplies: [],
         recommendedMovie: firstOpenPair ? firstOpenPair.movie.title : moviesOnDate[0].movie.title,
       };
@@ -1844,6 +2236,7 @@ export const buildVerifiedDatabaseResponse = ({
         : `🎬 **Các bộ phim Đang chiếu hiện tại tại ${cinemaName} (${showingMovies.length} bộ phim):**\n\n${lines.join('\n\n')}`,
       movieCard: firstSlot ? buildSafeMovieCard(firstSlot, firstMovieWithSlot, nowDate) : null,
       movieCards,
+      listedMovieIds: showingMovies.map((m) => String(m._id)).filter(Boolean),
       quickReplies: [],
       recommendedMovie: firstMovieWithSlot?.title || showingMovies[0].title,
     };
@@ -1975,9 +2368,59 @@ export const buildVerifiedDatabaseResponse = ({
       };
     }
 
+    // Khi hỏi riêng suất sớm nhất / muộn nhất ("suất muộn nhất", "suất sớm nhất", "earliest/latest showtime")
+    if (entities.slotExtremum && matchedPairs.length > 0) {
+      const sortedByStart = [...matchedPairs].sort(
+        (a, b) => new Date(a.showtime.startTime).getTime() - new Date(b.showtime.startTime).getTime()
+      );
+      const targetEdgeTime =
+        entities.slotExtremum === 'LATEST'
+          ? new Date(sortedByStart[sortedByStart.length - 1].showtime.startTime).getTime()
+          : new Date(sortedByStart[0].showtime.startTime).getTime();
+      const extremumPairs = sortedByStart.filter(
+        (p) => new Date(p.showtime.startTime).getTime() === targetEdgeTime
+      );
+      const extremumLines = extremumPairs
+        .map(({ movie, showtime }) => formatShowtimeLine(showtime, !entities.matchedMovie, movie.title, isEn))
+        .join('\n');
+      const labelVi = entities.slotExtremum === 'LATEST' ? 'muộn nhất' : 'sớm nhất';
+      const labelEn = entities.slotExtremum === 'LATEST' ? 'Latest' : 'Earliest';
+      const firstExtremumOpen = extremumPairs.find((p) => p.showtime.availableSeats > 0) || extremumPairs[0];
+
+      return {
+        reply: isEn
+          ? `🕒 **${labelEn} showtime(s) (${descText}):**\n\n${extremumLines}`
+          : `🕒 **Suất chiếu ${labelVi} (${descText}):**\n\n${extremumLines}`,
+        movieCard: firstExtremumOpen
+          ? buildSafeMovieCard(firstExtremumOpen.showtime, firstExtremumOpen.movie, nowDate)
+          : null,
+        movieCards: buildInteractiveCardsFromPairs(extremumPairs, nowDate),
+        quickReplies: [],
+        recommendedMovie: firstExtremumOpen?.movie?.title || '',
+      };
+    }
+
     // Khi khách hỏi lịch chiếu của 1 bộ phim cụ thể
     if (entities.matchedMovie) {
       const movieSlots = matchedPairs.map((p) => p.showtime);
+      if (entities.dateFilter?.type === 'DATE_RANGE') {
+        const rangeOrdered = sortShowtimesForDisplay(movieSlots);
+        const groupedText = formatShowtimesGroupedByRoom(rangeOrdered, isEn);
+        const firstOpenSlot = rangeOrdered.find((s) => s.availableSeats > 0) || null;
+        const rangeLabel = isEn
+          ? entities.dateFilter.labelEn || entities.dateFilter.displayDate
+          : entities.dateFilter.label;
+        return {
+          reply: isEn
+            ? `🕒 **Showtimes for ${entities.matchedMovie.title} — ${rangeLabel}:**\n\n${groupedText}`
+            : `🕒 **Lịch chiếu phim ${entities.matchedMovie.title} — ${rangeLabel}:**\n\n${groupedText}`,
+          movieCard: firstOpenSlot ? buildSafeMovieCard(firstOpenSlot, entities.matchedMovie, nowDate) : null,
+          movieCards: buildInteractiveMovieCards([{ movie: entities.matchedMovie, showtimes: rangeOrdered }], nowDate),
+          quickReplies: [],
+          recommendedMovie: entities.matchedMovie.title,
+        };
+      }
+
       const { daySlots, dayLabel, otherDates } = selectDayShowtimesAndOtherDates(movieSlots, entities, isEn);
       const groupedText = formatShowtimesGroupedByRoom(daySlots, isEn);
       const otherDatesNote =
@@ -2035,7 +2478,26 @@ export const buildVerifiedDatabaseResponse = ({
   // =========================================================================
   if (intent === INTENTS.BOOKING_GUIDE) {
     const { cancelCutoffHours, exchangeCutoffHours } = contextData.bookingPolicy ?? DEFAULT_BOOKING_POLICY;
-    if (/(hoàn\s+vé|đổi\s+vé|hủy\s+vé|trả\s+vé|hoàn\s+tiền|\brefund\b|\bexchange\s+ticket\b|\bcancel\s+ticket\b)/i.test(lower)) {
+
+    // Câu mơ hồ "Mình muốn đổi cái đó sang ngày mai." -> diễn đạt lại ý định & hỏi làm rõ vé, KHÔNG thay đổi dữ liệu
+    if (entities.ticketChangeType === 'CLARIFY_TICKET_EXCHANGE') {
+      const targetDayVi = entities.dateFilter ? ` sang **${entities.dateFilter.label}**` : '';
+      const targetDayEn = entities.dateFilter ? ` to **${entities.dateFilter.labelEn || entities.dateFilter.displayDate}**` : '';
+      return {
+        reply: isEn
+          ? `You'd like to reschedule a ticket you've booked${targetDayEn}, right? I need to identify which ticket you want to change to check whether it's eligible.\n\n• Under the current policy, tickets can be exchanged online at least **${exchangeCutoffHours} hours** before showtime (the deadline is shown on each ticket).\n• Open [My Tickets ➔](/my-tickets) to pick the ticket, or send me your **booking code**.\n\n*No changes have been made to your ticket.*`
+          : `Bạn đang muốn đổi lịch của vé đã đặt${targetDayVi}, đúng không? Mình cần xác định vé bạn muốn thay đổi để kiểm tra điều kiện hỗ trợ nhé.\n\n• Theo chính sách hiện tại, vé được đổi trực tuyến trước giờ chiếu tối thiểu **${exchangeCutoffHours} giờ** (hạn áp dụng ghi trên từng vé).\n• Bạn mở [Vé của tôi ➔](/my-tickets) để chọn đúng vé cần đổi, hoặc gửi cho mình **mã đặt vé**.\n\n*Mình chưa thực hiện thay đổi nào trên vé của bạn.*`,
+        movieCard: null,
+        movieCards: [],
+        quickReplies: [],
+        recommendedMovie: '',
+      };
+    }
+
+    if (
+      entities.ticketChangeType === 'POLICY_EXCHANGE' ||
+      /(hoàn\s+vé|đổi\s+vé|hủy\s+vé|trả\s+vé|hoàn\s+tiền|\brefund\b|\bexchange\s+ticket\b|\bcancel\s+ticket\b)/i.test(lower)
+    ) {
       return {
         reply: isEn
           ? `📌 **Ticket Cancellation & Exchange Policy at ${cinemaName}:**\n• Paid tickets are non-refundable in cash, except online cancellations requested at least **${cancelCutoffHours} hours** and exchanges at least **${exchangeCutoffHours} hours** before showtime in [My Tickets ➔](/my-tickets) or showtime exchanges supported at the counter up to **60 minutes** prior via Hotline **${cinemaHotline}**. Check your ticket for the deadline on an existing order.`
@@ -2085,10 +2547,19 @@ export const buildVerifiedDatabaseResponse = ({
         };
       }
 
+      const seatsLineVi =
+        Array.isArray(entities.suggestedSeatsFromContext) && entities.suggestedSeatsFromContext.length > 0
+          ? `\n• **Ghế đang tham khảo:** **${entities.suggestedSeatsFromContext.join(', ')}**`
+          : '';
+      const seatsLineEn =
+        Array.isArray(entities.suggestedSeatsFromContext) && entities.suggestedSeatsFromContext.length > 0
+          ? `\n• **Suggested seats:** **${entities.suggestedSeatsFromContext.join(', ')}**`
+          : '';
+
       return {
         reply: isEn
-          ? `🎟️ **Official Booking Link:**\n• **Movie:** **${targetMovie.title}** (${targetMovie.ageRating})\n• **Showtime:** **${targetShowtime.time}** (${targetShowtime.date})\n• **Room:** **${targetShowtime.roomName}** (${targetShowtime.format})\n• **Price:** Standard **${targetShowtime.priceFormatted}** | VIP **${targetShowtime.priceVipFormatted}** | **${targetShowtime.availableSeats}** seats available\n\n👉 [Select Seats & Book Now ➔](${targetShowtime.bookingLink})`
-          : `🎟️ **Link đặt vé chính thức cho suất chiếu của bạn:**\n• **Phim:** **${targetMovie.title}** (${targetMovie.ageRating})\n• **Suất chiếu:** **${targetShowtime.time}** (${targetShowtime.relativeDayLabel})\n• **Phòng chiếu:** **${targetShowtime.roomName}** (${targetShowtime.format}) — ${targetShowtime.cinemaName}\n• **Giá vé:** Thường **${targetShowtime.priceFormatted}** | VIP **${targetShowtime.priceVipFormatted}** | Còn **${targetShowtime.availableSeats}** ghế trống\n\n👉 [Đặt vé & Chọn ghế ngay ➔](${targetShowtime.bookingLink})`,
+          ? `🎟️ **Official Booking Link:**\n• **Movie:** **${targetMovie.title}** (${targetMovie.ageRating})\n• **Showtime:** **${targetShowtime.time}** (${targetShowtime.date})\n• **Room:** **${targetShowtime.roomName}** (${targetShowtime.format})\n• **Price:** Standard **${targetShowtime.priceFormatted}** | VIP **${targetShowtime.priceVipFormatted}** | **${targetShowtime.availableSeats}** seats available${seatsLineEn}\n\n👉 [Select Seats & Book Now ➔](${targetShowtime.bookingLink})`
+          : `🎟️ **Link đặt vé chính thức cho suất chiếu của bạn:**\n• **Phim:** **${targetMovie.title}** (${targetMovie.ageRating})\n• **Suất chiếu:** **${targetShowtime.time}** (${targetShowtime.relativeDayLabel})\n• **Phòng chiếu:** **${targetShowtime.roomName}** (${targetShowtime.format}) — ${targetShowtime.cinemaName}\n• **Giá vé:** Thường **${targetShowtime.priceFormatted}** | VIP **${targetShowtime.priceVipFormatted}** | Còn **${targetShowtime.availableSeats}** ghế trống${seatsLineVi}\n\n👉 [Đặt vé & Chọn ghế ngay ➔](${targetShowtime.bookingLink})`,
         movieCard: buildSafeMovieCard(targetShowtime, targetMovie, nowDate),
         movieCards: [],
         quickReplies: [],
@@ -2293,7 +2764,7 @@ export const buildVerifiedDatabaseResponse = ({
       : `Hôm nay — ${dailyDeal.weekdayName} (${dailyDeal.shortDate})`;
 
     const dailySection = isEn
-      ? `⚡ **Daily Deal (${dailyDeal.shortDate}):** **${dailyDeal.title}** — Code: **\`${dailyDeal.code}\`** (${dailyDeal.discountTag})\n  _${dailyDeal.description}_`
+      ? `⚡ **Daily Deal (${dailyDeal.weekdayNameEn || dailyDeal.shortDate} ${dailyDeal.shortDate}):** **${dailyDeal.titleEn || dailyDeal.title}** — Code: **\`${dailyDeal.code}\`** (${dailyDeal.discountTagEn || dailyDeal.discountTag})\n  _${dailyDeal.descriptionEn || dailyDeal.description}_`
       : `⚡ **Ưu đãi ${dayPrefix}:** **${dailyDeal.title}** — Mã: **\`${dailyDeal.code}\`** (${dailyDeal.discountTag})\n  _${dailyDeal.description}_`;
 
     const promoLines = (promotions || []).map(formatPromoLine);
@@ -2470,8 +2941,24 @@ export const buildVerifiedDatabaseResponse = ({
   // 12. CINEMA_LOCATION (Mục 9.1 Địa chỉ 1 cụm rạp duy nhất & Mục 9.2 Giờ hoạt động)
   // =========================================================================
   if (intent === INTENTS.CINEMA_LOCATION) {
-    // 9.2: Khách hỏi giờ mở cửa / đóng cửa của rạp -> trả lời ngắn gọn, đúng trọng tâm, không nhầm giờ suất cuối
-    if (entities.cinemaSubQuery === 'HOURS') {
+    const subQueries =
+      Array.isArray(entities.cinemaSubQueries) && entities.cinemaSubQueries.length > 0
+        ? entities.cinemaSubQueries
+        : entities.cinemaSubQuery
+          ? [entities.cinemaSubQuery]
+          : ['ADDRESS'];
+
+    const sections = [];
+
+    if (subQueries.includes('ADDRESS')) {
+      sections.push(
+        isEn
+          ? `📍 **Cinema Location & Contact:**\n• **Cinema:** **${cinemaName}**\n• **Address:** ${primaryCinema.address}\n• **Contact:** Hotline **${cinemaHotline}** | Email: **support@davenor.vn** (Open: **${cinemaHours}**)`
+          : `📍 **Thông tin rạp chiếu phim:**\n• **Tên rạp:** **${cinemaName}**\n• **Địa chỉ:** ${primaryCinema.address}\n• **Liên hệ:** Hotline **${cinemaHotline}** | Email: **support@davenor.vn** (Giờ mở cửa: **${cinemaHours}**)`
+      );
+    }
+
+    if (subQueries.includes('HOURS') && !subQueries.includes('ADDRESS')) {
       const hourParts = String(cinemaHours)
         .split(/\s*[-–]\s*/)
         .map((s) => s.trim())
@@ -2484,21 +2971,46 @@ export const buildVerifiedDatabaseResponse = ({
         hourParts.length === 2
           ? `**${cinemaName}** is open daily from **${hourParts[0]}** to **${hourParts[1].replace(/sáng/i, 'AM').trim()}**.`
           : `**${cinemaName}** is open daily during **${cinemaHours}**.`;
-
-      return {
-        reply: isEn ? hoursSentenceEn : hoursSentenceVi,
-        movieCard: null,
-        movieCards: [],
-        quickReplies: [],
-        recommendedMovie: '',
-      };
+      sections.push(isEn ? hoursSentenceEn : hoursSentenceVi);
     }
 
-    // 9.1: Địa chỉ rạp -> CHỈ hiển thị ĐÚNG 1 cụm rạp đang được hệ thống sử dụng (Tên, Địa chỉ đầy đủ, Liên hệ)
+    if (subQueries.includes('AMENITIES')) {
+      const roomTypesList = roomSummary?.roomTypes || [];
+      const tags = Array.isArray(primaryCinema.tags) ? primaryCinema.tags.filter(Boolean) : [];
+      const linesVi = [];
+      const linesEn = [];
+      if (roomTypesList.length > 0) {
+        const rt = roomTypesList.map((t) => `**${t.roomType}** (${t.totalCount})`).join(', ');
+        linesVi.push(`🎬 **Phòng chiếu:** ${roomSummary.totalRooms} phòng gồm ${rt}`);
+        linesEn.push(`🎬 **Screening rooms:** ${roomSummary.totalRooms} rooms — ${rt}`);
+      }
+      if (tags.length > 0) {
+        linesVi.push(`✨ **Công nghệ nổi bật:** ${tags.join(', ')}`);
+        linesEn.push(`✨ **Highlights:** ${tags.join(', ')}`);
+      }
+      if (concessions.length > 0) {
+        linesVi.push(`🍿 **Bắp nước:** ${concessions.length} món/combo tại quầy`);
+        linesEn.push(`🍿 **Concessions:** ${concessions.length} items/combos`);
+      }
+      if (promotions.length > 0) {
+        linesVi.push(`🎁 **Ưu đãi:** ${promotions.length} chương trình đang hiệu lực`);
+        linesEn.push(`🎁 **Promotions:** ${promotions.length} active offers`);
+      }
+      if (primaryCinema.parking) {
+        linesVi.push(`🅿️ **Gửi xe:** ${primaryCinema.parking}`);
+        linesEn.push(`🅿️ **Parking:** ${primaryCinema.parking}`);
+      }
+      linesVi.push(`🕒 **Giờ mở cửa:** ${cinemaHours}`);
+      linesEn.push(`🕒 **Opening hours:** ${cinemaHours}`);
+      sections.push(
+        isEn
+          ? `🌟 **What's special at ${cinemaName}:**\n${linesEn.join('\n')}`
+          : `🌟 **Điểm đặc biệt của ${cinemaName}:**\n${linesVi.join('\n')}`
+      );
+    }
+
     return {
-      reply: isEn
-        ? `📍 **Cinema Location & Contact:**\n• **Cinema:** **${cinemaName}**\n• **Address:** ${primaryCinema.address}\n• **Contact:** Hotline **${cinemaHotline}** | Email: **support@davenor.vn** (Open: **${cinemaHours}**)`
-        : `📍 **Thông tin rạp chiếu phim:**\n• **Tên rạp:** **${cinemaName}**\n• **Địa chỉ:** ${primaryCinema.address}\n• **Liên hệ:** Hotline **${cinemaHotline}** | Email: **support@davenor.vn** (Giờ mở cửa: **${cinemaHours}**)`,
+      reply: sections.join('\n\n'),
       movieCard: null,
       movieCards: [],
       quickReplies: [],
@@ -2551,13 +3063,26 @@ export const buildVerifiedDatabaseResponse = ({
       };
     }
 
-    // 9.5: Gặp / Chat với nhân viên hỗ trợ
+    // Sự cố không tra cứu được vé đã đặt -> hướng dẫn tự kiểm tra + lựa chọn CSKH
+    if (entities.policySubType === 'BOOKING_LOOKUP_ISSUE') {
+      return {
+        reply: isEn
+          ? `Sorry about the trouble finding your ticket. Please try:\n1. Sign in with the **same account** used to book ([Sign in ➔](/login)).\n2. Open [My Tickets ➔](/my-tickets) to see your QR codes.\n3. Check the booking confirmation email.\n\nIf you still can't find it, our staff can verify it for you:\n\n${buildCskhButton('en')}`
+          : `Mình xin lỗi vì bạn gặp khó khăn khi tra cứu vé. Bạn thử giúp mình:\n1. Đăng nhập **đúng tài khoản** đã dùng để đặt vé ([Đăng nhập ➔](/login)).\n2. Mở mục [Vé của tôi ➔](/my-tickets) để xem mã QR.\n3. Kiểm tra email xác nhận đặt vé.\n\nNếu vẫn không thấy vé, nhân viên chăm sóc khách hàng sẽ kiểm tra trực tiếp cho bạn:\n\n${buildCskhButton('vi')}`,
+        movieCard: null,
+        movieCards: [],
+        quickReplies: [],
+        recommendedMovie: '',
+      };
+    }
+
+    // 9.5: Gặp / Chat với nhân viên hỗ trợ (khách chủ động yêu cầu -> luôn hiển thị nút CSKH + link /support)
     if (entities.policySubType === 'LIVE_AGENT') {
       if (handoffTicket?.ticketCode) {
         return {
           reply: isEn
-            ? `D'AVENOR Customer Support has noted your request (Code: **\`${handoffTicket.ticketCode}\`**). Please click the button below to chat directly 1-on-1 with our **CSKH Staff** *(Hotline: **${cinemaHotline}** • Email: **support@davenor.vn**)*:\n\n[🎧 Chat with CSKH Staff ➔](#live-staff-chat)`
-            : `Dạ mình đã ghi nhận yêu cầu kết nối của bạn (Mã phiếu: **\`${handoffTicket.ticketCode}\`**). Bạn vui lòng bấm nút bên dưới để trò chuyện trực tiếp 1-1 với **Nhân viên CSKH ${cinemaName}** nhé *(Hotline: **${cinemaHotline}** • Email: **support@davenor.vn**)*:\n\n[🎧 Nhắn tin với nhân viên CSKH ➔](#live-staff-chat)`,
+            ? `D'AVENOR Customer Support has noted your request (Code: **\`${handoffTicket.ticketCode}\`**). Please click below to chat directly with our staff or open [Support Center ➔](/support) *(Hotline: **${cinemaHotline}** • Email: **support@davenor.vn**)*:\n\n${buildCskhButton('en')}`
+            : `Dạ mình đã ghi nhận yêu cầu kết nối của bạn (Mã phiếu: **\`${handoffTicket.ticketCode}\`**). Bạn bấm nút bên dưới để trò chuyện trực tiếp với **nhân viên chăm sóc khách hàng** hoặc mở [Trung tâm Hỗ trợ ➔](/support) *(Hotline: **${cinemaHotline}** • Email: **support@davenor.vn**)*:\n\n${buildCskhButton('vi')}`,
           movieCard: null,
           movieCards: [],
           quickReplies: [],
@@ -2567,8 +3092,8 @@ export const buildVerifiedDatabaseResponse = ({
 
       return {
         reply: isEn
-          ? `Sure! Please click the button below to switch to direct 1-on-1 chat with **${cinemaName} CSKH Staff** *(Hotline: **${cinemaHotline}** • Email: **support@davenor.vn**)*:\n\n[🎧 Chat with CSKH Staff ➔](#live-staff-chat)`
-          : `Dạ vâng! Bạn vui lòng bấm vào nút bên dưới để chuyển sang trò chuyện trực tiếp 1-1 với **Nhân viên CSKH ${cinemaName}** nhé *(Hotline: **${cinemaHotline}** • Email: **support@davenor.vn**)*:\n\n[🎧 Nhắn tin với nhân viên CSKH ➔](#live-staff-chat)`,
+          ? `Sure! Please click below to chat directly with **${cinemaName}** customer support staff or open [Support Center ➔](/support) *(Hotline: **${cinemaHotline}** • Email: **support@davenor.vn**)*:\n\n${buildCskhButton('en')}`
+          : `Dạ vâng! Bạn bấm nút bên dưới để trò chuyện trực tiếp với **nhân viên chăm sóc khách hàng ${cinemaName}** hoặc mở [Trung tâm Hỗ trợ ➔](/support) *(Hotline: **${cinemaHotline}** • Email: **support@davenor.vn**)*:\n\n${buildCskhButton('vi')}`,
         movieCard: null,
         movieCards: [],
         quickReplies: [],
@@ -2626,9 +3151,28 @@ export const buildVerifiedDatabaseResponse = ({
   // =========================================================================
   // 14. UNKNOWN / CÂU HỎI CHƯA RÕ NGHĨA (Hỏi lại ngắn gọn phần thông tin còn thiếu)
   // =========================================================================
-  if (/\b(ăn\s+gì|đói\s+bụng|muốn\s+ăn|đồ\s+ăn)\b/i.test(lower)) {
+  if (/\b(ăn\s+gì|đói\s+bụng|muốn\s+ăn|đồ\s+ăn|hungry|snacks?|food\s+at\s+cinema)\b/i.test(lower)) {
     return {
-      reply: `Tại **${cinemaName}** có phục vụ các gói **Combo Bắp Rang Bơ và Nước ngọt** tại quầy Concessions. Bạn muốn xem danh sách combo chung hay combo dành cho 2 người ạ?`,
+      reply: isEn
+        ? `At **${cinemaName}**, we serve fresh **Popcorn & Drink Combos** at the Concessions counter. Would you like to see the full combo list or combos for 2 people?`
+        : `Tại **${cinemaName}** có phục vụ các gói **Combo Bắp Rang Bơ và Nước ngọt** tại quầy Concessions. Bạn muốn xem danh sách combo chung hay combo dành cho 2 người ạ?`,
+      movieCard: null,
+      movieCards: [],
+      quickReplies: [],
+      recommendedMovie: '',
+    };
+  }
+
+  const isCinemaBusinessNeedHelp =
+    /\b(vé|đặt\s*vé|thanh\s*toán|hoàn|đổi|lỗi|sự\s*cố|tài\s*khoản|mã\s*vé|rạp|phim|suất|ghế|ticket|book|pay|refund|exchange|error|issue|account|cinema|movie|seat|support)\b/i.test(
+      lower
+    );
+
+  if (isCinemaBusinessNeedHelp) {
+    return {
+      reply: isEn
+        ? `I'm not quite sure what specific details you need yet. Could you clarify the **movie, showtime, or booking issue**? Or if you need further assistance, you can contact our customer support staff:\n\n${buildCskhButton('en')}`
+        : `Mình chưa rõ hết thông tin bạn cần kiểm tra. Bạn có thể nói rõ hơn về **tên phim, suất chiếu hoặc vấn đề đặt vé** không? Nếu cần hỗ trợ thêm, bạn cũng có thể liên hệ trực tiếp với nhân viên chăm sóc khách hàng nhé:\n\n${buildCskhButton('vi')}`,
       movieCard: null,
       movieCards: [],
       quickReplies: [],
@@ -2638,8 +3182,8 @@ export const buildVerifiedDatabaseResponse = ({
 
   return {
     reply: isEn
-      ? `I don't have automated information for that request at **${cinemaName}** yet. You can ask about movies, showtimes, or seats, or click below to chat directly with our **CSKH Staff**:\n\n[🎧 Chat with CSKH Staff ➔](#live-staff-chat)`
-      : `Dạ hiện Trợ lý AI chưa có thông tin tự động cho nội dung này tại **${cinemaName}**. Bạn có thể hỏi cụ thể về phim, lịch chiếu, ghế trống hoặc bấm nút bên dưới để gặp **Nhân viên CSKH** hỗ trợ trực tiếp nhé:\n\n[🎧 Nhắn tin với nhân viên CSKH ➔](#live-staff-chat)`,
+      ? `I'm the AI assistant for **${cinemaName}** — could you clarify what you'd like help with? I can check movies, showtimes, available seats, ticket prices, or your bookings.`
+      : `Mình là trợ lý AI của **${cinemaName}** — bạn có thể nói rõ hơn nội dung cần hỗ trợ không? Mình có thể tra cứu phim, lịch chiếu, ghế trống, giá vé hoặc đơn đặt vé cho bạn nhé!`,
     movieCard: null,
     movieCards: [],
     quickReplies: [],

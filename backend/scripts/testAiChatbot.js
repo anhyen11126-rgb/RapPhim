@@ -383,7 +383,7 @@ const runTests = async () => {
     const tiers = calculateShowtimePrices({ roomName: 'Phòng 02 - 2D Standard', price: 95000 });
     assert.equal(tiers.priceStandard, 95000);
     assert.equal(tiers.priceVip, 115000);
-    assert.equal(tiers.priceSweetbox, 220000);
+    assert.equal(tiers.priceSweetbox, undefined);
 
     const res = await generateChatResponse(
       'Giá vé phim Avatar tối nay bao nhiêu tiền?',
@@ -397,8 +397,19 @@ const runTests = async () => {
     assert.match(res.reply, /115\.000đ/);
     assert.doesNotMatch(res.reply, /45\.000đ/);
     assert.doesNotMatch(res.reply, /50\.000đ/);
+    assert.doesNotMatch(res.reply, /sweetbox.*0đ/i);
+
+    const resSweetbox = await generateChatResponse(
+      'Giá ghế Sweetbox phim Avatar tối nay bao nhiêu?',
+      [],
+      { userName: 'Minh' },
+      { nowDate: NOW_TEST, mockContext: baseContext, skipLog: true }
+    );
+    assert.equal(resSweetbox.intent, INTENTS.TICKET_PRICE);
+    assert.doesNotMatch(resSweetbox.reply, /\b0đ\b/i);
+    assert.match(resSweetbox.reply, /Thường.*VIP/i);
     passed++;
-    console.log('✅ Test 04 PASSED: Giá vé hiển thị đúng theo Database, không bị ép về 45k/50k.');
+    console.log('✅ Test 04 PASSED: Giá vé hiển thị đúng theo Database, không bị ép về 45k/50k và không xuất hiện Sweetbox 0đ.');
   }
 
   // -------------------------------------------------------------------------

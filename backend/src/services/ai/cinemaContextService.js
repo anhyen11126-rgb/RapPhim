@@ -733,6 +733,7 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
             $project: {
               showtimeId: 1,
               type: 1,
+              status: 1,
               isAvailable: {
                 $cond: [
                   {
