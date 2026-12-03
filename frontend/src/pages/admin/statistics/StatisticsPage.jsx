@@ -280,8 +280,7 @@ const StatisticsPage = () => {
   };
 
   const currentRequest = settledKey === requestKey;
-  const finance = currentRequest && financeReport
-    ? (activeTab === 'overview' ? overviewData : revenueData)?.finance : null;
+  const finance = currentRequest && activeTab === 'revenue' ? revenueData?.finance : null;
   const visibleLoading = !catalogReady ? !catalogError : loading || !currentRequest;
   const visibleError = !catalogReady ? catalogError : currentRequest ? loadError : '';
   const currentSortValue = `${filters.sortBy || 'ticketsSold'}:${filters.sortOrder || 'desc'}`;
@@ -360,7 +359,28 @@ const StatisticsPage = () => {
             })}
           </div>
 
-          {financeReport && (
+          {activeTab === 'overview' && (
+            <div className="flex items-center gap-3">
+              <span className="text-xs font-semibold text-slate-400">Nguồn tài chính</span>
+              <div role="group" aria-label="Nguồn tài chính"
+                className="inline-grid grid-cols-2 gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-1">
+                {[
+                  ['VERIFIED', 'Thực tế'],
+                  ['SIMULATED', 'Mô phỏng'],
+                ].map(([mode, label]) => (
+                  <button key={mode} type="button" aria-pressed={financeMode === mode}
+                    onClick={() => setFinanceMode(mode)}
+                    className={`whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)] sm:px-5 ${financeMode === mode
+                      ? 'cinema-action shadow-[0_0_18px_rgba(180,122,255,0.45)]'
+                      : 'text-slate-300 hover:bg-[var(--bg-surface)] hover:text-white'}`}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'revenue' && (
             <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-300">
               Nguồn tài chính
               <select value={financeMode} onChange={event => setFinanceMode(event.target.value)}
