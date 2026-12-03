@@ -3,7 +3,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 const timeOptions = [
   ['today', 'Hôm nay'], ['yesterday', 'Hôm qua'], ['this_week', 'Tuần này'],
   ['7_days', '7 ngày qua'], ['by_month', 'Theo tháng'],
-  ['day', 'Theo ngày'], ['this_year', 'Theo năm'], ['custom', 'Khoảng tùy chỉnh'],
+  ['day', 'Theo ngày'], ['by_quarter', 'Theo quý'], ['this_year', 'Theo năm'], ['custom', 'Khoảng tùy chỉnh'],
 ].map(([value, label]) => ({ value, label }));
 const ROOM_TYPES = ['IMAX Laser', 'Dolby Atmos', 'Gold Class'];
 const showtimeLabel = new Intl.DateTimeFormat('vi-VN', {
@@ -14,7 +14,7 @@ const filterSelect = 'h-full min-w-0 max-w-full cursor-pointer bg-transparent fo
 const yearStep = 'grid h-10 w-9 shrink-0 place-items-center rounded-lg text-2xl text-slate-200 hover:bg-slate-700/50 focus-visible:outline focus-visible:outline-cyan-400';
 const control = 'min-w-0 rounded-lg bg-[var(--bg-surface)] px-2.5 py-1.5 border border-slate-700 text-white focus:border-cyan-400';
 
-const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], showtimes = [], catalogError }) => {
+const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], showtimes = [], catalogError, allowQuarter = false }) => {
   const [picker, setPicker] = useState(null);
   const [customMode, setCustomMode] = useState('custom');
   const [localStart, setLocalStart] = useState(filters.customStart || '');
@@ -31,6 +31,7 @@ const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], showtime
   const formatDay = (date) => date?.split('-').reverse().join('/');
   const periodLabel = {
     by_month: `Tháng ${filters.month}/${selectedYear}`,
+    by_quarter: `Quý ${filters.quarter}/${selectedYear}`,
     this_year: `Năm ${selectedYear}`,
     day: filters.customStart ? formatDay(filters.customStart) : 'Chọn ngày',
     custom: filters.customStart && filters.customEnd
@@ -68,7 +69,7 @@ const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], showtime
       return;
     }
     onChange({ ...filters, timeRange, page: 1 });
-    setPicker(['by_month', 'this_year'].includes(timeRange) ? timeRange : null);
+    setPicker(['by_month', 'by_quarter', 'this_year'].includes(timeRange) ? timeRange : null);
   };
   const setYear = (value) => {
     const year = Number(value);
@@ -95,7 +96,7 @@ const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], showtime
             onChange={(e) => handleTimeRangeChange(e.target.value)}
             className={filterSelect}
           >
-            {timeOptions.map((opt) => (
+            {timeOptions.filter(opt => opt.value !== 'by_quarter' || allowQuarter).map((opt) => (
               <option key={opt.value} value={opt.value} className="bg-[var(--bg-secondary)] text-white py-1">
                 {opt.label}
               </option>
@@ -196,7 +197,7 @@ const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], showtime
       {catalogError && <p role="status" className="text-xs text-amber-300">{catalogError}</p>}
       {picker && (
         <div id={pickerId} className={`absolute left-2 top-full z-40 mt-2 max-w-[calc(100%-1rem)] rounded-2xl border border-slate-700 bg-[var(--bg-secondary)] shadow-lg ${picker === 'by_month' ? 'w-[28rem] space-y-5 p-3 sm:p-5' : 'w-64 space-y-2 p-3 text-xs'}`}>
-          {(picker === 'by_month' || picker === 'this_year') ? (
+          {(['by_month', 'by_quarter', 'this_year'].includes(picker)) ? (
             <>
               <div className={`grid grid-cols-[1fr_auto_1fr] items-center ${picker === 'by_month' ? 'border-b border-slate-700 pb-4' : ''}`}>
                 <button type="button" className={yearStep} aria-label="Năm trước" onClick={() => setYear(selectedYear - 1)}>‹</button>
@@ -217,6 +218,19 @@ const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], showtime
                         setPicker(null);
                         triggerRef.current?.focus();
                       }}>Tháng {month}</button>
+                  ))}
+                </div>
+              )}
+              {picker === 'by_quarter' && (
+                <div className="grid grid-cols-2 gap-2" aria-label="Quý báo cáo">
+                  {[1, 2, 3, 4].map(quarter => (
+                    <button key={quarter} type="button" aria-pressed={filters.quarter === quarter}
+                      className="rounded-lg border border-slate-700 px-3 py-2 aria-pressed:border-cyan-400 aria-pressed:text-cyan-300"
+                      onClick={() => {
+                        onChange({ ...filters, quarter, page: 1 });
+                        setPicker(null);
+                        triggerRef.current?.focus();
+                      }}>Quý {quarter}</button>
                   ))}
                 </div>
               )}

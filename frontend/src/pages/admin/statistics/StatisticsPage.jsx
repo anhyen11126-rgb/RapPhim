@@ -11,6 +11,7 @@ import ShowtimesTab from './tabs/ShowtimesTab';
 import MovieDetailDrawer from './drawers/MovieDetailDrawer';
 import ShowtimeDetailDrawer from './drawers/ShowtimeDetailDrawer';
 import statisticsApi from './services/statisticsApi';
+import { formatExactCurrency } from './utils/statisticsFormatter';
 
 const TABS = [
   { id: 'overview', label: 'Tổng hợp', icon: '📊' },
@@ -50,6 +51,8 @@ const StatisticsPage = () => {
   const [activeTab, setActiveTab] = useState('overview');
   const [efficiency, setEfficiency] = useState('movies');
   const activeReport = activeTab === 'efficiency' ? efficiency : activeTab;
+  const [financeMode, setFinanceMode] = useState('VERIFIED');
+  const financeReport = activeTab !== 'efficiency';
 
   const [filters, setFilters] = useState(() => {
     const parts = new Intl.DateTimeFormat('vi-VN', {
@@ -62,6 +65,7 @@ const StatisticsPage = () => {
     return {
       timeRange: 'by_month',
       month: rawMonth,
+      quarter: Math.ceil(rawMonth / 3),
       year: rawYear,
       customStart: '',
       customEnd: '',
@@ -85,8 +89,8 @@ const StatisticsPage = () => {
   const [catalog, setCatalog] = useState({ movies: [], rooms: [], showtimes: [] });
   const [catalogError, setCatalogError] = useState('');
   const [catalogRevision, setCatalogRevision] = useState(0);
-  const { timeRange, month, year, customStart, customEnd } = filters;
-  const periodKey = JSON.stringify([timeRange, month, year, customStart, customEnd]);
+  const { timeRange, month, quarter, year, customStart, customEnd } = filters;
+  const periodKey = JSON.stringify([timeRange, month, quarter, year, customStart, customEnd]);
   const [loadedPeriod, setLoadedPeriod] = useState('');
   const catalogReady = loadedPeriod === periodKey;
   const moviesList = catalogReady ? catalog.movies : [];
@@ -96,7 +100,7 @@ const StatisticsPage = () => {
   const requestControllerRef = useRef(null);
   const requestSeqRef = useRef(0);
 
-  const requestKey = JSON.stringify([activeReport, filters]);
+  const requestKey = JSON.stringify([activeReport, filters, financeReport ? financeMode : null]);
   const [settledKey, setSettledKey] = useState('');
   const [loadError, setLoadError] = useState('');
   const [retryConnection, setRetryConnection] = useState(false);
@@ -113,7 +117,7 @@ const StatisticsPage = () => {
   useEffect(() => {
     const controller = new AbortController();
     setCatalogError('');
-    statisticsApi.getFilterMovies({ timeRange, month, year, customStart, customEnd }, controller.signal)
+    statisticsApi.getFilterMovies({ timeRange, month, quarter, year, customStart, customEnd }, controller.signal)
       .then(({ data }) => {
         if (controller.signal.aborted) return;
         const next = data.data;
@@ -126,7 +130,7 @@ const StatisticsPage = () => {
         if (!controller.signal.aborted) setCatalogError('Không tải được danh mục phim và phòng trong kỳ.');
       });
     return () => controller.abort();
-  }, [timeRange, month, year, customStart, customEnd, periodKey, catalogRevision]);
+  }, [timeRange, month, quarter, year, customStart, customEnd, periodKey, catalogRevision]);
 
   // 2. Nạp dữ liệu theo Tab và Bộ lọc đang kích hoạt (Chống race-condition bằng requestSeqRef + AbortController)
   const fetchTabData = useCallback(
@@ -149,7 +153,7 @@ const StatisticsPage = () => {
         if (isManualRefresh) setIsRefreshing(true);
         else setLoading(true);
 
-        const currentFilters = { ...filters };
+        const currentFilters = { ...filters, ...(financeReport && { financeMode }) };
 
         const reports = {
           overview: [statisticsApi.getOverview, setOverviewData],
@@ -199,7 +203,7 @@ const StatisticsPage = () => {
         }
       }
     },
-    [activeReport, catalogReady, filters, navigate, requestKey]
+    [activeReport, catalogReady, filters, financeReport, financeMode, navigate, requestKey]
   );
 
   const refreshReports = useCallback(() => {
@@ -249,7 +253,8 @@ const StatisticsPage = () => {
     if (!catalogReady) return;
     try {
       setIsExporting(true);
-      const res = await statisticsApi.exportReport(exportType, filters);
+      const params = { ...filters, ...(['overview', 'revenue'].includes(exportType) && { financeMode }) };
+      const res = await statisticsApi.exportReport(exportType, params);
       const blob = new Blob([res.data], { type: 'text/csv;charset=utf-8;' });
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -275,6 +280,8 @@ const StatisticsPage = () => {
   };
 
   const currentRequest = settledKey === requestKey;
+  const finance = currentRequest && financeReport
+    ? (activeTab === 'overview' ? overviewData : revenueData)?.finance : null;
   const visibleLoading = !catalogReady ? !catalogError : loading || !currentRequest;
   const visibleError = !catalogReady ? catalogError : currentRequest ? loadError : '';
   const currentSortValue = `${filters.sortBy || 'ticketsSold'}:${filters.sortOrder || 'desc'}`;
@@ -296,7 +303,7 @@ const StatisticsPage = () => {
             onRefresh={refreshReports}
             onExport={handleExportReport}
             isRefreshing={isRefreshing}
-            isExporting={isExporting || !catalogReady}
+            isExporting={isExporting || !catalogReady || visibleLoading}
             activeTab={activeTab}
           />
 
@@ -316,13 +323,14 @@ const StatisticsPage = () => {
             onChange={(newFilters) => {
               setSelectedMovieId(null);
               setSelectedShowtimeId(null);
-              setFilters(JSON.stringify([newFilters.timeRange, newFilters.month, newFilters.year, newFilters.customStart, newFilters.customEnd]) === periodKey && catalogReady
+              setFilters(JSON.stringify([newFilters.timeRange, newFilters.month, newFilters.quarter, newFilters.year, newFilters.customStart, newFilters.customEnd]) === periodKey && catalogReady
                 ? normalizeFilters(newFilters, catalog) : newFilters);
             }}
             movies={moviesList}
             rooms={roomsList}
             showtimes={showtimeOptions}
             catalogError={catalogError}
+            allowQuarter={financeReport}
           />
 
           {/* 3. Dãy 3 Tabs điều hướng chính: Tổng hợp, Doanh thu & Chi phí, Hiệu suất */}
@@ -333,7 +341,12 @@ const StatisticsPage = () => {
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setActiveTab(tab.id)}
+                  onClick={() => {
+                    if (tab.id === 'efficiency' && timeRange === 'by_quarter') {
+                      setFilters(current => ({ ...current, timeRange: 'by_month', month: current.quarter * 3 - 2, page: 1 }));
+                    }
+                    setActiveTab(tab.id);
+                  }}
                   className={`flex items-center space-x-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap cursor-pointer ${
                     isActive
                       ? 'cinema-action text-white shadow-lg shadow-violet-700/30 ring-1 ring-[var(--violet)]'
@@ -347,6 +360,35 @@ const StatisticsPage = () => {
             })}
           </div>
 
+          {financeReport && (
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-300">
+              Nguồn tài chính
+              <select value={financeMode} onChange={event => setFinanceMode(event.target.value)}
+                className="rounded-lg border border-slate-700 bg-[var(--bg-secondary)] px-3 py-2 text-white">
+                <option value="VERIFIED">Thực tế · VERIFIED</option>
+                <option value="SIMULATED">Mô phỏng · SIMULATED</option>
+              </select>
+            </label>
+          )}
+
+          {finance && (
+            <div className="grid gap-3 sm:grid-cols-2" aria-label="Đối chiếu tài chính">
+              {[
+                ['Thực tế · VERIFIED', 'Chi phí thực tế', 'Lợi nhuận thực tế', finance.actual],
+                ['Mô phỏng · SIMULATED', 'Chi phí dự kiến', 'Lợi nhuận mô phỏng', finance.simulated],
+              ].map(([source, costLabel, profitLabel, values]) => (
+                <section key={source} aria-label={source} className="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4">
+                  <h3 className="mb-2 text-sm font-bold text-white">{source}</h3>
+                  <dl className="grid grid-cols-3 gap-2 text-xs">
+                    <div><dt className="text-slate-400">Doanh thu</dt><dd>{formatExactCurrency(values.revenue)}</dd></div>
+                    <div><dt className="text-slate-400">{costLabel}</dt><dd>{values.cost == null ? 'Chưa ghi nhận' : formatExactCurrency(values.cost)}</dd></div>
+                    <div><dt className="text-slate-400">{profitLabel}</dt><dd>{values.profit == null ? 'Chưa xác định' : formatExactCurrency(values.profit)}</dd></div>
+                  </dl>
+                </section>
+              ))}
+            </div>
+          )}
+
           {/* 4. Nội dung chi tiết của Tab đang chọn */}
           <div className="min-w-0 transition-all duration-300">
             {activeTab === 'overview' && (
@@ -358,16 +400,19 @@ const StatisticsPage = () => {
                 onSelectMovie={(id) => setSelectedMovieId(id)}
                 onSelectShowtime={(id) => setSelectedShowtimeId(id)}
                 onOpenExpenseManager={() => setActiveTab('revenue')}
+                financeMode={financeMode}
               />
             )}
 
             {activeTab === 'revenue' && (
               <RevenueTab
+                key={financeMode}
                 data={currentRequest ? revenueData : null}
                 loading={visibleLoading}
                 error={visibleError}
                 onRetry={refreshReports}
                 filters={filters}
+                financeMode={financeMode}
                 moviesList={moviesList}
                 roomsList={roomsList}
                 refreshRevision={catalogRevision}

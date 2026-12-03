@@ -38,6 +38,7 @@ const getShortRoomTypeLabel = (roomType = '') => {
 };
 
 const OverviewTab = ({
+  financeMode,
   data,
   loading,
   error,
@@ -86,6 +87,8 @@ const OverviewTab = ({
   );
   const upcomingShowtimes = data?.upcomingShowtimes || [];
   const revenueSplit = data?.revenueSplitByPaymentStatus || {};
+  const planned = financeMode === 'SIMULATED';
+  const expenseLabel = planned ? 'Chi phí dự kiến' : 'Chi phí thực tế';
 
   const physicalRoomsCount = cinemaCapacity.physicalRoomsCount ?? occupancy.roomCount ?? 0;
   const totalPhysicalSeats = cinemaCapacity.totalPhysicalSeats ?? occupancy.totalPhysicalSeats ?? 0;
@@ -134,14 +137,14 @@ const OverviewTab = ({
               <span>
                 Đã xác minh (VERIFIED):{' '}
                 <strong className="text-emerald-400">
-                  {data.paymentCounts.VERIFIED ?? 0} đơn ({revenueSplit.verifiedRevenueFormatted || '0 ₫'})
+                  {data.paymentCounts.VERIFIED ?? 0} đơn ({data.finance ? formatExactCurrency(data.finance.actual.revenue) : revenueSplit.verifiedRevenueFormatted || '0 ₫'})
                 </strong>
               </span>
               <span>·</span>
               <span>
                 Mô phỏng (SIMULATED):{' '}
                 <strong className="text-purple-300">
-                  {data.paymentCounts.SIMULATED ?? 0} đơn ({revenueSplit.simulatedRevenueFormatted || kpis.netRevenue?.exactFormatted || '0 ₫'})
+                  {data.paymentCounts.SIMULATED ?? 0} đơn ({data.finance ? formatExactCurrency(data.finance.simulated.revenue) : revenueSplit.simulatedRevenueFormatted || '0 ₫'})
                 </strong>
               </span>
             </div>
@@ -169,7 +172,7 @@ const OverviewTab = ({
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
         {/* KPI 1: Doanh Thu Thuần */}
         <StatisticCard
-          title={kpis.netRevenue?.title || 'Doanh thu thuần'}
+          title={planned ? 'Doanh thu mô phỏng' : 'Doanh thu đã xác minh'}
           value={kpis.netRevenue?.formatted || '0 ₫'}
           valueTitle={kpis.netRevenue?.value == null ? undefined : formatExactCurrency(kpis.netRevenue.value)}
           exactValue={
@@ -244,17 +247,17 @@ const OverviewTab = ({
 
         {/* KPI 5: Tổng Chi Phí */}
         <StatisticCard
-          title={kpis.totalExpenses?.title || 'Tổng chi phí'}
+          title={expenseLabel}
           value={kpis.totalExpenses?.hasExpenseData ? kpis.totalExpenses.formatted : 'Chưa ghi nhận'}
           valueTitle={kpis.totalExpenses?.value == null ? undefined : formatExactCurrency(kpis.totalExpenses.value)}
           exactValue={
             kpis.totalExpenses?.hasExpenseData
-              ? `${kpis.totalExpenses.expenseRecordsCount} chứng từ (${kpis.totalExpenses.exactFormatted})`
+              ? `${kpis.totalExpenses.expenseRecordsCount} ${planned ? 'khoản dự kiến' : 'chứng từ'} (${kpis.totalExpenses.exactFormatted})`
               : 'Chưa ghi nhận chi phí trong kỳ'
           }
           growth={kpis.totalExpenses?.growth}
           subtitle={!kpis.totalExpenses?.hasExpenseData ? 'Bấm Tab Doanh thu & Chi phí để nhập' : undefined}
-          tooltip={kpis.totalExpenses?.tooltip}
+          tooltip={planned ? 'Tổng khoản chi dự kiến đã cấu hình trong kỳ.' : kpis.totalExpenses?.tooltip}
           loading={loading}
           icon="📉"
           iconBg="bg-rose-500/10 text-rose-400"
@@ -262,8 +265,8 @@ const OverviewTab = ({
 
         {/* KPI 6: Lợi Nhuận Rạp */}
         <StatisticCard
-          title={'Lợi nhuận theo chi phí đã ghi nhận'}
-          value={kpis.profit?.formatted || 'Chưa đủ dữ liệu'}
+          title={planned ? 'Lợi nhuận mô phỏng' : 'Lợi nhuận thực tế'}
+          value={kpis.profit?.value == null ? 'Chưa xác định' : kpis.profit.formatted}
           valueTitle={kpis.profit?.value == null ? undefined : formatExactCurrency(kpis.profit.value)}
           exactValue={kpis.profit?.exactFormatted || ''}
           growth={kpis.profit?.growth}
@@ -273,7 +276,7 @@ const OverviewTab = ({
               ? `${kpis.profit.statusLabel} • Biên LN: ${kpis.profit.margin}%`
               : kpis.profit?.statusLabel || 'Chưa đủ dữ liệu tính lợi nhuận'
           }
-          tooltip={kpis.profit?.tooltip}
+          tooltip={planned ? 'Doanh thu SIMULATED trừ chi phí dự kiến trong kỳ.' : kpis.profit?.tooltip}
           loading={loading}
           icon={kpis.profit?.status === 'LOSS' ? '⚠️' : '💰'}
           iconBg={
@@ -386,15 +389,11 @@ const OverviewTab = ({
             </span>
           </div>
 
-          <p className="text-xs text-slate-300 flex flex-wrap gap-x-3 gap-y-1">
-            <span>Xác minh: {formatExactCurrency(data?.revenueSplitByPaymentStatus?.verifiedRevenue)}</span>
-            <span>Mô phỏng: {formatExactCurrency(data?.revenueSplitByPaymentStatus?.simulatedRevenue)}</span>
-            <span>Tổng hợp lệ: {formatExactCurrency(kpis.netRevenue?.value)}</span>
-          </p>
           {kpis.netRevenue?.revenueSplitWarning && <p role="status" className="text-xs text-amber-300">
             Chưa phân loại {formatExactCurrency(kpis.netRevenue.unclassifiedRevenue)} do thiếu chi tiết giá giao dịch.
           </p>}
-          <RevenueChart data={data?.revenueChartData || []} loading={loading} showExpenseOverlay={true} />
+          <RevenueChart data={data?.revenueChartData || []} loading={loading} showExpenseOverlay
+            financeMode={financeMode} expenseLabel={expenseLabel} />
         </div>
 
         {/* Cột phải (5 cols): Tỷ lệ bán vé trung bình & công suất phòng chiếu */}

@@ -139,9 +139,9 @@ const hasValue = (amount) => typeof amount === 'number' && Number.isFinite(amoun
 const formatAmount = (amount) => hasValue(amount) ? formatExactCurrency(amount) : 'Chưa có dữ liệu';
 
 const hasExpensePoint = (day) =>
-  day.status !== 'FUTURE' && (day.hasExpenseData ?? day.expense != null);
+  day.hasExpenseData ?? (day.status !== 'FUTURE' && day.expense != null);
 
-const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }) => {
+const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false, financeMode, expenseLabel = 'Chi phí đã ghi nhận' }) => {
   const [hoverIndex, setHoverIndex] = useState(null);
   const [width, setWidth] = useState(0);
   const [firstDay, setFirstDay] = useState(null);
@@ -151,7 +151,8 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
   const viewportRef = useRef(null);
   const dragRef = useRef(null);
   const gradientId = useId();
-  const isFuturePeriod = data.length > 0 && data.every((day) => day.status === 'FUTURE');
+  const isFuturePeriod = data.length > 0 && data.every((day) =>
+    day.status === 'FUTURE' && !(showExpenseOverlay && hasExpensePoint(day)));
   const showChart = !loading && data.length > 0 && !isFuturePeriod;
   const visibleCount = Math.max(4, Math.floor((Math.min(width || 600, 760) - 60) / (chartStyle === 'bar' ? 47 : 35)));
   const maxStart = Math.max(0, data.length - visibleCount);
@@ -253,7 +254,7 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
     day.status !== 'FUTURE' && hasValue(day[field])
       ? { x: getX(index), y: getY(day[field]) }
       : null);
-  const byPayment = seriesMode === 'payment';
+  const byPayment = !financeMode && seriesMode === 'payment';
   const ticketPoints = getPoints(byPayment ? 'verifiedRevenue' : 'ticketRevenue');
   const comboPoints = getPoints(byPayment ? 'simulatedRevenue' : 'concessionRevenue');
   const ticket = buildSeries(ticketPoints, BASE_Y);
@@ -299,11 +300,11 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
   return (
     <div className="space-y-1 select-none" data-expense-overlay={showExpenseOverlay ? 'true' : 'false'}>
       <div className="flex flex-wrap justify-end gap-2 text-xs text-slate-300">
-        <select aria-label="Nhóm doanh thu" value={seriesMode} onChange={event => setSeriesMode(event.target.value)}
+        {!financeMode && <select aria-label="Nhóm doanh thu" value={seriesMode} onChange={event => setSeriesMode(event.target.value)}
           className="mr-auto rounded-md border border-slate-700 bg-[var(--bg-secondary)] px-2 py-1">
           <option value="category">Vé / Combo</option>
           <option value="payment">Xác minh / Mô phỏng</option>
-        </select>
+        </select>}
         <button type="button" aria-pressed={chartStyle === 'line'} onClick={() => setChartStyle('line')}>Đường</button>
         <button type="button" aria-pressed={chartStyle === 'bar'} onClick={() => setChartStyle('bar')}>Cột</button>
       </div>
@@ -509,7 +510,15 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
             <div className="font-bold text-purple-300 border-b border-slate-800 pb-1 flex items-center justify-between">
               <span>Ngày: {dayKey(hoveredItem)}</span>
             </div>
-            {hoveredItem.status === 'FUTURE' ? <p>Ngày chưa đến</p> : (
+            {hoveredItem.status === 'FUTURE' ? (
+              <div>
+                <p>Ngày chưa đến</p>
+                {showExpenseOverlay && hasExpensePoint(hoveredItem) && <>
+                  <p>{expenseLabel}: {formatExactCurrency(hoveredItem.expense)}</p>
+                  <p>Lợi nhuận: {formatAmount(hoveredItem.profit)}</p>
+                </>}
+              </div>
+            ) : (
             <div className="space-y-1 text-[11px]">
               <div className="flex items-center justify-between gap-4">
                 <span className="text-slate-300 flex items-center gap-1.5">
@@ -536,13 +545,13 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
                 </strong>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-0.5 text-slate-400">
-                <span>Đã xác minh: <strong className="text-white">{formatAmount(hoveredItem.verifiedRevenue)}</strong></span>
-                <span>Mô phỏng: <strong className="text-white">{formatAmount(hoveredItem.simulatedRevenue)}</strong></span>
+                {(!financeMode || financeMode === 'VERIFIED') && <span>Đã xác minh: <strong className="text-white">{formatAmount(hoveredItem.verifiedRevenue)}</strong></span>}
+                {(!financeMode || financeMode === 'SIMULATED') && <span>Mô phỏng: <strong className="text-white">{formatAmount(hoveredItem.simulatedRevenue)}</strong></span>}
                 {hoveredItem.unclassifiedRevenue > 0 && <span>Chưa phân loại: <strong className="text-white">{formatAmount(hoveredItem.unclassifiedRevenue)}</strong></span>}
-                {showExpenseOverlay && <span>Chi phí: <strong className="text-white">
-                  {hasExpensePoint(hoveredItem) ? formatExactCurrency(hoveredItem.expense) : 'Chưa ghi nhận chứng từ'}
+                {showExpenseOverlay && <span>{expenseLabel}: <strong className="text-white">
+                  {hasExpensePoint(hoveredItem) ? formatExactCurrency(hoveredItem.expense) : 'Chưa ghi nhận'}
                 </strong></span>}
-                {showExpenseOverlay && <span>Lợi nhuận: <strong className="text-white">{formatAmount(hoveredItem.profit)}</strong></span>}
+                {showExpenseOverlay && <span>Lợi nhuận: <strong className="text-white">{hasValue(hoveredItem.profit) ? formatAmount(hoveredItem.profit) : 'Chưa xác định'}</strong></span>}
                 <span>Số vé đã bán: <strong className="text-cyan-300">{hasValue(hoveredItem.tickets) ? `${formatNumber(hoveredItem.tickets)} vé` : '—'}</strong></span>
                 <span>Số đơn hợp lệ: <strong className="text-white">{hasValue(hoveredItem.orders) ? `${formatNumber(hoveredItem.orders)} đơn` : '—'}</strong></span>
               </div>
@@ -579,7 +588,7 @@ const RevenueChart = ({ data = [], loading = false, showExpenseOverlay = false }
           </span>
         </div>
         {showExpenseOverlay && data.some(hasExpensePoint) &&
-          <span className="text-slate-300">▪ Chi phí đã ghi nhận</span>}
+          <span className="text-slate-300">▪ {expenseLabel}</span>}
         <span className="text-[11px] text-slate-500">
           Tổng kỳ {formatAmount(totals.net)} · Xác minh {formatAmount(totals.verified)} · Mô phỏng {formatAmount(totals.simulated)}
         </span>

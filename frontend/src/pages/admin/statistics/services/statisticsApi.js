@@ -35,9 +35,9 @@ export const statisticsApi = {
 
   // 8. Quản lý chi phí rạp & phim (Expense CRUD)
   getExpenses: (params = {}, signal) => api.get('/admin/statistics/expenses', { params, signal }),
-  createExpense: (data) => api.post('/admin/statistics/expenses', data),
-  updateExpense: (id, data) => api.put(`/admin/statistics/expenses/${id}`, data),
-  deleteExpense: (id) => api.delete(`/admin/statistics/expenses/${id}`),
+  createExpense: (data, basis) => api.post('/admin/statistics/expenses', data, { params: { basis } }),
+  updateExpense: (id, data, basis) => api.put(`/admin/statistics/expenses/${id}`, data, { params: { basis } }),
+  deleteExpense: (id, basis) => api.delete(`/admin/statistics/expenses/${id}`, { params: { basis } }),
 
   // 9. Danh mục hỗ trợ lọc theo kỳ báo cáo (Chỉ lấy các phim có hoạt động thực tế trong kỳ & phạm vi phòng)
   getFilterMovies: (params = {}, signal) =>

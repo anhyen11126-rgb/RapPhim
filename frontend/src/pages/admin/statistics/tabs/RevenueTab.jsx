@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import StatisticCard from '../components/StatisticCard';
 import RevenueChart from '../components/RevenueChart';
+import { cinemaDate } from '../../../../utils/cinemaCalendar';
 import statisticsApi from '../services/statisticsApi';
 import { formatCurrency, formatNumber, formatPercent } from '../utils/statisticsFormatter';
 
@@ -39,6 +40,7 @@ const RevenueTab = ({
   error,
   onRetry,
   filters,
+  financeMode,
   moviesList = [],
   roomsList = [],
   refreshRevision,
@@ -46,6 +48,9 @@ const RevenueTab = ({
   onExpenseMutated,
 }) => {
   const [tableMode, setTableMode] = useState('movies'); // 'movies' | 'expenses' | 'monthly' | 'daily'
+  const planned = financeMode === 'SIMULATED';
+  const basis = planned ? 'PLANNED' : 'ACTUAL';
+  const expenseLabel = planned ? 'Chi phí dự kiến' : 'Chi phí thực tế';
   const [searchTerm, setSearchTerm] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 10;
@@ -85,7 +90,7 @@ const RevenueTab = ({
     setExpenseError('');
     setLoadingExpenses(true);
     try {
-      const response = await statisticsApi.getExpenses({ ...filters, limit: 100 }, controller.signal);
+      const response = await statisticsApi.getExpenses({ ...filters, basis, limit: 100 }, controller.signal);
       if (controller.signal.aborted) return;
       if (!Array.isArray(response.data?.data?.items)) throw new Error('Thiếu dữ liệu chứng từ');
       setExpensesList(response.data.data.items);
@@ -94,7 +99,7 @@ const RevenueTab = ({
     } finally {
       if (!controller.signal.aborted) setLoadingExpenses(false);
     }
-  }, [filters]);
+  }, [filters, basis]);
 
   useEffect(() => {
     setExpensesList([]);
@@ -105,10 +110,15 @@ const RevenueTab = ({
   // Xử lý mở Modal thêm / sửa chi phí
   const handleOpenAddExpense = () => {
     setEditingExpense(null);
-    const defaultDate =
-      filters?.timeRange === 'by_month' && filters?.year && filters?.month
-        ? `${filters.year}-${String(filters.month).padStart(2, '0')}-15`
-        : new Date().toISOString().slice(0, 10);
+    const today = cinemaDate();
+    const thisMonth = Number(today.slice(5, 7));
+    const thisYear = Number(today.slice(0, 4));
+    const month = { by_month: filters?.month, by_quarter: filters?.quarter * 3 - 2, this_year: 1 }[filters?.timeRange];
+    const lengths = { by_month: 1, by_quarter: 3, this_year: 12 };
+    const span = lengths[filters?.timeRange];
+    const inSelectedPeriod = filters?.year === thisYear && thisMonth >= month && thisMonth < month + span;
+    const defaultDate = filters?.timeRange === 'custom' ? filters.customStart
+      : month && filters?.year && !inSelectedPeriod ? `${filters.year}-${String(month).padStart(2, '0')}-01` : today;
     setExpenseForm({
       title: '',
       type: 'MOVIE_LICENSE',
@@ -116,8 +126,8 @@ const RevenueTab = ({
       movieId: filters?.movieId && filters.movieId !== 'ALL' ? filters.movieId : '',
       roomId: filters?.roomId && filters.roomId !== 'ALL' ? filters.roomId : '',
       date: defaultDate,
-      month: filters?.month || 11,
-      year: filters?.year || new Date().getFullYear(),
+      month: Number(defaultDate.slice(5, 7)),
+      year: Number(defaultDate.slice(0, 4)),
       notes: '',
     });
     setShowExpenseModal(true);
@@ -131,7 +141,7 @@ const RevenueTab = ({
       amount: item.amount,
       movieId: item.movieId?._id || item.movieId || '',
       roomId: item.roomId?._id || item.roomId || '',
-      date: item.date ? new Date(item.date).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10),
+      date: cinemaDate(item.date) || cinemaDate(),
       month: item.month || filters?.month || 11,
       year: item.year || filters?.year || new Date().getFullYear(),
       notes: item.notes || '',
@@ -152,10 +162,10 @@ const RevenueTab = ({
         amount: Number(expenseForm.amount),
       };
       if (editingExpense) {
-        await statisticsApi.updateExpense(editingExpense._id || editingExpense.id, payload);
+        await statisticsApi.updateExpense(editingExpense._id || editingExpense.id, payload, basis);
         setExpenseFeedback('✓ Cập nhật khoản chi thành công! Số liệu lợi nhuận đã được tính lại.');
       } else {
-        await statisticsApi.createExpense(payload);
+        await statisticsApi.createExpense(payload, basis);
         setExpenseFeedback('✓ Thêm mới khoản chi thành công! Số liệu lợi nhuận đã được tính lại.');
       }
       setShowExpenseModal(false);
@@ -173,7 +183,7 @@ const RevenueTab = ({
   const handleDeleteExpense = async (id) => {
     if (!window.confirm('Bạn có chắc chắn muốn xóa khoản chi phí này?')) return;
     try {
-      await statisticsApi.deleteExpense(id);
+      await statisticsApi.deleteExpense(id, basis);
       setExpenseFeedback('✓ Đã xóa khoản chi thành công! Báo cáo lợi nhuận đã được cập nhật.');
       await fetchExpensesData();
       if (onExpenseMutated) onExpenseMutated();
@@ -308,7 +318,7 @@ const RevenueTab = ({
               ⚠️ Chưa đủ dữ liệu tính lợi nhuận trong kỳ {data.timeRangeLabel}
             </strong>
             <span className="text-slate-300">
-              Chưa có chứng từ chi phí trong phạm vi báo cáo này.
+              {expenseLabel} chưa ghi nhận trong phạm vi báo cáo này.
             </span>
           </div>
           <button
@@ -316,7 +326,7 @@ const RevenueTab = ({
             onClick={handleOpenAddExpense}
             className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs shrink-0 cursor-pointer shadow"
           >
-            + Nhập chi phí ngay
+            {planned ? '+ Cấu hình chi phí dự kiến' : '+ Nhập chi phí ngay'}
           </button>
         </div>
       )}
@@ -324,23 +334,23 @@ const RevenueTab = ({
       {/* 1. DÃY 6 CHỈ SỐ TÀI CHÍNH TOÀN DIỆN (DOANH THU - CHI PHÍ - LỢI NHUẬN) */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5 sm:gap-4">
         <StatisticCard
-          title="Doanh Thu Thuần"
+          title={planned ? 'Doanh thu mô phỏng' : 'Doanh thu đã xác minh'}
           value={keepCurrencyUnit(metrics.netFormatted) || '0 đ'}
           exactValue={`Trước chiết khấu: ${metrics.grossFormatted || '0 đ'}`}
-          tooltip="Doanh thu thuần hợp lệ = Tổng tiền thanh toán thành công (Vé + Bắp nước - Voucher)"
+          tooltip="Tổng tiền đơn PAID của nguồn đã chọn, sau chiết khấu. Hoàn tiền được trình bày riêng."
           loading={loading}
           icon="💳"
           iconBg="bg-emerald-500/10 text-emerald-400"
         />
 
         <StatisticCard
-          title="Tổng Chi Phí"
-          value={metrics.hasExpenseData ? keepCurrencyUnit(metrics.expensesFormatted) || '0 đ' : '—'}
+          title={expenseLabel}
+          value={metrics.hasExpenseData ? keepCurrencyUnit(metrics.expensesFormatted) || '0 đ' : 'Chưa ghi nhận'}
           exactValue={
             metrics.hasExpenseData
-              ? metrics.totalExpenses === 0 ? 'Đã ghi nhận chứng từ chi phí 0đ'
+              ? metrics.totalExpenses === 0 ? 'Đã ghi nhận khoản chi 0đ'
                 : `Trực tiếp phim: ${formatCurrency(metrics.directMovieExpenses || 0)} | Vận hành: ${formatCurrency(metrics.sharedOperationalExpenses || 0)}`
-              : 'Chưa có chứng từ chi phí'
+              : 'Chưa có khoản chi trong kỳ'
           }
           tooltip="Tổng chi phí trực tiếp (bản quyền phim, marketing) + chi phí vận hành rạp (điện nước, nhân sự, bảo trì)"
           loading={loading}
@@ -349,8 +359,8 @@ const RevenueTab = ({
         />
 
         <StatisticCard
-          title="Lợi nhuận tạm tính"
-          value={keepCurrencyUnit(metrics.profitFormatted)}
+          title={planned ? 'Lợi nhuận mô phỏng' : 'Lợi nhuận thực tế'}
+          value={metrics.profit == null ? 'Chưa xác định' : keepCurrencyUnit(metrics.profitFormatted)}
           valueColor={
             !metrics.hasExpenseData
               ? 'text-amber-300'
@@ -361,7 +371,7 @@ const RevenueTab = ({
           subtitle={
             `${metrics.profitStatusLabel} • Biên LN: ${metrics.profitMargin == null ? '—' : `${metrics.profitMargin}%`} • ROI: ${metrics.roi == null ? '—' : `${metrics.roi}%`}`
           }
-          tooltip="Lợi nhuận = Doanh thu thuần trừ chi phí đã ghi nhận. Số liệu có thể thay đổi nếu kỳ còn thiếu chứng từ."
+          tooltip={planned ? 'Doanh thu SIMULATED trừ chi phí dự kiến trong kỳ.' : 'Doanh thu VERIFIED trừ chi phí thực tế đã ghi nhận.'}
           loading={loading}
           icon={metrics.profitStatus === 'LOSS' ? '⚠️' : '💰'}
           iconBg={metrics.profitStatus === 'LOSS' ? 'bg-rose-500/10 text-rose-400' : 'bg-emerald-500/10 text-emerald-400'}
@@ -400,19 +410,18 @@ const RevenueTab = ({
 
       {!loading && data && (
         <div className="grid gap-2 rounded-2xl border border-slate-700 bg-[var(--bg-secondary)] p-4 text-xs text-slate-300 sm:grid-cols-2">
-          <span>Doanh thu xác minh: {formatCurrency(metrics.verifiedRevenue)}</span>
-          <span>Doanh thu mô phỏng: {formatCurrency(metrics.simulatedRevenue)}</span>
-          <span>Hoàn xác minh: {formatCurrency(metrics.verifiedRefundedAmount)}</span>
-          <span>Hoàn mô phỏng: {formatCurrency(metrics.simulatedRefundedAmount)}</span>
+          <span>{planned ? 'Hoàn mô phỏng' : 'Hoàn xác minh'}: {formatCurrency(metrics.refundedAmount)}</span>
           <span>Chờ hoàn: {formatCurrency(metrics.pendingRefundAmount)}</span>
           <span>Giá trị đơn đã hủy: {formatCurrency(metrics.cancelledAmount)}</span>
           {metrics.missingRefundAmountCount > 0 && <p role="status" className="sm:col-span-2 text-amber-300">
             {metrics.missingRefundAmountCount} đơn có trạng thái hoàn hoặc chờ hoàn nhưng thiếu số tiền xác định. Các tổng chỉ gồm khoản có số tiền ghi nhận.
           </p>}
           {metrics.refundDateKnown === false && <p className="sm:col-span-2 text-slate-400">Tiền hoàn thống kê theo nhóm đơn tạo trong kỳ.</p>}
-          <span>Chi phí trực tiếp phim và phòng: {formatCurrency(metrics.directMovieExpenses + metrics.directRoomExpenses)}</span>
-          <span>Chi phí chung đã phân bổ: {formatCurrency(metrics.sharedOperationalExpenses - (metrics.unallocatedSharedExpenses ?? 0))}</span>
-          <span>Chi phí chưa phân bổ: {formatCurrency(metrics.unallocatedExpenses)}</span>
+          {metrics.hasExpenseData && <>
+            <span>Chi phí trực tiếp phim và phòng: {formatCurrency(metrics.directMovieExpenses + metrics.directRoomExpenses)}</span>
+            <span>Chi phí chung đã phân bổ: {formatCurrency(metrics.sharedOperationalExpenses - (metrics.unallocatedSharedExpenses ?? 0))}</span>
+            <span>Chi phí chưa phân bổ: {formatCurrency(metrics.unallocatedExpenses)}</span>
+          </>}
           {metrics.revenueSplitWarning && <p role="status" className="sm:col-span-2 text-amber-300">Chưa phân loại {formatCurrency(metrics.unclassifiedRevenue)} do thiếu chi tiết giá giao dịch.</p>}
         </div>
       )}
@@ -433,7 +442,7 @@ const RevenueTab = ({
             onClick={handleOpenAddExpense}
             className="px-3.5 py-1.5 rounded-xl cinema-action text-white text-xs font-bold shadow cursor-pointer"
           >
-            + Thêm khoản chi phí
+            {planned ? '+ Thêm khoản dự kiến' : '+ Thêm khoản chi phí'}
           </button>
         </div>
 
@@ -441,10 +450,11 @@ const RevenueTab = ({
           {data.missingSeatShowtimesCount} suất thiếu dữ liệu ghế.
         </p>}
         {!loading && data && <p className="text-xs text-slate-400">
-          {metrics.hasExpenseData ? 'Chi phí đánh dấu tại ngày có chứng từ.' : 'Chưa ghi nhận chi phí trong kỳ.'}
-          {' '}Trục ngày hiển thị đến hôm nay hoặc ngày kết thúc kỳ.
+          {metrics.hasExpenseData ? `${expenseLabel} được đánh dấu theo ngày đã nhập.` : 'Chưa ghi nhận chi phí trong kỳ.'}
+          {' '}Doanh thu được ghi nhận đến thời điểm hiện tại.
         </p>}
-        <RevenueChart data={data?.revenueChartData || []} loading={loading} showExpenseOverlay={true} />
+        <RevenueChart data={data?.revenueChartData || []} loading={loading} showExpenseOverlay
+          financeMode={financeMode} expenseLabel={expenseLabel} />
       </div>
 
       {/* 3. CƠ CẤU CHI PHÍ THỰC TẾ & CƠ CẤU DOANH THU */}
@@ -454,13 +464,15 @@ const RevenueTab = ({
           <div className="flex items-center justify-between border-b border-[var(--border-default)]/80 pb-3">
             <div>
               <h3 className="text-base font-bold text-white">Cơ Cấu Chi Phí Hoạt Động Rạp</h3>
-              <p className="text-xs text-slate-400">Phân bổ các danh mục chi phí thực tế trong kỳ</p>
+              <p className="text-xs text-slate-400">{expenseLabel} theo danh mục trong kỳ</p>
             </div>
-            <span className="text-xs font-semibold text-rose-400">{keepCurrencyUnit(metrics.expensesFormatted) || '0 đ'}</span>
+            <span className="text-xs font-semibold text-rose-400">
+              {metrics.hasExpenseData ? keepCurrencyUnit(metrics.expensesFormatted) : 'Chưa ghi nhận'}
+            </span>
           </div>
 
           <div className="space-y-3">
-            {expensesByCategory.map((cat) => (
+            {metrics.hasExpenseData && expensesByCategory.map((cat) => (
               <div key={cat.type} className="space-y-1">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-slate-300">
@@ -584,7 +596,7 @@ const RevenueTab = ({
                   tableMode === 'expenses' ? 'cinema-action text-white shadow-sm' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                Quản lý chi phí ({expensesList.length})
+                {expenseLabel} ({expensesList.length})
               </button>
               <button
                 type="button"
@@ -810,7 +822,7 @@ const RevenueTab = ({
                 ) : (
                   <tr>
                     <td colSpan="8" className="py-12 text-center text-slate-500">
-                      Chưa có khoản chi phí nào được ghi nhận trong kỳ. Hãy bấm "+ Thêm chi phí" để nhập chi phí bản quyền hoặc vận hành.
+                      {expenseLabel} chưa ghi nhận trong kỳ.
                     </td>
                   </tr>
                 )}
@@ -909,7 +921,7 @@ const RevenueTab = ({
                       <td className="py-3.5 px-4 text-right text-slate-300">{formatCurrency(r.ticketRev)}</td>
                       <td className="py-3.5 px-4 text-right text-amber-400">{formatCurrency(r.concessionRev)}</td>
                       <td className="py-3.5 px-4 text-right font-bold text-slate-200">{formatCurrency(r.netRev)}</td>
-                      <td className="py-3.5 px-4 text-right text-rose-400">{formatCurrency(r.expense || 0)}</td>
+                      <td className="py-3.5 px-4 text-right text-rose-400">{r.hasExpenseData ? formatCurrency(r.expense) : 'Chưa ghi nhận'}</td>
                       <td
                         className={`py-3.5 px-4 text-right font-black ${
                           (r.profit || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'
@@ -977,7 +989,7 @@ const RevenueTab = ({
           <div className="bg-[var(--bg-secondary)] border border-[var(--border-default)] rounded-3xl p-6 sm:p-7 max-w-lg w-full space-y-4 shadow-2xl text-slate-200">
             <div className="flex items-center justify-between border-b border-[var(--border-default)] pb-3">
               <h3 className="text-base font-bold text-white">
-                {editingExpense ? 'Chỉnh Sửa Khoản Chi Phí' : 'Thêm Khoản Chi Phí Mới'}
+                {editingExpense ? `Sửa ${expenseLabel.toLowerCase()}` : `Thêm ${expenseLabel.toLowerCase()}`}
               </h3>
               <button
                 type="button"
@@ -1067,7 +1079,7 @@ const RevenueTab = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="text-slate-400 font-semibold block mb-1">Ngày chi *</label>
+                  <label className="text-slate-400 font-semibold block mb-1">{planned ? 'Ngày dự kiến' : 'Ngày chi'} *</label>
                   <input
                     type="date"
                     required
