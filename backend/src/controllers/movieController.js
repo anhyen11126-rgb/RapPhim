@@ -1,4 +1,4 @@
-import { hasCompletedReviewAttendance, hasReviewCheckIn, REVIEW_TICKET_FILTER, isPublicReview, isVerifiedRating, summarizeMovieReviews, summarizeReviews, verifyMovieReviewAttendance } from '../services/reviewSummary.js';
+import { hasEndedReviewShowtime, REVIEW_TICKET_FILTER, isPublicReview, isVerifiedRating, summarizeMovieReviews, summarizeReviews, verifyMovieReviewAttendance } from '../services/reviewSummary.js';
 import mongoose from 'mongoose';
 import { bookingOpenTime, getBookingPolicy, businessDate, getEffectiveReleaseDate, getMovieReleaseStatus, nextBusinessMonth, isMovieInReleaseWindow, isMoviePublic, startsAfterPublicMonth, isBeforeSalesWindow } from '../services/bookingPolicy.js';
 import Movie from '../models/Movie.js';
@@ -35,7 +35,7 @@ export const resolveMovieStatsAndReviews = async (movie, showtimes = [], current
 export const resolveViewerMovieEligibility = async (movieId, userId, reviews = [], duration, now = new Date()) => {
   if (!userId) {
     return {
-      isLoggedIn: false, hasBookedTicket: false, hasCheckedInTicket: false, hasWatchedMovie: false,
+      isLoggedIn: false, hasBookedTicket: false, hasWatchedMovie: false,
       canComment: false, canRate: false, ratingRestriction: 'SIGN_IN_REQUIRED',
       existingRatingReviewId: null, existingRating: null,
     };
@@ -43,7 +43,7 @@ export const resolveViewerMovieEligibility = async (movieId, userId, reviews = [
   const bookings = await Booking.find({
     userId, ...REVIEW_TICKET_FILTER,
     $or: [{ movieId }, { movieId: null }],
-  }).select('showtimeId isCheckedIn checkedInAt').lean();
+  }).select('showtimeId').lean();
   const slots = bookings.length ? await Showtime.find({
     _id: { $in: bookings.map(ticket => ticket.showtimeId) },
     movieId, cancelledAt: null, lifecycleStatus: { $ne: 'CANCELLED' },
@@ -51,16 +51,15 @@ export const resolveViewerMovieEligibility = async (movieId, userId, reviews = [
   const byId = new Map(slots.map(slot => [String(slot._id), slot]));
   const valid = bookings.filter(ticket => byId.has(String(ticket.showtimeId)));
   const hasBookedTicket = valid.length > 0;
-  const hasCheckedInTicket = valid.some(ticket => hasReviewCheckIn(ticket, now));
+  // Keep the existing response field for clients that consume it.
   const hasWatchedMovie = valid.some(ticket =>
-    hasCompletedReviewAttendance(ticket, byId.get(String(ticket.showtimeId)), duration, now));
+    hasEndedReviewShowtime(byId.get(String(ticket.showtimeId)), duration, now));
   const existingRated = reviews.find(item => isVerifiedRating(item) && String(item.userId) === String(userId));
 
   return {
-    isLoggedIn: true, hasBookedTicket, hasCheckedInTicket, hasWatchedMovie,
+    isLoggedIn: true, hasBookedTicket, hasWatchedMovie,
     canComment: true, canRate: hasWatchedMovie,
-    ratingRestriction: hasWatchedMovie ? null : !hasBookedTicket
-      ? 'NO_TICKET' : !hasCheckedInTicket ? 'NOT_CHECKED_IN' : 'SHOWTIME_NOT_ENDED',
+    ratingRestriction: hasWatchedMovie ? null : hasBookedTicket ? 'SHOWTIME_NOT_ENDED' : 'NO_TICKET',
     existingRatingReviewId: existingRated ? String(existingRated._id) : null,
     existingRating: existingRated ? existingRated.rating : null,
   };
@@ -68,8 +67,7 @@ export const resolveViewerMovieEligibility = async (movieId, userId, reviews = [
 
 const ratingMessages = {
   NO_TICKET: 'Bạn cần vé hợp lệ của phim này để đánh giá sao. Bạn vẫn có thể bình luận.',
-  NOT_CHECKED_IN: 'Bạn đã mua vé. Hãy check-in tại rạp và chờ suất chiếu kết thúc để đánh giá sao.',
-  SHOWTIME_NOT_ENDED: 'Vé đã check-in. Bạn có thể đánh giá sao khi suất chiếu kết thúc.',
+  SHOWTIME_NOT_ENDED: 'Bạn đã mua vé. Bạn có thể đánh giá sao khi suất chiếu kết thúc.',
 };
 
 export const resolveMovieFormatSpec = (m = {}) => {
@@ -581,7 +579,7 @@ const sanitizeCommentText = (text) => (typeof text === 'string' ? text.replace(/
 const reviewableMovie = { status: { $ne: 'ENDED' } };
 const activeReview = { deletedAt: null, isDemo: { $ne: true } };
 
-// Khách hàng đăng bình luận thông thường (mọi tài khoản đăng nhập) HOẶC đánh giá sao (chỉ tài khoản đã xem phim)
+// Khách hàng đăng bình luận thông thường (mọi tài khoản đăng nhập) HOẶC đánh giá sao (chủ vé hợp lệ của suất đã kết thúc)
 export const addMovieReview = async (req, res) => {
   try {
     const { id } = req.params;

@@ -45,12 +45,8 @@ export const REVIEW_TICKET_FILTER = Object.freeze({
   paymentStatus: { $in: ['VERIFIED', 'SIMULATED'] },
 });
 
-export function hasReviewCheckIn(ticket, at) {
-  return ticket.isCheckedIn === true && (!ticket.checkedInAt || +new Date(ticket.checkedInAt) <= +at);
-}
-
-export function hasCompletedReviewAttendance(ticket, slot, duration, at) {
-  return hasReviewCheckIn(ticket, at) && Boolean(slot?.startTime)
+export function hasEndedReviewShowtime(slot, duration, at) {
+  return Boolean(slot?.startTime)
     && +computeShowtimeLifecycle({ ...slot, movieDuration: duration }, at).endTime <= +at;
 }
 
@@ -60,8 +56,7 @@ export async function verifyMovieReviewAttendance(movies) {
   const tickets = await Booking.find({
     userId: { $in: [...new Set(candidates.map(review => String(review.userId)))] },
     ...REVIEW_TICKET_FILTER,
-    isCheckedIn: true,
-  }).select('userId movieId showtimeId isCheckedIn checkedInAt').lean();
+  }).select('userId movieId showtimeId').lean();
   const slots = await Showtime.find({
     _id: { $in: tickets.map(ticket => ticket.showtimeId) },
     movieId: { $in: movies.map(movie => movie._id) },
@@ -74,7 +69,7 @@ export async function verifyMovieReviewAttendance(movies) {
     if (!slot || (ticket.movieId && String(ticket.movieId) !== String(slot.movieId))) continue;
     const key = `${slot.movieId}/${ticket.userId}`;
     const entries = byViewerAndMovie.get(key) || [];
-    entries.push({ slot, ticket });
+    entries.push(slot);
     byViewerAndMovie.set(key, entries);
   }
   return movies.map(movie => ({
@@ -83,9 +78,7 @@ export async function verifyMovieReviewAttendance(movies) {
       if (!isVerifiedRating(review)) return review;
       const ratedAt = +new Date(review.ratingVerifiedAt || review.createdAt || 0);
       const matches = byViewerAndMovie.get(`${movie._id}/${review.userId}`) || [];
-      const verified = matches.some(({ slot, ticket }) =>
-        hasCompletedReviewAttendance(ticket, slot, movie.duration, ratedAt)
-      );
+      const verified = matches.some(slot => hasEndedReviewShowtime(slot, movie.duration, ratedAt));
       return verified ? review : { ...(review.toObject?.() ?? review), verifiedAttendance: false };
     }),
   }));
