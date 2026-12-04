@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
+import ShowtimePicker from './ShowtimePicker';
 
 const timeOptions = [
   ['today', 'Hôm nay'], ['yesterday', 'Hôm qua'], ['this_week', 'Tuần này'],
@@ -6,9 +7,6 @@ const timeOptions = [
   ['day', 'Theo ngày'], ['by_quarter', 'Theo quý'], ['this_year', 'Theo năm'], ['custom', 'Khoảng tùy chỉnh'],
 ].map(([value, label]) => ({ value, label }));
 const ROOM_TYPES = ['IMAX Laser', 'Dolby Atmos', 'Gold Class'];
-const showtimeLabel = new Intl.DateTimeFormat('vi-VN', {
-  timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
-});
 const filterField = 'flex h-9 min-w-0 items-center gap-1.5 rounded-xl border border-slate-700/80 bg-[var(--bg-surface)]/80 px-2 text-xs focus-within:border-cyan-400';
 const filterSelect = 'h-full min-w-0 max-w-full cursor-pointer bg-transparent font-semibold text-white outline-none';
 const yearStep = 'grid h-10 w-9 shrink-0 place-items-center rounded-lg text-2xl text-slate-200 hover:bg-slate-700/50 focus-visible:outline focus-visible:outline-cyan-400';
@@ -179,15 +177,8 @@ const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], showtime
         </div>
         <div className={filterField}>
           <span className="shrink-0 font-medium text-slate-400">Suất:</span>
-          <select aria-label="Lọc theo suất chiếu" className={filterSelect} value={filters.showtimeId}
-            onChange={event => onChange({ ...filters, showtimeId: event.target.value, page: 1 })}>
-            <option value="ALL">Tất cả suất chiếu</option>
-            {showtimes.map(slot => (
-              <option key={slot.id} value={slot.id} className="bg-[var(--bg-secondary)] text-white">
-                {showtimeLabel.format(new Date(slot.startTime))} · {rooms.find(room => room.id === slot.roomId)?.name}
-              </option>
-            ))}
-          </select>
+          <ShowtimePicker value={filters.showtimeId} showtimes={showtimes} movies={movies} rooms={rooms} onOpen={() => setPicker(null)}
+            onChange={showtimeId => onChange({ ...filters, showtimeId, page: 1 })} />
         </div>
       </div>
 
