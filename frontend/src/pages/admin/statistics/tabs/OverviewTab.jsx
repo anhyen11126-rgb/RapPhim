@@ -5,6 +5,12 @@ import RevenueChart from '../components/RevenueChart';
 import OccupancyChart from '../components/OccupancyChart';
 import { formatExactCurrency, formatNumber, formatPercent } from '../utils/statisticsFormatter';
 
+const formatGrowthComparison = (comparison) => {
+  const growth = comparison?.growth;
+  if (growth != null) return (growth > 0 ? '+' : '') + growth + '%';
+  return comparison?.previous === 0 ? 'Kỳ trước bằng 0' : 'Chưa đủ dữ liệu';
+};
+
 const ROOM_TYPE_COLORS = {
   'IMAX Laser': {
     badge: 'bg-cyan-950/70 text-cyan-300 border-cyan-500/40',
@@ -347,12 +353,12 @@ const OverviewTab = ({
               ) : (
                 <>
                   <strong className="text-xs sm:text-sm font-bold text-slate-200 mt-0.5 block">
-                    DT: {mom.revenue?.growth != null ? `${mom.revenue.growth > 0 ? '+' : ''}${mom.revenue.growth}%` : 'N/A'} • Vé:{' '}
-                    {mom.tickets?.growth != null ? `${mom.tickets.growth > 0 ? '+' : ''}${mom.tickets.growth}%` : 'N/A'}
+                    DT: {formatGrowthComparison(mom.revenue)} • Vé:{' '}
+                    {formatGrowthComparison(mom.tickets)}
                   </strong>
                   <span className="text-[10px] text-slate-500">
-                    Suất: {mom.showtimes?.growth != null ? `${mom.showtimes.growth > 0 ? '+' : ''}${mom.showtimes.growth}%` : 'N/A'} • Lấp đầy:{' '}
-                    {mom.occupancyRate?.growth != null ? `${mom.occupancyRate.growth > 0 ? '+' : ''}${mom.occupancyRate.growth}%` : 'N/A'}
+                    Suất: {formatGrowthComparison(mom.showtimes)} • Lấp đầy:{' '}
+                    {formatGrowthComparison(mom.occupancyRate)}
                   </span>
                 </>
               )}

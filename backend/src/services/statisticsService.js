@@ -1153,9 +1153,14 @@ class StatisticsService {
       ? Math.round(showtimeRevenue(screenedShowtimes) / screenedShowtimes.length) : 0;
     const avgRevenuePerDay = Math.round(netRevenue / totalCalendarDaysInPeriod);
 
-    // Thống kê theo từng phòng chiếu (9 phòng vật lý) & theo loại phòng (IMAX Laser, Dolby Atmos, Gold Class)
+    // Cấu hình phòng lấy từ danh mục; bộ lọc phim/suất mới cần tra lịch trong kỳ.
     const relevantRoomIds = new Set(activePeriodShowtimes.map(slot => String(slot.roomId?._id || slot.roomId)));
-    const scopedRooms = hasEntityFilter ? allRooms.filter(room => relevantRoomIds.has(String(room._id))) : allRooms;
+    const { cinemaId: cinemaScope, roomId: roomScope, movieId: movieScope, _id: showtimeScope, roomName } = showtimeFilterMatch;
+    const scopedRooms = allRooms.filter(room =>
+      (!cinemaScope || String(room.cinemaId) === String(cinemaScope)) &&
+      (!roomScope || roomScope.$in.some(id => String(id) === String(room._id))) &&
+      (!(movieScope || showtimeScope || roomName) || relevantRoomIds.has(String(room._id)))
+    );
     const activePhysicalRooms = scopedRooms.filter(room => room.status !== 'MAINTENANCE');
     const physicalRoomsCount = scopedRooms.length;
     const totalPhysicalSeats = scopedRooms.reduce((total, room) => total + Number(room.totalSeats || 0), 0);
@@ -1188,8 +1193,8 @@ class StatisticsService {
     const roomTypeBreakdownMap = {
       'IMAX Laser': {
         roomType: 'IMAX Laser',
-        roomsCount: allRooms.filter((r) => r.roomType === 'IMAX Laser').length,
-        physicalSeats: allRooms
+        roomsCount: scopedRooms.filter((r) => r.roomType === 'IMAX Laser').length,
+        physicalSeats: scopedRooms
           .filter((r) => r.roomType === 'IMAX Laser')
           .reduce((s, r) => s + Number(r.totalSeats || 0), 0),
         showtimesCount: 0,
@@ -1203,8 +1208,8 @@ class StatisticsService {
       },
       'Dolby Atmos': {
         roomType: 'Dolby Atmos',
-        roomsCount: allRooms.filter((r) => r.roomType === 'Dolby Atmos').length,
-        physicalSeats: allRooms
+        roomsCount: scopedRooms.filter((r) => r.roomType === 'Dolby Atmos').length,
+        physicalSeats: scopedRooms
           .filter((r) => r.roomType === 'Dolby Atmos')
           .reduce((s, r) => s + Number(r.totalSeats || 0), 0),
         showtimesCount: 0,
@@ -1218,8 +1223,8 @@ class StatisticsService {
       },
       'Gold Class': {
         roomType: 'Gold Class',
-        roomsCount: allRooms.filter((r) => r.roomType === 'Gold Class').length,
-        physicalSeats: allRooms
+        roomsCount: scopedRooms.filter((r) => r.roomType === 'Gold Class').length,
+        physicalSeats: scopedRooms
           .filter((r) => r.roomType === 'Gold Class')
           .reduce((s, r) => s + Number(r.totalSeats || 0), 0),
         showtimesCount: 0,
@@ -1855,7 +1860,7 @@ class StatisticsService {
         bookedSeats: {
           value: periodShowtimeBookedSeats,
           formatted: `${periodShowtimeBookedSeats.toLocaleString('vi-VN')} ghế`,
-          growth: calculateGrowth(periodShowtimeBookedSeats, prevBookedSeats),
+          growth: calculateGrowth(periodShowtimeBookedSeats, prevBookedSeats, hasValidPreviousPeriod),
           title: 'Ghế đã đặt của suất trong kỳ',
           tooltip: `Số ghế đã đặt trên tổng ${totalSellablePeriod.toLocaleString('vi-VN')} ghế mở bán của các suất chiếu trong kỳ`,
         },
