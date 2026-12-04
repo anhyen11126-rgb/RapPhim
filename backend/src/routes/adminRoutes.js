@@ -1,3 +1,4 @@
+import { getMonthlyRoomAllocation, saveMonthlyRoomDraft, publishMonthlyRoomAllocation, previewMonthlyTransfer, confirmMonthlyTransfer } from '../controllers/monthlyRoomAllocationController.js';
 import { exportAdminBookings, getAdminBookingDetail, getAdminBookingFilters, getAdminBookings } from '../controllers/adminBookingController.js';
 import { getAdminBookingPolicy, updateAdminBookingPolicy } from '../controllers/bookingPolicyController.js';
 import {
@@ -101,6 +102,11 @@ router.delete('/cinemas/:id', authenticateAdmin, deleteCinema);
 // Quản lý Suất chiếu & Thống kê Tỷ lệ lấp đầy
 router.get('/showtimes', authenticateAdmin, getAdminShowtimes);
 router.get('/showtimes/available-slots', authenticateAdmin, getAvailableShowtimeSlots);
+router.get('/monthly-room-allocations/:cinemaId/:month', authenticateAdmin, getMonthlyRoomAllocation);
+router.put('/monthly-room-allocations/:cinemaId/:month', authenticateAdmin, saveMonthlyRoomDraft);
+router.post('/monthly-room-allocations/:cinemaId/:month/publish', authenticateAdmin, publishMonthlyRoomAllocation);
+router.post('/monthly-room-allocations/:cinemaId/:month/transfers/preview', authenticateAdmin, previewMonthlyTransfer);
+router.post('/monthly-room-allocations/:cinemaId/:month/transfers/confirm', authenticateAdmin, confirmMonthlyTransfer);
 router.post('/showtimes/schedule-batch', authenticateAdmin, batchScheduleShowtimes);
 router.get('/showtimes/schedule-batch/:requestId', authenticateAdmin, getBatchScheduleJob);
 router.post('/showtimes/recurring/preview', authenticateAdmin, previewRecurringShowtimes);

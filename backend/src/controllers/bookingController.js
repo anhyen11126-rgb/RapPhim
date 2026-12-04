@@ -105,7 +105,7 @@ function bookingWriteError(res, error) {
   if (error.code === 'SIMULATED_PAYMENT_DECLINED') {
     return res.status(402).json({ success: false, code: error.code, message: error.message });
   }
-  if (error instanceof BookingConflict) {
+  if (error instanceof BookingConflict || error.code === 'SHOWTIME_CLOSED') {
     return res.status(409).json({ success: false, message: error.message });
   }
   console.error('Booking write failed:', error.name);

@@ -18,6 +18,7 @@ import SidebarAdmin from '../../components/admin/SidebarAdmin';
 import TopbarAdmin from '../../components/admin/TopbarAdmin';
 import ShowtimeDetailDrawer from './statistics/drawers/ShowtimeDetailDrawer';
 import api from '../../services/api';
+import MonthlyRoomAllocationPanel from './MonthlyRoomAllocationPanel';
 import { canScheduleMovieInRange, cinemaDate } from '../../utils/cinemaCalendar';
 import {
   calculateDynamicPrices,
@@ -28,6 +29,7 @@ import {
 } from '../../utils/pricing';
 
 const ShowtimeManagePage = () => {
+  const [showAllocation, setShowAllocation] = useState(false);
   const [showtimes, setShowtimes] = useState([]);
   const [movies, setMovies] = useState([]);
   const [cinemas, setCinemas] = useState([]);
@@ -1580,6 +1582,10 @@ const ShowtimeManagePage = () => {
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <button type="button" disabled={!cinemas.length} onClick={() => setShowAllocation(true)}
+                className="rounded-xl border border-cyan-400/50 bg-indigo-950 px-4 py-2.5 text-sm font-bold text-cyan-100 disabled:opacity-40">
+                Phân bổ phòng theo tháng
+              </button>
               {/* Nút Tạo suất */}
               <button
                 type="button"
@@ -1618,6 +1624,10 @@ const ShowtimeManagePage = () => {
             </div>
           </div>
 
+          {showAllocation && (
+            <MonthlyRoomAllocationPanel cinemaId={cinemas[0]?.id || cinemas[0]?._id}
+              onClose={() => setShowAllocation(false)} onScheduleChanged={() => loadData(true)} />
+          )}
           {/* Thông báo kết quả xóa hàng loạt */}
           {bulkDeleteBanner && (
             <div className="bg-emerald-950/80 border border-emerald-500/50 rounded-2xl px-4 py-3 flex items-center justify-between gap-3 text-xs text-emerald-200 shadow-lg animate-fadeIn">
