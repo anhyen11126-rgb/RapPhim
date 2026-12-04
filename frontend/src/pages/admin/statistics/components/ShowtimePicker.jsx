@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Clock3, Search, X } from 'lucide-react';
+import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Clock3, Film, Search, X } from 'lucide-react';
+import statisticsApi from '../services/statisticsApi';
 import './ShowtimePicker.css';
 
 const vietnamDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' });
@@ -25,10 +26,12 @@ function buildOptions(showtimes, movies, rooms) {
     const day = vietnamDay.format(start);
     const time = vietnamTime.format(start);
     return {
-      id: slot.id, day, time, hour: time.slice(0, 2), movie, roomName, roomType,
+      id: slot.id, movieId: slot.movieId, day, time, hour: time.slice(0, 2), movie, roomName, roomType,
+      roomNumber: room?.roomNumber || 0,
+      roomLabel: room?.roomNumber ? 'Phòng ' + String(room.roomNumber).padStart(2, '0') : roomName,
       keywords: searchKey([movie, roomName, roomType, time, shortDay(day)].join(' ')),
     };
-  }).sort((a, b) => a.day.localeCompare(b.day) || a.time.localeCompare(b.time) || a.id.localeCompare(b.id));
+  }).sort((a, b) => a.day.localeCompare(b.day) || a.time.localeCompare(b.time) || a.roomNumber - b.roomNumber || a.id.localeCompare(b.id));
 }
 
 function Calendar({ month, days, selectedDay, onSelect, onPrevious, onNext }) {
@@ -56,7 +59,7 @@ function Calendar({ month, days, selectedDay, onSelect, onPrevious, onNext }) {
           const day = month + '-' + String(index + 1).padStart(2, '0');
           return (
             <button key={day} type="button" aria-label={'Ngày ' + shortDay(day) + '/' + year}
-              aria-pressed={selectedDay === day} disabled={!days.has(day)} onClick={() => onSelect(day)}>
+              aria-pressed={selectedDay === day} data-has-showtimes={days.has(day)} onClick={() => onSelect(day)}>
               {index + 1}
             </button>
           );
@@ -66,59 +69,146 @@ function Calendar({ month, days, selectedDay, onSelect, onPrevious, onNext }) {
   );
 }
 
-export default function ShowtimePicker({ value, onChange, onOpen, showtimes, movies, rooms }) {
+
+function ShowtimeMatrix({ movie, rows, draftId, onSelect }) {
+  const extraSlots = rows.flatMap(row => [...row.rooms]
+    .filter(([type]) => !roomTypeOrder.includes(type)).flatMap(([, slots]) => slots));
+  const roomButton = slot => (
+    <button key={slot.id} type="button" className="showtime-picker-room"
+      aria-label={slot.roomName + ' · ' + slot.time + ' · ' + shortDay(slot.day)}
+      aria-pressed={draftId === slot.id} title={slot.roomName} onClick={() => onSelect(slot.id)}>
+      {slot.roomLabel}
+    </button>
+  );
+  return (
+    <table className="showtime-picker-matrix">
+      <caption>{movie}</caption>
+      <colgroup><col className="showtime-picker-time-column" />{roomTypeOrder.map(type => <col key={type} />)}</colgroup>
+      <thead>
+        <tr><th scope="col">Giờ</th>{roomTypeOrder.map(type => <th key={type} scope="col">{type}</th>)}</tr>
+      </thead>
+      <tbody>
+        {rows.map(row => (
+          <tr key={row.day + row.time}>
+            <th scope="row">{row.time}{row.showDate && <small>{shortDay(row.day)}</small>}</th>
+            {roomTypeOrder.map(type => (
+              <td key={type}>
+                {row.rooms.get(type)?.map(roomButton) || <span className="showtime-picker-dash" aria-label="Không có suất">—</span>}
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+      {extraSlots.length > 0 && (
+        <tfoot>
+          <tr><td colSpan={roomTypeOrder.length + 1}>
+            {extraSlots.map(slot => (
+              <div className="showtime-picker-other-room" key={slot.id}>
+                <span>{shortDay(slot.day)} · {slot.time} · {slot.roomType}</span>{roomButton(slot)}
+              </div>
+            ))}
+          </td></tr>
+        </tfoot>
+      )}
+    </table>
+  );
+}
+
+function groupByMovie(slots, showDate) {
+  const movies = new Map();
+  for (const slot of slots) {
+    if (!movies.has(slot.movieId)) movies.set(slot.movieId, { id: slot.movieId, title: slot.movie, rows: new Map() });
+    const rows = movies.get(slot.movieId).rows;
+    const key = slot.day + slot.time;
+    if (!rows.has(key)) rows.set(key, { day: slot.day, time: slot.time, showDate, rooms: new Map() });
+    const rooms = rows.get(key).rooms;
+    if (!rooms.has(slot.roomType)) rooms.set(slot.roomType, []);
+    rooms.get(slot.roomType).push(slot);
+  }
+  return [...movies.values()].sort((a, b) => a.title.localeCompare(b.title, 'vi'));
+}
+
+const matchesRoom = (room, roomId, roomType) =>
+  room && (!roomId || roomId === 'ALL' || room.id === roomId)
+  && (!roomType || roomType === 'ALL' || room.roomType === roomType);
+
+function startingDay(options) {
+  const today = vietnamDay.format(new Date());
+  return options.find(slot => slot.day >= today)?.day || options.at(-1)?.day || '';
+}
+
+export default function ShowtimePicker({ filters, onChange, onOpen, showtimes, movies, rooms }) {
   const id = useId();
   const dialog = useRef(null);
   const trigger = useRef(null);
-  const options = useMemo(() => buildOptions(showtimes, movies, rooms), [showtimes, movies, rooms]);
-  const days = useMemo(() => new Set(options.map(slot => slot.day)), [options]);
-  const months = useMemo(() => [...new Set([...days].map(day => day.slice(0, 7)))], [days]);
-  const current = options.find(slot => slot.id === value);
+  const { timeRange, month: reportMonth, quarter, year, customStart, customEnd, cinemaId, roomId, roomType } = filters;
+  const appliedOptions = useMemo(() => buildOptions(showtimes, movies, rooms), [showtimes, movies, rooms]);
+  const current = appliedOptions.find(slot => slot.id === filters.showtimeId);
+  const [catalog, setCatalog] = useState(null);
+  const [catalogError, setCatalogError] = useState(false);
+  const [draftMovie, setDraftMovie] = useState('ALL');
   const [draftId, setDraftId] = useState('ALL');
   const [day, setDay] = useState('');
   const [month, setMonth] = useState('');
   const [hour, setHour] = useState('');
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
+
+  const options = useMemo(() => {
+    if (!catalog) return [];
+    const scopedRooms = catalog.rooms.filter(room => matchesRoom(room, roomId, roomType));
+    const roomIds = new Set(scopedRooms.map(room => room.id));
+    return buildOptions(catalog.showtimes.filter(slot => roomIds.has(slot.roomId)), catalog.movies, scopedRooms);
+  }, [catalog, roomId, roomType]);
+  const moviesInScope = new Set(options.map(slot => slot.movieId));
+  const movieOptions = catalog?.movies.filter(movie => moviesInScope.has(movie.id) || movie.id === draftMovie) || [];
   const draft = options.find(slot => slot.id === draftId);
-  const monthIndex = months.indexOf(month);
-  const displayedMonth = months[monthIndex] || months[0];
-  const dayOptions = !open ? [] : day ? options.filter(slot => slot.day === day) : options;
+  const movieSlots = draftMovie === 'ALL' ? options : options.filter(slot => slot.movieId === draftMovie);
+  const days = new Set(movieSlots.map(slot => slot.day));
+  const months = [...new Set(options.map(slot => slot.day.slice(0, 7)))];
+  const reportMonthKey = timeRange === 'custom' ? customStart.slice(0, 7)
+    : year && reportMonth ? year + '-' + String(reportMonth).padStart(2, '0') : '';
+  const displayedMonth = month || months[0] || reportMonthKey;
+  const monthIndex = months.indexOf(displayedMonth);
+  const dayOptions = day ? movieSlots.filter(slot => slot.day === day) : movieSlots;
   const hours = [...new Set(dayOptions.map(slot => slot.hour))].sort();
   const terms = searchKey(query).trim().split(/\s+/).filter(Boolean);
-  const groups = new Map();
-  for (const slot of dayOptions) {
-    if (hour && slot.hour !== hour) continue;
-    if (!terms.every(term => slot.keywords.includes(term))) continue;
-    if (!groups.has(slot.roomType)) groups.set(slot.roomType, []);
-    groups.get(slot.roomType).push(slot);
-  }
-  const groupNames = [...roomTypeOrder.filter(type => groups.has(type)),
-    ...[...groups.keys()].filter(type => !roomTypeOrder.includes(type))];
-  const matchingCount = [...groups.values()].reduce((sum, slots) => sum + slots.length, 0);
+  const visibleSlots = dayOptions.filter(slot => (!hour || slot.hour === hour) && terms.every(term => slot.keywords.includes(term)));
+  const groups = groupByMovie(visibleSlots, !day);
 
-  const selectDay = (nextDay) => {
-    setDay(nextDay);
-    setHour('');
-  };
-  const startingDay = () => {
-    const today = vietnamDay.format(new Date());
-    return days.has(today) ? today : [...days].find(date => date >= today) || [...days].at(-1) || '';
-  };
-  const resetDraft = (slot) => {
-    const initialDay = slot?.day || startingDay();
-    setDraftId(slot?.id || 'ALL');
-    selectDay(initialDay);
-    setMonth(initialDay.slice(0, 7));
-    setQuery('');
-  };
   useEffect(() => {
     if (open) dialog.current.showModal();
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    const period = { timeRange, month: reportMonth, quarter, year, customStart, customEnd, cinemaId };
+    statisticsApi.getFilterMovies(period, controller.signal).then(({ data }) => {
+      if (controller.signal.aborted) return;
+      const next = data.data;
+      if (![next?.movies, next?.rooms, next?.showtimes].every(Array.isArray)) throw new Error('Invalid showtime catalog');
+      setCatalog(next);
+    }).catch(() => {
+      if (!controller.signal.aborted) setCatalogError(true);
+    });
+    return () => controller.abort();
+  }, [open, timeRange, reportMonth, quarter, year, customStart, customEnd, cinemaId]);
+
+  const selectDay = nextDay => {
+    setDay(nextDay);
+    setHour('');
+  };
   const openPicker = () => {
     onOpen();
-    resetDraft(current);
+    const initialDay = current?.day || startingDay(appliedOptions);
+    setDraftMovie(filters.movieId || 'ALL');
+    setDraftId(current?.id || 'ALL');
+    selectDay(initialDay);
+    setMonth(initialDay.slice(0, 7));
+    setQuery('');
+    setCatalog(null);
+    setCatalogError(false);
     setOpen(true);
   };
   const closePicker = () => {
@@ -126,7 +216,23 @@ export default function ShowtimePicker({ value, onChange, onOpen, showtimes, mov
     setOpen(false);
     trigger.current?.focus();
   };
-  const canApply = draftId === 'ALL' || Boolean(draft);
+  const reset = () => {
+    setDraftMovie('ALL');
+    setDraftId('ALL');
+    const initialDay = startingDay(options);
+    selectDay(initialDay);
+    setMonth(initialDay.slice(0, 7));
+    setQuery('');
+  };
+  const moveMonth = next => {
+    setMonth(next);
+    selectDay(movieSlots.find(slot => slot.day.startsWith(next))?.day || next + '-01');
+  };
+  const changeMovie = movieId => {
+    setDraftMovie(movieId);
+    if (movieId !== 'ALL' && draft?.movieId !== movieId) setDraftId('ALL');
+    setHour('');
+  };
 
   return (
     <>
@@ -161,16 +267,24 @@ export default function ShowtimePicker({ value, onChange, onOpen, showtimes, mov
             <div className="showtime-picker-body">
               <section className="showtime-picker-dates" aria-label="Lịch chọn ngày chiếu">
                 <Calendar month={displayedMonth} days={days} selectedDay={day} onSelect={selectDay}
-                  onPrevious={monthIndex > 0 ? () => setMonth(months[monthIndex - 1]) : null}
-                  onNext={monthIndex < months.length - 1 ? () => setMonth(months[monthIndex + 1]) : null} />
+                  onPrevious={monthIndex > 0 ? () => moveMonth(months[monthIndex - 1]) : null}
+                  onNext={monthIndex >= 0 && monthIndex < months.length - 1 ? () => moveMonth(months[monthIndex + 1]) : null} />
                 {months.length > 0 && (
                   <button type="button" className="showtime-picker-all-dates" aria-pressed={!day} onClick={() => selectDay('')}>
                     Tất cả ngày trong kỳ
                   </button>
                 )}
               </section>
-              <section className="showtime-picker-results" aria-label="Danh sách suất chiếu">
+              <section className="showtime-picker-results" aria-label="Ma trận suất chiếu">
                 <div className="showtime-picker-controls">
+                  <label className="showtime-picker-field showtime-picker-movie">
+                    <Film size={16} aria-hidden="true" />
+                    <select aria-label="Phim trong popup" value={draftMovie} disabled={!catalog}
+                      onChange={event => changeMovie(event.target.value)}>
+                      <option value="ALL">Tất cả phim</option>
+                      {movieOptions.map(movie => <option key={movie.id} value={movie.id}>{movie.title}</option>)}
+                    </select>
+                  </label>
                   <label className="showtime-picker-field">
                     <Search size={16} aria-hidden="true" />
                     <input type="search" aria-label="Tìm suất chiếu" placeholder="Tìm phim, phòng hoặc giờ"
@@ -185,32 +299,24 @@ export default function ShowtimePicker({ value, onChange, onOpen, showtimes, mov
                   </label>
                 </div>
                 <p className="showtime-picker-count" role="status">
-                  {day ? shortDay(day) : 'Trong kỳ'} · {matchingCount} suất
+                  {catalogError ? 'Không tải được suất chiếu. Hãy đóng và mở lại.' : !catalog ? 'Đang tải suất chiếu…'
+                    : (day ? shortDay(day) : 'Trong kỳ') + ' · ' + visibleSlots.length + ' suất'}
                 </p>
                 <div className="showtime-picker-list" tabIndex={0} aria-label="Kết quả suất chiếu">
-                  {groupNames.map(type => (
-                    <section className="showtime-picker-group" key={type} aria-label={type}>
-                      <h3>{type}</h3>
-                      {groups.get(type).map(slot => (
-                        <button type="button" className="showtime-picker-row" key={slot.id}
-                          aria-pressed={draftId === slot.id} onClick={() => setDraftId(slot.id)}>
-                          <span className="showtime-picker-time">{slot.time}{!day && <small>{shortDay(slot.day)}</small>}</span>
-                          <span className="showtime-picker-info"><strong>{slot.movie}</strong><small>{slot.roomName}</small></span>
-                          {draftId === slot.id && <Check size={17} aria-hidden="true" />}
-                        </button>
-                      ))}
-                    </section>
+                  {groups.map(group => (
+                    <ShowtimeMatrix key={group.id} movie={group.title} rows={[...group.rows.values()]}
+                      draftId={draftId} onSelect={setDraftId} />
                   ))}
-                  {matchingCount === 0 && <p className="showtime-picker-empty">Không có suất chiếu phù hợp.</p>}
+                  {catalog && visibleSlots.length === 0 && <p className="showtime-picker-empty">Không có suất chiếu phù hợp.</p>}
                 </div>
               </section>
             </div>
             <footer className="showtime-picker-footer">
-              <p>{draft ? draft.time + ' · ' + shortDay(draft.day) + ' · ' + draft.movie : 'Tất cả suất chiếu'}</p>
+              <p>{draft ? draft.time + ' · ' + shortDay(draft.day) + ' · ' + draft.roomName : 'Tất cả suất chiếu'}</p>
               <div>
-                <button type="button" onClick={() => resetDraft()}>Đặt lại</button>
-                <button type="button" className="showtime-picker-apply" disabled={!canApply}
-                  onClick={() => { onChange(draftId); closePicker(); }}>Áp dụng</button>
+                <button type="button" disabled={!catalog} onClick={reset}>Đặt lại</button>
+                <button type="button" className="showtime-picker-apply" disabled={!catalog || (draftId !== 'ALL' && !draft)}
+                  onClick={() => { onChange(draft?.movieId || draftMovie, draftId); closePicker(); }}>Áp dụng</button>
               </div>
             </footer>
           </div>

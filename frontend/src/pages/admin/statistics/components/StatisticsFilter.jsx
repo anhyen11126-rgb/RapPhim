@@ -7,8 +7,6 @@ const timeOptions = [
   ['day', 'Theo ngày'], ['by_quarter', 'Theo quý'], ['this_year', 'Theo năm'], ['custom', 'Khoảng tùy chỉnh'],
 ].map(([value, label]) => ({ value, label }));
 const ROOM_TYPES = ['IMAX Laser', 'Dolby Atmos', 'Gold Class'];
-const filterField = 'flex h-9 min-w-0 items-center gap-1.5 rounded-xl border border-slate-700/80 bg-[var(--bg-surface)]/80 px-2 text-xs focus-within:border-cyan-400';
-const filterSelect = 'h-full min-w-0 max-w-full cursor-pointer bg-transparent font-semibold text-white outline-none';
 const yearStep = 'grid h-10 w-9 shrink-0 place-items-center rounded-lg text-2xl text-slate-200 hover:bg-slate-700/50 focus-visible:outline focus-visible:outline-cyan-400';
 const control = 'min-w-0 rounded-lg bg-[var(--bg-surface)] px-2.5 py-1.5 border border-slate-700 text-white focus:border-cyan-400';
 
@@ -76,83 +74,50 @@ const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], showtime
 
   return (
     <div ref={toolbarRef} className="relative min-w-0 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-2.5 py-2">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        {/* 1. Dropdown Thời Gian */}
-        <div className={filterField}>
-          <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth="2"
-              d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"
-            />
-          </svg>
-          <span className="shrink-0 font-medium text-slate-400">Kỳ:</span>
-          <select
-            aria-label="Lọc theo thời gian"
-            value={visibleMode}
-            onChange={(e) => handleTimeRangeChange(e.target.value)}
-            className={filterSelect}
-          >
-            {timeOptions.filter(opt => opt.value !== 'by_quarter' || allowQuarter).map((opt) => (
-              <option key={opt.value} value={opt.value} className="bg-[var(--bg-secondary)] text-white py-1">
-                {opt.label}
+
+      <div className="statistics-filter-grid">
+        <div className="statistics-filter-field">
+          <span>Kỳ báo cáo</span>
+          {periodLabel ? (
+            <button ref={triggerRef} type="button" className="statistics-filter-control"
+              aria-expanded={Boolean(picker)} aria-controls={picker ? pickerId : undefined}
+              onClick={() => picker ? setPicker(null) : openPicker(appliedMode)}>
+              <span>{periodLabel}</span>
+              <svg aria-hidden="true" className="h-3 w-3 shrink-0 text-slate-400" viewBox="0 0 16 16" fill="none">
+                <path d="m4 6 4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          ) : (
+            <span className="statistics-filter-control">{timeOptions.find(option => option.value === appliedMode)?.label}</span>
+          )}
+        </div>
+        <label className="statistics-filter-field">
+          <span>Thời gian</span>
+          <select aria-label="Lọc theo thời gian" value={visibleMode}
+            onChange={event => handleTimeRangeChange(event.target.value)} className="statistics-filter-control">
+            {timeOptions.filter(opt => opt.value !== 'by_quarter' || allowQuarter).map(opt => (
+              <option key={opt.value} value={opt.value} className="bg-[var(--bg-secondary)] text-white">{opt.label}</option>
+            ))}
+          </select>
+        </label>
+        <label className="statistics-filter-field statistics-filter-movie">
+          <span>Phim</span>
+          <select aria-label="Lọc theo phim" title={selectedMovie?.title || undefined} value={filters.movieId || 'ALL'}
+            onChange={event => onChange({ ...filters, movieId: event.target.value, search: '', page: 1 })}
+            className="statistics-filter-control">
+            <option value="ALL">Tất cả phim</option>
+            {movies.map(movie => (
+              <option key={movie.id || movie._id || movie.movieId} value={movie.id || movie._id || movie.movieId}>
+                {movie.title}
               </option>
             ))}
           </select>
-        </div>
-
-        {periodLabel && (
-          <button ref={triggerRef} type="button" className={`${filterField} max-w-full whitespace-nowrap font-semibold text-white`}
-            aria-expanded={Boolean(picker)} aria-controls={picker ? pickerId : undefined}
-            onClick={() => picker ? setPicker(null) : openPicker(appliedMode)}>
-            {periodLabel}
-            <svg aria-hidden="true" className="h-3 w-3 shrink-0 text-slate-400" viewBox="0 0 16 16" fill="none">
-              <path d="m4 6 4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </button>
-        )}
-
-        {/* 2. Dropdown Phim (Chỉ liệt kê các bộ phim thực sự hoạt động trong kỳ báo cáo & phạm vi phòng đang chọn) */}
-        {(
-          <div className={filterField}>
-            <svg className="w-4 h-4 text-violet-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth="2"
-                d="M7 4v16M17 4v16M3 8h4m10 0h4M3 12h18M3 16h4m10 0h4M4 20h16a1 1 0 001-1V5a1 1 0 00-1-1H4a1 1 0 00-1 1v14a1 1 0 001 1z"
-              />
-            </svg>
-            <span className="shrink-0 font-medium text-slate-400">Phim:</span>
-            <select
-              aria-label="Lọc theo phim"
-              title={selectedMovie?.title || undefined}
-              value={filters.movieId || 'ALL'}
-              onChange={(e) => onChange({ ...filters, movieId: e.target.value, search: '', page: 1 })}
-              className={`${filterSelect} max-w-[min(14rem,55vw)]`}
-            >
-              <option value="ALL" className="bg-[var(--bg-secondary)] text-white">
-                Tất cả phim
-              </option>
-              {movies.map((m) => (
-                <option
-                  key={m.id || m._id || m.movieId}
-                  value={m.id || m._id || m.movieId}
-                  className="bg-[var(--bg-secondary)] text-white"
-                >
-                  {m.title}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        <div className={filterField}>
-          <span className="shrink-0 font-medium text-slate-400">Phòng:</span>
-          <select aria-label="Lọc theo phòng" className={filterSelect}
+        </label>
+        <label className="statistics-filter-field">
+          <span>Phòng</span>
+          <select aria-label="Lọc theo phòng" className="statistics-filter-control"
             value={filters.roomId !== 'ALL' ? filters.roomId : filters.roomType !== 'ALL' ? 'type:' + filters.roomType : 'ALL'}
-            onChange={(event) => {
+            onChange={event => {
               const value = event.target.value;
               const grouped = value.startsWith('type:');
               onChange({ ...filters, roomId: grouped ? 'ALL' : value,
@@ -167,18 +132,20 @@ const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], showtime
                   <option value={'type:' + type}>Tất cả {type}</option>
                   {group.map(room => (
                     <option key={room.id} value={room.id}>
-                      {room.roomNumber ? `Phòng ${String(room.roomNumber).padStart(2, '0')}` : room.name}
+                      {room.roomNumber ? 'Phòng ' + String(room.roomNumber).padStart(2, '0') : room.name}
                     </option>
                   ))}
                 </optgroup>
               );
             })}
           </select>
-        </div>
-        <div className={filterField}>
-          <span className="shrink-0 font-medium text-slate-400">Suất:</span>
-          <ShowtimePicker value={filters.showtimeId} showtimes={showtimes} movies={movies} rooms={rooms} onOpen={() => setPicker(null)}
-            onChange={showtimeId => onChange({ ...filters, showtimeId, page: 1 })} />
+        </label>
+        <div className="statistics-filter-field">
+          <span>Suất chiếu</span>
+          <ShowtimePicker filters={filters} showtimes={showtimes} movies={movies} rooms={rooms} onOpen={() => setPicker(null)}
+            onChange={(movieId, showtimeId) => onChange({
+              ...filters, movieId, showtimeId, page: 1, ...(movieId !== filters.movieId && { search: '' }),
+            })} />
         </div>
       </div>
 
