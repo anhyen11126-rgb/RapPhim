@@ -181,7 +181,7 @@ const MovieDetailDrawer = ({ movieId, filters = {}, onClose, onSelectShowtime })
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
                 <div className="bg-slate-950/60 border border-[var(--border-default)] p-2.5 rounded-xl">
-                  <span className="text-[10px] text-slate-400 block">Doanh thu vận hành (VERIFIED + SIMULATED)</span>
+                  <span className="text-[10px] text-slate-400 block">{data.financialPresentation?.revenueLabel || 'Doanh thu'}</span>
                   <strong className="text-emerald-400 text-xs block mt-0.5">
                     {data.stats.revenueFormatted}
                   </strong>

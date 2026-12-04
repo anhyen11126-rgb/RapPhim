@@ -199,16 +199,9 @@ const OverviewTab = ({
             {data.paymentCounts && (
               <div className="flex flex-wrap items-center gap-3 text-slate-400">
                 <span>
-                  Đã xác minh (VERIFIED):{' '}
-                  <strong className="text-emerald-400">
-                    {data.paymentCounts.VERIFIED ?? 0} đơn
-                  </strong>
-                </span>
-                <span>·</span>
-                <span>
-                  Mô phỏng (SIMULATED):{' '}
-                  <strong className="text-purple-300">
-                    {data.paymentCounts.SIMULATED ?? 0} đơn
+                  {planned ? 'Mô phỏng (SIMULATED)' : 'Đã xác minh (VERIFIED)'}:{' '}
+                  <strong className={planned ? 'text-purple-300' : 'text-emerald-400'}>
+                    {data.paymentCounts[financeMode] ?? 0} đơn
                   </strong>
                 </span>
               </div>

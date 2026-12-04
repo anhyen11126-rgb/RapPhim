@@ -147,7 +147,7 @@ const ShowtimeDetailDrawer = ({ showtimeId, onClose, onRequestDelete }) => {
             {/* Dãy KPI tóm tắt */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className="bg-[var(--bg-surface)]/60 border border-slate-700/70 p-3 rounded-xl">
-                <span className="text-[11px] text-slate-400 block">Doanh thu suất (VERIFIED + SIMULATED)</span>
+                <span className="text-[11px] text-slate-400 block">{data.financialPresentation?.revenueLabel || 'Doanh thu suất'}</span>
                 <span className="text-sm sm:text-base font-bold text-emerald-400 block mt-1">
                   {formatCurrency(data.stats.totalRevenue)}
                 </span>

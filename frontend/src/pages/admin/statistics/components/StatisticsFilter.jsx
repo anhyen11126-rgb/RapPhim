@@ -131,15 +131,12 @@ const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], showtime
               aria-label="Lọc theo phim"
               title={selectedMovie?.title || undefined}
               value={filters.movieId || 'ALL'}
-              onChange={(e) => onChange({ ...filters, movieId: e.target.value, page: 1 })}
+              onChange={(e) => onChange({ ...filters, movieId: e.target.value, search: '', page: 1 })}
               className={`${filterSelect} max-w-[min(14rem,55vw)]`}
             >
               <option value="ALL" className="bg-[var(--bg-secondary)] text-white">
                 Tất cả phim
               </option>
-              {filters.movieId !== 'ALL' && !movies.some((movie) =>
-                String(movie.id || movie._id || movie.movieId) === filters.movieId
-              ) && <option value={filters.movieId}>Phim đang lọc</option>}
               {movies.map((m) => (
                 <option
                   key={m.id || m._id || m.movieId}

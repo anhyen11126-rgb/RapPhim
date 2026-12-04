@@ -102,10 +102,16 @@ const RevenueTab = ({
   }, [filters, basis]);
 
   useEffect(() => {
+    if (!financeMode) return;
     setExpensesList([]);
     fetchExpensesData();
     return () => expenseController.current?.abort();
-  }, [fetchExpensesData, refreshRevision]);
+  }, [fetchExpensesData, financeMode, refreshRevision]);
+
+  useEffect(() => {
+    setSearchTerm('');
+    setCurrentPage(1);
+  }, [filters?.movieId]);
 
   // Xử lý mở Modal thêm / sửa chi phí
   const handleOpenAddExpense = () => {

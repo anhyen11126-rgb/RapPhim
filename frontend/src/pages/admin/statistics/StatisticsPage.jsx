@@ -51,8 +51,6 @@ const StatisticsPage = () => {
   const [activeTab, setActiveTab] = useState('overview');
   const [efficiency, setEfficiency] = useState('movies');
   const activeReport = activeTab === 'efficiency' ? efficiency : activeTab;
-  const [financeMode, setFinanceMode] = useState('VERIFIED');
-  const financeReport = activeTab !== 'efficiency';
 
   const [filters, setFilters] = useState(() => {
     const parts = new Intl.DateTimeFormat('vi-VN', {
@@ -81,6 +79,7 @@ const StatisticsPage = () => {
   });
 
   // Dữ liệu cho các Tabs chính
+  const [financeMode, setFinanceMode] = useState(null);
   const [overviewData, setOverviewData] = useState(null);
   const [revenueData, setRevenueData] = useState(null);
   const [moviesData, setMoviesData] = useState(null);
@@ -93,14 +92,14 @@ const StatisticsPage = () => {
   const periodKey = JSON.stringify([timeRange, month, quarter, year, customStart, customEnd]);
   const [loadedPeriod, setLoadedPeriod] = useState('');
   const catalogReady = loadedPeriod === periodKey;
-  const moviesList = catalogReady ? catalog.movies : [];
+  const moviesList = catalogReady ? catalog.movies : catalog.movies.filter(movie => movie.id === filters.movieId);
   const roomsList = catalogReady ? roomsForMovie(catalog, filters.movieId) : [];
   const showtimeOptions = catalogReady ? showtimesForFilters(catalog, filters) : [];
 
   const requestControllerRef = useRef(null);
   const requestSeqRef = useRef(0);
 
-  const requestKey = JSON.stringify([activeReport, filters, financeReport ? financeMode : null]);
+  const requestKey = JSON.stringify([activeReport, filters]);
   const [settledKey, setSettledKey] = useState('');
   const [loadError, setLoadError] = useState('');
   const [retryConnection, setRetryConnection] = useState(false);
@@ -153,8 +152,6 @@ const StatisticsPage = () => {
         if (isManualRefresh) setIsRefreshing(true);
         else setLoading(true);
 
-        const currentFilters = { ...filters, ...(financeReport && { financeMode }) };
-
         const reports = {
           overview: [statisticsApi.getOverview, setOverviewData],
           revenue: [statisticsApi.getRevenue, setRevenueData],
@@ -162,10 +159,12 @@ const StatisticsPage = () => {
           showtimes: [statisticsApi.getShowtimes, setShowtimesData],
         };
         const [loadReport, setReport] = reports[activeReport];
-        const response = await loadReport(currentFilters, controller.signal);
+        const response = await loadReport(filters, controller.signal);
         if (controller.signal.aborted || mySeq !== requestSeqRef.current) return;
         if (!response.data?.data) throw new Error('Thiếu dữ liệu báo cáo');
-        setReport(response.data.data);
+        const report = response.data.data;
+        setReport(report);
+        if (report.finance?.mode) setFinanceMode(report.finance.mode);
         const now = new Date();
         setLastUpdated(
           now.toLocaleTimeString('vi-VN', {
@@ -203,7 +202,7 @@ const StatisticsPage = () => {
         }
       }
     },
-    [activeReport, catalogReady, filters, financeReport, financeMode, navigate, requestKey]
+    [activeReport, catalogReady, filters, navigate, requestKey]
   );
 
   const refreshReports = useCallback(() => {
@@ -253,8 +252,7 @@ const StatisticsPage = () => {
     if (!catalogReady) return;
     try {
       setIsExporting(true);
-      const params = { ...filters, ...(['overview', 'revenue'].includes(exportType) && { financeMode }) };
-      const res = await statisticsApi.exportReport(exportType, params);
+      const res = await statisticsApi.exportReport(exportType, filters);
       const blob = new Blob([res.data], { type: 'text/csv;charset=utf-8;' });
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -329,7 +327,7 @@ const StatisticsPage = () => {
             rooms={roomsList}
             showtimes={showtimeOptions}
             catalogError={catalogError}
-            allowQuarter={financeReport}
+            allowQuarter={activeTab !== 'efficiency'}
           />
 
           {/* 3. Dãy 3 Tabs điều hướng chính: Tổng hợp, Doanh thu & Chi phí, Hiệu suất */}
@@ -359,44 +357,11 @@ const StatisticsPage = () => {
             })}
           </div>
 
-          {activeTab === 'overview' && (
-            <div className="flex items-center gap-3">
-              <span className="text-xs font-semibold text-slate-400">Nguồn tài chính</span>
-              <div role="group" aria-label="Nguồn tài chính"
-                className="inline-grid grid-cols-2 gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-1">
-                {[
-                  ['VERIFIED', 'Thực tế'],
-                  ['SIMULATED', 'Mô phỏng'],
-                ].map(([mode, label]) => (
-                  <button key={mode} type="button" aria-pressed={financeMode === mode}
-                    onClick={() => setFinanceMode(mode)}
-                    className={`whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)] sm:px-5 ${financeMode === mode
-                      ? 'cinema-action shadow-[0_0_18px_rgba(180,122,255,0.45)]'
-                      : 'text-slate-300 hover:bg-[var(--bg-surface)] hover:text-white'}`}>
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'revenue' && (
-            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-300">
-              Nguồn tài chính
-              <select value={financeMode} onChange={event => setFinanceMode(event.target.value)}
-                className="rounded-lg border border-slate-700 bg-[var(--bg-secondary)] px-3 py-2 text-white">
-                <option value="VERIFIED">Thực tế · VERIFIED</option>
-                <option value="SIMULATED">Mô phỏng · SIMULATED</option>
-              </select>
-            </label>
-          )}
-
           {finance && (
-            <div className="grid gap-3 sm:grid-cols-2" aria-label="Đối chiếu tài chính">
-              {[
-                ['Thực tế · VERIFIED', 'Chi phí thực tế', finance.actual],
-                ['Mô phỏng · SIMULATED', 'Chi phí dự kiến', finance.simulated],
-              ].map(([source, costLabel, values]) => (
+            <div className="grid gap-3" aria-label="Đối chiếu tài chính">
+              {(finance.mode === 'SIMULATED'
+                ? [['Mô phỏng · SIMULATED', 'Chi phí dự kiến', finance.simulated]]
+                : [['Thực tế · VERIFIED', 'Chi phí thực tế', finance.actual]]).map(([source, costLabel, values]) => (
                 <section key={source} aria-label={source} className="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4">
                   <h3 className="mb-2 text-sm font-bold text-white">{source}</h3>
                   <dl className="grid grid-cols-3 gap-2 text-xs">
@@ -407,7 +372,7 @@ const StatisticsPage = () => {
                 </section>
               ))}
               <p className="text-xs text-slate-400 sm:col-span-2">
-                Lợi nhuận tạm tính dựa trên chi phí của từng nguồn trong kỳ. Chưa có chỉ số lợi nhuận ròng.
+                Lợi nhuận tạm tính dựa trên chi phí của nguồn đang áp dụng trong kỳ. Chưa có chỉ số lợi nhuận ròng.
               </p>
             </div>
           )}

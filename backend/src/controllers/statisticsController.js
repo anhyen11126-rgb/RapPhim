@@ -73,7 +73,7 @@ export const getShowtimes = async (req, res) => {
 
 export const getShowtimeDetail = async (req, res) => {
   try {
-    const data = await statisticsService.getShowtimeDetailStats(req.params.id);
+    const data = await statisticsService.getShowtimeDetailStats(req.params.id, req.query);
     res.json({ success: true, data });
   } catch (error) {
     return handleStatsError(res, error, error.message || 'Không tìm thấy suất chiếu', 404);
