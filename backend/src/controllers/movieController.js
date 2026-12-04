@@ -1,6 +1,6 @@
-import { isPublicReview, isVerifiedRating, summarizeMovieReviews, summarizeReviews, verifyMovieReviewAttendance } from '../services/reviewSummary.js';
+import { hasEndedReviewShowtime, REVIEW_TICKET_FILTER, isPublicReview, isVerifiedRating, summarizeMovieReviews, summarizeReviews, verifyMovieReviewAttendance } from '../services/reviewSummary.js';
 import mongoose from 'mongoose';
-import { bookingOpenTime, getBookingPolicy, businessDate, getEffectiveReleaseDate, getMovieReleaseStatus, isMovieInReleaseWindow, isMoviePublic, startsAfterPublicMonth, isBeforeSalesWindow } from '../services/bookingPolicy.js';
+import { bookingOpenTime, getBookingPolicy, businessDate, getEffectiveReleaseDate, getMovieReleaseStatus, nextBusinessMonth, isMovieInReleaseWindow, isMoviePublic, startsAfterPublicMonth, isBeforeSalesWindow } from '../services/bookingPolicy.js';
 import Movie from '../models/Movie.js';
 import Showtime from '../models/Showtime.js';
 import Booking from '../models/Booking.js';
@@ -19,7 +19,7 @@ import { computeShowtimeLifecycle } from '../services/showtimeLifecycleService.j
 let hasSyncedMovieFormats = false;
 
 // Hàm phân tích và tính toán thống kê, đánh giá đồng bộ cho từng bộ phim
-export const resolveMovieStatsAndReviews = async (movie, showtimes = [], currentUserId = null, releaseStatus) => {
+export const resolveMovieStatsAndReviews = async (movie, showtimes = [], currentUserId = null) => {
   const byId = showtimes.map(slot => slot._id).filter(Boolean);
   const bookings = await Booking.find({ showtimeId: { $in: byId }, status: 'PAID', paymentStatus: { $in: ['VERIFIED', 'SIMULATED'] } })
     .select('seats totalAmount paymentStatus').lean();
@@ -28,54 +28,46 @@ export const resolveMovieStatsAndReviews = async (movie, showtimes = [], current
   return {
     stats: { revenue, revenueText: Math.round(revenue / 1000000) + ' triệu', ticketsSold, seatsBooked: ticketsSold },
     analytics: null,
-    ...await summarizeMovieReviews(movie, currentUserId, releaseStatus !== 'COMING_SOON'),
+    ...await summarizeMovieReviews(movie, currentUserId),
   };
 };
 
-// Kiểm tra quyền bình luận & đánh giá sao thực tế theo Booking + Showtime + Check-in của đúng bộ phim
-export const resolveViewerMovieEligibility = async (movieId, userId, reviews = []) => {
+export const resolveViewerMovieEligibility = async (movieId, userId, reviews = [], duration, now = new Date()) => {
   if (!userId) {
     return {
-      isLoggedIn: false,
-      hasBookedTicket: false,
-      hasWatchedMovie: false,
-      canComment: false,
-      canRate: false,
-      existingRatingReviewId: null,
-      existingRating: null,
+      isLoggedIn: false, hasBookedTicket: false, hasWatchedMovie: false,
+      canComment: false, canRate: false, ratingRestriction: 'SIGN_IN_REQUIRED',
+      existingRatingReviewId: null, existingRating: null,
     };
   }
-  const now = new Date();
-  const [showtimes, movie] = await Promise.all([
-    Showtime.find({ movieId, cancelledAt: null }).select('startTime endTime').lean(),
-    Movie.findById(movieId).select('duration releaseDate').lean(),
-  ]);
-  const completedIds = new Set(showtimes.filter(slot =>
-    computeShowtimeLifecycle({ ...slot, movieDuration: movie?.duration }, now).endTime <= now
-  ).map(slot => String(slot._id)));
-  const bookings = showtimes.length ? await Booking.find({
-    userId,
-    showtimeId: { $in: showtimes.map(slot => slot._id) },
-    status: 'PAID',
-    paymentStatus: { $in: ['VERIFIED', 'SIMULATED'] },
-  }).select('showtimeId isCheckedIn').lean() : [];
-  const hasBookedTicket = bookings.length > 0;
-  const released = !movie?.releaseDate || businessDate(movie.releaseDate) <= businessDate(now);
-  const hasWatchedMovie = released && bookings.some(b => b.isCheckedIn === true && completedIds.has(String(b.showtimeId)));
-  const existingRated = (reviews || []).find(
-    (r) =>
-      isVerifiedRating(r) && String(r.userId) === String(userId)
-  );
+  const bookings = await Booking.find({
+    userId, ...REVIEW_TICKET_FILTER,
+    $or: [{ movieId }, { movieId: null }],
+  }).select('showtimeId').lean();
+  const slots = bookings.length ? await Showtime.find({
+    _id: { $in: bookings.map(ticket => ticket.showtimeId) },
+    movieId, cancelledAt: null, lifecycleStatus: { $ne: 'CANCELLED' },
+  }).select('startTime endTime').lean() : [];
+  const byId = new Map(slots.map(slot => [String(slot._id), slot]));
+  const valid = bookings.filter(ticket => byId.has(String(ticket.showtimeId)));
+  const hasBookedTicket = valid.length > 0;
+  // Keep the existing response field for clients that consume it.
+  const hasWatchedMovie = valid.some(ticket =>
+    hasEndedReviewShowtime(byId.get(String(ticket.showtimeId)), duration, now));
+  const existingRated = reviews.find(item => isVerifiedRating(item) && String(item.userId) === String(userId));
 
   return {
-    isLoggedIn: true,
-    hasBookedTicket,
-    hasWatchedMovie,
-    canComment: true,
-    canRate: hasWatchedMovie,
+    isLoggedIn: true, hasBookedTicket, hasWatchedMovie,
+    canComment: true, canRate: hasWatchedMovie,
+    ratingRestriction: hasWatchedMovie ? null : hasBookedTicket ? 'SHOWTIME_NOT_ENDED' : 'NO_TICKET',
     existingRatingReviewId: existingRated ? String(existingRated._id) : null,
     existingRating: existingRated ? existingRated.rating : null,
   };
+};
+
+const ratingMessages = {
+  NO_TICKET: 'Bạn cần vé hợp lệ của phim này để đánh giá sao. Bạn vẫn có thể bình luận.',
+  SHOWTIME_NOT_ENDED: 'Bạn đã mua vé. Bạn có thể đánh giá sao khi suất chiếu kết thúc.',
 };
 
 export const resolveMovieFormatSpec = (m = {}) => {
@@ -330,7 +322,7 @@ export const getMovies = async (req, res) => {
       const statsAndReviews = {
         stats: { revenue, revenueText: Math.round(revenue / 1000000) + ' triệu', ticketsSold, seatsBooked: ticketsSold },
         analytics: null,
-        ...summarizeReviews(m.reviews, null, releaseStatus !== 'COMING_SOON'),
+        ...summarizeReviews(m.reviews),
       };
 
       return {
@@ -539,9 +531,10 @@ export const getMovieById = async (req, res) => {
     const spec = resolveMovieFormatSpec(movie);
     const currentUserId = req.user?._id || null;
     const releaseStatus = getMovieReleaseStatus(movie, showtimes, now);
+    if (!isMoviePublic(movie, releaseStatus, now)) return res.sendStatus(404);
     const [statsAndReviews, viewerEligibility] = await Promise.all([
-      resolveMovieStatsAndReviews(movie, showtimes, currentUserId, releaseStatus),
-      resolveViewerMovieEligibility(movie._id, currentUserId, movie.reviews),
+      resolveMovieStatsAndReviews(movie, showtimes, currentUserId),
+      resolveViewerMovieEligibility(movie._id, currentUserId, movie.reviews, movie.duration, now),
     ]);
 
     res.json({
@@ -568,12 +561,13 @@ export const requirePublicMovie = async (req, res, next, id) => {
   try {
     const movie = await Movie.findOne(findMovieQueryByParam(id))
       .select('releaseDate releaseEndDate releaseMonths duration status').lean();
-    if (!movie) return res.sendStatus(404);
+    if (!movie || movie.status === 'ENDED') return res.sendStatus(404);
     const now = new Date();
+    const nextMonth = nextBusinessMonth(businessDate(now).slice(0, 7));
     const slots = await Showtime.find({
       movieId: movie._id, cancelledAt: null,
-      startTime: { $gte: new Date(+now - 86400000), $lt: now },
-    }).select('startTime endTime cleaningMinutes').lean();
+      startTime: { $gte: new Date(+now - 86400000), $lt: new Date(nextMonth + '-01T00:00:00+07:00') },
+    }).select('startTime endTime cleaningMinutes isLocked').lean();
     if (!isMoviePublic(movie, getMovieReleaseStatus(movie, slots, now), now)) return res.sendStatus(404);
     return next();
   } catch (error) {
@@ -582,9 +576,10 @@ export const requirePublicMovie = async (req, res, next, id) => {
 };
 const sanitizeCommentText = (text) => (typeof text === 'string' ? text.replace(/[<>]/g, '').trim() : '');
 
+const reviewableMovie = { status: { $ne: 'ENDED' } };
 const activeReview = { deletedAt: null, isDemo: { $ne: true } };
 
-// Khách hàng đăng bình luận thông thường (mọi tài khoản đăng nhập) HOẶC đánh giá sao (chỉ tài khoản đã xem phim)
+// Khách hàng đăng bình luận thông thường (mọi tài khoản đăng nhập) HOẶC đánh giá sao (chủ vé hợp lệ của suất đã kết thúc)
 export const addMovieReview = async (req, res) => {
   try {
     const { id } = req.params;
@@ -599,22 +594,22 @@ export const addMovieReview = async (req, res) => {
       return res.status(400).json({ message: 'Điểm đánh giá phải là số nguyên từ 1 đến 5 sao.' });
     }
 
-    const movie = await Movie.findOne(findMovieQueryByParam(id)).select('_id duration reviews');
+    const movie = await Movie.findOne({ ...findMovieQueryByParam(id), ...reviewableMovie }).select('_id duration reviews');
     if (!movie) return res.sendStatus(404);
 
-    const eligibility = await resolveViewerMovieEligibility(movie._id, req.user._id, movie.reviews);
+    const eligibility = await resolveViewerMovieEligibility(movie._id, req.user._id, movie.reviews, movie.duration);
 
     if (hasRating) {
-      if (!eligibility.hasWatchedMovie) {
+      if (!eligibility.canRate) {
         return res.status(403).json({
-          message: 'Chỉ tài khoản đã soát vé và có suất chiếu đã kết thúc mới được đánh giá sao.',
+          message: ratingMessages[eligibility.ratingRestriction],
         });
       }
 
       // Mỗi khách hàng chỉ có 1 đánh giá sao có hiệu lực cho mỗi phim — cập nhật đánh giá sao hiện có (giữ nguyên likes & replies)
       const existingUpdated = await Movie.findOneAndUpdate(
         {
-          _id: movie._id,
+          _id: movie._id, ...reviewableMovie,
           reviews: {
             $elemMatch: {
               userId: req.user._id,
@@ -642,7 +637,7 @@ export const addMovieReview = async (req, res) => {
             isVerifiedRating(r) && String(r.userId) === String(req.user._id)
         );
         const summary = await summarizeMovieReviews(existingUpdated, req.user._id);
-        const nextEligibility = await resolveViewerMovieEligibility(movie._id, req.user._id, existingUpdated.reviews);
+        const nextEligibility = await resolveViewerMovieEligibility(movie._id, req.user._id, existingUpdated.reviews, existingUpdated.duration);
         return res.status(200).json({
           ...summary,
           viewerEligibility: nextEligibility,
@@ -667,7 +662,7 @@ export const addMovieReview = async (req, res) => {
       };
       const updated = await Movie.findOneAndUpdate(
         {
-          _id: movie._id,
+          _id: movie._id, ...reviewableMovie,
           reviews: {
             $not: {
               $elemMatch: {
@@ -684,7 +679,7 @@ export const addMovieReview = async (req, res) => {
       ).select('_id duration reviews');
       if (!updated) return res.status(409).json({ message: 'Bạn đã đánh giá phim này.' });
       const summary = await summarizeMovieReviews(updated, req.user._id);
-      const nextEligibility = await resolveViewerMovieEligibility(movie._id, req.user._id, updated.reviews);
+      const nextEligibility = await resolveViewerMovieEligibility(movie._id, req.user._id, updated.reviews, updated.duration);
       return res.status(201).json({
         ...summary,
         viewerEligibility: nextEligibility,
@@ -707,12 +702,12 @@ export const addMovieReview = async (req, res) => {
       isDemo: false,
     };
     const updated = await Movie.findOneAndUpdate(
-      { _id: movie._id },
+      { _id: movie._id, ...reviewableMovie },
       { $push: { reviews: { $each: [plainComment], $position: 0 } } },
       { returnDocument: 'after' }
     ).select('_id duration reviews');
     if (!updated) return res.sendStatus(404);
-    const nextEligibility = await resolveViewerMovieEligibility(movie._id, req.user._id, updated.reviews);
+    const nextEligibility = await resolveViewerMovieEligibility(movie._id, req.user._id, updated.reviews, updated.duration);
     return res.status(201).json({
       ...await summarizeMovieReviews(updated, req.user._id),
       viewerEligibility: nextEligibility,
@@ -734,7 +729,7 @@ export const updateMovieReview = async (req, res) => {
       return res.status(400).json({ message: 'Nội dung bình luận không hợp lệ.' });
     }
 
-    const movie = await Movie.findOne(findMovieQueryByParam(id)).select('_id duration reviews');
+    const movie = await Movie.findOne({ ...findMovieQueryByParam(id), ...reviewableMovie }).select('_id duration reviews');
     if (!movie) return res.sendStatus(404);
 
     const target = movie.reviews.find((r) => String(r._id) === String(reviewId));
@@ -756,9 +751,9 @@ export const updateMovieReview = async (req, res) => {
         if (!Number.isInteger(nextRating) || nextRating < 1 || nextRating > 5) {
           return res.status(400).json({ message: 'Điểm đánh giá phải từ 1 đến 5 sao.' });
         }
-        const eligibility = await resolveViewerMovieEligibility(movie._id, req.user._id, movie.reviews);
-        if (!eligibility.hasWatchedMovie) {
-          return res.status(403).json({ message: 'Chỉ tài khoản đã xem phim mới được đánh giá sao.' });
+        const eligibility = await resolveViewerMovieEligibility(movie._id, req.user._id, movie.reviews, movie.duration);
+        if (!eligibility.canRate) {
+          return res.status(403).json({ message: ratingMessages[eligibility.ratingRestriction] });
         }
         const anotherRated = movie.reviews.find(
           (r) =>
@@ -777,7 +772,7 @@ export const updateMovieReview = async (req, res) => {
 
     const updated = await Movie.findOneAndUpdate(
       {
-        _id: movie._id,
+        _id: movie._id, ...reviewableMovie,
         reviews: { $elemMatch: { _id: target._id, userId: req.user._id, ...activeReview } },
         ...(setFields['reviews.$.verifiedAttendance'] && { $nor: [{ reviews: { $elemMatch: {
           _id: { $ne: target._id }, userId: req.user._id, verifiedAttendance: true,
@@ -790,7 +785,7 @@ export const updateMovieReview = async (req, res) => {
     if (!updated) return res.sendStatus(setFields['reviews.$.verifiedAttendance'] ? 409 : 404);
 
     const summary = await summarizeMovieReviews(updated, req.user._id);
-    const nextEligibility = await resolveViewerMovieEligibility(movie._id, req.user._id, updated.reviews);
+    const nextEligibility = await resolveViewerMovieEligibility(movie._id, req.user._id, updated.reviews, updated.duration);
     return res.json({
       success: true,
       ...summary,
@@ -809,13 +804,13 @@ export const deleteMovieReview = async (req, res) => {
     const movieQuery = findMovieQueryByParam(id);
     const reviewFilter = { _id: new mongoose.Types.ObjectId(reviewId), userId: req.user._id, ...activeReview };
     const updated = await Movie.findOneAndUpdate(
-      { ...movieQuery, reviews: { $elemMatch: reviewFilter } },
+      { ...movieQuery, ...reviewableMovie, reviews: { $elemMatch: reviewFilter } },
       { $set: { 'reviews.$.deletedAt': new Date() } },
       { returnDocument: 'after' }
     ).select('_id duration reviews');
     if (!updated) return res.sendStatus(404);
     const summary = await summarizeMovieReviews(updated, req.user._id);
-    const nextEligibility = await resolveViewerMovieEligibility(updated._id, req.user._id, updated.reviews);
+    const nextEligibility = await resolveViewerMovieEligibility(updated._id, req.user._id, updated.reviews, updated.duration);
     return res.json({
       success: true,
       ...summary,
@@ -833,7 +828,7 @@ export const toggleLikeMovieReview = async (req, res) => {
     const { id, reviewId } = req.params;
     if (!mongoose.isObjectIdOrHexString(reviewId)) return res.sendStatus(400);
 
-    const movie = await Movie.findOne(findMovieQueryByParam(id)).select('_id duration reviews');
+    const movie = await Movie.findOne({ ...findMovieQueryByParam(id), ...reviewableMovie }).select('_id duration reviews');
     if (!movie) return res.sendStatus(404);
 
     const target = movie.reviews.find((r) => String(r._id) === String(reviewId));
@@ -845,7 +840,7 @@ export const toggleLikeMovieReview = async (req, res) => {
       : { $addToSet: { 'reviews.$.likes': req.user._id } };
 
     const updated = await Movie.findOneAndUpdate(
-      { _id: movie._id, reviews: { $elemMatch: { _id: target._id, ...activeReview } } },
+      { _id: movie._id, ...reviewableMovie, reviews: { $elemMatch: { _id: target._id, ...activeReview } } },
       updateOp,
       { returnDocument: 'after' }
     ).select('_id duration reviews');
@@ -872,10 +867,10 @@ export const addMovieReviewReply = async (req, res) => {
       return res.status(400).json({ message: 'Vui lòng nhập nội dung phản hồi hợp lệ (tối đa 1500 ký tự).' });
     }
 
-    const movie = await Movie.findOne(findMovieQueryByParam(id)).select('_id duration reviews');
+    const movie = await Movie.findOne({ ...findMovieQueryByParam(id), ...reviewableMovie }).select('_id duration reviews');
     if (!movie) return res.sendStatus(404);
 
-    const eligibility = await resolveViewerMovieEligibility(movie._id, req.user._id, movie.reviews);
+    const eligibility = await resolveViewerMovieEligibility(movie._id, req.user._id, movie.reviews, movie.duration);
     const reply = {
       _id: new mongoose.Types.ObjectId(),
       userId: req.user._id,
@@ -889,7 +884,7 @@ export const addMovieReviewReply = async (req, res) => {
     };
 
     const updated = await Movie.findOneAndUpdate(
-      { _id: movie._id, reviews: { $elemMatch: { _id: new mongoose.Types.ObjectId(reviewId), userId: { $ne: null }, ...activeReview } } },
+      { _id: movie._id, ...reviewableMovie, reviews: { $elemMatch: { _id: new mongoose.Types.ObjectId(reviewId), userId: { $ne: null }, ...activeReview } } },
       { $push: { 'reviews.$.replies': reply } },
       { returnDocument: 'after' }
     ).select('_id duration reviews');
@@ -914,7 +909,7 @@ export const toggleLikeMovieReviewReply = async (req, res) => {
       return res.sendStatus(400);
     }
 
-    const movie = await Movie.findOne(findMovieQueryByParam(id)).select('_id duration reviews');
+    const movie = await Movie.findOne({ ...findMovieQueryByParam(id), ...reviewableMovie }).select('_id duration reviews');
     if (!movie) return res.sendStatus(404);
 
     const parent = movie.reviews.find((r) => String(r._id) === String(reviewId));
@@ -927,7 +922,7 @@ export const toggleLikeMovieReviewReply = async (req, res) => {
       : { $addToSet: { 'reviews.$[rev].replies.$[rep].likes': req.user._id } };
 
     const updated = await Movie.findOneAndUpdate(
-      { _id: movie._id },
+      { _id: movie._id, ...reviewableMovie },
       updateOp,
       {
         arrayFilters: [
@@ -960,7 +955,7 @@ export const deleteMovieReviewReply = async (req, res) => {
 
     const updated = await Movie.findOneAndUpdate(
       {
-        ...findMovieQueryByParam(id),
+        ...findMovieQueryByParam(id), ...reviewableMovie,
         reviews: {
           $elemMatch: {
             _id: new mongoose.Types.ObjectId(reviewId),
@@ -995,7 +990,7 @@ export const reportMovieReview = async (req, res) => {
     if (!mongoose.isObjectIdOrHexString(reviewId)) return res.sendStatus(400);
     const reason = sanitizeCommentText(req.body?.reason) || 'Nội dung không phù hợp';
 
-    const movie = await Movie.findOne(findMovieQueryByParam(id)).select('_id duration reviews');
+    const movie = await Movie.findOne({ ...findMovieQueryByParam(id), ...reviewableMovie }).select('_id duration reviews');
     if (!movie) return res.sendStatus(404);
 
     const target = movie.reviews.find((r) => String(r._id) === String(reviewId));
@@ -1007,7 +1002,7 @@ export const reportMovieReview = async (req, res) => {
     const alreadyReported = Array.isArray(target.reports) && target.reports.some((rep) => String(rep.userId) === String(req.user._id));
     if (!alreadyReported) {
       await Movie.updateOne(
-        { _id: movie._id, reviews: { $elemMatch: { _id: target._id, ...activeReview } } },
+        { _id: movie._id, ...reviewableMovie, reviews: { $elemMatch: { _id: target._id, ...activeReview } } },
         {
           $push: {
             'reviews.$.reports': {

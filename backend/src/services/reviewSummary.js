@@ -40,28 +40,36 @@ export const isVerifiedRating = review =>
   isPublicReview(review) && review.verifiedAttendance === true
   && Number.isInteger(review.rating) && Boolean(STAR_KEYS[review.rating - 1]);
 
+export const REVIEW_TICKET_FILTER = Object.freeze({
+  status: 'PAID',
+  paymentStatus: { $in: ['VERIFIED', 'SIMULATED'] },
+});
+
+export function hasEndedReviewShowtime(slot, duration, at) {
+  return Boolean(slot?.startTime)
+    && +computeShowtimeLifecycle({ ...slot, movieDuration: duration }, at).endTime <= +at;
+}
+
 export async function verifyMovieReviewAttendance(movies) {
   const candidates = movies.flatMap(movie => (movie.reviews || []).filter(isVerifiedRating));
   if (!candidates.length) return movies;
   const tickets = await Booking.find({
     userId: { $in: [...new Set(candidates.map(review => String(review.userId)))] },
-    status: 'PAID',
-    paymentStatus: { $in: ['VERIFIED', 'SIMULATED'] },
-    isCheckedIn: true,
-  }).select('userId showtimeId checkedInAt').lean();
+    ...REVIEW_TICKET_FILTER,
+  }).select('userId movieId showtimeId').lean();
   const slots = await Showtime.find({
     _id: { $in: tickets.map(ticket => ticket.showtimeId) },
     movieId: { $in: movies.map(movie => movie._id) },
-    cancelledAt: null,
+    cancelledAt: null, lifecycleStatus: { $ne: 'CANCELLED' },
   }).select('movieId startTime endTime').lean();
   const slotById = new Map(slots.map(slot => [String(slot._id), slot]));
   const byViewerAndMovie = new Map();
   for (const ticket of tickets) {
     const slot = slotById.get(String(ticket.showtimeId));
-    if (!slot) continue;
+    if (!slot || (ticket.movieId && String(ticket.movieId) !== String(slot.movieId))) continue;
     const key = `${slot.movieId}/${ticket.userId}`;
     const entries = byViewerAndMovie.get(key) || [];
-    entries.push({ slot, checkedInAt: ticket.checkedInAt });
+    entries.push(slot);
     byViewerAndMovie.set(key, entries);
   }
   return movies.map(movie => ({
@@ -70,32 +78,27 @@ export async function verifyMovieReviewAttendance(movies) {
       if (!isVerifiedRating(review)) return review;
       const ratedAt = +new Date(review.ratingVerifiedAt || review.createdAt || 0);
       const matches = byViewerAndMovie.get(`${movie._id}/${review.userId}`) || [];
-      const verified = matches.some(({ slot, checkedInAt }) =>
-        (!checkedInAt || +new Date(checkedInAt) <= ratedAt)
-        && +computeShowtimeLifecycle({ ...slot, movieDuration: movie.duration }, ratedAt).endTime <= ratedAt
-      );
+      const verified = matches.some(slot => hasEndedReviewShowtime(slot, movie.duration, ratedAt));
       return verified ? review : { ...(review.toObject?.() ?? review), verifiedAttendance: false };
     }),
   }));
 }
 
-export async function summarizeMovieReviews(movie, currentUserId = null, showRatings = true) {
+export async function summarizeMovieReviews(movie, currentUserId = null) {
   const [verifiedMovie] = await verifyMovieReviewAttendance([movie]);
-  return summarizeReviews(verifiedMovie.reviews, currentUserId, showRatings);
+  return summarizeReviews(verifiedMovie.reviews, currentUserId);
 }
 
-export function summarizeReviews(reviews = [], currentUserId = null, showRatings = true) {
+export function summarizeReviews(reviews = [], currentUserId = null) {
   const currentUserIdStr = toIdString(currentUserId);
   const ratingBreakdown = Object.fromEntries(STAR_KEYS.map(key => [key, 0]));
   const customerItems = reviews.filter(isPublicReview);
   const ratedByUser = new Map();
-  if (showRatings) {
-    for (const review of customerItems.filter(isVerifiedRating)) {
-      const key = String(review.userId);
-      const previous = ratedByUser.get(key);
-      if (!previous || +new Date(review.updatedAt || review.createdAt || 0) > +new Date(previous.updatedAt || previous.createdAt || 0)) {
-        ratedByUser.set(key, review);
-      }
+  for (const review of customerItems.filter(isVerifiedRating)) {
+    const key = String(review.userId);
+    const previous = ratedByUser.get(key);
+    if (!previous || +new Date(review.updatedAt || review.createdAt || 0) > +new Date(previous.updatedAt || previous.createdAt || 0)) {
+      ratedByUser.set(key, review);
     }
   }
   const verifiedRatings = [...ratedByUser.values()];

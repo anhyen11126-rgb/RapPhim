@@ -157,7 +157,7 @@ const HomeHeroBanner = ({
                 <span className="bg-[#20204B] text-[#83F5FF] border border-[#42DFFF]/40 px-2 py-0.5 rounded text-[10px] font-black tracking-wider uppercase shadow-[0_0_10px_rgba(66,223,255,0.2)]">
                   IMAX
                 </span>
-                {releaseStatus !== 'COMING_SOON' && currentHeroMovie?.rating != null && Number.isFinite(Number(currentHeroMovie.rating)) && (
+                {currentHeroMovie?.rating != null && Number.isFinite(Number(currentHeroMovie.rating)) && (
                   <span className="bg-[#20204B] text-[#83F5FF] border border-[#AA9BFF]/30 px-2 py-0.5 rounded text-[11px] font-black flex items-center space-x-1 shadow-[0_0_10px_rgba(66,223,255,0.15)]">
                     <span className="text-amber-400">★</span>
                     <span>

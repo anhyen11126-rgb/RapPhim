@@ -1,0 +1,277 @@
+import mongoose from 'mongoose';
+import ExcelJS from 'exceljs';
+import Booking from '../models/Booking.js';
+import Showtime from '../models/Showtime.js';
+import Movie from '../models/Movie.js';
+import Room from '../models/Room.js';
+import PaymentIntent from '../models/PaymentIntent.js';
+import PaymentRefund from '../models/PaymentRefund.js';
+import { getMovieReleaseStatus } from '../services/bookingPolicy.js';
+
+const LIMIT = 30;
+const SORT = { createdAt: -1, _id: -1 };
+const ORDER_STATUSES = ['PENDING', 'PAID', 'CANCELLED', 'EXCHANGED'];
+const PAYMENT_STATUSES = ['PENDING', 'SIMULATED', 'SANDBOX', 'VERIFIED', 'FAILED', 'LEGACY_UNVERIFIED'];
+const METHODS = ['MOMO', 'VNPAY', 'CASH', 'ATM', 'VISA'];
+const roomDisplayNames = new Map([
+  ['6b01b798fe378d805c7c1799', 'IMAX 01'],
+  ['6b01b798fe378d805c7c179a', 'IMAX 02'],
+  ['6b01b798fe378d805c7c179b', 'IMAX 03'],
+  ['6b01b798fe378d805c7c179c', 'Dolby 01'],
+  ['6b01b798fe378d805c7c179d', 'Dolby 02'],
+  ['6b01b798fe378d805c7c179e', 'Dolby 03'],
+  ['6b01b798fe378d805c7c179f', 'Gold 01'],
+  ['6b01b798fe378d805c7c17a0', 'Gold 02'],
+  ['6b01b798fe378d805c7c17a1', 'Gold 03'],
+]);
+const dateFormat = new Intl.DateTimeFormat('vi-VN', {
+  timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
+
+class InvalidBookingFilter extends Error {}
+
+function dateBoundary(value) {
+  if (!value) return null;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new InvalidBookingFilter('Ngày không hợp lệ.');
+  const parsed = new Date(value + 'T00:00:00+07:00');
+  if (!Number.isFinite(+parsed) || new Date(+parsed + 7 * 3600000).toISOString().slice(0, 10) !== value) {
+    throw new InvalidBookingFilter('Ngày không hợp lệ.');
+  }
+  return parsed;
+}
+
+function dateRange(from, to) {
+  const first = dateBoundary(from);
+  const last = dateBoundary(to);
+  if (first && last && first > last) throw new InvalidBookingFilter('Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.');
+  if (!first && !last) return null;
+  return { ...(first && { $gte: first }), ...(last && { $lt: new Date(+last + 86400000) }) };
+}
+
+function optionalEnum(filter, field, value, values) {
+  if (!value) return;
+  if (!values.includes(value)) throw new InvalidBookingFilter('Giá trị bộ lọc không hợp lệ.');
+  filter[field] = value;
+}
+
+function optionalId(filter, field, value) {
+  if (!value) return;
+  if (typeof value !== 'string' || !mongoose.isObjectIdOrHexString(value)) {
+    throw new InvalidBookingFilter('Mã tham chiếu không hợp lệ.');
+  }
+  filter[field] = new mongoose.Types.ObjectId(value);
+}
+
+function lookup(model, localField, as, projection) {
+  return [
+    { $lookup: { from: model.collection.name, localField, foreignField: '_id', as, pipeline: [{ $project: projection }] } },
+    { $set: { [as]: { $first: '$' + as } } },
+  ];
+}
+
+function bookingPipeline(query) {
+  const early = {};
+  const related = {};
+  optionalId(early, '_id', query.id);
+  optionalEnum(early, 'status', query.status, ORDER_STATUSES);
+  optionalEnum(early, 'paymentStatus', query.paymentStatus, PAYMENT_STATUSES);
+  optionalEnum(early, 'paymentMethod', query.paymentMethod, METHODS);
+  const booked = dateRange(query.bookedFrom, query.bookedTo);
+  const screening = dateRange(query.showFrom, query.showTo);
+  if (booked) early.createdAt = booked;
+  if (screening) related.showtimeStart = screening;
+  optionalId(related, 'movieRef', query.movieId);
+  optionalId(related, 'roomRef', query.roomId);
+  optionalEnum(related, 'roomDoc.roomType', query.roomType, Room.schema.path('roomType').enumValues);
+  if (query.search && typeof query.search !== 'string') throw new InvalidBookingFilter('Từ khóa không hợp lệ.');
+  const search = query.search?.trim().slice(0, 120);
+  if (search) {
+    const phrase = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    related.$or = ['bookingCode', 'customerName', 'customerPhone', 'customerEmail', 'movieDoc.title']
+      .map(field => ({ [field]: phrase }));
+  }
+
+  return [
+    { $match: early },
+    ...lookup(Showtime, 'showtimeId', 'slot', { movieId: 1, roomId: 1, roomName: 1, startTime: 1, endTime: 1, cancelledAt: 1 }),
+    { $set: {
+      movieRef: { $ifNull: ['$movieId', '$slot.movieId'] },
+      roomRef: { $ifNull: ['$roomId', '$slot.roomId'] },
+    } },
+    ...lookup(Movie, 'movieRef', 'movieDoc', { title: 1, posterUrl: 1, poster: 1 }),
+    ...lookup(Room, 'roomRef', 'roomDoc', { name: 1, roomType: 1 }),
+    ...lookup(PaymentIntent, 'paymentIntentId', 'intent', {
+      reference: 1, status: 1, amount: 1, transactionNo: 1, createdAt: 1, 'ticket.showtimeId': 1, 'ticket.showtimeStart': 1,
+    }),
+    { $set: {
+      showtimeStart: { $cond: [
+        { $and: [
+          { $eq: ['$intent.ticket.showtimeId', '$showtimeId'] },
+          { $eq: [{ $size: { $ifNull: ['$exchangeHistory', []] } }, 0] },
+          { $eq: [{ $type: '$intent.ticket.showtimeStart' }, 'date'] },
+        ] },
+        '$intent.ticket.showtimeStart', '$slot.startTime',
+      ] },
+    } },
+    { $match: related },
+  ];
+}
+
+function viewBooking(row, includeDetail = false) {
+  const seats = typeof row.seats === 'string' ? row.seats.split(',').map(seat => seat.trim()).filter(Boolean) : [];
+  const seatCodes = seats.length ? seats : (row.priceSnapshot?.tickets ?? []).map(seat => seat.seatNumber).filter(Boolean);
+  const sameRoom = row.roomRef && String(row.roomRef) === String(row.slot?.roomId);
+  const booking = {
+    id: String(row._id), bookingCode: row.bookingCode, customerName: row.customerName,
+    customerPhone: row.customerPhone, customerEmail: row.customerEmail, createdAt: row.createdAt ?? null,
+    status: row.status, paymentStatus: row.paymentStatus, paymentMethod: row.paymentMethod, paymentMode: row.paymentMode,
+    seatCodes, totalAmount: row.totalAmount ?? null, refundStatus: row.refundStatus, refundAmount: row.refundAmount,
+    showtime: {
+      id: row.showtimeId ? String(row.showtimeId) : null,
+      startTime: row.showtimeStart ?? null,
+      endTime: +new Date(row.showtimeStart) === +new Date(row.slot?.startTime) ? row.slot?.endTime ?? null : null,
+      cancelledAt: row.slot?.cancelledAt ?? null,
+      movie: row.movieDoc ? { id: String(row.movieDoc._id), title: row.movieDoc.title, poster: row.movieDoc.posterUrl || row.movieDoc.poster } : null,
+      roomId: row.roomRef ? String(row.roomRef) : null,
+      roomName: roomDisplayNames.get(String(row.roomRef))
+        || (sameRoom && row.slot?.roomName) || row.roomDoc?.name || null,
+      roomType: row.roomDoc?.roomType ?? null,
+    },
+    hasTransactions: Boolean(row.intent || row.exchangeHistory?.length || (row.refundStatus && row.refundStatus !== 'NONE')),
+    canPrint: row.status === 'PAID' && typeof row.qrToken === 'string' && Boolean(row.qrToken)
+      && ['VERIFIED', 'SIMULATED', 'SANDBOX'].includes(row.paymentStatus),
+  };
+  if (!includeDetail) return booking;
+  return {
+    ...booking,
+    paidAt: row.paidAt ?? null,
+    cancelledAt: row.cancelledAt ?? null,
+    checkedInAt: row.checkedInAt ?? null,
+    concessions: row.concessions,
+    priceSnapshot: row.priceSnapshot,
+    exchangeHistory: row.exchangeHistory ?? [],
+    transaction: row.intent ?? null,
+    qrToken: booking.canPrint ? row.qrToken : null,
+  };
+}
+
+function requestFailed(res, error) {
+  if (res.headersSent) { res.destroy(); return; }
+  if (error instanceof InvalidBookingFilter) { res.status(400).json({ message: error.message }); return; }
+  console.error('Admin booking read failed:', error.name);
+  res.status(500).json({ message: 'Không thể tải dữ liệu đặt vé.' });
+}
+
+export async function getAdminBookingFilters(_req, res) {
+  try {
+    const [movies, rooms, showtimes, bookedMovieRefs] = await Promise.all([
+      Movie.find().select('title status releaseDate releaseEndDate releaseMonths duration').sort({ title: 1 }).lean(),
+      Room.find().select('name roomType').sort({ roomNumber: 1, name: 1 }).lean(),
+      Showtime.find({ cancelledAt: null, lifecycleStatus: { $ne: 'CANCELLED' } })
+        .select('movieId startTime endTime cleaningEndTime cleaningMinutes isLocked').lean(),
+      Booking.aggregate([
+        { $group: { _id: {
+          movieId: '$movieId',
+          legacyShowtimeId: { $cond: [{ $ifNull: ['$movieId', false] }, null, '$showtimeId'] },
+        } } },
+        ...lookup(Showtime, '_id.legacyShowtimeId', 'slot', { movieId: 1 }),
+        { $group: { _id: { $ifNull: ['$_id.movieId', '$slot.movieId'] } } },
+      ]),
+    ]);
+    const bookedMovieIds = new Set(bookedMovieRefs.map(({ _id }) => String(_id)));
+    const slotsByMovie = new Map();
+    for (const slot of showtimes) {
+      const key = String(slot.movieId);
+      if (!slotsByMovie.has(key)) slotsByMovie.set(key, []);
+      slotsByMovie.get(key).push(slot);
+    }
+    const now = new Date();
+    const eligibleMovies = movies.filter(movie => {
+      const id = String(movie._id);
+      if (bookedMovieIds.has(id)) return true;
+      const slots = slotsByMovie.get(id) ?? [];
+      return slots.some(slot => slot.startTime && slot.startTime <= now)
+        || getMovieReleaseStatus(movie, slots, now) !== 'COMING_SOON';
+    });
+    res.json({
+      movies: eligibleMovies.map(({ _id, title }) => ({ _id, title })),
+      rooms: rooms.map(room => ({ ...room, displayName: roomDisplayNames.get(String(room._id)) || room.name })),
+      roomTypes: [...new Set(rooms.map(room => room.roomType).filter(Boolean))],
+    });
+  } catch (error) { requestFailed(res, error); }
+}
+
+export async function getAdminBookings(req, res) {
+  try {
+    const page = Math.min(100000, Math.max(1, parseInt(req.query.page, 10) || 1));
+    const sum = (condition, value = 1) => ({ $sum: { $cond: [condition, value, 0] } });
+    const revenue = status => sum({ $and: [{ $eq: ['$status', 'PAID'] }, { $eq: ['$paymentStatus', status] }] }, '$totalAmount');
+    const [result] = await Booking.aggregate([
+      ...bookingPipeline(req.query),
+      { $facet: {
+        page: [{ $sort: SORT }, { $skip: (page - 1) * LIMIT }, { $limit: LIMIT }],
+        stats: [{ $group: {
+          _id: null, total: { $sum: 1 }, paid: sum({ $eq: ['$status', 'PAID'] }),
+          cancelled: sum({ $eq: ['$status', 'CANCELLED'] }),
+          verifiedRevenue: revenue('VERIFIED'), simulatedRevenue: revenue('SIMULATED'),
+        } }],
+      } },
+    ]).allowDiskUse(true);
+    const { total, paid, cancelled, verifiedRevenue, simulatedRevenue } = result.stats[0] ?? {
+      total: 0, paid: 0, cancelled: 0, verifiedRevenue: 0, simulatedRevenue: 0,
+    };
+    res.json({ bookings: result.page.map(row => viewBooking(row)), page, limit: LIMIT, total,
+      stats: { total, paid, cancelled, verifiedRevenue, simulatedRevenue } });
+  } catch (error) { requestFailed(res, error); }
+}
+
+export async function getAdminBookingDetail(req, res) {
+  try {
+    const [row] = await Booking.aggregate(bookingPipeline({ id: req.params.id }));
+    if (!row) return res.sendStatus(404);
+    const booking = viewBooking(row, true);
+    booking.refunds = row.paymentIntentId ? await PaymentRefund.find({ bookingId: row._id, intentId: row.paymentIntentId })
+      .select('amount status transactionNo createdAt').sort({ createdAt: 1 }).lean() : [];
+    res.json(booking);
+  } catch (error) { requestFailed(res, error); }
+}
+
+const formatDate = value => {
+  if (!value || !Number.isFinite(+new Date(value))) return null;
+  return dateFormat.format(new Date(value)).replace(/[,]/g, '');
+};
+
+export async function exportAdminBookings(req, res) {
+  try {
+    const pipeline = bookingPipeline(req.query);
+    const cursor = Booking.aggregate([...pipeline, { $sort: SORT }]).allowDiskUse(true).cursor({ batchSize: 200 });
+    res.once('close', () => { void cursor.close().catch(() => {}); });
+    res.attachment('don-dat-ve.xlsx');
+    res.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    const workbook = new ExcelJS.stream.xlsx.WorkbookWriter({ stream: res });
+    workbook.creator = 'D’AVENOR CINEMA';
+    const headers = ['STT', 'Mã vé', 'Khách hàng', 'Điện thoại', 'Email', 'Phim', 'Ngày đặt (VN)',
+      'Giờ chiếu (VN)', 'Showtime ID', 'Phòng', 'Room ID', 'Loại phòng', 'Ghế', 'Số ghế', 'Combo', 'Tổng tiền (VND)',
+      'Phương thức', 'Trạng thái đơn', 'Trạng thái thanh toán'];
+    let index = 0;
+    let sheet;
+    const nextSheet = () => {
+      sheet?.commit();
+      sheet = workbook.addWorksheet('Đơn vé ' + (Math.floor(index / 1048575) + 1));
+      sheet.columns = headers.map(header => ({ header, width: header === 'Phim' || header === 'Ghế' ? 38 : 24 }));
+    };
+    nextSheet();
+    for await (const row of cursor) {
+      if (res.destroyed) return;
+      if (index && index % 1048575 === 0) nextSheet();
+      const b = viewBooking(row);
+      sheet.addRow([++index, b.bookingCode, b.customerName, b.customerPhone, b.customerEmail, b.showtime.movie?.title,
+        formatDate(b.createdAt), formatDate(b.showtime.startTime), b.showtime.id, b.showtime.roomName,
+        b.showtime.roomId, b.showtime.roomType, b.seatCodes.join(', '), b.seatCodes.length,
+        row.concessions, b.totalAmount, b.paymentMethod, b.status, b.paymentStatus]).commit();
+    }
+    sheet.commit();
+    await workbook.commit();
+  } catch (error) { requestFailed(res, error); }
+}

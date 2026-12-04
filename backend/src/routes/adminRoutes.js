@@ -1,3 +1,4 @@
+import { exportAdminBookings, getAdminBookingDetail, getAdminBookingFilters, getAdminBookings } from '../controllers/adminBookingController.js';
 import { getAdminBookingPolicy, updateAdminBookingPolicy } from '../controllers/bookingPolicyController.js';
 import {
   previewBulkDeleteShowtimes,
@@ -27,7 +28,6 @@ import {
   commitRecurringShowtimes,
   getAdminPricingConfig,
   updateAdminPricingConfig,
-  getAdminBookings,
   updateBookingStatus,
   getAdminCinemas,
   createCinema,
@@ -123,6 +123,9 @@ router.put('/booking-policy', authenticateAdmin, updateAdminBookingPolicy);
 
 // Quản lý Đặt vé
 router.get('/bookings', authenticateAdmin, getAdminBookings);
+router.get('/bookings/filters', authenticateAdmin, getAdminBookingFilters);
+router.get('/bookings/export', authenticateAdmin, exportAdminBookings);
+router.get('/bookings/:id', authenticateAdmin, getAdminBookingDetail);
 router.put('/bookings/:id/status', authenticateAdmin, updateBookingStatus);
 
 // Quản lý Khách hàng & Thành viên

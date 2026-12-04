@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import api from '../../services/api';
-import { SEAT_LAYOUT_CONFIG, getRowSeatCount, resolveRowAisleSplitCol } from './seatLayout';
+import { SEAT_LAYOUT_CONFIG, resolveRowAisleSplitCol } from './seatLayout';
 
 const PREFERENCE_OPTIONS = [
   { id: 'CENTER', label: 'Điểm ngọt trung tâm', icon: '🎯', desc: 'Góc nhìn & âm thanh chuẩn điện ảnh' },
@@ -13,8 +13,8 @@ const SmartSeatRecommender = ({
   showtimeId,
   roomType = 'IMAX',
   seats = [],
-  selectedSeats = [],
-  bookedSeats = [],
+  unavailableSeats = [],
+  enabled,
   onSelectSeats,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -57,64 +57,39 @@ const SmartSeatRecommender = ({
           badge: 'bg-[#00D9FF]/20 text-[#E0F2FE] border-[#00D9FF]/50',
         };
 
-  // Tính toán gợi ý ghế
+  const blocked = new Set(unavailableSeats);
+  const knownSeatCodes = new Set(seats.map(seat => seat.seatNumber));
+  const isOfferAvailable = (offer) => enabled && offer?.seatCodes?.length === seatCount
+    && offer.seatCodes.every(code => knownSeatCodes.has(code) && !blocked.has(code));
+
   const handleFindSeats = async () => {
     setLoading(true);
     setStatusMessage('');
     try {
-      const res = await api.get(`/showtimes/${showtimeId}/recommend-seats`, {
-        params: { count: seatCount, preference },
-      });
-
-      if (res.data?.success && res.data.bestRecommendation) {
-        setRecommendation(res.data.bestRecommendation);
-        setAlternatives(res.data.alternatives || []);
-        setStatusMessage('');
-      } else {
-        // Fallback thuật toán trên client nếu API chưa có hoặc cần phản hồi tức thì
-        const clientResult = computeLocalRecommendation(seatCount, preference, bookedSeats);
-        if (clientResult.best) {
-          setRecommendation(clientResult.best);
-          setAlternatives(clientResult.alternatives || []);
-        } else {
-          setRecommendation(null);
-          setAlternatives([]);
-          setStatusMessage(`Không còn cụm ${seatCount} ghế liền kề phù hợp với tiêu chí này.`);
-        }
+      let offers = [];
+      try {
+        const { data } = await api.get('/showtimes/' + showtimeId + '/recommend-seats', {
+          params: { count: seatCount, preference },
+        });
+        if (data?.success) offers = [data.bestRecommendation, ...(data.alternatives || [])].filter(isOfferAvailable);
+      } catch {
+        // The local fallback uses the same visible seat inventory.
       }
-    } catch (err) {
-      console.warn('Lỗi API gợi ý ghế, chuyển sang thuật toán cục bộ:', err);
-      const clientResult = computeLocalRecommendation(seatCount, preference, bookedSeats);
-      if (clientResult.best) {
-        setRecommendation(clientResult.best);
-        setAlternatives(clientResult.alternatives || []);
-      } else {
-        setRecommendation(null);
-        setAlternatives([]);
-        setStatusMessage(`Không còn cụm ${seatCount} ghế liền kề phù hợp với tiêu chí này.`);
+      if (!offers.length) {
+        const local = computeLocalRecommendation(seatCount, preference);
+        offers = [local.best, ...local.alternatives].filter(Boolean);
       }
+      setRecommendation(offers[0] ?? null);
+      setAlternatives(offers.slice(1));
+      if (!offers.length) setStatusMessage('Không còn cụm ' + seatCount + ' ghế liền kề phù hợp.');
     } finally {
       setLoading(false);
     }
   };
 
-  // Thuật toán tìm ghế liền kề cục bộ dựa trên dữ liệu ghế thực tế (tuyệt đối không cắt lối đi & không tạo ghế ảo)
-  const computeLocalRecommendation = (count, pref, bookedList) => {
-    const bookedSet = new Set((bookedList || []).map((s) => String(s).toUpperCase()));
-    const sourceSeats =
-      Array.isArray(seats) && seats.length > 0
-        ? seats
-        : SEAT_LAYOUT_CONFIG.rows.flatMap((row) =>
-            Array.from({ length: getRowSeatCount(row) }, (_, idx) => ({
-              row,
-              col: idx + 1,
-              seatNumber: `${row}${idx + 1}`,
-              type: ['E', 'F', 'G'].includes(row) ? 'VIP' : row === 'H' ? 'SWEETBOX' : 'STANDARD',
-            }))
-          );
-
+  const computeLocalRecommendation = (count, pref) => {
     const byRow = new Map();
-    for (const s of sourceSeats) {
+    for (const s of seats) {
       const rowLabel = String(s.row || '').trim().toUpperCase();
       const colNum = Number(s.col);
       if (!rowLabel || !Number.isFinite(colNum)) continue;
@@ -143,7 +118,7 @@ const SmartSeatRecommender = ({
 
         for (let i = 0; i <= blockSeats.length - count; i++) {
           const slice = blockSeats.slice(i, i + count);
-          const isFree = slice.every((s) => !bookedSet.has(s.seatCode));
+          const isFree = slice.every((s) => !blocked.has(s.seatCode));
           if (!isFree) continue;
 
           let isAdjacent = true;
@@ -190,8 +165,8 @@ const SmartSeatRecommender = ({
   };
 
   const applySeats = (seatCodes) => {
-    if (onSelectSeats) {
-      onSelectSeats(seatCodes);
+    if (!onSelectSeats(seatCodes)) {
+      setStatusMessage('Một hoặc nhiều ghế không còn khả dụng. Hãy tìm cụm ghế khác.');
     }
   };
 
@@ -246,7 +221,8 @@ const SmartSeatRecommender = ({
                     <button
                       key={num}
                       type="button"
-                      onClick={() => setSeatCount(num)}
+                      disabled={loading}
+                      onClick={() => { setSeatCount(num); setRecommendation(null); setAlternatives([]); setStatusMessage(''); }}
                       className={`py-2 px-3 rounded-xl text-xs font-black transition-all cursor-pointer ${
                         isSelected
                           ? `${theme.btnActive} ${theme.btnGlow} scale-102`
@@ -272,7 +248,8 @@ const SmartSeatRecommender = ({
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => setPreference(opt.id)}
+                      disabled={loading}
+                      onClick={() => { setPreference(opt.id); setRecommendation(null); setAlternatives([]); setStatusMessage(''); }}
                       className={`py-2 px-2.5 rounded-xl text-left transition-all cursor-pointer border ${
                         isSelected
                           ? `${theme.border} ${theme.accentBg} ${theme.accent} font-bold shadow-md`
@@ -299,7 +276,7 @@ const SmartSeatRecommender = ({
             <button
               type="button"
               onClick={handleFindSeats}
-              disabled={loading}
+              disabled={loading || !enabled}
               className={`px-5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer active:scale-95 ${theme.btnActive} ${theme.btnGlow}`}
             >
               {loading ? 'Đang phân tích...' : '✨ Tìm ghế tối ưu'}
@@ -344,6 +321,7 @@ const SmartSeatRecommender = ({
 
                 <button
                   type="button"
+                  disabled={!isOfferAvailable(recommendation)}
                   onClick={() => applySeats(recommendation.seatCodes)}
                   className={`px-4 py-2 rounded-xl text-xs font-black cursor-pointer transition-all active:scale-95 shrink-0 ${theme.btnActive} ${theme.btnGlow}`}
                 >
@@ -371,6 +349,7 @@ const SmartSeatRecommender = ({
                         </div>
                         <button
                           type="button"
+                          disabled={!isOfferAvailable(alt)}
                           onClick={() => applySeats(alt.seatCodes)}
                           className="px-2.5 py-1 rounded-lg text-[10px] font-black border border-white/20 text-slate-200 hover:text-white hover:border-white/40 cursor-pointer active:scale-95 shrink-0"
                         >

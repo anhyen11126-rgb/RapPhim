@@ -438,13 +438,15 @@ export const buildNormalizedCinemaContext = ({
     const releaseParts = releaseDate ? getVNDateParts(releaseDate) : null;
     const releaseStatus = getMovieReleaseStatus(m, movieShowtimes, nowDate);
     if (!isMoviePublic(m, releaseStatus, nowDate)) return null;
+    const { rating, verifiedRatingCount } = summarizeReviews(m.reviews);
 
     return {
       _id: movieIdStr,
       title: m.title,
       genre: m.genre || 'Đang cập nhật',
       duration: m.duration || 120,
-      rating: summarizeReviews(m.reviews, null, releaseStatus !== 'COMING_SOON').rating,
+      rating,
+      verifiedRatingCount,
       ageRating: m.ageRating || 'P',
       status: releaseStatus,
       releaseDate: releaseParts ? releaseParts.displayDate : '',

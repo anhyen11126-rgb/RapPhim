@@ -410,7 +410,7 @@ export const getCinemaShowtimes = async (req, res) => {
       if (!moviesMap.has(movieIdStr)) {
         const releaseStatus = getMovieReleaseStatus(movie, [st], now);
         if (!isMoviePublic(movie, releaseStatus, now)) continue;
-        const { rating, ratingCount } = summarizeReviews(movie.reviews, null, releaseStatus !== 'COMING_SOON');
+        const { rating, ratingCount } = summarizeReviews(movie.reviews);
         moviesMap.set(movieIdStr, {
           id: movieIdStr,
           title: movie.title,

@@ -96,9 +96,10 @@ const MovieStatsReviewsSection = ({ movie, onScrollToBooking, onRatingSync }) =>
     existingRatingReviewId: null,
     existingRating: null,
   };
-  const canRate = Boolean(currentUser && eligibility.canRate);
+  const canComment = Boolean(currentUser && eligibility.canComment);
+  const canRate = Boolean(canComment && eligibility.canRate);
 
-  const hasVerifiedRating = (movie.releaseStatus || movie.status) !== 'COMING_SOON' && summary.rating != null && Number.isFinite(Number(summary.rating));
+  const hasVerifiedRating = summary.rating != null && Number.isFinite(Number(summary.rating));
   const ratingScore = hasVerifiedRating ? Number(summary.rating).toFixed(1) : null;
   const ratingCountText = summary.ratingCount || '0 lượt đánh giá';
   const breakdown = summary.ratingBreakdown || {};
@@ -145,7 +146,7 @@ const MovieStatsReviewsSection = ({ movie, onScrollToBooking, onRatingSync }) =>
 
   const handleSubmitReview = async (event) => {
     event.preventDefault();
-    if (!currentUser || !reviewerComment.trim() || isSubmitting) return;
+    if (!canComment || !reviewerComment.trim() || isSubmitting) return;
     setSubmitFeedback(null);
     try {
       setIsSubmitting(true);
@@ -493,7 +494,7 @@ const MovieStatsReviewsSection = ({ movie, onScrollToBooking, onRatingSync }) =>
                       ) : rev.verifiedAttendance ? (
                         <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 inline-flex items-center gap-0.5">
                           <span>✓</span>
-                          <span>Đã xem phim</span>
+                          <span>Vé hợp lệ</span>
                         </span>
                       ) : rev.hasBookedTicket ? (
                         <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
@@ -703,7 +704,7 @@ const MovieStatsReviewsSection = ({ movie, onScrollToBooking, onRatingSync }) =>
                                 <span className="font-semibold text-slate-100">{rep.userName || 'Khán giả'}</span>
                                 {rep.verifiedAttendance && !rep.isDemo && (
                                   <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                                    ✓ Đã xem phim
+                                    ✓ Vé hợp lệ
                                   </span>
                                 )}
                                 {!rep.verifiedAttendance && rep.hasBookedTicket && !rep.isDemo && (
@@ -792,7 +793,7 @@ const MovieStatsReviewsSection = ({ movie, onScrollToBooking, onRatingSync }) =>
 
       {/* 4. FOOTER: KHU VỰC ĐĂNG BÌNH LUẬN & ĐÁNH GIÁ SAO (GIỮ NGUYÊN VỊ TRÍ CUỐI GIAO DIỆN) */}
       <div className="pt-4 border-t border-[var(--border-default)]/80 space-y-3">
-        {!currentUser ? (
+        {!canComment ? (
           <div className="p-4 rounded-2xl bg-[#0B1026]/80 border border-[#AA9BFF]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <p className="text-xs sm:text-sm text-slate-200 font-medium">
               Vui lòng đăng nhập hoặc đăng ký tài khoản để đánh giá và bình luận về bộ phim.
@@ -824,7 +825,7 @@ const MovieStatsReviewsSection = ({ movie, onScrollToBooking, onRatingSync }) =>
                   title={
                     canRate
                       ? 'Chọn từ 1–5 sao (không bắt buộc nếu chỉ muốn bình luận)'
-                      : 'Đánh giá sao sẽ được mở sau khi bạn đã xem phim'
+                      : 'Đánh giá sao mở khi suất chiếu trên vé kết thúc'
                   }
                 >
                   {[1, 2, 3, 4, 5].map((s) => (
@@ -847,7 +848,7 @@ const MovieStatsReviewsSection = ({ movie, onScrollToBooking, onRatingSync }) =>
                     {reviewerRating ? `(${reviewerRating} sao)` : '(Tùy chọn — bỏ trống để chỉ bình luận)'}
                   </span>
                 ) : (
-                  <span className="text-[11px] text-slate-500">(Chỉ mở sau khi xem phim)</span>
+                  <span className="text-[11px] text-slate-500">(Chỉ mở sau khi suất chiếu kết thúc)</span>
                 )}
               </div>
               <span className="text-[11px] text-slate-400">
@@ -858,9 +859,11 @@ const MovieStatsReviewsSection = ({ movie, onScrollToBooking, onRatingSync }) =>
             {!canRate && (
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 bg-[#0B1026]/50 border border-slate-700/60 rounded-xl px-3 py-2">
                 <span>
-                  Bạn có thể bình luận và tìm hiểu về bộ phim. Đánh giá sao sẽ được mở sau khi bạn đã xem phim.
+                  {eligibility.hasBookedTicket
+                    ? 'Bạn đã mua vé. Bạn có thể đánh giá sao khi suất chiếu kết thúc.'
+                    : 'Bạn có thể bình luận dù chưa mua vé. Đánh giá sao cần vé hợp lệ của suất đã kết thúc.'}
                 </span>
-                {onScrollToBooking && (
+                {!eligibility.hasBookedTicket && onScrollToBooking && (
                   <button
                     type="button"
                     onClick={onScrollToBooking}
