@@ -152,16 +152,18 @@ const executeAtomicBookingInDb = async ({
  * Kiểm tra xem lượt hội thoại hiện tại có nên xử lý qua Quy trình đặt vé thông minh 6 bước (Mục 7) hay không.
  */
 export const shouldHandleSmartBookingFlow = ({ intent, entities, sessionContext }) => {
+  if (intent === INTENTS.BUDGET_PLANNER) return false;
   const activeFlow = sessionContext?.bookingFlow?.active === true;
   if (entities.wantsSmartBooking) return true;
   if (!activeFlow) return false;
 
   if (entities.isCancelFlowAction || entities.isConfirmAction) return true;
 
-  // Nếu khách chuyển hẳn sang tra cứu vé, hỏi địa chỉ, chính sách, bảo mật hoặc ngoài phạm vi -> thoát luồng tạm thời
+  // Nếu khách chuyển hẳn sang tra cứu vé, hỏi địa chỉ, chính sách, bảo mật, ngân sách hoặc ngoài phạm vi -> thoát luồng tạm thời
   const escapeIntents = [
     INTENTS.OUT_OF_SCOPE,
     INTENTS.BOOKING_LOOKUP,
+    INTENTS.BUDGET_PLANNER,
     INTENTS.CINEMA_LOCATION,
     INTENTS.ROOM_INFO,
     INTENTS.PROMOTION_VOUCHER,

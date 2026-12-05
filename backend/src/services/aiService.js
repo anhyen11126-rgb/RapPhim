@@ -64,6 +64,7 @@ import {
   handleSmartBookingTurn,
   createSupportHandoffTicketIfPossible,
 } from './ai/smartBookingService.js';
+import { buildBudgetPlan, buildMiniSeatMapData } from './ai/budgetPlannerService.js';
 import {
   buildSelectivePromptContext,
   buildSystemInstruction,
@@ -257,6 +258,9 @@ export const generateChatResponse = async (
     rawPageContext?.page === 'seat-selection' ||
     Boolean(prevSession.bookingFlow?.active) ||
     /\b([a-h](?:1[0-2]|0?[1-9]))\b/i.test(cleanMessage) ||
+    /\b(ngân\s+sách|ngan\s+sach|budget|tối\s+ưu\s+chi\s+phí|toi\s+uu\s+chi\s+phi|gói\s+xem\s+phim|goi\s+xem\s+phim|\d{2,4}\s*(?:k|nghìn|nghin|ngàn|ngan)|\d+(?:[.,]\d+)?\s*(?:triệu|trieu|tr))\b/i.test(
+      cleanMessage
+    ) ||
     /\b(liền\s+nhau|cạnh\s+nhau|sát\s+nhau|lien\s+nhau|canh\s+nhau|ghế\s+trống|ghe\s+trong|còn\s+ghế|con\s+ghe|còn\s+\d+\s+ghế|sơ\s+đồ\s+ghế|so\s+do\s+ghe|ghế\s+đẹp|ghe\s+dep|chỗ\s+nào\s+đẹp|cho\s+nao\s+dep|ngồi\s+đâu|ngoi\s+dau|adjacent|next\s+to\s+each\s+other|side\s+by\s+side|together|contiguous|available\s+seats?|how\s+many\s+seats?|seat\s+map|best\s+seats?|where\s+(?:should\s+i|to)\s+sit|seats?|muốn\s+đặt|muon\s+dat|want\s+to\s+book)\b/i.test(
       cleanMessage
     );
@@ -472,8 +476,54 @@ export const generateChatResponse = async (
       source: 'SMART_BOOKING_FLOW',
       movieCard: flowResult.movieCard || null,
       movieCards: flowResult.movieCards || [],
+      richCard: null,
       quickReplies: flowResult.bookingFlow?.active ? flowResult.quickReplies || [] : pageQuickReplies,
       sessionContext: nextFlowSession,
+    };
+  }
+
+  // 5d. Xử lý Lập gói xem phim theo ngân sách (Smart Budget Planner + Mini Seat Map)
+  if (intent === INTENTS.BUDGET_PLANNER) {
+    const budgetResult = buildBudgetPlan({
+      entities,
+      contextData,
+      nowDate,
+      language: activeReplyLang,
+    });
+
+    const budgetMessageId = await saveChatLogSafe({
+      userId: verifiedUserId,
+      userName: safeUserInfo.userName,
+      userEmail: safeUserInfo.userEmail,
+      userMessage: cleanMessage,
+      botReply: budgetResult.reply,
+      intent: INTENTS.BUDGET_PLANNER,
+      source: 'BUDGET_PLANNER',
+      recommendedMovie: budgetResult.recommendedMovie || '',
+      skipLog,
+    });
+
+    return {
+      success: true,
+      messageId: budgetMessageId,
+      reply: budgetResult.reply,
+      intent: INTENTS.BUDGET_PLANNER,
+      source: 'BUDGET_PLANNER',
+      movieCard: budgetResult.movieCard || null,
+      movieCards: budgetResult.movieCards || [],
+      richCard: budgetResult.richCard || null,
+      quickReplies:
+        Array.isArray(budgetResult.quickReplies) && budgetResult.quickReplies.length > 0
+          ? budgetResult.quickReplies
+          : pageQuickReplies,
+      sessionContext: {
+        ...prevSession,
+        activeLanguage: activeReplyLang,
+        activeMovieId: budgetResult.richCard?.movie?.movieId || prevSession.activeMovieId || null,
+        activeShowtimeId: budgetResult.richCard?.showtime?.showtimeId || prevSession.activeShowtimeId || null,
+        bookingFlow: null,
+        pageContext: safeSessionPageMeta,
+      },
     };
   }
 
@@ -804,4 +854,6 @@ export {
   sanitizeRawPageContext,
   verifyPageContext,
   buildSmartSuggestions,
+  buildBudgetPlan,
+  buildMiniSeatMapData,
 };

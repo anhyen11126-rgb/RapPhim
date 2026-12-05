@@ -14,6 +14,7 @@ export const INTENTS = {
   PROMOTION_VOUCHER: 'PROMOTION_VOUCHER',
   BOOKING_GUIDE: 'BOOKING_GUIDE',
   BOOKING_LOOKUP: 'BOOKING_LOOKUP',
+  BUDGET_PLANNER: 'BUDGET_PLANNER',
   PAYMENT_SUPPORT: 'PAYMENT_SUPPORT',
   CUSTOMER_SUPPORT: 'CUSTOMER_SUPPORT',
   GENERAL_CHAT: 'GENERAL_CHAT',
@@ -1551,6 +1552,84 @@ export const extractEntities = (
         noTone
       ));
 
+  // 17. Trích xuất thực thể Lập gói ngân sách (Smart Budget Planner)
+  let parsedBudget = null;
+  const millionMatch = noTone.match(/\b(\d+(?:[.,]\d+)?)\s*(?:trieu|tr|m)\b/i);
+  const thousandMatch = noTone.match(/\b(\d{2,4})\s*(?:k|nghin|ngan)\b/i);
+  const vndMatch = noTone.match(/\b(\d{1,3}(?:[.,]\d{3})+|\d{5,7})\s*(?:d|dong|vnd)\b/i);
+  const budgetPrefixMatch = noTone.match(
+    /\b(?:ngan\s+sach|budget|co|tam|khoang|duoi|toi\s+da|under|with|max)\s+(\d{2,4})\s*(?:k|nghin|ngan)?\b/i
+  );
+
+  if (millionMatch) {
+    const val = Number(millionMatch[1].replace(',', '.'));
+    if (Number.isFinite(val) && val > 0 && val <= 20) {
+      parsedBudget = Math.round(val * 1000000);
+    }
+  } else if (thousandMatch) {
+    const val = Number(thousandMatch[1]);
+    if (Number.isFinite(val) && val >= 20 && val <= 20000) {
+      parsedBudget = val * 1000;
+    }
+  } else if (vndMatch) {
+    const cleaned = Number(vndMatch[1].replace(/[.,]/g, ''));
+    if (Number.isFinite(cleaned) && cleaned >= 20000 && cleaned <= 20000000) {
+      parsedBudget = cleaned;
+    }
+  } else if (budgetPrefixMatch) {
+    const val = Number(budgetPrefixMatch[1]);
+    if (Number.isFinite(val) && val >= 50 && val <= 20000) {
+      parsedBudget = val * 1000;
+    }
+  }
+
+  const headcountMatch =
+    noTone.match(/\b(\d{1,2})\s*(?:nguoi|ng|ban|khach|dua|people|persons?|pax|friends?)\b/i) ||
+    noTone.match(/\b(?:nhom|group\s+of|for)\s+(\d{1,2})\b/i);
+  let budgetHeadcount = ticketQuantity || null;
+  if (headcountMatch) {
+    const parsedCount = Number(headcountMatch[1]);
+    if (Number.isInteger(parsedCount) && parsedCount >= 1 && parsedCount <= 12) {
+      budgetHeadcount = parsedCount;
+    }
+  } else if (!budgetHeadcount && audienceGroup === 'COUPLE') {
+    budgetHeadcount = 2;
+  } else if (!budgetHeadcount && audienceGroup === 'FAMILY') {
+    budgetHeadcount = 4;
+  }
+
+  const hasExplicitBudgetKeyword =
+    /\b(ngan\s+sach|budget|toi\s+uu\s+(?:chi\s+phi|ngan\s+sach|goi)|goi\s+(?:xem\s+phim|tiet\s+kiem|toi\s+uu)|tiet\s+kiem\s+chi\s+phi|chi\s+phi\s+toi\s+uu|budget\s+plan(?:ner)?|best\s+(?:value|deal)\s+(?:package|plan)|optimize\s+(?:budget|cost))\b/i.test(
+      noTone
+    );
+  const isPurePriceInquiry =
+    /\b(gia\s+(?:ve|ghe|combo)|(?:ve|ghe|combo)\s+bao\s+nhieu|bao\s+nhieu\s+tien|bang\s+gia|ticket\s+prices?|how\s+much)\b/i.test(
+      noTone
+    ) && !hasExplicitBudgetKeyword && !parsedBudget;
+
+  const hasBudgetAmountWithContext =
+    Boolean(parsedBudget) &&
+    (hasExplicitBudgetKeyword ||
+      Boolean(budgetHeadcount) ||
+      Boolean(dateFilter) ||
+      Boolean(timeFilter) ||
+      Boolean(matchedGenres?.length) ||
+      Boolean(matchedMovie) ||
+      /\b(xem\s+(?:phim|gi)|di\s+xem|bap\s+nuoc|combo|ghe|ve|suat|movie|cinema|seats?|popcorn|plan|package)\b/i.test(
+        noTone
+      ));
+
+  const budgetPlan = {
+    hasBudgetSignal: !isPurePriceInquiry && (hasExplicitBudgetKeyword || hasBudgetAmountWithContext),
+    headcount: budgetHeadcount,
+    budget: parsedBudget,
+    date: dateFilter || null,
+    timeSlot: timeFilter || null,
+    genre: Array.isArray(matchedGenres) && matchedGenres.length > 0 ? matchedGenres[0] : null,
+    genres: Array.isArray(matchedGenres) ? matchedGenres : [],
+    seatPref: seatType || null,
+  };
+
   return {
     language,
     isOutOfScopeSemantic,
@@ -1599,6 +1678,7 @@ export const extractEntities = (
     maxDuration,
     minDuration,
     durationSort,
+    budgetPlan,
   };
 };
 
@@ -1695,6 +1775,11 @@ export const classifyIntent = (message = '', entities = {}) => {
   // 2b. Hỗ trợ khách hàng khác (khiếu nại, phản hồi, góp ý)
   if (/\b(khieu\s+nai|phan\s+hoi|gop\s+y|complaint|feedback)\b/i.test(noTone)) {
     return INTENTS.CUSTOMER_SUPPORT;
+  }
+
+  // 2c. Lập gói xem phim theo ngân sách / tối ưu chi phí (Smart Budget Planner)
+  if (entities.budgetPlan?.hasBudgetSignal) {
+    return INTENTS.BUDGET_PLANNER;
   }
 
   // 3. Quy trình đặt vé thông minh / Xin link đặt vé / Chính sách hoàn đổi vé
