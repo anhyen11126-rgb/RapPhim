@@ -841,9 +841,18 @@ export const buildVerifiedDatabaseResponse = ({
             ? `\n\n👉 [Select seats ➔](${showtime.bookingLink})`
             : `\n\n👉 [Chọn ghế ngay ➔](${showtime.bookingLink})`
           : '';
+        const roomTypeTag =
+          showtime.roomTypeLabel || showtime.roomType || showtime.format || '';
+        const roomDisplay =
+          roomTypeTag &&
+          !String(showtime.roomName || '')
+            .toLowerCase()
+            .includes(String(roomTypeTag).toLowerCase())
+            ? `${showtime.roomName} — ${roomTypeTag}`
+            : showtime.roomName;
         const slotLabel = isEn
-          ? `**${movie.title}** — **${showtime.time}** (${showtime.date}, ${showtime.roomName})`
-          : `**${movie.title}** — suất **${showtime.time}** (${showtime.relativeDayLabel}, ${showtime.roomName})`;
+          ? `**${movie.title}** — **${showtime.time}** (${showtime.date}, ${roomDisplay})`
+          : `**${movie.title}** — suất **${showtime.time}** (${showtime.relativeDayLabel}, ${roomDisplay})`;
 
         if (raw.length === 0) {
           return {
@@ -899,10 +908,25 @@ export const buildVerifiedDatabaseResponse = ({
         const suggestedSeatType =
           firstPickedSeats.length > 0 ? seatTypeLookup.get(String(firstPickedSeats[0]).toUpperCase()) || 'STANDARD' : null;
 
+        const freeCenterRows = [
+          ...new Set(
+            raw
+              .filter((s) => isSeatAvailableAt(s, nowDate))
+              .map((s) => String(s.row || String(s.seatNumber || '')[0] || '').toUpperCase())
+              .filter((r) => ['D', 'E', 'F', 'G'].includes(r))
+          ),
+        ].sort();
+        const freeRowLine =
+          freeCenterRows.length > 0
+            ? isEn
+              ? `\n• **Recommended center rows still open:** Row **${freeCenterRows.join(', ')}**`
+              : `\n• **Hàng ghế trung tâm đang còn chỗ trống:** Hàng **${freeCenterRows.join(', ')}**`
+            : '';
+
         return {
           reply: isEn
-            ? `💺 **Best available seats for ${slotLabel}:** **${suggestions.join('** | **')}**\n(based on the real seat map — booked and held seats are excluded)\n\n${tip}${linkPart}`
-            : `💺 **Ghế đẹp còn trống cho ${slotLabel}:** **${suggestions.join('** | **')}**\n(dựa trên sơ đồ ghế thực tế, đã loại ghế đã đặt và ghế đang được giữ)\n\n${tip}${linkPart}`,
+            ? `💺 **Best available seats for ${slotLabel}:** **${suggestions.join('** | **')}**${freeRowLine}\n(based on the real seat map — booked and held seats are excluded)\n\n${tip}${linkPart}`
+            : `💺 **Ghế đẹp còn trống cho ${slotLabel}:** **${suggestions.join('** | **')}**${freeRowLine}\n(dựa trên sơ đồ ghế thực tế, đã loại ghế đã đặt và ghế đang được giữ)\n\n${tip}${linkPart}`,
           movieCard: buildSafeMovieCard(showtime, movie, nowDate),
           movieCards: [],
           quickReplies: [],
@@ -2479,7 +2503,55 @@ export const buildVerifiedDatabaseResponse = ({
   // 9. BOOKING_GUIDE (Xin link đặt vé / chính sách đổi trả / hỏi muốn đặt vé chung)
   // =========================================================================
   if (intent === INTENTS.BOOKING_GUIDE) {
-    const { cancelCutoffHours, exchangeCutoffHours } = contextData.bookingPolicy ?? DEFAULT_BOOKING_POLICY;
+    const { salesLeadHours, cancelCutoffHours, exchangeCutoffHours } =
+      contextData.bookingPolicy ?? DEFAULT_BOOKING_POLICY;
+
+    if (entities.asksSalesLeadPolicy) {
+      const leadHoursNum = Number.isFinite(Number(salesLeadHours))
+        ? Number(salesLeadHours)
+        : DEFAULT_BOOKING_POLICY.salesLeadHours;
+      const daysEquivVi =
+        leadHoursNum >= 24 && leadHoursNum % 24 === 0
+          ? ` *(tương đương **${leadHoursNum / 24} ngày**)*`
+          : '';
+      const daysEquivEn =
+        leadHoursNum >= 24 && leadHoursNum % 24 === 0
+          ? ` *(equivalent to **${leadHoursNum / 24} days**)*`
+          : '';
+
+      if (entities.matchedMovie) {
+        const m = entities.matchedMovie;
+        const openSlots = (m.showtimes || []).filter((s) => Boolean(s.bookingLink));
+        const movieNoteVi =
+          openSlots.length > 0
+            ? `\n• Phim **${m.title}** hiện đang có **${openSlots.length} suất chiếu** trong cửa sổ mở bán.`
+            : `\n• Phim **${m.title}** hiện chưa có suất chiếu nào nằm trong cửa sổ mở bán **${leadHoursNum} giờ** tới.`;
+        const movieNoteEn =
+          openSlots.length > 0
+            ? `\n• **${m.title}** currently has **${openSlots.length} showtimes** open for sale.`
+            : `\n• **${m.title}** currently has no showtimes within the upcoming **${leadHoursNum}-hour** sales window.`;
+
+        return {
+          reply: isEn
+            ? `🕒 **Advance Ticket Sales Policy at ${cinemaName}:**\n• Showtimes open for online ticket sales **${leadHoursNum} hours**${daysEquivEn} before screening start time.${movieNoteEn}`
+            : `🕒 **Quy định Mở bán vé trước tại ${cinemaName}:**\n• Hệ thống mở bán vé trực tuyến trước giờ bắt đầu suất chiếu **${leadHoursNum} giờ**${daysEquivVi}.${movieNoteVi}`,
+          movieCard: openSlots[0] ? buildSafeMovieCard(openSlots[0], m, nowDate) : null,
+          movieCards: [],
+          quickReplies: [],
+          recommendedMovie: m.title,
+        };
+      }
+
+      return {
+        reply: isEn
+          ? `🕒 **Advance Ticket Sales Policy at ${cinemaName}:**\n• Showtimes open for online ticket sales **${leadHoursNum} hours**${daysEquivEn} before screening start time (configured by Admin). Online cancellations are supported at least **${cancelCutoffHours} hours** and exchanges at least **${exchangeCutoffHours} hours** before showtime.`
+          : `🕒 **Quy định Mở bán vé tại ${cinemaName}:**\n• Hệ thống mở bán các suất chiếu chưa bắt đầu trong cửa sổ **${leadHoursNum} giờ**${daysEquivVi} trước giờ chiếu. Hạn hủy đơn trực tuyến tối thiểu **${cancelCutoffHours} giờ** và đổi suất tối thiểu **${exchangeCutoffHours} giờ** trước giờ chiếu.`,
+        movieCard: null,
+        movieCards: [],
+        quickReplies: [],
+        recommendedMovie: '',
+      };
+    }
 
     // Câu mơ hồ "Mình muốn đổi cái đó sang ngày mai." -> diễn đạt lại ý định & hỏi làm rõ vé, KHÔNG thay đổi dữ liệu
     if (entities.ticketChangeType === 'CLARIFY_TICKET_EXCHANGE') {

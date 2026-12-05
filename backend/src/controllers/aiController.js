@@ -1,4 +1,9 @@
-import { generateChatResponse, getCinemaCurrentContext, ensureAiConfig } from '../services/aiService.js';
+import {
+  generateChatResponse,
+  getCinemaCurrentContext,
+  ensureAiConfig,
+  sanitizeRawPageContext,
+} from '../services/aiService.js';
 
 // Giới hạn tần suất gửi tin nhắn nhẹ chống spam API (tối đa 25 lượt / 60 giây mỗi IP)
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
@@ -29,7 +34,7 @@ export const chatWithAI = async (req, res) => {
       });
     }
 
-    const { message, history, userName, userEmail, sessionContext } = req.body || {};
+    const { message, history, userName, userEmail, sessionContext, pageContext } = req.body || {};
 
     if (typeof message !== 'string' || message.trim() === '') {
       return res.status(400).json({
@@ -37,6 +42,8 @@ export const chatWithAI = async (req, res) => {
         message: 'Vui lòng cung cấp nội dung câu hỏi',
       });
     }
+
+    const safePageContext = pageContext ? sanitizeRawPageContext(pageContext) : null;
 
     const aiResult = await generateChatResponse(
       message,
@@ -47,6 +54,7 @@ export const chatWithAI = async (req, res) => {
       },
       {
         sessionContext: sessionContext && typeof sessionContext === 'object' ? sessionContext : null,
+        pageContext: safePageContext,
         authHeader: req.headers.authorization || '',
       }
     );

@@ -52,7 +52,12 @@ import {
   extractAuthenticatedUserFromHeader,
   lookupUserBookings,
   buildBookingLookupReply,
+  buildTicketEligibilityReply,
 } from './ai/bookingLookupService.js';
+import {
+  sanitizeRawPageContext,
+  verifyPageContext,
+} from './ai/pageContextService.js';
 import {
   shouldHandleSmartBookingFlow,
   handleSmartBookingTurn,
@@ -154,6 +159,7 @@ export const generateChatResponse = async (
   const skipLog = Boolean(options.skipLog);
   const prevSession =
     options.sessionContext && typeof options.sessionContext === 'object' ? options.sessionContext : {};
+  const rawPageContext = options.pageContext ? sanitizeRawPageContext(options.pageContext) : null;
 
   // 1. Validate & Sanitize dữ liệu đầu vào
   const { cleanMessage, isTooLong, safeHistory, safeUserInfo } = validateAndSanitizeInput(
@@ -230,6 +236,7 @@ export const generateChatResponse = async (
 
   // 4. Lấy ngữ cảnh dữ liệu rạp chiếu thực tế từ MongoDB
   const needsDetailedSeats =
+    rawPageContext?.page === 'seat-selection' ||
     Boolean(prevSession.bookingFlow?.active) ||
     /\b([a-h](?:1[0-2]|0?[1-9]))\b/i.test(cleanMessage) ||
     /\b(liền\s+nhau|cạnh\s+nhau|sát\s+nhau|lien\s+nhau|canh\s+nhau|ghế\s+trống|ghe\s+trong|còn\s+ghế|con\s+ghe|còn\s+\d+\s+ghế|sơ\s+đồ\s+ghế|so\s+do\s+ghe|ghế\s+đẹp|ghe\s+dep|chỗ\s+nào\s+đẹp|cho\s+nao\s+dep|ngồi\s+đâu|ngoi\s+dau|adjacent|next\s+to\s+each\s+other|side\s+by\s+side|together|contiguous|available\s+seats?|how\s+many\s+seats?|seat\s+map|best\s+seats?|where\s+(?:should\s+i|to)\s+sit|seats?|muốn\s+đặt|muon\s+dat|want\s+to\s+book)\b/i.test(
@@ -266,7 +273,16 @@ export const generateChatResponse = async (
     };
   }
 
-  // 5. Nhận diện Intent + Trích xuất Entities + Giải quyết ngữ cảnh nhiều lượt
+  // 5. Xác thực pageContext đối chiếu DB + Nhận diện Intent + Giải quyết ngữ cảnh nhiều lượt
+  const verifiedPageContext = verifyPageContext(rawPageContext, contextData, {
+    isMockContext: Boolean(options.mockContext),
+  });
+  const safeSessionPageMeta = {
+    page: verifiedPageContext.page,
+    movieId: verifiedPageContext.movieId,
+    showtimeId: verifiedPageContext.showtimeId,
+  };
+
   const rawEntities = extractEntities(
     cleanMessage,
     contextData.movies,
@@ -281,7 +297,8 @@ export const generateChatResponse = async (
     safeHistory,
     contextData.movies,
     nowDate,
-    options.sessionContext || null
+    options.sessionContext || null,
+    verifiedPageContext
   );
 
   // Xác thực người dùng từ JWT Backend (Mục 10.4: Không tin vào tự khai Admin/khách hàng từ client)
@@ -289,6 +306,55 @@ export const generateChatResponse = async (
     options.mockAuthUser !== undefined
       ? options.mockAuthUser
       : await extractAuthenticatedUserFromHeader(options.authHeader || '');
+
+  // 5a. Kiểm tra điều kiện Đổi / Hủy của đơn vé cụ thể (trên trang my-bookings hoặc khi nêu rõ "vé này" / mã vé)
+  if (entities.ticketChangeType === 'CHECK_TICKET_ELIGIBILITY') {
+    const lookupResult = await lookupUserBookings({
+      authUser,
+      bookingCode: entities.bookingCode,
+      mode: entities.bookingCode ? 'HISTORY' : 'NEAREST_UPCOMING',
+      userMessage: cleanMessage,
+      nowDate,
+      mockBookings: options.mockBookings || null,
+    });
+
+    const eligibilityResponse = buildTicketEligibilityReply({
+      lookupResult,
+      bookingCode: entities.bookingCode,
+      action: entities.ticketChangeAction || 'BOTH',
+      nowDate,
+      defaultPolicy: contextData.bookingPolicy,
+      primaryCinema: contextData.primaryCinema,
+      language: entities.language || detectedLang,
+      authUser,
+    });
+
+    await saveChatLogSafe({
+      userName: safeUserInfo.userName,
+      userEmail: safeUserInfo.userEmail,
+      userMessage: cleanMessage,
+      botReply: eligibilityResponse.reply,
+      intent: INTENTS.BOOKING_GUIDE,
+      source: 'BOOKING_POLICY_CHECK',
+      recommendedMovie: '',
+      skipLog,
+    });
+
+    return {
+      success: true,
+      reply: eligibilityResponse.reply,
+      intent: INTENTS.BOOKING_GUIDE,
+      source: 'BOOKING_POLICY_CHECK',
+      movieCard: null,
+      movieCards: [],
+      quickReplies: [],
+      sessionContext: {
+        ...prevSession,
+        activeLanguage: entities.language || detectedLang,
+        pageContext: safeSessionPageMeta,
+      },
+    };
+  }
 
   // 5b. Xử lý tra cứu đơn đặt vé & lịch sử đặt vé (Mục 8.1, 8.2, 8.3 — Bắt buộc xác thực JWT, không gửi sang LLM)
   if (intent === INTENTS.BOOKING_LOOKUP) {
@@ -331,6 +397,7 @@ export const generateChatResponse = async (
       sessionContext: {
         ...prevSession,
         activeLanguage: entities.language || detectedLang,
+        pageContext: safeSessionPageMeta,
       },
     };
   }
@@ -404,6 +471,7 @@ export const generateChatResponse = async (
       sessionContext: {
         ...prevSession,
         activeLanguage: entities.language || detectedLang,
+        pageContext: safeSessionPageMeta,
       },
     };
   }
@@ -537,6 +605,7 @@ export const generateChatResponse = async (
           ? prevSession.lastSuggestedSeatType || null
           : null,
     bookingFlow: null,
+    pageContext: safeSessionPageMeta,
   };
 
   // 8. Kết hợp Gemini AI khi câu hỏi mở (UNKNOWN) hoặc khi có customGeminiCaller
@@ -692,4 +761,6 @@ export {
   buildSelectivePromptContext,
   buildSystemInstruction,
   validateAndSanitizeAiReply,
+  sanitizeRawPageContext,
+  verifyPageContext,
 };
