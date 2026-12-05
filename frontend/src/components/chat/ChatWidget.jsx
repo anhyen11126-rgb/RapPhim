@@ -92,6 +92,178 @@ const formatMessageClock = (isoStr) => {
   });
 };
 
+const BudgetPlanRichCard = ({ richCard, onNavigateBooking }) => {
+  if (!richCard || richCard.type !== 'BUDGET_PLAN') return null;
+
+  const miniRows = Array.isArray(richCard.miniSeatMap?.rows) ? richCard.miniSeatMap.rows : [];
+  const aisleAfterCol = richCard.miniSeatMap?.aisleAfterCol ?? null;
+  const suggestedSeats = Array.isArray(richCard.seats?.suggested) ? richCard.seats.suggested : [];
+
+  return (
+    <div className="mt-3 rounded-xl bg-[#0B1026] border border-[#42DFFF]/35 p-3 space-y-2.5 text-[11px] text-[#E6E9FF]">
+      {/* Header: Phim & trạng thái ngân sách */}
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="font-extrabold text-[#F8F7FF] text-xs truncate">
+            🎬 {richCard.movie?.title}
+          </div>
+          <div className="text-[10px] text-[#BEC5E5] mt-0.5">
+            {richCard.showtime?.time} • {richCard.showtime?.date} • {richCard.showtime?.roomName}
+            {richCard.showtime?.format ? ` (${richCard.showtime.format})` : ''}
+          </div>
+        </div>
+        <span
+          className={`shrink-0 px-2 py-0.5 rounded-full text-[9px] font-black border ${
+            richCard.withinBudget
+              ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-300'
+              : 'bg-amber-500/15 border-amber-400/45 text-amber-300'
+          }`}
+        >
+          {richCard.withinBudget ? '✓ Trong ngân sách' : '⚠ Tiết kiệm nhất'}
+        </span>
+      </div>
+
+      {/* Bảng chi phí chi tiết */}
+      <div className="rounded-lg bg-[#11152F] border border-[#AA9BFF]/20 p-2 space-y-1 text-[10px]">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[#BEC5E5]">
+            💺 Vé ({richCard.headcount} × {richCard.seats?.unitPriceFormatted} • {richCard.seats?.seatType})
+          </span>
+          <span className="font-bold text-[#F8F7FF]">{richCard.seats?.totalFormatted}</span>
+        </div>
+        <div className="text-[10px] text-[#42DFFF] font-bold">
+          Ghế gợi ý: {suggestedSeats.join(', ')}
+        </div>
+        {richCard.combo ? (
+          <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#AA9BFF]/15">
+            <span className="text-[#BEC5E5] truncate">
+              🍿 {richCard.combo.name} <span className="text-[#929ABD]">(chọn ở bước thanh toán)</span>
+            </span>
+            <span className="font-bold text-[#F8F7FF] shrink-0">{richCard.combo.priceFormatted}</span>
+          </div>
+        ) : (
+          <div className="text-[#929ABD] pt-1 border-t border-[#AA9BFF]/15">
+            🍿 Không kèm combo (có thể thêm ở bước thanh toán)
+          </div>
+        )}
+        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#AA9BFF]/25">
+          <span className="font-extrabold text-[#F8F7FF]">Tổng dự kiến</span>
+          <span className="font-black text-xs text-[#42DFFF]">{richCard.totalCostFormatted}</span>
+        </div>
+        <div className="flex items-center justify-between text-[10px] text-[#929ABD]">
+          <span>Ngân sách: {richCard.budgetFormatted}</span>
+          <span className={richCard.withinBudget ? 'text-emerald-300 font-bold' : 'text-amber-300 font-bold'}>
+            {richCard.withinBudget
+              ? `Dư ${richCard.remainingBudgetFormatted}`
+              : `Vượt ${richCard.remainingBudgetFormatted}`}
+          </span>
+        </div>
+      </div>
+
+      {/* Ghi chú nới điều kiện (nếu có) */}
+      {Array.isArray(richCard.relaxedNotes) && richCard.relaxedNotes.length > 0 && (
+        <div className="rounded-lg bg-amber-500/10 border border-amber-400/30 px-2 py-1.5 text-[10px] text-amber-200">
+          ℹ️ {richCard.relaxedNotes.join(' • ')}
+        </div>
+      )}
+
+      {/* Mini Seat Map gọn, có nhãn mã ghế (không chỉ dựa vào màu) */}
+      {miniRows.length > 0 && (
+        <div className="rounded-lg bg-[#080C1E] border border-[#AA9BFF]/20 p-2 space-y-1.5">
+          <div className="text-center">
+            <div className="mx-auto w-3/4 h-1 rounded-full bg-gradient-to-r from-transparent via-[#42DFFF]/70 to-transparent" />
+            <div className="text-[9px] uppercase tracking-widest text-[#929ABD] mt-0.5 font-bold">
+              Màn hình • Sơ đồ ghế thu gọn
+            </div>
+          </div>
+
+          <div className="overflow-x-auto pb-1">
+            <div className="inline-flex flex-col gap-1 min-w-full">
+              {miniRows.map((rowObj) => (
+                <div key={rowObj.row} className="flex items-center justify-center gap-1">
+                  <span className="w-3.5 text-[9px] font-black text-[#929ABD] text-center shrink-0">
+                    {rowObj.row}
+                  </span>
+                  <div className="flex items-center gap-0.5">
+                    {rowObj.seats.map((seat) => {
+                      const isSuggested = seat.status === 'SUGGESTED';
+                      const isUnavailable = seat.status === 'BOOKED' || seat.status === 'HOLDING';
+                      const isVip = seat.type === 'VIP';
+                      const addAisleGap = aisleAfterCol !== null && seat.col === aisleAfterCol;
+
+                      const seatClasses = isSuggested
+                        ? 'bg-emerald-400 text-[#071022] border-emerald-200 font-black ring-1 ring-emerald-300/80'
+                        : isUnavailable
+                          ? 'bg-[#1A1E3A] text-[#5B6285] border-[#2A3056] line-through'
+                          : isVip
+                            ? 'bg-[#241B4D] text-[#D8B4FE] border-[#A855F7]/60'
+                            : 'bg-[#13193A] text-[#C8D0F0] border-[#42DFFF]/25';
+
+                      return (
+                        <React.Fragment key={seat.code}>
+                          <span
+                            title={`${seat.code} (${seat.type}) - ${seat.status}`}
+                            className={`inline-flex items-center justify-center min-w-[20px] h-[18px] px-0.5 rounded-[4px] border text-[8px] leading-none select-none ${seatClasses}`}
+                          >
+                            {isUnavailable ? '×' : seat.code}
+                          </span>
+                          {addAisleGap && <span className="w-1.5 shrink-0" aria-hidden="true" />}
+                        </React.Fragment>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[9px] text-[#BEC5E5] pt-1 border-t border-[#AA9BFF]/15">
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-block w-2.5 h-2.5 rounded-[3px] bg-emerald-400 border border-emerald-200" />
+              Ghế gợi ý ({suggestedSeats.join(', ')})
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-block w-2.5 h-2.5 rounded-[3px] bg-[#13193A] border border-[#42DFFF]/40" />
+              Trống
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-block w-2.5 h-2.5 rounded-[3px] bg-[#241B4D] border border-[#A855F7]/60" />
+              VIP
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-flex items-center justify-center w-2.5 h-2.5 rounded-[3px] bg-[#1A1E3A] border border-[#2A3056] text-[8px] text-[#7A82A8]">
+                ×
+              </span>
+              Đã đặt/giữ
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Lưu ý minh bạch */}
+      {Array.isArray(richCard.disclaimers) && richCard.disclaimers.length > 0 && (
+        <div className="text-[9px] text-[#929ABD] leading-snug space-y-0.5">
+          {richCard.disclaimers.map((note, idx) => (
+            <div key={idx}>• {note}</div>
+          ))}
+        </div>
+      )}
+
+      {/* Nút điều hướng sang trang chọn ghế (chỉ gợi ý UI qua router state, không khóa ghế) */}
+      {richCard.bookingLink && (
+        <button
+          type="button"
+          onClick={() => onNavigateBooking(richCard.bookingLink, suggestedSeats)}
+          className="w-full py-2 px-3 rounded-lg bg-gradient-to-r from-[#F4A5FF] via-[#A855F7] via-[#42DFFF] to-[#83F5FF] text-[#0B1026] text-xs font-black shadow-md hover:brightness-110 transition-all cursor-pointer flex items-center justify-center gap-1.5"
+        >
+          <span>{richCard.ctaLabel || 'Tiếp tục chọn vé'}</span>
+          <span>➔</span>
+        </button>
+      )}
+    </div>
+  );
+};
+
 /**
  * Chống XSS nghiêm ngặt (Mục 4.5):
  * Render văn bản thuần bằng React Text Node (KHÔNG dùng innerHTML / dangerouslySetInnerHTML).
@@ -872,6 +1044,7 @@ const ChatWidget = () => {
           text: botReply,
           movieCard,
           movieCards,
+          richCard: res.data.richCard || null,
         },
       ]);
     } catch (err) {
@@ -1690,8 +1863,10 @@ const ChatWidget = () => {
                         )}
 
                         {(() => {
-                          const cardsToRender =
-                            Array.isArray(msg.movieCards) && msg.movieCards.length > 0
+                          const hasBudgetRichCard = msg.richCard?.type === 'BUDGET_PLAN';
+                          const cardsToRender = hasBudgetRichCard
+                            ? []
+                            : Array.isArray(msg.movieCards) && msg.movieCards.length > 0
                               ? msg.movieCards
                               : msg.movieCard && msg.movieCard.showtimeId
                                 ? [msg.movieCard]
@@ -1720,6 +1895,21 @@ const ChatWidget = () => {
                                 )}
 
                                 {renderAiMessageContent(msg.text, hasCards)}
+
+                                {hasBudgetRichCard && (
+                                  <BudgetPlanRichCard
+                                    richCard={msg.richCard}
+                                    onNavigateBooking={(bookingLink, suggestedSeats) => {
+                                      navigate(bookingLink, {
+                                        state:
+                                          Array.isArray(suggestedSeats) && suggestedSeats.length > 0
+                                            ? { draftSeats: suggestedSeats }
+                                            : undefined,
+                                      });
+                                      closeWidgetSecurely();
+                                    }}
+                                  />
+                                )}
 
                                 {hasCards && (
                                   <div className={isWideGrid ? 'grid grid-cols-2 gap-2.5 mt-3' : 'space-y-2 mt-3'}>
