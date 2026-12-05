@@ -1374,7 +1374,17 @@ export const extractEntities = (
     )
   ) {
     movieDetailAspect = 'RELEASE_DATE';
-  } else if (/\b(noi\s+dung|cot\s+truyen|ke\s+ve|tom\s+tat|noi\s+ve(\s+cai)?\s+gi|plot|synopsis|storyline|what\s+is\s+.*about)\b/i.test(noTone)) {
+  } else if (
+    /\b(no\s+spoil|khong\s+spoil|dung\s+spoil|tranh\s+spoil|spoiler[\s-]*free|without\s+spoilers?)\b/i.test(noTone)
+  ) {
+    movieDetailAspect = 'PLOT';
+  } else if (
+    /\b(spoil(?:er|ers)?|ket\s+(?:phim|thuc|cuc)|cuoi\s+phim|doan\s+cuoi|plot\s+twist|twist\s+cuoi|ai\s+chet|co\s+chet\s+khong|co\s+song\s+khong|ending|how\s+does\s+.*end|who\s+dies|does\s+.*die|final\s+twist)\b/i.test(
+      noTone
+    )
+  ) {
+    movieDetailAspect = 'SPOILER_REQUEST';
+  } else if (/\b(noi\s+dung|cot\s+truyen|ke\s+ve|tom\s+tat|noi\s+ve(\s+cai)?\s+gi|plot|synopsis|storyline|summary|what\s+is\s+.*about)\b/i.test(noTone)) {
     movieDetailAspect = 'PLOT';
   } else if (
     /\b(tu\s+van|gioi\s+thieu|review|danh\s+gia|co\s+hay\s+khong|hay\s+khong|co\s+dang\s+xem|nen\s+xem\b|worth\s+watching|should\s+i\s+watch|tell\s+me\s+about)\b/i.test(

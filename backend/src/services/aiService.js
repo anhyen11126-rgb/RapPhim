@@ -693,12 +693,15 @@ export const generateChatResponse = async (
   };
 
   // 8. Kết hợp Gemini AI khi câu hỏi mở (UNKNOWN) hoặc khi có customGeminiCaller
+  // Ngoại lệ bảo mật/anti-spoiler: KHÔNG bao giờ gọi Gemini cho yêu cầu hỏi kết phim/spoil (kể cả khi có GEMINI_API_KEY)
+  const isSpoilerRequest = entities.movieDetailAspect === 'SPOILER_REQUEST';
   const shouldInvokeGemini =
-    typeof options.customGeminiCaller === 'function' ||
-    (intent === INTENTS.UNKNOWN &&
-      !entities.unmatchedMovieTitle &&
-      Boolean(process.env.GEMINI_API_KEY) &&
-      process.env.GEMINI_API_KEY !== 'your_gemini_api_key_here');
+    !isSpoilerRequest &&
+    (typeof options.customGeminiCaller === 'function' ||
+      (intent === INTENTS.UNKNOWN &&
+        !entities.unmatchedMovieTitle &&
+        Boolean(process.env.GEMINI_API_KEY) &&
+        process.env.GEMINI_API_KEY !== 'your_gemini_api_key_here'));
 
   if (shouldInvokeGemini) {
     try {

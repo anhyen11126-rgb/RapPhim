@@ -1929,13 +1929,39 @@ export const buildVerifiedDatabaseResponse = ({
       };
     }
 
-    // 6e. Hỏi riêng NỘI DUNG / CỐT TRUYỆN ("Phim thứ 2 nội dung sao?", "Phim Mai kể về gì?")
-    if (aspect === 'PLOT') {
-      const desc = m.description || (isEn ? 'Synopsis is being updated.' : 'Nội dung tóm tắt đang được cập nhật.');
+    // 6e-0. Hỏi thẳng KẾT PHIM / SPOIL / TWIST -> trung thực không có chi tiết cốt truyện ngoài mô tả chính thức, không tự bịa
+    if (aspect === 'SPOILER_REQUEST') {
+      const hasDesc = Boolean(m.description && String(m.description).trim());
+      const descBlockVi = hasDesc
+        ? `\n\n📖 **Mô tả chính thức — ${m.title}** (${statusLabel} | ${m.genre} | ${m.duration} phút | Phân loại **${m.ageRating}**):\n\n${m.description}`
+        : '';
+      const descBlockEn = hasDesc
+        ? `\n\n📖 **Official description — ${m.title}** (${statusLabel} | ${m.genre} | ${m.duration} mins | Rated **${m.ageRating}**):\n\n${m.description}`
+        : '';
+
       return {
         reply: isEn
-          ? `📖 **Synopsis — ${m.title}** (${statusLabel} | ${m.genre} | ${m.duration} mins | Rated **${m.ageRating}**):\n\n${desc}`
-          : `📖 **Nội dung phim ${m.title}** (${statusLabel} | ${m.genre} | ${m.duration} phút | Phân loại **${m.ageRating}**):\n\n${desc}`,
+          ? `I only have the **Official description** for **${m.title}**. The system does not store full plot details, twists, or the ending, so I cannot reveal or make up the ending.${descBlockEn}`
+          : `Mình chỉ có phần **Mô tả chính thức** của phim **${m.title}**. Hệ thống không lưu chi tiết cốt truyện, tình tiết bất ngờ hay kết phim nên mình không thể tiết lộ hoặc tự bịa thêm.${descBlockVi}`,
+        movieCard: primaryCard,
+        movieCards: singleMovieCards,
+        quickReplies: [],
+        recommendedMovie: m.title,
+      };
+    }
+
+    // 6e. Hỏi riêng NỘI DUNG / TÓM TẮT ("Phim này nói về gì?", "Tóm tắt", "no spoil") -> CHỈ dùng description công khai trong DB
+    if (aspect === 'PLOT') {
+      const desc =
+        m.description && String(m.description).trim()
+          ? String(m.description).trim()
+          : isEn
+            ? 'The official description is currently being updated.'
+            : 'Mô tả chính thức hiện đang được cập nhật.';
+      return {
+        reply: isEn
+          ? `📖 **Official description — ${m.title}** (${statusLabel} | ${m.genre} | ${m.duration} mins | Rated **${m.ageRating}**):\n\n${desc}`
+          : `📖 **Mô tả chính thức — ${m.title}** (${statusLabel} | ${m.genre} | ${m.duration} phút | Phân loại **${m.ageRating}**):\n\n${desc}`,
         movieCard: primaryCard,
         movieCards: singleMovieCards,
         quickReplies: [],
