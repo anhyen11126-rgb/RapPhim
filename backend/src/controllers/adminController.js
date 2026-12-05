@@ -19,6 +19,7 @@ import Promotion from '../models/Promotion.js';
 import OtpVerification from '../models/OtpVerification.js';
 import AiConfig from '../models/AiConfig.js';
 import AiChatLog from '../models/AiChatLog.js';
+import AiFeedback from '../models/AiFeedback.js';
 import TicketPricingConfig, { INITIAL_PRICING_FORMATS } from '../models/TicketPricingConfig.js';
 import {
   ensurePricingConfig,
@@ -2428,14 +2429,70 @@ export const clearExpiredAdminOtps = async (req, res) => {
 // ==================== QUẢN LÝ TRỢ LÝ ẢO CHATBOT AI (DATABASE & LOGS) ====================
 export const getAdminChatbotData = async (req, res) => {
   try {
-    const [config, logs, movieCount, showtimeCount, concessionCount, promoCount] = await Promise.all([
-      ensureAiConfig(),
-      AiChatLog.find().sort({ createdAt: -1 }).limit(100).lean(),
-      Movie.countDocuments(),
-      Showtime.countDocuments(),
-      Concession.countDocuments(),
-      Promotion.countDocuments({ isActive: true }),
-    ]);
+    const [config, logs, movieCount, showtimeCount, concessionCount, promoCount, feedbackByIntentAgg] =
+      await Promise.all([
+        ensureAiConfig(),
+        AiChatLog.find().sort({ createdAt: -1 }).limit(100).lean(),
+        Movie.countDocuments(),
+        Showtime.countDocuments(),
+        Concession.countDocuments(),
+        Promotion.countDocuments({ isActive: true }),
+        AiFeedback.aggregate([
+          {
+            $group: {
+              _id: { $ifNull: ['$intent', 'UNKNOWN'] },
+              total: { $sum: 1 },
+              upCount: { $sum: { $cond: [{ $eq: ['$rating', 'UP'] }, 1, 0] } },
+              downCount: { $sum: { $cond: [{ $eq: ['$rating', 'DOWN'] }, 1, 0] } },
+            },
+          },
+          { $sort: { total: -1, _id: 1 } },
+        ]),
+      ]);
+
+    const logObjectIds = logs.map((l) => l._id);
+    const recentLogFeedbacks =
+      logObjectIds.length > 0
+        ? await AiFeedback.find({ chatLogId: { $in: logObjectIds } })
+            .select('chatLogId rating')
+            .sort({ createdAt: -1 })
+            .lean()
+        : [];
+    const feedbackMapByLogId = new Map();
+    for (const fb of recentLogFeedbacks) {
+      const k = String(fb.chatLogId);
+      if (!feedbackMapByLogId.has(k)) {
+        feedbackMapByLogId.set(k, fb.rating);
+      }
+    }
+
+    let totalFeedback = 0;
+    let totalUp = 0;
+    let totalDown = 0;
+    const byIntent = feedbackByIntentAgg.map((row) => {
+      const intentKey = String(row._id || 'UNKNOWN');
+      const total = Number(row.total) || 0;
+      const upCount = Number(row.upCount) || 0;
+      const downCount = Number(row.downCount) || 0;
+      totalFeedback += total;
+      totalUp += upCount;
+      totalDown += downCount;
+      return {
+        intent: intentKey,
+        total,
+        upCount,
+        downCount,
+        satisfactionRate: total > 0 ? Math.round((upCount / total) * 1000) / 10 : 0,
+      };
+    });
+
+    const feedbackStats = {
+      total: totalFeedback,
+      upCount: totalUp,
+      downCount: totalDown,
+      satisfactionRate: totalFeedback > 0 ? Math.round((totalUp / totalFeedback) * 1000) / 10 : 0,
+      byIntent,
+    };
 
     const hasGeminiKey = Boolean(
       process.env.GEMINI_API_KEY &&
@@ -2451,7 +2508,9 @@ export const getAdminChatbotData = async (req, res) => {
       logs: logs.map((l) => ({
         ...l,
         id: l._id.toString(),
+        feedbackRating: feedbackMapByLogId.get(l._id.toString()) || null,
       })),
+      feedbackStats,
       ragStats: {
         hasGeminiKey,
         engineMode: hasGeminiKey ? 'Gemini 1.5 Flash + Database RAG' : 'Database RAG Engine (Trực tiếp MongoDB)',

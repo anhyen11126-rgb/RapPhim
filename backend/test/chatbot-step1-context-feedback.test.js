@@ -7,7 +7,12 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 
+import adminRoutes from '../src/routes/adminRoutes.js';
 import aiRoutes from '../src/routes/aiRoutes.js';
+import AdminUser from '../src/models/AdminUser.js';
+import AiChatLog from '../src/models/AiChatLog.js';
+import AiConfig from '../src/models/AiConfig.js';
+import AiFeedback from '../src/models/AiFeedback.js';
 import Booking from '../src/models/Booking.js';
 import BookingPolicyConfig, { POLICY_ID } from '../src/models/BookingPolicyConfig.js';
 import Cinema from '../src/models/Cinema.js';
@@ -34,6 +39,7 @@ let showtimeAFuture;
 let showtimeBTonight;
 let userA;
 let userB;
+let adminAccount;
 let bookingUserA;
 let bookingUserB;
 
@@ -189,6 +195,12 @@ before(async () => {
     { name: 'Nguyễn Văn A', email: 'usera@step1.local', phone: '0911222333', role: 'CUSTOMER', password: passwordHash },
     { name: 'Trần Thị B', email: 'userb@step1.local', phone: '0944555666', role: 'CUSTOMER', password: passwordHash },
   ]);
+  adminAccount = await AdminUser.create({
+    name: 'Admin Chatbot Test',
+    email: 'admin@step1.local',
+    role: 'ADMIN',
+    password: passwordHash,
+  });
 
   // Đơn của User A có policySnapshot riêng: exchangeCutoffHours = 18h, cancelCutoffHours = 12h
   // Suất chiếu lúc 10:30 ngày 06/12 (cách FIXED_NOW 20 giờ 30 phút -> còn 2 giờ 30 phút để đổi suất)
@@ -239,6 +251,7 @@ before(async () => {
   const app = express();
   app.use(express.json());
   app.use('/api/ai', aiRoutes);
+  app.use('/api/admin', adminRoutes);
   server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   baseUrl = `http://127.0.0.1:${server.address().port}`;
@@ -535,4 +548,231 @@ test('7. Backward compatibility (no pageContext, no GEMINI_API_KEY), 6-step book
   );
   assert.equal(handoffRes.intent, INTENTS.CUSTOMER_SUPPORT);
   assert.match(handoffRes.reply, /#live-staff-chat/);
+});
+
+test('8. Page-aware Smart Suggestions (rule-based, VI/EN) and getPublicAiConfig quickChips work without LLM', async () => {
+  const movieResVi = await generateChatResponse(
+    'Phim này có suất tối nay không?',
+    [],
+    { userName: 'Khách' },
+    {
+      nowDate: FIXED_NOW,
+      pageContext: { page: 'movie-detail', movieId: String(movieA._id) },
+      skipLog: true,
+    }
+  );
+  assert.ok(Array.isArray(movieResVi.quickReplies));
+  assert.ok(movieResVi.quickReplies.length >= 2 && movieResVi.quickReplies.length <= 4);
+  assert.ok(movieResVi.quickReplies.some((q) => /Phim này/i.test(q.query)));
+
+  const seatResEn = await generateChatResponse(
+    'Which row has the best seats?',
+    [],
+    { userName: 'Guest' },
+    {
+      nowDate: FIXED_NOW,
+      pageContext: { page: 'seat-selection', showtimeId: String(showtimeATonight._id) },
+      skipLog: true,
+    }
+  );
+  assert.ok(seatResEn.quickReplies.length >= 2 && seatResEn.quickReplies.length <= 4);
+  assert.ok(seatResEn.quickReplies.some((q) => /adjacent|showtime|popcorn/i.test(q.query)));
+
+  // Admin lưu quickChips -> /api/ai/config trả về đúng quickChips đã cấu hình
+  await AiConfig.findOneAndUpdate(
+    { configKey: 'MAIN_AI_CONFIG' },
+    {
+      $set: {
+        quickChips: [
+          { label: '🔥 Phim Hot Hôm Nay', query: 'Hôm nay có phim gì hay?' },
+          { label: '🍿 Combo Đôi', query: 'Combo bắp nước cho 2 người' },
+        ],
+      },
+    },
+    { upsert: true }
+  );
+
+  const cfgRes = await fetch(`${baseUrl}/api/ai/config?page=movie-detail&lang=en`);
+  assert.equal(cfgRes.status, 200);
+  const cfgData = await cfgRes.json();
+  assert.equal(cfgData.quickChips.length, 2);
+  assert.equal(cfgData.quickChips[0].label, '🔥 Phim Hot Hôm Nay');
+  assert.ok(Array.isArray(cfgData.suggestions) && cfgData.suggestions.length >= 2);
+  assert.ok(cfgData.suggestions.some((s) => /this movie/i.test(s.query)));
+});
+
+test('9. AI Feedback API enforces AiChatLog existence, strict JWT ownership on member logs, clientKey upsert for guest/legacy, and stores NO message content', async () => {
+  const tokenA = signToken(userA);
+  const tokenB = signToken(userB);
+
+  // 1) User A gửi chat thật qua HTTP (cố tình nhét userId giả vào body -> phải bị bỏ qua, chỉ lấy từ JWT)
+  const chatResA = await fetch(`${baseUrl}/api/ai/chat`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${tokenA}`,
+    },
+    body: JSON.stringify({
+      message: 'Phim Venom tối nay chiếu mấy giờ?',
+      userId: String(userB._id),
+      pageContext: { page: 'movie-detail', movieId: String(movieA._id) },
+    }),
+  });
+  assert.equal(chatResA.status, 200);
+  const chatDataA = await chatResA.json();
+  assert.ok(chatDataA.messageId, 'Response must return messageId from AiChatLog');
+
+  const logInDb = await AiChatLog.findById(chatDataA.messageId).lean();
+  assert.equal(String(logInDb.userId), String(userA._id), 'AiChatLog.userId must come strictly from JWT');
+
+  // 2) chatLogId không tồn tại -> 404
+  const fakeId = new mongoose.Types.ObjectId().toString();
+  const missingRes = await fetch(`${baseUrl}/api/ai/feedback`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${tokenA}`,
+    },
+    body: JSON.stringify({ messageId: fakeId, rating: 'UP', page: 'movie-detail' }),
+  });
+  assert.equal(missingRes.status, 404);
+
+  // 3) Khách vãng lai hoặc User B cố đánh giá log thuộc User A -> bị chặn 403
+  const guestStealRes = await fetch(`${baseUrl}/api/ai/feedback`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ messageId: chatDataA.messageId, rating: 'DOWN', clientKey: 'guest_abc123' }),
+  });
+  assert.equal(guestStealRes.status, 403);
+
+  const userBStealRes = await fetch(`${baseUrl}/api/ai/feedback`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${tokenB}`,
+    },
+    body: JSON.stringify({ messageId: chatDataA.messageId, rating: 'DOWN' }),
+  });
+  assert.equal(userBStealRes.status, 403);
+
+  // 4) Đúng User A đánh giá UP -> thành công 200; đổi sang DOWN -> upsert không tạo bản ghi trùng; KHÔNG lưu nội dung tin nhắn
+  const rateUpRes = await fetch(`${baseUrl}/api/ai/feedback`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${tokenA}`,
+    },
+    body: JSON.stringify({
+      messageId: chatDataA.messageId,
+      rating: 'UP',
+      page: 'movie-detail',
+      userMessage: 'Cố nhét nội dung tin nhắn nhạy cảm',
+      botReply: 'Cố nhét câu trả lời',
+    }),
+  });
+  assert.equal(rateUpRes.status, 200);
+
+  const rateDownUpdateRes = await fetch(`${baseUrl}/api/ai/feedback`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${tokenA}`,
+    },
+    body: JSON.stringify({
+      messageId: chatDataA.messageId,
+      rating: 'DOWN',
+      page: 'movie-detail',
+    }),
+  });
+  assert.equal(rateDownUpdateRes.status, 200);
+
+  const allForLogA = await AiFeedback.find({ chatLogId: chatDataA.messageId }).lean();
+  assert.equal(allForLogA.length, 1, 'Upsert must prevent duplicate feedback documents');
+  assert.equal(allForLogA[0].rating, 'DOWN');
+  assert.equal(allForLogA[0].intent, INTENTS.SHOWTIME_SEARCH);
+  assert.equal(allForLogA[0].page, 'movie-detail');
+  assert.equal(String(allForLogA[0].userId), String(userA._id));
+  assert.equal(allForLogA[0].userMessage, undefined, 'Must NOT store userMessage');
+  assert.equal(allForLogA[0].botReply, undefined, 'Must NOT store botReply');
+  assert.equal(allForLogA[0].raterKey, undefined, 'raterKey must have select:false');
+
+  // 5) Log cũ không có userId (legacy) và log khách vãng lai vẫn đánh giá được qua clientKey & chống trùng lặp
+  const legacyLog = await AiChatLog.create({
+    userName: 'Khách cũ trước nâng cấp',
+    userMessage: 'Bảng giá vé thế nào?',
+    botReply: 'Giá vé tiêu chuẩn...',
+    intent: INTENTS.TICKET_PRICE,
+    source: 'DATABASE_RAG',
+  });
+  assert.equal(legacyLog.userId, null);
+
+  const guestRate1 = await fetch(`${baseUrl}/api/ai/feedback`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      messageId: String(legacyLog._id),
+      rating: 'UP',
+      page: 'other',
+      clientKey: 'ephem_guest_client_01',
+    }),
+  });
+  assert.equal(guestRate1.status, 200);
+
+  const guestRate1Dup = await fetch(`${baseUrl}/api/ai/feedback`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      messageId: String(legacyLog._id),
+      rating: 'UP',
+      page: 'invalid_page_name',
+      clientKey: 'ephem_guest_client_01',
+    }),
+  });
+  assert.equal(guestRate1Dup.status, 200);
+
+  const legacyFeedbacks = await AiFeedback.find({ chatLogId: legacyLog._id }).lean();
+  assert.equal(legacyFeedbacks.length, 1);
+  assert.equal(legacyFeedbacks[0].rating, 'UP');
+  assert.equal(legacyFeedbacks[0].page, 'other');
+  assert.equal(legacyFeedbacks[0].userId, null);
+});
+
+test('10. Admin getAdminChatbotData returns aggregated feedbackStats (total, UP/DOWN, satisfactionRate, byIntent) and log rating badges', async () => {
+  const adminToken = signToken(adminAccount);
+  const res = await fetch(`${baseUrl}/api/admin/chatbot`, {
+    headers: { authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(res.status, 200);
+  const data = await res.json();
+
+  assert.ok(data.feedbackStats, 'Must include feedbackStats');
+  assert.equal(data.feedbackStats.total, 2);
+  assert.equal(data.feedbackStats.upCount, 1);
+  assert.equal(data.feedbackStats.downCount, 1);
+  assert.equal(data.feedbackStats.satisfactionRate, 50);
+  assert.ok(Array.isArray(data.feedbackStats.byIntent));
+  assert.equal(data.feedbackStats.byIntent.length, 2);
+
+  const showtimeStat = data.feedbackStats.byIntent.find((x) => x.intent === INTENTS.SHOWTIME_SEARCH);
+  const priceStat = data.feedbackStats.byIntent.find((x) => x.intent === INTENTS.TICKET_PRICE);
+  assert.deepEqual(showtimeStat, {
+    intent: INTENTS.SHOWTIME_SEARCH,
+    total: 1,
+    upCount: 0,
+    downCount: 1,
+    satisfactionRate: 0,
+  });
+  assert.deepEqual(priceStat, {
+    intent: INTENTS.TICKET_PRICE,
+    total: 1,
+    upCount: 1,
+    downCount: 0,
+    satisfactionRate: 100,
+  });
+
+  // Kiểm tra log tương ứng được đính kèm feedbackRating
+  const ratedDownLog = data.logs.find((l) => l.feedbackRating === 'DOWN');
+  const ratedUpLog = data.logs.find((l) => l.feedbackRating === 'UP');
+  assert.ok(ratedDownLog, 'Admin log list should expose DOWN rating for rated log');
+  assert.ok(ratedUpLog, 'Admin log list should expose UP rating for rated log');
 });

@@ -132,3 +132,89 @@ export const verifyPageContext = (rawOrSanitized, contextData = {}, options = {}
 
   return empty;
 };
+
+const PAGE_SUGGESTIONS = Object.freeze({
+  'movie-detail': {
+    vi: [
+      { label: '🕒 Suất tối nay', query: 'Phim này có suất tối nay không?' },
+      { label: '🎟️ Giá vé phim này', query: 'Giá vé phim này bao nhiêu?' },
+      { label: '💺 Còn ghế đẹp không?', query: 'Phim này còn ghế đẹp không?' },
+      { label: '🎬 Thời lượng & Độ tuổi', query: 'Phim này dài bao nhiêu phút và giới hạn độ tuổi thế nào?' },
+    ],
+    en: [
+      { label: '🕒 Showtimes tonight', query: 'Does this movie have showtimes tonight?' },
+      { label: '🎟️ Ticket prices', query: 'How much are tickets for this movie?' },
+      { label: '💺 Best seats left', query: 'Are there good seats available for this movie?' },
+      { label: '🎬 Runtime & Age rating', query: 'How long is this movie and what is the age rating?' },
+    ],
+  },
+  'seat-selection': {
+    vi: [
+      { label: '💺 Hàng ghế nào đẹp?', query: 'Hàng ghế nào đẹp?' },
+      { label: '👫 2 ghế trống cạnh nhau', query: 'Suất này còn 2 ghế trống liền nhau không?' },
+      { label: '🍿 Combo bắp nước', query: 'Có combo bắp nước nào cho 2 người không?' },
+      { label: '🎁 Mã giảm giá hôm nay', query: 'Hôm nay có mã giảm giá hay ưu đãi gì không?' },
+    ],
+    en: [
+      { label: '💺 Best seat rows?', query: 'Which row has the best seats?' },
+      { label: '👫 2 adjacent seats', query: 'Are there 2 adjacent seats available for this showtime?' },
+      { label: '🍿 Popcorn combos', query: 'What popcorn combos are available for 2 people?' },
+      { label: '🎁 Today’s promos', query: 'Are there any promotions or promo codes today?' },
+    ],
+  },
+  'my-bookings': {
+    vi: [
+      { label: '🔄 Vé này đổi suất được không?', query: 'Vé này đổi suất được không?' },
+      { label: '❌ Vé này hủy được không?', query: 'Vé này hủy được không?' },
+      { label: '🎟️ Kiểm tra vé sắp xem', query: 'Kiểm tra vé của mình' },
+      { label: '🕒 Đi trễ 15 phút', query: 'Đi trễ 15 phút có được vào rạp không?' },
+    ],
+    en: [
+      { label: '🔄 Can I exchange this ticket?', query: 'Can I exchange this ticket?' },
+      { label: '❌ Can I cancel this ticket?', query: 'Can I cancel this ticket?' },
+      { label: '🎟️ Check my tickets', query: 'Check my tickets' },
+      { label: '🕒 Late arrival policy', query: 'Can I enter if I arrive 15 minutes late?' },
+    ],
+  },
+  other: {
+    vi: [
+      { label: '🎬 Phim chiếu tối nay', query: 'Tối nay rạp có những phim gì đang chiếu?' },
+      { label: '👓 Suất chiếu IMAX / 3D', query: 'Có suất chiếu IMAX hoặc 3D nào đang mở bán không?' },
+      { label: '🎟️ Bảng giá vé', query: 'Bảng giá vé các loại phòng chiếu thế nào?' },
+      { label: '🍿 Combo & Khuyến mãi', query: 'Hôm nay có combo bắp nước và ưu đãi gì?' },
+    ],
+    en: [
+      { label: '🎬 Movies tonight', query: 'What movies are showing tonight?' },
+      { label: '👓 IMAX / 3D showtimes', query: 'Are there any IMAX or 3D showtimes open for sale?' },
+      { label: '🎟️ Ticket price list', query: 'What is the ticket price list by room type?' },
+      { label: '🍿 Combos & Promos', query: 'What popcorn combos and promotions are available today?' },
+    ],
+  },
+});
+
+/**
+ * Sinh 2–4 gợi ý thông minh theo trang hiện tại bằng Rule định thức (không gọi LLM), song ngữ Việt/Anh.
+ * Ở trang 'other', nếu Admin có cấu hình quickChips hợp lệ (tiếng Việt) thì ưu tiên hiển thị tối đa 4 chip của Admin.
+ */
+export const buildSmartSuggestions = ({
+  page = 'other',
+  language = 'vi',
+  quickChips = [],
+} = {}) => {
+  const safePage = ALLOWED_PAGE_SET.has(page) ? page : 'other';
+  const langKey = language === 'en' ? 'en' : 'vi';
+
+  if (safePage === 'other' && langKey === 'vi' && Array.isArray(quickChips)) {
+    const validAdminChips = quickChips
+      .filter((c) => c && typeof c.label === 'string' && c.label.trim() && typeof c.query === 'string' && c.query.trim())
+      .slice(0, 4)
+      .map((c) => ({ label: c.label.trim(), query: c.query.trim() }));
+    if (validAdminChips.length >= 2) {
+      return validAdminChips;
+    }
+  }
+
+  const list = PAGE_SUGGESTIONS[safePage]?.[langKey] || PAGE_SUGGESTIONS.other[langKey];
+  return list.slice(0, 4).map((item) => ({ ...item }));
+};
+

@@ -57,6 +57,7 @@ import {
 import {
   sanitizeRawPageContext,
   verifyPageContext,
+  buildSmartSuggestions,
 } from './ai/pageContextService.js';
 import {
   shouldHandleSmartBookingFlow,
@@ -95,7 +96,15 @@ export const ensureAiConfig = async () => {
   }
 };
 
+const resolveVerifiedObjectId = (authUser) => {
+  const idStr = authUser?.id ? String(authUser.id).trim() : '';
+  return idStr && mongoose.Types.ObjectId.isValid(idStr)
+    ? new mongoose.Types.ObjectId(idStr)
+    : null;
+};
+
 const saveChatLogSafe = async ({
+  userId = null,
   userName,
   userEmail,
   userMessage,
@@ -105,9 +114,10 @@ const saveChatLogSafe = async ({
   recommendedMovie,
   skipLog = false,
 }) => {
-  if (skipLog || mongoose.connection.readyState !== 1) return;
+  if (skipLog || mongoose.connection.readyState !== 1) return null;
   try {
-    await AiChatLog.create({
+    const created = await AiChatLog.create({
+      userId: userId || null,
       userName: String(userName || 'Khách vãng lai').slice(0, 60),
       userEmail: String(userEmail || '').slice(0, 100),
       userMessage: String(userMessage || '').slice(0, MAX_USER_MESSAGE_LENGTH),
@@ -116,8 +126,10 @@ const saveChatLogSafe = async ({
       source: String(source || 'DATABASE_RAG'),
       recommendedMovie: String(recommendedMovie || '').slice(0, 150),
     });
+    return created?._id ? String(created._id) : null;
   } catch (err) {
     console.warn('[AiService] Không thể lưu AiChatLog:', err.message);
+    return null;
   }
 };
 
@@ -190,8 +202,13 @@ export const generateChatResponse = async (
   const securityThreat = classifySecurityThreat(cleanMessage);
   if (securityThreat) {
     const safeRefusal = buildSecurityRefusalMessage(securityThreat, detectedLang);
+    const secAuthUser =
+      options.mockAuthUser !== undefined
+        ? options.mockAuthUser
+        : await extractAuthenticatedUserFromHeader(options.authHeader || '');
 
-    await saveChatLogSafe({
+    const secMessageId = await saveChatLogSafe({
+      userId: resolveVerifiedObjectId(secAuthUser),
       userName: safeUserInfo.userName,
       userEmail: safeUserInfo.userEmail,
       userMessage: cleanMessage,
@@ -204,12 +221,13 @@ export const generateChatResponse = async (
 
     return {
       success: true,
+      messageId: secMessageId,
       reply: safeRefusal,
       intent: INTENTS.UNKNOWN,
       source: 'SECURITY_GUARD',
       movieCard: null,
       movieCards: [],
-      quickReplies: [],
+      quickReplies: buildSmartSuggestions({ page: rawPageContext?.page || 'other', language: detectedLang }),
       sessionContext: prevSession,
     };
   }
@@ -306,6 +324,13 @@ export const generateChatResponse = async (
     options.mockAuthUser !== undefined
       ? options.mockAuthUser
       : await extractAuthenticatedUserFromHeader(options.authHeader || '');
+  const verifiedUserId = resolveVerifiedObjectId(authUser);
+  const activeReplyLang = entities.language || detectedLang;
+  const pageQuickReplies = buildSmartSuggestions({
+    page: verifiedPageContext.page,
+    language: activeReplyLang,
+    quickChips: botConfig?.quickChips || [],
+  });
 
   // 5a. Kiểm tra điều kiện Đổi / Hủy của đơn vé cụ thể (trên trang my-bookings hoặc khi nêu rõ "vé này" / mã vé)
   if (entities.ticketChangeType === 'CHECK_TICKET_ELIGIBILITY') {
@@ -325,11 +350,12 @@ export const generateChatResponse = async (
       nowDate,
       defaultPolicy: contextData.bookingPolicy,
       primaryCinema: contextData.primaryCinema,
-      language: entities.language || detectedLang,
+      language: activeReplyLang,
       authUser,
     });
 
-    await saveChatLogSafe({
+    const eligMessageId = await saveChatLogSafe({
+      userId: verifiedUserId,
       userName: safeUserInfo.userName,
       userEmail: safeUserInfo.userEmail,
       userMessage: cleanMessage,
@@ -342,15 +368,16 @@ export const generateChatResponse = async (
 
     return {
       success: true,
+      messageId: eligMessageId,
       reply: eligibilityResponse.reply,
       intent: INTENTS.BOOKING_GUIDE,
       source: 'BOOKING_POLICY_CHECK',
       movieCard: null,
       movieCards: [],
-      quickReplies: [],
+      quickReplies: pageQuickReplies,
       sessionContext: {
         ...prevSession,
-        activeLanguage: entities.language || detectedLang,
+        activeLanguage: activeReplyLang,
         pageContext: safeSessionPageMeta,
       },
     };
@@ -372,10 +399,11 @@ export const generateChatResponse = async (
       bookingCode: entities.bookingCode,
       authUser,
       primaryCinema: contextData.primaryCinema,
-      language: entities.language || detectedLang,
+      language: activeReplyLang,
     });
 
-    await saveChatLogSafe({
+    const lookupMessageId = await saveChatLogSafe({
+      userId: verifiedUserId,
       userName: safeUserInfo.userName,
       userEmail: safeUserInfo.userEmail,
       userMessage: cleanMessage,
@@ -388,15 +416,16 @@ export const generateChatResponse = async (
 
     return {
       success: true,
+      messageId: lookupMessageId,
       reply: bookingResponse.reply,
       intent: INTENTS.BOOKING_LOOKUP,
       source: 'BOOKING_AUTH_LOOKUP',
       movieCard: null,
       movieCards: [],
-      quickReplies: [],
+      quickReplies: pageQuickReplies,
       sessionContext: {
         ...prevSession,
-        activeLanguage: entities.language || detectedLang,
+        activeLanguage: activeReplyLang,
         pageContext: safeSessionPageMeta,
       },
     };
@@ -416,13 +445,15 @@ export const generateChatResponse = async (
 
     const nextFlowSession = {
       ...prevSession,
-      activeLanguage: entities.language || detectedLang,
+      activeLanguage: activeReplyLang,
       activeMovieId: flowResult.bookingFlow?.movieId || null,
       activeShowtimeId: flowResult.bookingFlow?.showtimeId || null,
       bookingFlow: flowResult.bookingFlow,
+      pageContext: safeSessionPageMeta,
     };
 
-    await saveChatLogSafe({
+    const flowMessageId = await saveChatLogSafe({
+      userId: verifiedUserId,
       userName: safeUserInfo.userName,
       userEmail: safeUserInfo.userEmail,
       userMessage: cleanMessage,
@@ -435,12 +466,13 @@ export const generateChatResponse = async (
 
     return {
       success: true,
+      messageId: flowMessageId,
       reply: flowResult.reply,
       intent: INTENTS.BOOKING_GUIDE,
       source: 'SMART_BOOKING_FLOW',
       movieCard: flowResult.movieCard || null,
       movieCards: flowResult.movieCards || [],
-      quickReplies: [],
+      quickReplies: flowResult.bookingFlow?.active ? flowResult.quickReplies || [] : pageQuickReplies,
       sessionContext: nextFlowSession,
     };
   }
@@ -449,7 +481,8 @@ export const generateChatResponse = async (
   const matchedFaq = intent === INTENTS.BOOKING_GUIDE ? null
     : matchFaqRule(cleanMessage, botConfig?.faqs || [], intent, entities);
   if (matchedFaq) {
-    await saveChatLogSafe({
+    const faqMessageId = await saveChatLogSafe({
+      userId: verifiedUserId,
       userName: safeUserInfo.userName,
       userEmail: safeUserInfo.userEmail,
       userMessage: cleanMessage,
@@ -462,15 +495,16 @@ export const generateChatResponse = async (
 
     return {
       success: true,
+      messageId: faqMessageId,
       reply: matchedFaq.answer,
       intent: matchedFaq.category || intent,
       source: 'ADMIN_FAQ_TRAINING',
       movieCard: null,
       movieCards: [],
-      quickReplies: [],
+      quickReplies: pageQuickReplies,
       sessionContext: {
         ...prevSession,
-        activeLanguage: entities.language || detectedLang,
+        activeLanguage: activeReplyLang,
         pageContext: safeSessionPageMeta,
       },
     };
@@ -643,7 +677,8 @@ export const generateChatResponse = async (
           : '';
         const finalGeminiReply = `${geminiReply.trim()}${staffCta}`;
 
-        await saveChatLogSafe({
+        const gemMessageId = await saveChatLogSafe({
+          userId: verifiedUserId,
           userName: safeUserInfo.userName,
           userEmail: safeUserInfo.userEmail,
           userMessage: cleanMessage,
@@ -656,12 +691,13 @@ export const generateChatResponse = async (
 
         return {
           success: true,
+          messageId: gemMessageId,
           reply: finalGeminiReply,
           intent,
           source: 'GEMINI_RAG',
           movieCard: dbVerified.movieCard,
           movieCards: resolvedMovieCards,
-          quickReplies: [],
+          quickReplies: pageQuickReplies,
           sessionContext: nextSessionContext,
         };
       }
@@ -669,7 +705,8 @@ export const generateChatResponse = async (
       console.warn('[AiService] Lỗi gọi Gemini, chuyển sang Database Fallback:', geminiErr.message);
     }
 
-    await saveChatLogSafe({
+    const fbMessageId = await saveChatLogSafe({
+      userId: verifiedUserId,
       userName: safeUserInfo.userName,
       userEmail: safeUserInfo.userEmail,
       userMessage: cleanMessage,
@@ -682,12 +719,13 @@ export const generateChatResponse = async (
 
     return {
       success: true,
+      messageId: fbMessageId,
       reply: dbVerified.reply,
       intent,
       source: 'DATABASE_FALLBACK',
       movieCard: dbVerified.movieCard,
       movieCards: resolvedMovieCards,
-      quickReplies: [],
+      quickReplies: pageQuickReplies,
       sessionContext: nextSessionContext,
     };
   }
@@ -700,7 +738,8 @@ export const generateChatResponse = async (
     : '';
   const finalReply = `${dbVerified.reply}${lengthNotice}`;
 
-  await saveChatLogSafe({
+  const dbMessageId = await saveChatLogSafe({
+    userId: verifiedUserId,
     userName: safeUserInfo.userName,
     userEmail: safeUserInfo.userEmail,
     userMessage: cleanMessage,
@@ -713,12 +752,13 @@ export const generateChatResponse = async (
 
   return {
     success: true,
+    messageId: dbMessageId,
     reply: finalReply,
     intent,
     source: 'DATABASE_RAG',
     movieCard: dbVerified.movieCard,
     movieCards: resolvedMovieCards,
-    quickReplies: [],
+    quickReplies: pageQuickReplies,
     sessionContext: nextSessionContext,
   };
 };
@@ -763,4 +803,5 @@ export {
   validateAndSanitizeAiReply,
   sanitizeRawPageContext,
   verifyPageContext,
+  buildSmartSuggestions,
 };

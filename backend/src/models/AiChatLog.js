@@ -2,6 +2,11 @@ import mongoose from 'mongoose';
 
 const aiChatLogSchema = new mongoose.Schema(
   {
+    userId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
     userName: {
       type: String,
       default: 'Khách vãng lai',
