@@ -25,6 +25,9 @@ export const getRooms = async (req, res) => {
     const typesByRoom = new Map(inventory.map(row => [String(row._id), row.types]));
     return res.json(rooms.map(room => ({
       ...room, id: String(room._id),
+      ...(room.maintenance && !req.baseUrl.startsWith('/api/admin/') && {
+        maintenance: { startTime: room.maintenance.startTime, endTime: room.maintenance.endTime },
+      }),
       priceRange: formatRoomPriceRangeFromConfig(room, pricing, typesByRoom.get(String(room._id))),
     })));
   } catch (error) {
@@ -123,3 +126,27 @@ export const deleteRoom = async (req, res) => {
   }
 };
 
+
+export async function updateRoomMaintenance(req, res) {
+  if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.sendStatus(400);
+  const { resume, reason, startTime, endTime } = req.body || {};
+  const start = new Date(startTime);
+  const end = endTime ? new Date(endTime) : null;
+  const note = typeof reason === 'string' ? reason.trim() : '';
+  if (resume !== true && (!note || note.length > 300 || !startTime || !Number.isFinite(+start)
+    || (end && (!Number.isFinite(+end) || end <= start)))) {
+    return res.status(400).json({ message: 'Nhập lý do và thời gian bảo trì hợp lệ.' });
+  }
+  try {
+    const update = resume === true
+      ? { $unset: { maintenance: 1 }, $set: { status: 'ACTIVE' } }
+      : { $set: { maintenance: { reason: note, startTime: start, endTime: end }, status: 'ACTIVE' } };
+    const room = await Room.findByIdAndUpdate(req.params.id, { ...update, $inc: { scheduleRevision: 1 } },
+      { returnDocument: 'after', runValidators: true });
+    if (!room) return res.sendStatus(404);
+    return res.json(room);
+  } catch (error) {
+    console.error('Room maintenance:', error.name);
+    return res.status(500).json({ message: 'Không cập nhật được bảo trì.' });
+  }
+}

@@ -1,3 +1,4 @@
+import { roomAllowsSale } from '../services/roomMaintenance.js';
 import PaymentIntent from '../models/PaymentIntent.js';
 import { cancelSandboxPayment, createIntent, queueRefund, replayPendingIntent } from '../services/payment/sandboxBooking.js';
 import { sandboxAvailable } from '../services/payment/vnpay.js';
@@ -45,6 +46,7 @@ async function assertChangeDeadline(booking, cutoffHours, session) {
 }
 
 async function assertSellableShowtime(showtime, session) {
+  if (!(await roomAllowsSale(showtime, session))) throw new BookingConflict('Phòng bảo trì trong khung giờ chiếu.');
   const result = await Showtime.updateOne({
     _id: showtime._id,
     startTime: { $eq: showtime.startTime, $gt: new Date() },
@@ -248,7 +250,7 @@ export const checkoutBooking = async (req, res) => {
           .select('name roomType formatFeature')
           .lean()
       : null;
-    if (!activeRoom) {
+    if (!activeRoom || !(await roomAllowsSale(targetShowtime))) {
       return res.status(409).json({ success: false, message: 'Suất chiếu chưa có phòng được xác nhận.' });
     }
     const stId = targetShowtime._id;
@@ -559,7 +561,7 @@ export const exchangeBooking = async (req, res) => {
           .select('name roomType formatFeature')
           .lean()
       : null;
-    if (targetShowtime.isLocked || !activeTargetRoom) {
+    if (targetShowtime.isLocked || !activeTargetRoom || !(await roomAllowsSale(targetShowtime))) {
       return res.status(409).json({ success: false, message: 'Suất mới chưa đủ điều kiện mở bán.' });
     }
 

@@ -1,3 +1,4 @@
+import { roomUnavailable } from '../services/roomMaintenance.js';
 import mongoose from 'mongoose';
 import Cinema from '../models/Cinema.js';
 import Showtime from '../models/Showtime.js';
@@ -347,13 +348,16 @@ export const getCinemaShowtimes = async (req, res) => {
         .sort({ startTime: 1 })
         .select('_id movieId roomId roomName formatFeature startTime endTime cleaningMinutes cleaningEndTime lifecycleStatus price')
         .populate('movieId', 'title slug ageRating posterUrl poster duration genre releaseDate releaseEndDate releaseMonths status reviews')
-        .populate('roomId', 'name shortName roomType formatFeature totalSeats')
+        .populate('roomId', 'name shortName roomType formatFeature totalSeats status maintenance.startTime maintenance.endTime')
         .lean(),
       TicketPricingConfig.findOne({ configKey: 'MAIN_PRICING_CONFIG' }).lean(),
       monthQueryPromise,
     ]);
 
-    const showtimes = rawShowtimes.filter(st => computeShowtimeLifecycle(st, now).lifecycleStatus === 'UPCOMING');
+    const showtimes = rawShowtimes.filter(st => {
+      const slot = computeShowtimeLifecycle(st, now);
+      return slot.lifecycleStatus === 'UPCOMING' && !roomUnavailable(st.roomId, slot.startTime, slot.cleaningEndTime);
+    });
 
     // Gom đếm ghế trống (tính cả HOLDING đã hết hạn) bằng 1 truy vấn aggregate duy nhất thay vì 2*N countDocuments
     const showtimeIds = showtimes.map((st) => st._id);

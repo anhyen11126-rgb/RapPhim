@@ -1,3 +1,4 @@
+import { roomUnavailable } from '../services/roomMaintenance.js';
 ﻿import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import Room from '../models/Room.js';
@@ -55,7 +56,7 @@ async function readChange(body, session) {
     filter = { startTime: { $gte: start, $lt: new Date(+end + DAY) } };
   }
   if (!oid(fromRoomId) || equals(fromRoomId, toRoomId)) invalid('Phòng nguồn và phòng đích phải khác nhau.');
-  return { mode, fromRoomId, toRoomId, showtimeId, filter, reason, allowDifferentType: body.allowDifferentType === true };
+  return { mode, fromRoomId, toRoomId, showtimeId, filter, reason, maintenanceOnly: body.maintenanceOnly === true, allowDifferentType: body.allowDifferentType === true };
 }
 
 async function getRooms(change, session) {
@@ -81,9 +82,11 @@ async function impact(change, { source, target }, session) {
   if (differentType && !change.allowDifferentType) conflict('Ưu tiên cùng loại phòng; xác nhận nếu dùng loại khác.');
   const fromRoom = { $or: [{ roomId: source._id }, { roomId: null, cinemaId: source.cinemaId,
     roomName: { $in: [source.name, source.shortName].filter(Boolean) } }] };
-  const origin = await Showtime.find({ ...active, ...fromRoom, ...change.filter,
-    startTime: { ...change.filter.startTime, $gt: now } }).populate('movieId', 'duration releaseDate releaseEndDate releaseMonths status')
+  const candidates = await Showtime.find({ ...active, ...fromRoom, ...change.filter,
+    startTime: { ...change.filter.startTime, $gt: now } }).populate('movieId', 'title duration releaseDate releaseEndDate releaseMonths status')
     .sort({ startTime: 1, _id: 1 }).session(session || null).lean();
+  const origin = change.maintenanceOnly ? candidates.filter(slot =>
+    roomUnavailable(source, slot.startTime, computeShowtimeLifecycle(slot, now).cleaningEndTime)) : candidates;
   if (!origin.length) conflict('Không có suất tương lai đủ phạm vi để xem trước.');
   const ids = origin.map(slot => slot._id);
   const booked = await Booking.distinct('showtimeId', { showtimeId: { $in: ids } }).session(session || null);
@@ -95,14 +98,15 @@ async function impact(change, { source, target }, session) {
   const existing = await Showtime.find({ ...active,
     $or: [{ roomId: target._id }, { roomId: null, cinemaId: target.cinemaId, roomName: { $in: [target.name, target.shortName].filter(Boolean) } }],
     startTime: { $gte: new Date(+origin[0].startTime - DAY), $lt: new Date(+origin.at(-1).startTime + DAY) },
-  }).populate('movieId', 'duration').session(session || null).lean();
-  const occupied = existing.map(slot => computeShowtimeLifecycle(slot, now));
+  }).populate('movieId', 'title duration').session(session || null).lean();
+  const occupied = existing.map(slot => ({ ...computeShowtimeLifecycle(slot, now), id: slot._id, title: slot.movieId?.title }));
   const pricing = await getPricingConfigReadOnly(session);
   const move = [], blockers = [];
   for (const slot of origin) {
     const life = computeShowtimeLifecycle(slot, now);
     const day = new Date(businessDate(slot.startTime) + 'T00:00:00+07:00');
     const mins = (+slot.startTime - +day) / 60000;
+    const overlap = occupied.find(other => other.startTime < life.cleaningEndTime && other.cleaningEndTime > life.startTime);
     let reason;
     if (!slot.roomId) reason = 'Suất cũ thiếu Room ID.';
     else if (protectedIds.has(String(slot._id))) reason = 'Có đơn, ghế đã đặt/giữ hoặc payment intent. Cần xử lý vé riêng.';
@@ -113,13 +117,30 @@ async function impact(change, { source, target }, session) {
     else if ([...occupied, ...move].some(other => other.startTime < life.cleaningEndTime && other.cleaningEndTime > life.startTime)) {
       reason = 'Suất chiếu hoặc thời gian dọn phòng chồng lịch phòng đích.';
     }
-    if (reason) blockers.push({ id: slot._id, startTime: slot.startTime, reason });
-    else move.push({ id: slot._id, movieId: slot.movieId._id, startTime: slot.startTime,
+    const maintenance = roomUnavailable(target, life.startTime, life.cleaningEndTime);
+    if (maintenance || overlap || reason) blockers.push({ id: slot._id, title: slot.movieId?.title, startTime: slot.startTime,
+      status: maintenance ? 'MAINTENANCE' : overlap ? 'CONFLICT' : 'PROTECTED',
+      conflict: overlap && { id: overlap.id, title: overlap.title, startTime: overlap.startTime, endTime: overlap.cleaningEndTime },
+      reason: maintenance ? 'Phòng đích bảo trì trong khung giờ này.' : reason });
+    else move.push({ id: slot._id, title: slot.movieId.title, movieId: slot.movieId._id, startTime: slot.startTime,
       cleaningMinutes: life.cleaningMinutes, cleaningEndTime: life.cleaningEndTime,
       price: calculatePricesFromConfig({ ...target, roomName: target.name, startTime: slot.startTime }, pricing, { preferRuleMatrix: true }).priceStandard });
   }
   const signature = crypto.createHash('sha256').update(JSON.stringify([change, differentType, move, blockers])).digest('hex');
-  return { move, blockers, differentType, signature, pricing };
+  const suggestions = [];
+  if (!session && origin.length === 1 && blockers.some(item => item.conflict || item.status === 'MAINTENANCE')) {
+    const slot = origin[0];
+    const day = +new Date(businessDate(slot.startTime) + 'T00:00:00+07:00');
+    const duration = +computeShowtimeLifecycle(slot, now).cleaningEndTime - +slot.startTime;
+    for (let minute = 480; minute <= 1350 && suggestions.length < 3; minute += 15) {
+      const start = day + minute * 60000;
+      if (start <= +now || start + duration > day + 1560 * 60000 || roomUnavailable(target, start, start + duration)
+        || occupied.some(other => +other.startTime < start + duration && +other.cleaningEndTime > start)) continue;
+      suggestions.push(new Date(start));
+    }
+  }
+  return { move, blockers, differentType, signature, pricing, suggestions };
+
 }
 
 export const previewShowtimeRoomTransfer = wrap(async req => {
@@ -164,4 +185,20 @@ export const listShowtimeRoomTransfers = wrap(async req => {
   if (!oid(req.query.cinemaId)) invalid('Chọn rạp để xem lịch sử.');
   return ShowtimeRoomTransfer.find({ cinemaId: req.query.cinemaId })
     .populate('fromRoomId toRoomId', 'name roomType').sort({ createdAt: -1 }).limit(50).lean();
+});
+
+export const getShowtimeRoomOptions = wrap(async req => {
+  if (!oid(req.body?.mode === 'SINGLE' ? req.body.showtimeId : req.body?.fromRoomId)) invalid('Chọn nguồn điều chuyển.');
+  const sourceId = req.body.mode === 'SINGLE'
+    ? (await Showtime.findById(req.body.showtimeId).select('roomId').lean())?.roomId : req.body.fromRoomId;
+  const source = sourceId && await Room.findById(sourceId).lean();
+  if (!source) invalid('Không tìm thấy phòng nguồn.');
+  const targets = await Room.find({ cinemaId: source.cinemaId, _id: { $ne: source._id } }).lean();
+  return Promise.all(targets.map(async target => {
+    const change = await readChange({ ...req.body, toRoomId: String(target._id), reason: 'Kiểm tra phòng', allowDifferentType: true });
+    const { blockers, move, suggestions, differentType } = await impact(change, { source, target });
+    return { roomId: target._id, differentType, blockers, move, suggestions, status:
+      blockers.some(item => item.status === 'MAINTENANCE') ? 'MAINTENANCE' :
+        blockers.some(item => item.status === 'CONFLICT') ? 'CONFLICT' : 'AVAILABLE' };
+  }));
 });

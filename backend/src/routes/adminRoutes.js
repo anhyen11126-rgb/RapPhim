@@ -1,4 +1,4 @@
-import { listShowtimeRoomTransfers, previewShowtimeRoomTransfer, confirmShowtimeRoomTransfer } from '../controllers/showtimeRoomTransferController.js';
+import { getShowtimeRoomOptions, listShowtimeRoomTransfers, previewShowtimeRoomTransfer, confirmShowtimeRoomTransfer } from '../controllers/showtimeRoomTransferController.js';
 import { getBatchRoomSuggestions } from '../services/batchRoomAssignments.js';
 import { exportAdminBookings, getAdminBookingDetail, getAdminBookingFilters, getAdminBookings } from '../controllers/adminBookingController.js';
 import { getAdminBookingPolicy, updateAdminBookingPolicy } from '../controllers/bookingPolicyController.js';
@@ -105,6 +105,7 @@ router.get('/showtimes', authenticateAdmin, getAdminShowtimes);
 router.get('/showtimes/available-slots', authenticateAdmin, getAvailableShowtimeSlots);
 router.post('/showtimes/room-suggestions', authenticateAdmin, getBatchRoomSuggestions);
 router.get('/showtimes/room-transfers', authenticateAdmin, listShowtimeRoomTransfers);
+router.post('/showtimes/room-transfers/options', authenticateAdmin, getShowtimeRoomOptions);
 router.post('/showtimes/room-transfers/preview', authenticateAdmin, previewShowtimeRoomTransfer);
 router.post('/showtimes/room-transfers/confirm', authenticateAdmin, confirmShowtimeRoomTransfer);
 router.post('/showtimes/schedule-batch', authenticateAdmin, batchScheduleShowtimes);

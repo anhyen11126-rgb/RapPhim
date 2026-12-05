@@ -1,3 +1,4 @@
+import { roomUnavailable } from '../services/roomMaintenance.js';
 import { hasEndedReviewShowtime, REVIEW_TICKET_FILTER, isPublicReview, isVerifiedRating, summarizeMovieReviews, summarizeReviews, verifyMovieReviewAttendance } from '../services/reviewSummary.js';
 import mongoose from 'mongoose';
 import { bookingOpenTime, getBookingPolicy, businessDate, getEffectiveReleaseDate, getMovieReleaseStatus, nextBusinessMonth, isMovieInReleaseWindow, isMoviePublic, startsAfterPublicMonth, isBeforeSalesWindow } from '../services/bookingPolicy.js';
@@ -382,13 +383,15 @@ export const getMovieSchedule = async (req, res) => {
       startTime: { $gte: start, $lt: new Date(start.getTime() + dayMs) },
       cancelledAt: null,
       isLocked: { $ne: true },
-    }).populate('roomId', 'name roomType formatFeature totalSeats')
+    }).populate('roomId', 'name roomType formatFeature totalSeats status maintenance.startTime maintenance.endTime')
       .populate('cinemaId', 'name address')
       .sort({ startTime: 1 }).lean();
 
     const now = new Date();
-    const showtimes = rawShowtimes.filter(st =>
-      computeShowtimeLifecycle({ ...st, movieDuration: movie.duration }, now).lifecycleStatus === 'UPCOMING');
+    const showtimes = rawShowtimes.filter(st => {
+      const slot = computeShowtimeLifecycle({ ...st, movieDuration: movie.duration }, now);
+      return slot.lifecycleStatus === 'UPCOMING' && !roomUnavailable(st.roomId, slot.startTime, slot.cleaningEndTime);
+    });
 
     const ids = showtimes.map(({ _id }) => _id);
     const [countsByShowtime, cinema, releaseShowtimes, pricing] = await Promise.all([

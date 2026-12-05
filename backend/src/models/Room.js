@@ -45,6 +45,11 @@ const roomSchema = new mongoose.Schema(
       type: Number,
       default: 88,
     },
+    maintenance: {
+      reason: String,
+      startTime: Date,
+      endTime: Date,
+    },
     status: {
       type: String,
       enum: ['ACTIVE', 'MAINTENANCE'],

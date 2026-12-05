@@ -116,3 +116,32 @@ test('fixed batch assignments, supplements and safe single/range/future transfer
   assert.deepEqual(confirmations.map(item=>item.status).sort(),[200,409]);
   assert.equal((await expect(200,transfer+'?cinemaId='+id(cinema))).length,3);
 });
+
+test('maintenance windows block scheduling and seat sales, and room options explain conflicts', async t => {
+  const [source, occupied, maintenance, alternative] = rooms;
+  const [movie, rival] = movies;
+  const { showtime } = await expect(201, '/api/admin/showtimes', 'POST', single(source, movie, '20'));
+  const bookedSlot = await expect(201, '/api/admin/showtimes', 'POST', single(occupied, rival, '20'));
+  const urlFor = room => '/api/admin/rooms/' + id(room) + '/maintenance';
+  const interval = { reason: 'Sửa thiết bị', startTime: date('20', '09:45') + ':00+07:00', endTime: date('20', '13:00') + ':00+07:00' };
+  await expect(200, urlFor(maintenance), 'PUT', interval);
+  await expect(200, urlFor(source), 'PUT', interval);
+  const blocked = await req('/api/admin/showtimes', 'POST', single(maintenance, movie, '20'));
+  assert.equal(blocked.status, 409, JSON.stringify(blocked.body));
+  await expect(201, '/api/admin/showtimes', 'POST', single(maintenance, movie, '20', '15:00'));
+  const batch = { ...dates('20'), movieIds: [id(movie)], roomIds: [id(maintenance)], scheduleMode: 'manual', timeSlots: ['09:30'], preview: true };
+  assert.equal((await expect(200, '/api/admin/showtimes/schedule-batch', 'POST', batch)).validCount, 0);
+  const transfer = '/api/admin/showtimes/room-transfers';
+  const options = await expect(200, transfer + '/options', 'POST', { mode: 'FUTURE', fromRoomId: id(source), maintenanceOnly: true });
+  const byRoom = id => options.find(option => option.roomId === id);
+  assert.equal(byRoom(id(occupied)).status, 'CONFLICT');
+  assert.equal(byRoom(id(occupied)).blockers[0].conflict.id, id(bookedSlot.showtime));
+  assert.equal(byRoom(id(maintenance)).status, 'MAINTENANCE');
+  assert.equal(byRoom(id(alternative)).status, 'AVAILABLE');
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(date('20', '08:00') + ':00+07:00') });
+  const seatRoute = '/api/showtimes/' + id(showtime) + '/seats';
+  const locked = await expect(200, seatRoute);
+  assert.equal(locked.saleStatus, 'LOCKED');
+  await expect(200, urlFor(source), 'PUT', { resume: true });
+  assert.equal((await expect(200, seatRoute)).saleStatus, 'OPEN_FOR_SALE');
+});

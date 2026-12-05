@@ -1,3 +1,4 @@
+import { roomUnavailable } from '../services/roomMaintenance.js';
 import { countSeatsFromString } from '../utils/statisticsUtils.js';
 import crypto from 'node:crypto';
 import { finishBatchJob, queueBatchSchedule } from '../services/batchScheduleJobs.js';
@@ -556,6 +557,7 @@ export async function scheduleInRoom({ room, movie, start, price, pricing, sessi
   const resolvedFormatFeature = cleanFmt ?? room.formatFeature;
   const endTime = new Date(start.getTime() + duration * 60000);
   const cleaningEndTime = new Date(endTime.getTime() + cleaningMinutes * 60000);
+  if (roomUnavailable(room, start, cleaningEndTime)) throw new ScheduleConflict('Phòng bảo trì trong khung giờ này.');
   const blockedUntil = cleaningEndTime.getTime();
   const now = new Date();
 
@@ -1321,6 +1323,12 @@ function planBatchSchedule({
     // Danh sách khoảng chiếm phòng của riêng Room ID này (bản sao độc lập cho từng phòng)
     const roomOcc = [...(dbOccupiedByRoom.get(roomIdStr) || [])].sort((a, b) => a.start - b.start);
 
+    if (room.maintenance?.startTime) roomOcc.push({
+      start: +new Date(room.maintenance.startTime),
+      end: room.maintenance.endTime ? +new Date(room.maintenance.endTime) : Infinity,
+      isExisting: true,
+      reason: 'Phòng bảo trì trong khung giờ này.',
+    });
     let dayIndex = 0;
     for (let dayEpoch = startMsDay; dayEpoch <= endMsDay; dayEpoch += DAY_MS, dayIndex++) {
       const dateStr = businessDate(new Date(dayEpoch));
@@ -1416,7 +1424,7 @@ function planBatchSchedule({
             const cSlot = {
               ...baseSlotInfo,
               status: 'CONFLICT',
-              reason: `Trùng lịch trong cùng phòng với suất ${colliding.label}.`,
+              reason: colliding.reason || `Trùng lịch trong cùng phòng với suất ${colliding.label}.`,
             };
             conflictSlots.push(cSlot);
             allSlots.push(cSlot);
@@ -1564,7 +1572,7 @@ function planBatchSchedule({
                     duration: candidateDur, cleaningMinutes: cleanMin, totalSeats: roomTotalSeats,
                     endTimeText: formatMinutesToVNTime(minute + candidateDur, true),
                     cleaningEndTimeText: formatMinutesToVNTime(minute + candidateDur + cleanMin, true),
-                    status: 'CONFLICT', reason: `Trùng lịch trong cùng phòng với suất ${hit.label}.`,
+                    status: 'CONFLICT', reason: hit.reason || `Trùng lịch trong cùng phòng với suất ${hit.label}.`,
                   };
                 }
                 minute = Math.ceil((hit.end - dayMidnightMs) / 300000) * 5;
@@ -3359,7 +3367,9 @@ function buildRecurringPlan({ params, movie, room, existingShowtimes, pricing, n
 
       let conflictReason = null;
 
-      if (movie.releaseMonths ? !isMovieInReleaseWindow(movie, dateStr) : localRelease && dateStr < localRelease) {
+      if (roomUnavailable(room, slotStart, slotBlock)) {
+        conflictReason = 'Phòng bảo trì trong khung giờ này.';
+      } else if (movie.releaseMonths ? !isMovieInReleaseWindow(movie, dateStr) : localRelease && dateStr < localRelease) {
         conflictReason = `Trước ngày khởi chiếu phim (${localRelease}).`;
       } else if (slotStart <= nowMs) {
         conflictReason = 'Thời gian chiếu đã qua (nằm trong quá khứ).';
@@ -3967,7 +3977,9 @@ export const commitRecurringShowtimes = async (req, res) => {
         const cleanEndMin = endMin + cleaningMinutes;
 
         let reason = null;
-        if (lockedMovie.releaseMonths ? !isMovieInReleaseWindow(lockedMovie, cand.date)
+        if (roomUnavailable(room, slotStart, slotBlock)) {
+          reason = 'Phòng bảo trì trong khung giờ này.';
+        } else if (lockedMovie.releaseMonths ? !isMovieInReleaseWindow(lockedMovie, cand.date)
           : localRelease && cand.date < localRelease) {
           reason = `Trước ngày khởi chiếu phim (${localRelease}).`;
         } else if (slotStart <= nowMs) {

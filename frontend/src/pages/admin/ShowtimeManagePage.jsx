@@ -29,7 +29,8 @@ import {
 } from '../../utils/pricing';
 
 const ShowtimeManagePage = () => {
-  const [showRoomTransfer, setShowRoomTransfer] = useState(false);
+  const [maintenanceRoomId, setMaintenanceRoomId] = useState(() => new URLSearchParams(window.location.search).get('maintenanceRoom'));
+  const [showRoomTransfer, setShowRoomTransfer] = useState(Boolean(maintenanceRoomId));
   const [showtimes, setShowtimes] = useState([]);
   const [movies, setMovies] = useState([]);
   const [cinemas, setCinemas] = useState([]);
@@ -1646,10 +1647,10 @@ const ShowtimeManagePage = () => {
             </div>
           </div>
 
-          {showRoomTransfer && (
+          {showRoomTransfer && (!maintenanceRoomId || sortedPhysicalRooms.length > 0) && (
             <ShowtimeRoomTransferPanel cinemaId={cinemas[0]?.id || cinemas[0]?._id}
-              rooms={sortedPhysicalRooms} showtimes={showtimes}
-              onClose={() => setShowRoomTransfer(false)} onScheduleChanged={() => loadData(true)} />
+              rooms={sortedPhysicalRooms} showtimes={showtimes} maintenanceRoomId={maintenanceRoomId}
+              onClose={() => { setShowRoomTransfer(false); setMaintenanceRoomId(null); }} onScheduleChanged={() => loadData(true)} />
           )}
           {/* Thông báo kết quả xóa hàng loạt */}
           {bulkDeleteBanner && (

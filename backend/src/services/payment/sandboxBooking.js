@@ -1,3 +1,4 @@
+import { roomAllowsSale } from '../roomMaintenance.js';
 import Movie from '../../models/Movie.js';
 import mongoose from 'mongoose';
 import { randomBytes } from 'node:crypto';
@@ -28,6 +29,10 @@ export async function createIntent({ userId, key, signature, ticket, seatNumbers
   const now = Date.now();
   const intent = await mongoose.connection.transaction(async session => {
     // Serialize intent creation with checkout and with any replacement of this screening.
+    const showtime = await Showtime.findById(ticket.showtimeId).session(session).lean();
+    if (!showtime || !(await roomAllowsSale(showtime, session))) {
+      throw Object.assign(new InventoryConflict('Phòng không mở bán.'), { code: 'SHOWTIME_CLOSED' });
+    }
     const locked = await Showtime.updateOne({
       _id: ticket.showtimeId, movieId: ticket.movieId, roomId: ticket.roomId,
       startTime: { $gt: new Date() }, cancelledAt: null,
