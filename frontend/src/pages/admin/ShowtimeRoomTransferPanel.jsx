@@ -10,10 +10,74 @@ const minute = value => new Date(value).toLocaleString('vi-VN', { timeZone: 'Asi
 const initial = { mode: 'SINGLE', showtimeId: '', fromRoomId: '', toRoomId: '', startDate: '', endDate: '',
   reason: '', allowDifferentType: false };
 
-export default function ShowtimeRoomTransferPanel({ cinemaId, showtimes, rooms, maintenanceRoomId, onClose, onScheduleChanged }) {
+const roomTypes = ['IMAX Laser', 'Dolby Atmos', 'Gold Class'];
+const clock = new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const date = new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short' });
+const movieId = slot => id(slot.movieId || slot.movie) || String(slot.movieId || '');
+const title = slot => slot.movieId?.title || slot.movie?.title || slot.movieTitle || 'Phim';
+const physicalRoomId = slot => id(slot?.roomId) || String(slot?.roomId || '');
+
+function TransferShowtimePicker({ slots, rooms, selected, disabled, onSelect }) {
+  const [film, setFilm] = useState(() => selected ? movieId(selected) : '');
+  const films = new Map(slots.map(slot => [movieId(slot), title(slot)]));
+  const physicalRooms = new Map(rooms.map(room => [id(room), room]));
+  const rows = new Map();
+
+  for (const slot of slots.filter(slot => movieId(slot) === film).sort((a, b) => +new Date(a.startTime) - +new Date(b.startTime))) {
+    const room = physicalRooms.get(physicalRoomId(slot));
+    const day = date.format(new Date(slot.startTime));
+    const time = clock.format(new Date(slot.startTime));
+    const key = day + ' ' + time;
+    if (!rows.has(key)) rows.set(key, { day, time, cells: new Map() });
+    const { cells } = rows.get(key);
+    if (!cells.has(room.roomType)) cells.set(room.roomType, []);
+    cells.get(room.roomType).push({ slot, room });
+  }
+
+  return <section className="min-w-0 space-y-2 sm:col-span-2">
+    <label className="block text-xs">Phim
+      <select aria-label="Phim" className={field} value={film} disabled={disabled || !films.size}
+        onChange={event => { setFilm(event.target.value); onSelect(''); }}>
+        <option value="">Chọn phim</option>
+        {[...films].sort((a, b) => a[1].localeCompare(b[1], 'vi')).map(([key, name]) =>
+          <option key={key} value={key}>{name}</option>)}
+      </select>
+    </label>
+    {!films.size && <p className="text-sm text-slate-300">Không có suất tương lai trong ngày đang xem.</p>}
+    {rows.size > 0 && <div tabIndex={0} role="region" aria-label="Ma trận suất chiếu"
+      className="max-h-52 overflow-auto rounded-xl border border-cyan-300/30 bg-slate-950/70">
+      <table className="w-full min-w-[28rem] table-fixed text-left text-xs">
+        <thead className="sticky top-0 bg-indigo-950 text-cyan-100">
+          <tr><th scope="col" className="w-20 p-2">Giờ VN</th>
+            {roomTypes.map(type => <th key={type} scope="col" className="p-2">{type}</th>)}</tr>
+        </thead>
+        <tbody>{[...rows].map(([key, row]) => <tr key={key} className="border-t border-cyan-300/15">
+          <th scope="row" className="p-2"><span className="block font-mono">{row.time}</span>
+            <span className="text-[10px] font-normal text-slate-300">{row.day}</span></th>
+          {roomTypes.map(type => <td key={type} className="p-1.5 align-top">
+            <div className="flex flex-col gap-1">{row.cells.get(type)?.map(({ slot, room }) => {
+              const active = id(selected) === id(slot);
+              return <button key={id(slot)} type="button" aria-pressed={active} disabled={disabled}
+                onClick={() => onSelect(id(slot))}
+                className={'rounded border px-2 py-1.5 text-left ' + (active
+                  ? 'border-cyan-200 bg-cyan-800 text-white' : 'border-indigo-400/35 bg-indigo-950 hover:border-cyan-300')}>
+                {room.name}
+              </button>;
+            }) || <span className="px-2 text-slate-400">—</span>}</div>
+          </td>)}
+        </tr>)}</tbody>
+      </table>
+    </div>}
+    {selected && <p role="status" className="rounded border border-cyan-300/30 bg-cyan-950/60 p-2 text-xs text-cyan-100">
+      {title(selected)} · {date.format(new Date(selected.startTime))} · {clock.format(new Date(selected.startTime))} · {physicalRooms.get(physicalRoomId(selected))?.name}
+    </p>}
+  </section>;
+}
+
+export default function ShowtimeRoomTransferPanel({ cinemaId, showtimes, rooms, maintenanceRoomId, initialShowtimeId, onClose, onScheduleChanged }) {
   const dialog = useRef(null);
   const [form, setForm] = useState(() => maintenanceRoomId ? { ...initial, mode: 'FUTURE', fromRoomId: maintenanceRoomId, maintenanceOnly: true,
-    reason: rooms.find(room => id(room) === maintenanceRoomId)?.maintenance?.reason || 'Bảo trì phòng chiếu' } : initial);
+    reason: rooms.find(room => id(room) === maintenanceRoomId)?.maintenance?.reason || 'Bảo trì phòng chiếu' } : { ...initial, showtimeId: initialShowtimeId || '' });
   const [options, setOptions] = useState(null);
   const [checking, setChecking] = useState(false);
   const [optionsError, setOptionsError] = useState('');
@@ -45,7 +109,7 @@ export default function ShowtimeRoomTransferPanel({ cinemaId, showtimes, rooms, 
   };
   const selected = showtimes.find(slot => id(slot) === form.showtimeId);
   const roomId = form.mode === 'SINGLE'
-    ? String(selected?.roomId?._id || selected?.roomId?.id || selected?.roomId || '') : form.fromRoomId;
+    ? physicalRoomId(selected) : form.fromRoomId;
   const scopedRooms = rooms.filter(room => !room.cinemaId || String(room.cinemaId._id || room.cinemaId) === String(cinemaId));
   const source = scopedRooms.find(room => id(room) === roomId);
   const targetRooms = scopedRooms.filter(room => id(room) !== roomId)
@@ -69,7 +133,7 @@ export default function ShowtimeRoomTransferPanel({ cinemaId, showtimes, rooms, 
   const sameTypeAvailable = options?.some(option => !option.differentType && option.status === 'AVAILABLE' && !option.blockers.length);
   const target = targetRooms.find(room => id(room) === form.toRoomId);
   const available = showtimes.filter(slot => !slot.cancelledAt && slot.lifecycleStatus !== 'CANCELLED'
-    && +new Date(slot.startTime) > Date.now() && scopedRooms.some(room => id(room) === String(slot.roomId?._id || slot.roomId?.id || slot.roomId)));
+    && +new Date(slot.startTime) > Date.now() && scopedRooms.some(room => id(room) === physicalRoomId(slot)));
   return <dialog ref={dialog} aria-labelledby="room-transfer-title" onCancel={event => { event.preventDefault(); if (!pending) onClose(); }}
     className="fixed inset-0 m-auto max-h-[calc(100dvh-1rem)] w-[min(46rem,calc(100vw-1rem))] max-w-none overflow-auto rounded-2xl border border-cyan-300/50 bg-gradient-to-br from-slate-900 to-indigo-950 p-4 text-slate-100 backdrop:bg-slate-950/70">
     <header className="mb-3 flex items-center justify-between">
@@ -93,13 +157,8 @@ export default function ShowtimeRoomTransferPanel({ cinemaId, showtimes, rooms, 
         <option value="SINGLE">Một suất của ngày đang xem</option><option value="RANGE">Theo khoảng ngày</option>
         <option value="FUTURE">Toàn bộ suất tương lai của phòng</option>
       </select></label>
-      {form.mode === 'SINGLE' ? <label className="text-xs">Suất chiếu
-        <select aria-label="Suất chiếu điều chuyển" required className={field} value={form.showtimeId} disabled={pending}
-          onChange={event => change({ showtimeId: event.target.value, toRoomId: '' })}>
-          <option value="">Chọn suất chiếu</option>{available.map(slot => <option key={id(slot)} value={id(slot)}>
-            {minute(slot.startTime)} · {slot.movieId?.title || slot.movie?.title || slot.movieTitle || 'Phim'} · {slot.roomId?.name || slot.roomName}
-          </option>)}
-        </select></label> : <label className="text-xs">Phòng nguồn
+      {form.mode === 'SINGLE' ? <TransferShowtimePicker slots={available} rooms={scopedRooms} selected={selected} disabled={pending}
+        onSelect={showtimeId => change({ showtimeId, toRoomId: '', allowDifferentType: false })} /> : <label className="text-xs">Phòng nguồn
         <select aria-label="Phòng nguồn" required className={field} disabled={pending} value={form.fromRoomId}
           onChange={event => change({ fromRoomId: event.target.value, toRoomId: '' })}>
           <option value="">Chọn phòng</option>{scopedRooms.map(room => <option key={id(room)} value={id(room)}>{room.name}</option>)}

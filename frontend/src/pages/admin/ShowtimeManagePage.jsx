@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
+  ArrowRightLeft,
   CalendarPlus,
   Clock,
   ChevronDown,
@@ -30,6 +31,7 @@ import {
 
 const ShowtimeManagePage = () => {
   const [maintenanceRoomId, setMaintenanceRoomId] = useState(() => new URLSearchParams(window.location.search).get('maintenanceRoom'));
+  const [transferShowtimeId, setTransferShowtimeId] = useState('');
   const [showRoomTransfer, setShowRoomTransfer] = useState(Boolean(maintenanceRoomId));
   const [showtimes, setShowtimes] = useState([]);
   const [movies, setMovies] = useState([]);
@@ -1649,8 +1651,8 @@ const ShowtimeManagePage = () => {
 
           {showRoomTransfer && (!maintenanceRoomId || sortedPhysicalRooms.length > 0) && (
             <ShowtimeRoomTransferPanel cinemaId={cinemas[0]?.id || cinemas[0]?._id}
-              rooms={sortedPhysicalRooms} showtimes={showtimes} maintenanceRoomId={maintenanceRoomId}
-              onClose={() => { setShowRoomTransfer(false); setMaintenanceRoomId(null); }} onScheduleChanged={() => loadData(true)} />
+              rooms={sortedPhysicalRooms} showtimes={showtimes} maintenanceRoomId={maintenanceRoomId} initialShowtimeId={transferShowtimeId}
+              onClose={() => { setShowRoomTransfer(false); setMaintenanceRoomId(null); setTransferShowtimeId(''); }} onScheduleChanged={() => loadData(true)} />
           )}
           {/* Thông báo kết quả xóa hàng loạt */}
           {bulkDeleteBanner && (
@@ -2265,10 +2267,19 @@ const ShowtimeManagePage = () => {
                                                     ⚠️
                                                   </span>
                                                 )}
+                                                {!isBulkSelectMode && !st.cancelledAt && st.lifecycleStatus !== 'CANCELLED' && +new Date(st.startTime) > Date.now() && (
+                                                  <button type="button" title="Điều chuyển suất chiếu" aria-label="Điều chuyển suất chiếu"
+                                                    className="rounded p-0.5 text-cyan-200 hover:bg-cyan-400/20"
+                                                    onClick={event => {
+                                                      event.stopPropagation();
+                                                      setTransferShowtimeId(String(st.id || st._id));
+                                                      setShowRoomTransfer(true);
+                                                    }}>
+                                                    <ArrowRightLeft className="h-3 w-3" />
+                                                  </button>
+                                                )}
                                                 {!isBulkSelectMode && (
-                                                  <button
-                                                    type="button"
-                                                    onClick={(e) => {
+                                                  <button type="button" onClick={(e) => {
                                                       e.stopPropagation();
                                                       handleRequestDelete(st);
                                                     }}
