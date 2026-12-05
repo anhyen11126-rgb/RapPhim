@@ -325,7 +325,8 @@ const ChatbotManagePage = () => {
             </div>
           </div>
 
-          {/* 4 Thẻ thống kê trạng thái RAG & Database */}
+          {/* 4 Thẻ thống kê trạng thái RAG & Database (ẩn khi ở tab AI Copilot để nhường không gian cho phân tích) */}
+          {activeTab !== 'COPILOT' && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
               <span className="text-[11px] uppercase font-bold text-slate-400">Chế độ vận hành AI</span>
@@ -367,6 +368,7 @@ const ChatbotManagePage = () => {
               </div>
             </div>
           </div>
+          )}
 
           {/* 3 Tabs điều hướng Quản trị Chatbot */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">

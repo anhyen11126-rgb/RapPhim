@@ -478,16 +478,52 @@ export const generateAdminCopilotResponse = async ({
     },
   ];
 
-  // Nhận xét mặc định từ rule backend (chạy tốt khi không có GEMINI_API_KEY)
+  // Nhận xét tự nhiên như chuyên viên phân tích thống kê báo cáo trực tiếp cho Quản lý (chạy tốt khi không có GEMINI_API_KEY)
   const smallSampleNote = lowTraffic.isSmallSample
     ? isEn
-      ? ` *(Small sample: ${occupancy.totalShowtimes} showtimes — avoid strong conclusions.)*`
-      : ` *(Mẫu dữ liệu nhỏ: ${occupancy.totalShowtimes} suất chiếu — chưa nên kết luận mạnh.)*`
+      ? `\n\n*Note: Small sample size (${occupancy.totalShowtimes} showtimes) — I recommend monitoring a bit longer before making major changes.*`
+      : `\n\n*Lưu ý: Hiện mẫu dữ liệu còn nhỏ (${occupancy.totalShowtimes} suất chiếu), Quản lý nên theo dõi thêm trước khi điều chỉnh mạnh.*`
     : '';
 
-  let summaryText = isEn
-    ? `**Admin Copilot Briefing (${windowInfo.label})**\n- **Verified Revenue:** ${formatVND(revenue.verifiedRevenue)} (${revenue.verifiedOrders} orders) | **Simulated Revenue:** ${formatVND(revenue.simulatedRevenue)} (${revenue.simulatedOrders} orders)\n- **Occupancy:** ${occupancy.overallOccupancyRate}% across ${occupancy.totalShowtimes} active showtimes (${occupancy.totalRoomsInDb} rooms in DB; screened ${occupancy.screened.occupancyRate}%, upcoming ${occupancy.upcoming.occupancyRate}%)\n- **Combo:** ${formatVND(revenue.verifiedComboRevenue)} verified + ${formatVND(revenue.simulatedComboRevenue)} simulated (${revenue.comboAttachRate}% attach rate).${smallSampleNote}`
-    : `**Báo cáo nhanh Admin Copilot (${windowInfo.label})**\n- **Doanh thu thực (VERIFIED):** ${formatVND(revenue.verifiedRevenue)} (${revenue.verifiedOrders} đơn) | **Doanh thu mô phỏng (SIMULATED):** ${formatVND(revenue.simulatedRevenue)} (${revenue.simulatedOrders} đơn)\n- **Tỷ lệ lấp đầy:** ${occupancy.overallOccupancyRate}% trên ${occupancy.totalShowtimes} suất chiếu (${occupancy.totalRoomsInDb} phòng trong DB; đã chiếu ${occupancy.screened.occupancyRate}%, sắp chiếu ${occupancy.upcoming.occupancyRate}%)\n- **Hiệu quả Combo:** ${formatVND(revenue.verifiedComboRevenue)} thực + ${formatVND(revenue.simulatedComboRevenue)} mô phỏng (${revenue.comboAttachRate}% đơn kèm combo).${smallSampleNote}`;
+  const topRoom = occupancy.byRoom[0] || null;
+  const topRoomType = occupancy.byRoomType[0] || null;
+  const lowestBucket = lowTraffic.lowBuckets[0] || null;
+  const topCombo = revenue.topCombos[0] || null;
+
+  let summaryText = '';
+  if (intent === COPILOT_INTENTS.REVENUE_7D) {
+    summaryText = isEn
+      ? `Hi Manager, here is the revenue reconciliation for **${windowInfo.label}**:\n• **Verified Revenue (VERIFIED):** **${formatVND(revenue.verifiedRevenue)}** across **${revenue.verifiedOrders}** orders.\n• **Simulated Revenue (SIMULATED):** **${formatVND(revenue.simulatedRevenue)}** across **${revenue.simulatedOrders}** orders.\n• **Combo breakdown:** **${formatVND(revenue.verifiedComboRevenue)}** verified + **${formatVND(revenue.simulatedComboRevenue)}** simulated (**${revenue.comboAttachRate}%** attach rate).${smallSampleNote}`
+      : `Dạ chào Quản lý, em gửi báo cáo đối chiếu doanh thu giai đoạn **${windowInfo.label}**:\n• **Doanh thu thực (VERIFIED):** **${formatVND(revenue.verifiedRevenue)}** (**${revenue.verifiedOrders}** đơn đã xác minh).\n• **Doanh thu mô phỏng (SIMULATED):** **${formatVND(revenue.simulatedRevenue)}** (**${revenue.simulatedOrders}** đơn mô phỏng).\n• **Tỷ trọng Combo:** **${formatVND(revenue.verifiedComboRevenue)}** thực + **${formatVND(revenue.simulatedComboRevenue)}** mô phỏng (**${revenue.comboAttachRate}%** đơn có kèm combo).${smallSampleNote}`;
+  } else if (intent === COPILOT_INTENTS.OCCUPANCY_REPORT) {
+    const leadRoomLineVi = topRoom
+      ? `\n• **Phòng dẫn đầu:** **${topRoom.roomName}** đạt **${topRoom.occupancyRate}%** (${topRoom.bookedSeats}/${topRoom.sellableSeats} ghế).`
+      : '';
+    const leadTypeLineVi = topRoomType
+      ? `\n• **Dòng phòng tốt nhất:** **${topRoomType.roomType}** đạt **${topRoomType.occupancyRate}%** (${topRoomType.showtimesCount} suất).`
+      : '';
+    summaryText = isEn
+      ? `Hi Manager, overall seat occupancy (BOOKED only) for **${windowInfo.label}** is **${occupancy.overallOccupancyRate}%** across **${occupancy.totalShowtimes}** active showtimes (${occupancy.totalRoomsInDb} rooms in DB).\n• **Screened:** **${occupancy.screened.occupancyRate}%** | **Upcoming:** **${occupancy.upcoming.occupancyRate}%**.${smallSampleNote}`
+      : `Dạ chào Quản lý, tỷ lệ lấp đầy ghế (chỉ tính ghế BOOKED) trong **${windowInfo.label}** đang đạt **${occupancy.overallOccupancyRate}%** trên **${occupancy.totalShowtimes}** suất chiếu (${occupancy.totalRoomsInDb} phòng trong DB).\n• **Suất đã chiếu:** **${occupancy.screened.occupancyRate}%** | **Suất sắp chiếu:** **${occupancy.upcoming.occupancyRate}%**.${leadTypeLineVi}${leadRoomLineVi}${smallSampleNote}`;
+  } else if (intent === COPILOT_INTENTS.COMBO_PERFORMANCE) {
+    const topComboLineVi = topCombo
+      ? `\n• **Combo bán chạy nhất:** **${topCombo.name}** (${topCombo.quantity} phần — **${formatVND(topCombo.totalRevenue)}**).`
+      : '';
+    summaryText = isEn
+      ? `Hi Manager, combo performance for **${windowInfo.label}**:\n• **Total Combo Revenue:** **${formatVND(revenue.totalComboRevenue)}** (**${formatVND(revenue.verifiedComboRevenue)}** verified | **${formatVND(revenue.simulatedComboRevenue)}** simulated).\n• **Attach rate:** **${revenue.comboAttachRate}%** of paid orders included a combo.${smallSampleNote}`
+      : `Dạ chào Quản lý, em tổng hợp hiệu quả bán bắp nước giai đoạn **${windowInfo.label}**:\n• **Tổng doanh thu Combo:** **${formatVND(revenue.totalComboRevenue)}** (Thực: **${formatVND(revenue.verifiedComboRevenue)}** | Mô phỏng: **${formatVND(revenue.simulatedComboRevenue)}**).\n• **Tỷ lệ mua kèm:** **${revenue.comboAttachRate}%** trên tổng **${revenue.totalOrders}** đơn hợp lệ.${topComboLineVi}${smallSampleNote}`;
+  } else if (intent === COPILOT_INTENTS.LOW_TRAFFIC_SLOTS) {
+    const lowestLineVi = lowestBucket
+      ? `Khung giờ vắng nhất hiện tại là **${lowestBucket.bucket}** với tỷ lệ lấp đầy chỉ **${lowestBucket.occupancyRate}%** (${lowestBucket.showtimes} suất). Em đã chuẩn bị sẵn **${lowTraffic.actionPreviews.length}** đề xuất xem trước ở khung bên phải để Quản lý cân nhắc.`
+      : `Hiện chưa phát hiện khung giờ nào dưới ngưỡng 35% trong cửa sổ này.`;
+    summaryText = isEn
+      ? `Hi Manager, I analyzed all 4 Vietnam time buckets for **${windowInfo.label}**. ${lowestBucket ? `The slowest slot is **${lowestBucket.bucket}** at **${lowestBucket.occupancyRate}%** (${lowestBucket.showtimes} showtimes). I placed **${lowTraffic.actionPreviews.length}** read-only Action Previews on the right panel.` : 'No off-peak slots below 35% were detected.'}${smallSampleNote}`
+      : `Dạ chào Quản lý, em đã rà soát 4 khung giờ chiếu trong **${windowInfo.label}**. ${lowestLineVi}${smallSampleNote}`;
+  } else {
+    summaryText = isEn
+      ? `Hi Manager, here is your operational briefing for **${windowInfo.label}**:\n• **Revenue:** **${formatVND(revenue.verifiedRevenue)}** verified (${revenue.verifiedOrders} orders) | **${formatVND(revenue.simulatedRevenue)}** simulated (${revenue.simulatedOrders} orders).\n• **Occupancy:** **${occupancy.overallOccupancyRate}%** across **${occupancy.totalShowtimes}** showtimes (screened **${occupancy.screened.occupancyRate}%**, upcoming **${occupancy.upcoming.occupancyRate}%**).\n• **Combo:** **${formatVND(revenue.totalComboRevenue)}** (**${revenue.comboAttachRate}%** attach rate). Ask me about any metric to drill down!${smallSampleNote}`
+      : `Dạ chào Quản lý, em gửi nhanh bức tranh vận hành rạp giai đoạn **${windowInfo.label}**:\n• **Doanh thu:** Thực (VERIFIED) **${formatVND(revenue.verifiedRevenue)}** (${revenue.verifiedOrders} đơn) | Mô phỏng (SIMULATED) **${formatVND(revenue.simulatedRevenue)}** (${revenue.simulatedOrders} đơn).\n• **Lấp đầy phòng:** **${occupancy.overallOccupancyRate}%** trên **${occupancy.totalShowtimes}** suất (đã chiếu **${occupancy.screened.occupancyRate}%**, sắp chiếu **${occupancy.upcoming.occupancyRate}%**).\n• **Combo bắp nước:** **${formatVND(revenue.totalComboRevenue)}** (**${revenue.comboAttachRate}%** đơn kèm combo).\nQuản lý muốn em phân tích sâu mục nào (khung giờ vắng, phòng chiếu hay combo) cứ nhắn em nhé!${smallSampleNote}`;
+  }
 
   const geminiPrompt = buildCopilotGeminiPrompt({
     intent,
