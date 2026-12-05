@@ -1,0 +1,300 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  INTENTS,
+  buildNormalizedCinemaContext,
+  generateChatResponse,
+} from '../src/services/aiService.js';
+
+const NOW = new Date('2026-12-05T10:00:00+07:00');
+const MOVIE_ID = '65f000000000000000000501';
+const SHOWTIME_ID = '65f000000000000000000502';
+
+const createBasicMockContext = () =>
+  buildNormalizedCinemaContext({
+    movies: [
+      {
+        _id: MOVIE_ID,
+        title: 'Dune: Hành Tinh Cát 2',
+        genre: 'Hành động, Khoa học viễn tưởng',
+        duration: 155,
+        ageRating: 'T13',
+        status: 'NOW_SHOWING',
+        releaseDate: new Date('2026-12-01T00:00:00+07:00'),
+        posterUrl: '/posters/dune2.jpg',
+      },
+    ],
+    showtimes: [
+      {
+        _id: SHOWTIME_ID,
+        movieId: MOVIE_ID,
+        roomName: 'Phòng 01 - 2D',
+        roomType: '2D Tiêu chuẩn',
+        startTime: new Date('2026-12-05T19:30:00+07:00'),
+        price: 90000,
+        status: 'OPEN',
+      },
+    ],
+    seatsByShowtimeId: new Map([
+      [
+        SHOWTIME_ID,
+        [
+          { seatNumber: 'E4', row: 'E', col: 4, type: 'STANDARD', status: 'AVAILABLE' },
+          { seatNumber: 'E5', row: 'E', col: 5, type: 'STANDARD', status: 'AVAILABLE' },
+        ],
+      ],
+    ]),
+    concessions: [],
+    promotions: [],
+    cinemas: [
+      {
+        _id: '65f000000000000000000503',
+        name: "D'AVENOR Flagship Đà Nẵng",
+        address: '46 Bạch Đằng, Hải Châu, Đà Nẵng',
+        openingHours: '08:00 - 23:30',
+        hotline: '1900 8899',
+        isActive: true,
+      },
+    ],
+    nowDate: NOW,
+  });
+
+test('1. Maintenance mode (isEnabled=false) returns SYSTEM_CONFIG in VI and EN without invoking DB or Gemini', async () => {
+  const mockConfig = {
+    botName: "Trợ lý AI D'AVENOR",
+    isEnabled: false,
+    faqs: [],
+    quickChips: [],
+  };
+
+  const resVi = await generateChatResponse(
+    'Hôm nay có phim gì hay?',
+    [],
+    { userName: 'Khách' },
+    {
+      nowDate: NOW,
+      mockConfig,
+      skipLog: true,
+    }
+  );
+
+  assert.equal(resVi.success, true);
+  assert.equal(resVi.source, 'SYSTEM_CONFIG');
+  assert.equal(resVi.intent, 'MAINTENANCE');
+  assert.match(resVi.reply, /bảo trì/i);
+  assert.match(resVi.reply, /1900 8899/);
+  assert.deepEqual(resVi.movieCards, []);
+
+  const resEn = await generateChatResponse(
+    'What movies are showing today?',
+    [],
+    { userName: 'Guest' },
+    {
+      nowDate: NOW,
+      mockConfig,
+      skipLog: true,
+    }
+  );
+
+  assert.equal(resEn.success, true);
+  assert.equal(resEn.source, 'SYSTEM_CONFIG');
+  assert.equal(resEn.intent, 'MAINTENANCE');
+  assert.match(resEn.reply, /maintenance/i);
+  assert.match(resEn.reply, /1900 8899/);
+});
+
+test('2. Database unavailable (dbError=true) returns DB_UNAVAILABLE honestly in VI and EN', async () => {
+  const dbErrorContext = {
+    nowIso: NOW.toISOString(),
+    dbError: true,
+  };
+
+  const resVi = await generateChatResponse(
+    'Cho mình xem lịch chiếu hôm nay',
+    [],
+    { userName: 'Khách' },
+    {
+      nowDate: NOW,
+      mockConfig: { isEnabled: true, faqs: [], quickChips: [] },
+      mockContext: dbErrorContext,
+      skipLog: true,
+    }
+  );
+
+  assert.equal(resVi.success, true);
+  assert.equal(resVi.source, 'DB_UNAVAILABLE');
+  assert.equal(resVi.intent, INTENTS.UNKNOWN);
+  assert.match(resVi.reply, /chưa thể tải được thông tin/i);
+  assert.deepEqual(resVi.movieCards, []);
+
+  const resEn = await generateChatResponse(
+    'Show me showtimes today please',
+    [],
+    { userName: 'Guest' },
+    {
+      nowDate: NOW,
+      mockConfig: { isEnabled: true, faqs: [], quickChips: [] },
+      mockContext: dbErrorContext,
+      skipLog: true,
+    }
+  );
+
+  assert.equal(resEn.success, true);
+  assert.equal(resEn.source, 'DB_UNAVAILABLE');
+  assert.equal(resEn.intent, INTENTS.UNKNOWN);
+  assert.match(resEn.reply, /unable to load information/i);
+});
+
+test('3. Admin FAQ Training (ADMIN_FAQ_TRAINING) matches active multi-word FAQ and never overrides transactional queries', async () => {
+  const mockContext = createBasicMockContext();
+  const mockConfig = {
+    isEnabled: true,
+    quickChips: [],
+    faqs: [
+      {
+        keywords: 'bãi giữ xe, gửi xe máy',
+        answer: 'Rạp miễn phí gửi xe máy 3 giờ đầu tại tầng hầm B1 với vé xem phim hợp lệ.',
+        category: 'POLICY',
+        isActive: true,
+      },
+      {
+        keywords: 'tủ giữ đồ, gửi hành lý',
+        answer: 'FAQ này đã bị tắt.',
+        category: 'POLICY',
+        isActive: false,
+      },
+    ],
+  };
+
+  const hitFaq = await generateChatResponse(
+    'Ở rạp có bãi giữ xe máy không bạn?',
+    [],
+    { userName: 'Khách' },
+    {
+      nowDate: NOW,
+      mockConfig,
+      mockContext,
+      skipLog: true,
+    }
+  );
+
+  assert.equal(hitFaq.success, true);
+  assert.equal(hitFaq.source, 'ADMIN_FAQ_TRAINING');
+  assert.equal(hitFaq.intent, 'POLICY');
+  assert.match(hitFaq.reply, /tầng hầm B1/i);
+
+  const inactiveFaq = await generateChatResponse(
+    'Rạp có tủ giữ đồ không?',
+    [],
+    { userName: 'Khách' },
+    {
+      nowDate: NOW,
+      mockConfig,
+      mockContext,
+      skipLog: true,
+    }
+  );
+
+  assert.notEqual(inactiveFaq.source, 'ADMIN_FAQ_TRAINING');
+
+  const transactional = await generateChatResponse(
+    'Phim Dune tối nay mấy giờ chiếu, có bãi giữ xe không?',
+    [],
+    { userName: 'Khách' },
+    {
+      nowDate: NOW,
+      mockConfig,
+      mockContext,
+      skipLog: true,
+    }
+  );
+
+  assert.notEqual(transactional.source, 'ADMIN_FAQ_TRAINING');
+  assert.equal(transactional.source, 'DATABASE_RAG');
+});
+
+test('4. Mock Gemini success returns GEMINI_RAG, strips fabricated booking links, redacts leaked secrets, and appends live-staff CTA', async () => {
+  const mockContext = createBasicMockContext();
+  let callerInvoked = 0;
+
+  const res = await generateChatResponse(
+    'Mình bị lỗi tài khoản khi đăng nhập thiết bị mới thì phải xử lý sao?',
+    [],
+    { userName: 'Khách' },
+    {
+      nowDate: NOW,
+      mockConfig: { isEnabled: true, faqs: [], quickChips: [] },
+      mockContext,
+      skipLog: true,
+      customGeminiCaller: async () => {
+        callerInvoked += 1;
+        return 'Bạn thử đăng xuất rồi đăng nhập lại nhé. Link giả [Đặt ngay](/booking/seat/507f1f77bcf86cd799439099) và key AIzaSyFakeKey12345678901234567890.';
+      },
+    }
+  );
+
+  assert.equal(callerInvoked, 1);
+  assert.equal(res.success, true);
+  assert.equal(res.source, 'GEMINI_RAG');
+  assert.doesNotMatch(res.reply, /\/booking\/seat\/507f1f77bcf86cd799439099/);
+  assert.doesNotMatch(res.reply, /AIzaSyFakeKey/);
+  assert.match(res.reply, /\[REDACTED\]/);
+  assert.match(res.reply, /#live-staff-chat/);
+});
+
+test('5. Gemini error or empty response degrades cleanly to DATABASE_FALLBACK without throwing', async () => {
+  const mockContext = createBasicMockContext();
+
+  const resOnThrow = await generateChatResponse(
+    'Kể cho mình nghe một câu chuyện thú vị về điện ảnh',
+    [],
+    { userName: 'Khách' },
+    {
+      nowDate: NOW,
+      mockConfig: { isEnabled: true, faqs: [], quickChips: [] },
+      mockContext,
+      skipLog: true,
+      customGeminiCaller: async () => {
+        throw new Error('GEMINI_TIMEOUT');
+      },
+    }
+  );
+
+  assert.equal(resOnThrow.success, true);
+  assert.equal(resOnThrow.source, 'DATABASE_FALLBACK');
+  assert.ok(typeof resOnThrow.reply === 'string' && resOnThrow.reply.trim().length > 0);
+
+  const resOnEmpty = await generateChatResponse(
+    'Kể cho mình nghe một câu chuyện thú vị về điện ảnh',
+    [],
+    { userName: 'Khách' },
+    {
+      nowDate: NOW,
+      mockConfig: { isEnabled: true, faqs: [], quickChips: [] },
+      mockContext,
+      skipLog: true,
+      customGeminiCaller: async () => '   ',
+    }
+  );
+
+  assert.equal(resOnEmpty.success, true);
+  assert.equal(resOnEmpty.source, 'DATABASE_FALLBACK');
+  assert.ok(typeof resOnEmpty.reply === 'string' && resOnEmpty.reply.trim().length > 0);
+});
+
+test('6. Empty or whitespace-only message returns INPUT_VALIDATION safely', async () => {
+  const res = await generateChatResponse(
+    '    ',
+    [],
+    { userName: 'Khách' },
+    {
+      nowDate: NOW,
+      skipLog: true,
+    }
+  );
+
+  assert.equal(res.success, true);
+  assert.equal(res.source, 'INPUT_VALIDATION');
+  assert.equal(res.intent, INTENTS.UNKNOWN);
+  assert.match(res.reply, /vui lòng nhập nội dung/i);
+});
