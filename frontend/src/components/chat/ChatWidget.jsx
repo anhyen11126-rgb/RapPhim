@@ -148,10 +148,62 @@ const mergeUniqueSortedMessages = (existing = [], incoming = []) => {
 
 const PAGE_LIMIT = 30;
 
+const DEFAULT_PAGE_SUGGESTIONS = {
+  'movie-detail': [
+    { label: '🕒 Suất tối nay', query: 'Phim này có suất tối nay không?' },
+    { label: '🎟️ Giá vé phim này', query: 'Giá vé phim này bao nhiêu?' },
+    { label: '💺 Còn ghế đẹp không?', query: 'Phim này còn ghế đẹp không?' },
+    { label: '🎬 Thời lượng & Độ tuổi', query: 'Phim này dài bao nhiêu phút và giới hạn độ tuổi thế nào?' },
+  ],
+  'seat-selection': [
+    { label: '💺 Hàng ghế nào đẹp?', query: 'Hàng ghế nào đẹp?' },
+    { label: '👫 2 ghế trống cạnh nhau', query: 'Suất này còn 2 ghế trống liền nhau không?' },
+    { label: '🍿 Combo bắp nước', query: 'Có combo bắp nước nào cho 2 người không?' },
+    { label: '🎁 Mã giảm giá hôm nay', query: 'Hôm nay có mã giảm giá hay ưu đãi gì không?' },
+  ],
+  'my-bookings': [
+    { label: '🔄 Vé này đổi suất được không?', query: 'Vé này đổi suất được không?' },
+    { label: '❌ Vé này hủy được không?', query: 'Vé này hủy được không?' },
+    { label: '🎟️ Kiểm tra vé sắp xem', query: 'Kiểm tra vé của mình' },
+    { label: '🕒 Đi trễ 15 phút', query: 'Đi trễ 15 phút có được vào rạp không?' },
+  ],
+  other: [
+    { label: '🎬 Phim chiếu tối nay', query: 'Tối nay rạp có những phim gì đang chiếu?' },
+    { label: '👓 Suất chiếu IMAX / 3D', query: 'Có suất chiếu IMAX hoặc 3D nào đang mở bán không?' },
+    { label: '🎟️ Bảng giá vé', query: 'Bảng giá vé các loại phòng chiếu thế nào?' },
+    { label: '🍿 Combo & Khuyến mãi', query: 'Hôm nay có combo bắp nước và ưu đãi gì?' },
+  ],
+};
+
+const getDefaultSuggestionsForPage = (page = 'other', adminQuickChips = []) => {
+  if (page === 'other' && Array.isArray(adminQuickChips)) {
+    const valid = adminQuickChips
+      .filter((c) => c && c.label && c.query)
+      .slice(0, 4)
+      .map((c) => ({ label: String(c.label).trim(), query: String(c.query).trim() }));
+    if (valid.length >= 2) return valid;
+  }
+  return DEFAULT_PAGE_SUGGESTIONS[page] || DEFAULT_PAGE_SUGGESTIONS.other;
+};
+
 const ChatWidget = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const isSeatSelection = Boolean(useMatch('/booking/seat/:showtimeId'));
+  const movieDetailMatch = useMatch('/movie/:id');
+  const moviesDetailFallbackMatch = useMatch('/movies/:id');
+  const seatSelectionMatch = useMatch('/booking/seat/:showtimeId');
+  const myTicketsMatch = useMatch('/my-tickets');
+  const isSeatSelection = Boolean(seatSelectionMatch);
+
+  const matchedMovieId = movieDetailMatch?.params?.id || moviesDetailFallbackMatch?.params?.id || null;
+  const matchedShowtimeId = seatSelectionMatch?.params?.showtimeId || null;
+  const currentPageContext = matchedMovieId
+    ? { page: 'movie-detail', movieId: String(matchedMovieId), showtimeId: null }
+    : matchedShowtimeId
+      ? { page: 'seat-selection', movieId: null, showtimeId: String(matchedShowtimeId) }
+      : myTicketsMatch
+        ? { page: 'my-bookings', movieId: null, showtimeId: null }
+        : { page: 'other', movieId: null, showtimeId: null };
 
   const initialAuth = getStoredAuth();
   const [authState, setAuthState] = useState(initialAuth);
@@ -178,7 +230,11 @@ const ChatWidget = () => {
     botVersion: 'Concierge v3.0',
     welcomeMessage: DEFAULT_WELCOME_TEMPLATE,
     isEnabled: true,
+    quickChips: [],
   });
+  const [activeQuickReplies, setActiveQuickReplies] = useState(() =>
+    getDefaultSuggestionsForPage(currentPageContext.page, [])
+  );
   const [aiMessages, setAiMessages] = useState(() => [
     {
       id: 'welcome-1',
@@ -397,6 +453,7 @@ const ChatWidget = () => {
             botVersion: res.data.botVersion || prev.botVersion,
             welcomeMessage: res.data.welcomeMessage || prev.welcomeMessage,
             isEnabled: res.data.isEnabled !== undefined ? res.data.isEnabled : prev.isEnabled,
+            quickChips: Array.isArray(res.data.quickChips) ? res.data.quickChips : prev.quickChips,
           }));
           const latest = getStoredAuth();
           setAiMessages((prev) => {
@@ -767,6 +824,7 @@ const ChatWidget = () => {
         userName: currentUser?.name || 'Khách vãng lai',
         userEmail: currentUser?.email || '',
         sessionContext,
+        pageContext: currentPageContext,
         history: aiMessages.slice(-10).map((m) => ({
           role: m.sender === 'user' ? 'user' : 'model',
           text: m.text,
@@ -793,10 +851,22 @@ const ChatWidget = () => {
         setSessionContext(res.data.sessionContext);
       }
 
+      if (Array.isArray(res.data.quickReplies)) {
+        setActiveQuickReplies(
+          res.data.quickReplies
+            .filter((item) => item && item.label && item.query)
+            .slice(0, 4)
+        );
+      }
+
       setAiMessages((prev) => [
         ...prev,
         {
           id: `b-${Date.now()}`,
+          messageId: res.data.messageId || null,
+          intent: res.data.intent || null,
+          feedbackRating: null,
+          feedbackSubmitting: false,
           sender: 'bot',
           time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
           text: botReply,
@@ -826,8 +896,51 @@ const ChatWidget = () => {
     }
   };
 
+  const handleSubmitFeedback = async (msg, rating) => {
+    if (!msg?.messageId || msg.feedbackRating || msg.feedbackSubmitting) return;
+
+    setAiMessages((prev) =>
+      prev.map((m) => (m.id === msg.id ? { ...m, feedbackSubmitting: true } : m))
+    );
+
+    try {
+      const payload = {
+        messageId: msg.messageId,
+        rating,
+        page: currentPageContext.page,
+      };
+      if (!authToken) {
+        payload.clientKey = ephemeralNonceRef.current;
+      }
+
+      const res = await api.post('/ai/feedback', payload);
+      if (res.data?.success) {
+        setAiMessages((prev) =>
+          prev.map((m) =>
+            m.id === msg.id
+              ? { ...m, feedbackRating: rating, feedbackSubmitting: false }
+              : m
+          )
+        );
+      } else {
+        setAiMessages((prev) =>
+          prev.map((m) => (m.id === msg.id ? { ...m, feedbackSubmitting: false } : m))
+        );
+      }
+    } catch {
+      setAiMessages((prev) =>
+        prev.map((m) => (m.id === msg.id ? { ...m, feedbackSubmitting: false } : m))
+      );
+    }
+  };
+
+  useEffect(() => {
+    setActiveQuickReplies(getDefaultSuggestionsForPage(currentPageContext.page, botConfig.quickChips));
+  }, [currentPageContext.page, botConfig.quickChips]);
+
   const handleResetAiChat = () => {
     setSessionContext(null);
+    setActiveQuickReplies(getDefaultSuggestionsForPage(currentPageContext.page, botConfig.quickChips));
     setAiMessages([
       {
         id: 'welcome-1',
@@ -1714,7 +1827,7 @@ const ChatWidget = () => {
                               </div>
 
                               <div
-                                className={`flex items-center space-x-1 mt-1 text-[10px] text-[#929ABD] ${
+                                className={`flex items-center space-x-1.5 mt-1 text-[10px] text-[#929ABD] ${
                                   msg.sender === 'user' ? 'justify-end' : 'justify-start'
                                 }`}
                               >
@@ -1722,6 +1835,40 @@ const ChatWidget = () => {
                                   <span className="text-[#42DFFF] font-bold">✔✔</span>
                                 )}
                                 <span>{msg.time}</span>
+                                {msg.sender === 'bot' && msg.messageId && (
+                                  <div className="inline-flex items-center gap-1 ml-1">
+                                    <button
+                                      type="button"
+                                      disabled={Boolean(msg.feedbackRating) || msg.feedbackSubmitting}
+                                      onClick={() => handleSubmitFeedback(msg, 'UP')}
+                                      title="Câu trả lời hữu ích"
+                                      className={`px-1.5 py-0.5 rounded border text-[10px] transition-colors ${
+                                        msg.feedbackRating === 'UP'
+                                          ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                                          : msg.feedbackRating
+                                            ? 'opacity-35 border-transparent cursor-not-allowed'
+                                            : 'border-[#AA9BFF]/20 hover:border-emerald-400/50 hover:text-emerald-300 cursor-pointer'
+                                      }`}
+                                    >
+                                      👍
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={Boolean(msg.feedbackRating) || msg.feedbackSubmitting}
+                                      onClick={() => handleSubmitFeedback(msg, 'DOWN')}
+                                      title="Câu trả lời chưa tốt"
+                                      className={`px-1.5 py-0.5 rounded border text-[10px] transition-colors ${
+                                        msg.feedbackRating === 'DOWN'
+                                          ? 'bg-rose-500/20 border-rose-400/50 text-rose-300'
+                                          : msg.feedbackRating
+                                            ? 'opacity-35 border-transparent cursor-not-allowed'
+                                            : 'border-[#AA9BFF]/20 hover:border-rose-400/50 hover:text-rose-300 cursor-pointer'
+                                      }`}
+                                    >
+                                      👎
+                                    </button>
+                                  </div>
+                                )}
                               </div>
                             </div>
                           );
@@ -1757,6 +1904,20 @@ const ChatWidget = () => {
 
               {/* Ô NHẬP TIN NHẮN CHUNG (Tự chuyển xử lý theo chế độ AI hoặc CSKH) */}
               <div className="p-3 bg-[#11152F] border-t border-[#AA9BFF]/20 shrink-0">
+                {chatMode === 'AI' && !loadingAi && activeQuickReplies.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 mb-2">
+                    {activeQuickReplies.slice(0, 4).map((chip, idx) => (
+                      <button
+                        key={`${chip.label}-${idx}`}
+                        type="button"
+                        onClick={() => handleSendAi(null, chip.query)}
+                        className="text-[11px] px-2.5 py-1 rounded-full bg-[#0B1026] hover:bg-[#20204B] text-[#C5B8FF] hover:text-[#83F5FF] border border-[#AA9BFF]/30 hover:border-[#42DFFF]/50 transition-colors cursor-pointer"
+                      >
+                        {chip.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <form
                   onSubmit={chatMode === 'STAFF' ? handleSendCskhMessage : handleSendAi}
                   className={`bg-[#0B1026] border rounded-2xl flex items-center px-3 py-1.5 transition-all ${

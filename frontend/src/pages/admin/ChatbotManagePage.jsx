@@ -42,6 +42,14 @@ const ChatbotManagePage = () => {
     faqs: [],
   });
   const [logs, setLogs] = useState([]);
+  const [feedbackStats, setFeedbackStats] = useState({
+    total: 0,
+    upCount: 0,
+    downCount: 0,
+    satisfactionRate: 0,
+    byIntent: [],
+  });
+  const [selectedIntentFilter, setSelectedIntentFilter] = useState('ALL');
   const [ragStats, setRagStats] = useState({
     hasGeminiKey: false,
     engineMode: 'Database RAG Engine (Trực tiếp MongoDB)',
@@ -76,6 +84,17 @@ const ChatbotManagePage = () => {
       if (res.data) {
         if (res.data.config) setConfig(res.data.config);
         if (Array.isArray(res.data.logs)) setLogs(res.data.logs);
+        if (res.data.feedbackStats) {
+          setFeedbackStats({
+            total: Number(res.data.feedbackStats.total) || 0,
+            upCount: Number(res.data.feedbackStats.upCount) || 0,
+            downCount: Number(res.data.feedbackStats.downCount) || 0,
+            satisfactionRate: Number(res.data.feedbackStats.satisfactionRate) || 0,
+            byIntent: Array.isArray(res.data.feedbackStats.byIntent)
+              ? res.data.feedbackStats.byIntent
+              : [],
+          });
+        }
         if (res.data.ragStats) setRagStats(res.data.ragStats);
       }
     } catch (err) {
@@ -227,7 +246,27 @@ const ChatbotManagePage = () => {
     }
   };
 
+  const availableIntents = Array.from(
+    new Set([
+      ...logs.map((l) => l.intent).filter(Boolean),
+      ...(feedbackStats.byIntent || []).map((item) => item.intent).filter(Boolean),
+    ])
+  ).sort();
+
+  const activeFeedbackSummary =
+    selectedIntentFilter === 'ALL'
+      ? feedbackStats
+      : (feedbackStats.byIntent || []).find((item) => item.intent === selectedIntentFilter) || {
+          total: 0,
+          upCount: 0,
+          downCount: 0,
+          satisfactionRate: 0,
+        };
+
   const filteredLogs = logs.filter((l) => {
+    if (selectedIntentFilter !== 'ALL' && l.intent !== selectedIntentFilter) {
+      return false;
+    }
     const q = searchLog.toLowerCase().trim();
     if (!q) return true;
     return (
@@ -431,6 +470,59 @@ const ChatbotManagePage = () => {
           {/* ==================== TAB 1: LỊCH SỬ HỘI THOẠI KHÁCH HÀNG ==================== */}
           {activeTab === 'LOGS' && (
             <div className="space-y-4">
+              {/* Khối Thống kê AI Feedback (👍 / 👎) cạnh AI Chat Logs */}
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div>
+                    <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                      <span>📊</span>
+                      <span>Thống kê đánh giá AI Feedback</span>
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      Tỷ lệ hài lòng của khách hàng trên các câu trả lời của Trợ lý AI (lọc theo Intent).
+                    </p>
+                  </div>
+
+                  <select
+                    value={selectedIntentFilter}
+                    onChange={(e) => setSelectedIntentFilter(e.target.value)}
+                    className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-blue-500"
+                  >
+                    <option value="ALL">Tất cả Intent</option>
+                    {availableIntents.map((intentKey) => (
+                      <option key={intentKey} value={intentKey}>
+                        {INTENT_LABELS[intentKey]?.label || intentKey}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {activeFeedbackSummary.total === 0 ? (
+                  <div className="text-xs text-slate-500 bg-slate-950/70 border border-slate-800 rounded-xl px-4 py-3">
+                    Chưa có lượt đánh giá 👍/👎 nào{selectedIntentFilter !== 'ALL' ? ` cho Intent ${selectedIntentFilter}` : ''}.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
+                      <div className="text-[11px] text-slate-400">Tổng đánh giá</div>
+                      <div className="text-lg font-black text-white mt-0.5">{activeFeedbackSummary.total}</div>
+                    </div>
+                    <div className="bg-slate-950 border border-emerald-500/20 rounded-xl p-3">
+                      <div className="text-[11px] text-emerald-400">👍 Hài lòng</div>
+                      <div className="text-lg font-black text-emerald-300 mt-0.5">{activeFeedbackSummary.upCount}</div>
+                    </div>
+                    <div className="bg-slate-950 border border-rose-500/20 rounded-xl p-3">
+                      <div className="text-[11px] text-rose-400">👎 Chưa tốt</div>
+                      <div className="text-lg font-black text-rose-300 mt-0.5">{activeFeedbackSummary.downCount}</div>
+                    </div>
+                    <div className="bg-slate-950 border border-blue-500/20 rounded-xl p-3">
+                      <div className="text-[11px] text-blue-400">Tỷ lệ hài lòng</div>
+                      <div className="text-lg font-black text-blue-300 mt-0.5">{activeFeedbackSummary.satisfactionRate}%</div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <div className="flex justify-end">
                 <input
                   type="text"
@@ -490,6 +582,17 @@ const ChatbotManagePage = () => {
                                 <span className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border inline-block ${badge.cls}`}>
                                   {badge.label}
                                 </span>
+                                {log.feedbackRating && (
+                                  <span
+                                    className={`ml-1.5 text-[10px] font-bold px-2 py-0.5 rounded-md border inline-block ${
+                                      log.feedbackRating === 'UP'
+                                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                        : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                                    }`}
+                                  >
+                                    {log.feedbackRating === 'UP' ? '👍' : '👎'}
+                                  </span>
+                                )}
                                 {log.recommendedMovie && (
                                   <div className="text-[10px] text-amber-400 font-semibold mt-1">
                                     ★ {log.recommendedMovie}
