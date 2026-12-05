@@ -2,7 +2,7 @@ import Room from '../../models/Room.js';
 import Showtime from '../../models/Showtime.js';
 import ShowtimeSeat from '../../models/ShowtimeSeat.js';
 import Booking from '../../models/Booking.js';
-import { getVNDateParts, getVNDayBounds } from './timezoneUtils.js';
+import { getVNDateParts, createVNDate } from './timezoneUtils.js';
 import { formatVND } from './pricingService.js';
 import { removeVietnameseTones, detectMessageLanguage } from './intentService.js';
 import { countSeatsFromString } from '../../utils/statisticsUtils.js';
@@ -59,17 +59,17 @@ export const resolveCopilotWindow = (daysInput = DEFAULT_WINDOW_DAYS, nowDate = 
     ? Math.max(1, Math.min(MAX_WINDOW_DAYS, Math.round(parsed)))
     : DEFAULT_WINDOW_DAYS;
 
-  const todayBounds = getVNDayBounds(nowDate);
+  const endParts = getVNDateParts(nowDate);
   const startRef = new Date(nowDate.getTime() - (days - 1) * 24 * 60 * 60 * 1000);
-  const startBounds = getVNDayBounds(startRef);
+  const startParts = getVNDateParts(startRef);
 
-  const startParts = getVNDateParts(startBounds.start);
-  const endParts = getVNDateParts(todayBounds.end);
+  const startDate = createVNDate(startParts.year, startParts.month, startParts.day, 0, 0);
+  const endDate = new Date(createVNDate(endParts.year, endParts.month, endParts.day, 23, 59).getTime() + 59999);
 
   return {
     days,
-    startDate: startBounds.start,
-    endDate: todayBounds.end,
+    startDate,
+    endDate,
     label: `${startParts?.displayDate || ''} - ${endParts?.displayDate || ''} (Asia/Ho_Chi_Minh)`,
   };
 };
@@ -387,6 +387,10 @@ export const buildCopilotGeminiPrompt = ({ intent, windowLabel, summaryData, lan
       DATA_ROOM_TYPE: sanitizeDataLabel(t.roomType),
       occupancyPct: t.occupancyRate,
       showtimes: t.showtimesCount,
+    })),
+    roomLabels: summaryData.occupancy.byRoom.slice(0, 12).map((r) => ({
+      DATA_ROOM_NAME: sanitizeDataLabel(r.roomName),
+      occupancyPct: r.occupancyRate,
     })),
     isSmallSample: summaryData.lowTraffic.isSmallSample,
   });
