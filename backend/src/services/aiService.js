@@ -66,6 +66,13 @@ import {
 } from './ai/smartBookingService.js';
 import { buildBudgetPlan, buildMiniSeatMapData } from './ai/budgetPlannerService.js';
 import {
+  detectTasteOptOut,
+  detectTasteOptIn,
+  computeTasteProfileFromBookings,
+  computeUserTasteProfile,
+  rankCandidatesByTaste,
+} from './ai/tasteProfileService.js';
+import {
   buildSelectivePromptContext,
   buildSystemInstruction,
   validateAndSanitizeAiReply,
@@ -336,6 +343,77 @@ export const generateChatResponse = async (
     quickChips: botConfig?.quickChips || [],
   });
 
+  // 5a-0. Cho phép khách TẮT hoặc BẬT LẠI cá nhân hóa theo lịch sử đặt vé trong phiên hiện tại (không lưu DB)
+  if (detectTasteOptOut(cleanMessage)) {
+    const optOutReply =
+      activeReplyLang === 'en'
+        ? 'Got it — I have turned off recommendations based on your booking history for this session.'
+        : 'Đã ghi nhận — mình đã tắt gợi ý dựa trên lịch sử đặt vé của bạn trong phiên trò chuyện này.';
+    const optOutId = await saveChatLogSafe({
+      userId: verifiedUserId,
+      userName: safeUserInfo.userName,
+      userEmail: safeUserInfo.userEmail,
+      userMessage: cleanMessage,
+      botReply: optOutReply,
+      intent: INTENTS.GENERAL_CHAT,
+      source: 'TASTE_PREFERENCE',
+      recommendedMovie: '',
+      skipLog,
+    });
+    return {
+      success: true,
+      messageId: optOutId,
+      reply: optOutReply,
+      intent: INTENTS.GENERAL_CHAT,
+      source: 'TASTE_PREFERENCE',
+      movieCard: null,
+      movieCards: [],
+      richCard: null,
+      quickReplies: pageQuickReplies,
+      sessionContext: {
+        ...prevSession,
+        activeLanguage: activeReplyLang,
+        disableTasteProfile: true,
+        pageContext: safeSessionPageMeta,
+      },
+    };
+  }
+
+  if (detectTasteOptIn(cleanMessage)) {
+    const optInReply =
+      activeReplyLang === 'en'
+        ? 'Got it — I have turned recommendations based on your booking history back on for this session.'
+        : 'Đã ghi nhận — mình đã bật lại gợi ý dựa trên lịch sử đặt vé của bạn trong phiên trò chuyện này.';
+    const optInId = await saveChatLogSafe({
+      userId: verifiedUserId,
+      userName: safeUserInfo.userName,
+      userEmail: safeUserInfo.userEmail,
+      userMessage: cleanMessage,
+      botReply: optInReply,
+      intent: INTENTS.GENERAL_CHAT,
+      source: 'TASTE_PREFERENCE',
+      recommendedMovie: '',
+      skipLog,
+    });
+    return {
+      success: true,
+      messageId: optInId,
+      reply: optInReply,
+      intent: INTENTS.GENERAL_CHAT,
+      source: 'TASTE_PREFERENCE',
+      movieCard: null,
+      movieCards: [],
+      richCard: null,
+      quickReplies: pageQuickReplies,
+      sessionContext: {
+        ...prevSession,
+        activeLanguage: activeReplyLang,
+        disableTasteProfile: false,
+        pageContext: safeSessionPageMeta,
+      },
+    };
+  }
+
   // 5a. Kiểm tra điều kiện Đổi / Hủy của đơn vé cụ thể (trên trang my-bookings hoặc khi nêu rõ "vé này" / mã vé)
   if (entities.ticketChangeType === 'CHECK_TICKET_ELIGIBILITY') {
     const lookupResult = await lookupUserBookings({
@@ -570,6 +648,16 @@ export const generateChatResponse = async (
     });
   }
 
+  // 6c. Tính Taste Profile tại chỗ (CHỈ cho nhánh MOVIE_RECOMMENDATION, khách đã đăng nhập, chưa opt-out)
+  const tasteProfile =
+    intent === INTENTS.MOVIE_RECOMMENDATION && !prevSession.disableTasteProfile && authUser?.id
+      ? await computeUserTasteProfile({
+          authUser,
+          language: activeReplyLang,
+          mockPaidBookings: options.mockPaidBookings || null,
+        })
+      : null;
+
   // 7. Xây dựng câu trả lời xác thực từ Database (hỗ trợ câu hỏi nhiều ý - Multi-intent)
   const dbVerified = buildVerifiedDatabaseResponse({
     userMessage: cleanMessage,
@@ -579,6 +667,7 @@ export const generateChatResponse = async (
     userInfo: safeUserInfo,
     nowDate,
     handoffTicket,
+    tasteProfile,
   });
 
   const secondaryIntents = detectSecondaryIntents(cleanMessage, intent, entities);
@@ -689,6 +778,7 @@ export const generateChatResponse = async (
           ? prevSession.lastSuggestedSeatType || null
           : null,
     bookingFlow: null,
+    disableTasteProfile: Boolean(prevSession.disableTasteProfile),
     pageContext: safeSessionPageMeta,
   };
 
@@ -859,4 +949,9 @@ export {
   buildSmartSuggestions,
   buildBudgetPlan,
   buildMiniSeatMapData,
+  detectTasteOptOut,
+  detectTasteOptIn,
+  computeTasteProfileFromBookings,
+  computeUserTasteProfile,
+  rankCandidatesByTaste,
 };

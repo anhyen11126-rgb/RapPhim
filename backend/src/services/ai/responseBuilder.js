@@ -8,6 +8,7 @@ import {
   isSeatAvailableAt,
 } from './cinemaContextService.js';
 import { SEAT_GRID_CONFIG } from '../../utils/roomLayoutConfig.js';
+import { rankCandidatesByTaste } from './tasteProfileService.js';
 
 /**
  * Nút chuyển tiếp CSKH dùng chung (mở khung chat nhân viên hiện có qua #live-staff-chat), nhãn theo ngôn ngữ khách.
@@ -406,6 +407,7 @@ export const buildVerifiedDatabaseResponse = ({
   userInfo = { userName: 'Khách vãng lai' },
   nowDate = new Date(),
   handoffTicket = null,
+  tasteProfile = null,
 }) => {
   const {
     movies = [],
@@ -1715,6 +1717,14 @@ export const buildVerifiedDatabaseResponse = ({
       };
     }
 
+    // Xếp hạng lại theo Taste Profile (CHỈ sắp xếp lại sau mọi bộ lọc cứng, không loại phim)
+    let tasteOrderChanged = false;
+    if (!entities.durationSort && tasteProfile?.isReady) {
+      const tasteRankResult = rankCandidatesByTaste(candidates, tasteProfile);
+      candidates = tasteRankResult.ranked;
+      tasteOrderChanged = tasteRankResult.orderChanged;
+    }
+
     const hasScheduleFilter = Boolean(
       entities.dateFilter || entities.timeFilter || entities.format || entities.cinemaLocation
     );
@@ -1795,9 +1805,16 @@ export const buildVerifiedDatabaseResponse = ({
       nowDate
     );
 
+    const tasteNote =
+      tasteOrderChanged && tasteProfile?.summaryLabel
+        ? isEn
+          ? ` *(Based on your booking history: ${tasteProfile.summaryLabel})*`
+          : ` *(Dựa trên lịch sử đặt vé của bạn: ${tasteProfile.summaryLabel})*`
+        : '';
+
     const headerTitle = isEn
-      ? `🌟 **Recommended Movies Currently Showing at ${cinemaName}:**\n\n`
-      : `🌟 **Tư vấn các bộ phim đang chiếu phù hợp tại ${cinemaName}:**\n\n`;
+      ? `🌟 **Recommended Movies Currently Showing at ${cinemaName}**${tasteNote}:\n\n`
+      : `🌟 **Tư vấn các bộ phim đang chiếu phù hợp tại ${cinemaName}**${tasteNote}:\n\n`;
 
     return {
       reply: `${headerTitle}${movieLines.join('\n\n')}`,
