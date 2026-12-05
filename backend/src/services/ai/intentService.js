@@ -211,7 +211,7 @@ export const detectMessageLanguage = (message = '', fallbackLang = 'vi') => {
 
   const lower = raw.toLowerCase();
   const hasStrongVietnamese =
-    /\b(phim|suat|chieu|ghe|bap|nuoc|rap|hom\s+nay|toi\s+nay|ngay\s+mai|tuan\s+sau|tuan\s+toi|cuoi\s+tuan|som\s+nhat|muon\s+nhat|bao\s+nhieu|khong|duoc|cua\s+toi|xin\s+chao|cam\s+on|tam\s+biet|uu\s+dai|khuyen\s+mai|sinh\s+vien|hnay|tnay|ngmai|khum|nha|nhe|dat\s+ve|kiem\s+tra|cho\s+toi|cho\s+minh|nhan\s+vien|dien\s+thoai|mo\s+cua|dong\s+cua|nam\s+o\s+dau|o\s+dau|khac\s+nhau|co\s+gi|doi\s+lich|lich\s+xem|noi\s+dung|thoi\s+luong|kieu\s+gi|the\s+nao|con\s+ghe|con\s+cho|cho\s+nao\s+dep|dc\s+ko|dc\s+k|ko|bn|gia\s+ve|may\s+gio|thu\s+(?:nhat|hai|ba|tu|bon|nam|sau|bay)|chu\s+nhat)\b/i.test(
+    /\b(phim|suat|chieu|ghe|bap|nuoc|rap|hom\s+nay|toi\s+nay|ngay\s+mai|tuan\s+sau|tuan\s+toi|cuoi\s+tuan|som\s+nhat|muon\s+nhat|bao\s+nhieu|khong|duoc|cua\s+toi|xin\s+chao|cam\s+on|tam\s+biet|uu\s+dai|khuyen\s+mai|sinh\s+vien|hnay|tnay|ngmai|khum|nha|nhe|dat\s+ve|kiem\s+tra|cho\s+toi|cho\s+minh|nhan\s+vien|dien\s+thoai|mo\s+cua|dong\s+cua|nam\s+o\s+dau|o\s+dau|khac\s+nhau|co\s+gi|doi\s+lich|lich\s+xem|noi\s+dung|tom\s+tat|noi\s+ve|ket\s+phim|cuoi\s+phim|thoi\s+luong|kieu\s+gi|the\s+nao|con\s+ghe|con\s+cho|cho\s+nao\s+dep|dc\s+ko|dc\s+k|ko|bn|gia\s+ve|may\s+gio|thu\s+(?:nhat|hai|ba|tu|bon|nam|sau|bay)|chu\s+nhat)\b/i.test(
       lower
     );
   if (hasStrongVietnamese) {
