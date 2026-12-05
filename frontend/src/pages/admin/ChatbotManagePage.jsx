@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import SidebarAdmin from '../../components/admin/SidebarAdmin';
 import TopbarAdmin from '../../components/admin/TopbarAdmin';
 import api from '../../services/api';
+import AdminAiCopilotPanel from '../../components/admin/AdminAiCopilotPanel';
 
 const INTENT_LABELS = {
   GREETING: { label: '👋 Chào hỏi mở đầu', cls: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' },
@@ -374,6 +375,7 @@ const ChatbotManagePage = () => {
                 { key: 'CONFIG', label: 'Cấu hình & FAQ' },
                 { key: 'TEST', label: 'Kiểm thử phản hồi' },
                 { key: 'LOGS', label: 'Lịch sử & Thống kê' },
+                { key: 'COPILOT', label: 'AI Copilot (Admin)' },
               ].map((tab) => (
                 <button
                   key={tab.key}
@@ -400,6 +402,8 @@ const ChatbotManagePage = () => {
               </button>
             )}
           </div>
+
+          {activeTab === 'COPILOT' && <AdminAiCopilotPanel />}
 
           {activeTab === 'TEST' && <>
           {/* Khung Test nhanh phản hồi AI ngay trong Admin */}
