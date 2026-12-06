@@ -54,12 +54,27 @@ async function readAssignments(cinemaIds, startDate, endDate, session) {
     ? await Showtime.distinct('replacesShowtimeId', { ...where, replacesShowtimeId: { $in: cancelledIds } }).session(session || null)
     : [];
   const replaced = new Set(replacements.map(id));
+  const migrationGroups = new Map();
+  for (const row of stored) {
+    if (!row.migrationId || !row.historicalCutoff) continue;
+    const key = [row.cinemaId, row.month, row.migrationId, +row.historicalCutoff].join('/');
+    if (!migrationGroups.has(key)) migrationGroups.set(key, []);
+    migrationGroups.get(key).push(row);
+  }
+  const historicalCutoffs = new Map();
+  for (const group of migrationGroups.values()) {
+    if (group.length === 9) historicalCutoffs.set([group[0].cinemaId, group[0].month].join('/'), +group[0].historicalCutoff);
+  }
   const pairs = new Map();
   for (const item of [...stored, ...showtimes]) {
     if (item.replacesShowtimeId || !item.movieId || (item.startTime &&
       (item.cancelledAt || item.lifecycleStatus === 'CANCELLED') && !replaced.has(id(item._id)))) continue;
     const room = roomIndex.get(id(item.roomId)) || names.get(id(item.cinemaId) + '/' + item.roomName);
     if (!room && !item.month) continue;
+    if (item.startTime) {
+      const cutoff = historicalCutoffs.get([item.cinemaId, businessDate(item.startTime).slice(0, 7)].join('/'));
+      if (cutoff && +item.startTime < cutoff) continue;
+    }
     const entry = { cinemaId: id(item.cinemaId), month: item.month || businessDate(item.startTime).slice(0, 7),
       movieId: id(item.movieId), roomType: item.roomType || resolveCanonicalRoomType(room), roomId: id(room?._id || item.roomId), roomName: room?.name || id(item.roomId) };
     pairs.set(pairKey(entry), entry);
