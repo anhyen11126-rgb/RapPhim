@@ -466,7 +466,6 @@ export const buildBookingLookupReply = ({
     recommendedMovie: '',
   };
 };
-
 export const pickNearestUpcomingBooking = (bookings = [], nowDate = new Date()) => {
   if (!Array.isArray(bookings) || bookings.length === 0) return null;
   const nowMs = nowDate.getTime();
@@ -686,4 +685,3 @@ export const buildTicketEligibilityReply = ({
     recommendedMovie: '',
   };
 };
-

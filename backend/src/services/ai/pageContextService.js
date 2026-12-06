@@ -217,4 +217,3 @@ export const buildSmartSuggestions = ({
   const list = PAGE_SUGGESTIONS[safePage]?.[langKey] || PAGE_SUGGESTIONS.other[langKey];
   return list.slice(0, 4).map((item) => ({ ...item }));
 };
-

@@ -61,7 +61,7 @@ function signToken(account, expiresIn = '1h') {
 before(async () => {
   process.env.JWT_SECRET = 'isolated-step1-chatbot-secret';
   prevGeminiKey = process.env.GEMINI_API_KEY;
-  process.env.GEMINI_API_KEY = '';
+  delete process.env.GEMINI_API_KEY;
 
   const { MongoMemoryReplSet } = createRequire(import.meta.url)(modulePath);
   mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
