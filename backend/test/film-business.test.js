@@ -77,6 +77,10 @@ test('report reconciles idle and booked cost without mixing payment sources or r
   assert.equal(film.revenue.SIMULATED.completed, 240000);
   assert.equal(film.revenue.SIMULATED.discount, 10000);
   assert.equal(film.revenue.SIMULATED.comboRevenue, 100000);
+  assert.equal(film.revenue.SIMULATED.completedTicketRevenue, 150000);
+  assert.equal(film.revenue.SIMULATED.completedComboRevenue, 100000);
+  assert.deepEqual(film.operatingResult.SIMULATED, { variable: 33000, totalCost: 157000, profit: 83000, margin: 83000/240000 });
+  assert.deepEqual(film.operatingResult.VERIFIED, { variable: 1400, totalCost: 125400, profit: 14600, margin: 14600/140000 });
   const scoped = await getFilmBusinessReport({ model, filters: { showtimeId: String(showtimeId) } });
   assert.equal(scoped.details.length, 1);
   assert.equal(scoped.summary.fixed, 12000);
@@ -116,4 +120,9 @@ test('report reconciles idle and booked cost without mixing payment sources or r
   assert.equal((await getFilmBusinessRevision())._id, 2);
   assert.equal((await getFilmBusinessRevision(1)).model.version, 'test');
   assert.equal(String((await getFilmBusinessRevision(1)).updatedBy), String(adminId));
+  await insert('Booking', [{ bookingCode: 'LEGACY', showtimeId, status: 'PAID', paymentStatus: 'VERIFIED', seats: 'A3', totalAmount: 123000 }]);
+  const [legacy] = (await getFilmBusinessReport({ model })).rows;
+  assert.equal(legacy.revenue.VERIFIED.completed, 263000);
+  assert.equal(legacy.revenue.VERIFIED.completedMissingSplit, 1);
+  assert.deepEqual(legacy.operatingResult.VERIFIED, { variable: null, totalCost: null, profit: null, margin: null });
 });

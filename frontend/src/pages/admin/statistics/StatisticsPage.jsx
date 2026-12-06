@@ -7,7 +7,6 @@ import StatisticsFilter from './components/StatisticsFilter';
 import ShowtimePicker from './components/ShowtimePicker';
 import OverviewTab from './tabs/OverviewTab';
 import RevenueTab from './tabs/RevenueTab';
-import FilmBusinessTab from './tabs/FilmBusinessTab';
 import MoviesTab from './tabs/MoviesTab';
 import ShowtimesTab from './tabs/ShowtimesTab';
 import MovieDetailDrawer from './drawers/MovieDetailDrawer';
@@ -19,7 +18,6 @@ const TABS = [
   { id: 'overview', label: 'Tổng hợp', icon: '📊' },
   { id: 'revenue', label: 'Doanh thu & Chi phí', icon: '💳' },
   { id: 'efficiency', label: 'Hiệu suất', icon: '🎬' },
-  { id: 'film-business', label: 'Hiệu quả kinh doanh phim', icon: '📈' },
 ];
 
 const roomsForMovie = (catalog, movieId) => {
@@ -157,7 +155,7 @@ const StatisticsPage = () => {
   // 2. Nạp dữ liệu theo Tab và Bộ lọc đang kích hoạt (Chống race-condition bằng requestSeqRef + AbortController)
   const fetchTabData = useCallback(
     async (isManualRefresh = false) => {
-      if (!catalogReady || activeReport === 'film-business') return;
+      if (!catalogReady) return;
       requestControllerRef.current?.abort();
       const controller = new AbortController();
       requestControllerRef.current = controller;
@@ -325,7 +323,7 @@ const StatisticsPage = () => {
             onRefresh={refreshReports}
             onExport={handleExportReport}
             isRefreshing={isRefreshing}
-            isExporting={isExporting || !catalogReady || (activeTab !== 'film-business' && visibleLoading)}
+            isExporting={isExporting || !catalogReady || visibleLoading}
             activeTab={activeTab}
           />
 
@@ -408,7 +406,6 @@ const StatisticsPage = () => {
 
           {/* 4. Nội dung chi tiết của Tab đang chọn */}
           <div className="min-w-0 transition-all duration-300">
-            {activeTab === 'film-business' && <FilmBusinessTab filters={filters} revision={catalogRevision} />}
             {activeTab === 'overview' && (
               <OverviewTab
                 data={currentRequest ? overviewData : null}

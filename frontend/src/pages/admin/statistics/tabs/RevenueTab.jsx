@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import StatisticCard from '../components/StatisticCard';
 import RevenueChart from '../components/RevenueChart';
+import FilmBusinessReport from './FilmBusinessReport';
 import { cinemaDate } from '../../../../utils/cinemaCalendar';
 import statisticsApi from '../services/statisticsApi';
 import { formatCurrency, formatNumber, formatPercent } from '../utils/statisticsFormatter';
@@ -48,6 +49,7 @@ const RevenueTab = ({
   onExpenseMutated,
 }) => {
   const [tableMode, setTableMode] = useState('movies'); // 'movies' | 'expenses' | 'monthly' | 'daily'
+  const [movieBasis, setMovieBasis] = useState('model');
   const planned = financeMode === 'SIMULATED';
   const basis = planned ? 'PLANNED' : 'ACTUAL';
   const expenseLabel = planned ? 'Chi phí dự kiến' : 'Chi phí thực tế';
@@ -589,7 +591,7 @@ const RevenueTab = ({
                   tableMode === 'movies' ? 'cinema-action text-white shadow-sm' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                Lợi nhuận từng phim ({movieRows.length})
+                Lợi nhuận từng phim
               </button>
               <button
                 type="button"
@@ -657,6 +659,23 @@ const RevenueTab = ({
 
         {/* BẢNG 1: BẢNG DOANH THU - CHI PHÍ - LỢI NHUẬN - BIÊN LN - ROI TỪNG BỘ PHIM (MỤC VII.4) */}
         {tableMode === 'movies' && (
+          <label className="flex flex-wrap items-center gap-2 text-sm">
+            Cơ sở chi phí từng phim
+            <select value={movieBasis} onChange={event=>{setMovieBasis(event.target.value);setCurrentPage(1);}}
+              className="rounded-lg border border-slate-700 bg-[var(--bg-surface)] px-3 py-2 text-sm text-white">
+              <option value="model">Mô hình tài chính</option>
+              <option value="ledger">Sổ chi phí trong kỳ</option>
+            </select>
+          </label>
+        )}
+        {tableMode === 'movies' && movieBasis === 'model' && financeMode && (
+          <FilmBusinessReport filters={filters} revision={refreshRevision} financeMode={financeMode}
+            searchTerm={searchTerm} onSelectMovie={onSelectMovie} />
+        )}
+        {tableMode === 'movies' && movieBasis === 'model' && !financeMode && (
+          <p role="status" className="text-sm text-slate-400">Đang xác định nguồn doanh thu…</p>
+        )}
+        {tableMode === 'movies' && movieBasis === 'ledger' && (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs text-slate-300">
               <thead className="bg-[var(--bg-surface)]/80 text-slate-400 font-bold uppercase text-[10px] tracking-wider border-b border-slate-700">
@@ -953,7 +972,7 @@ const RevenueTab = ({
         )}
 
         {/* Phân trang */}
-        {totalPages > 1 && (
+        {totalPages > 1 && (tableMode !== 'movies' || movieBasis === 'ledger') && (
           <div className="flex items-center justify-between pt-3 border-t border-[var(--border-default)] text-xs text-slate-400">
             <span>
               Trang {currentPage} / {totalPages} (Tổng {currentItems.length} bản ghi)
