@@ -356,3 +356,84 @@ test('7. [Maintenance Gap 1] cinemaContextService blocks bookingLink for ACTIVE 
   assert.equal(normalizedShowtime.isRoomUnavailable, true);
   assert.equal(normalizedShowtime.bookingLink, null);
 });
+
+test('8. [Maintenance Gap 2] BUDGET_PLANNER never recommends or generates bookingLink for a showtime in a room under maintenance', async () => {
+  const maintRoom = {
+    _id: '65f000000000000000000512',
+    name: 'Phòng 02 - 2D',
+    roomType: '2D Tiêu chuẩn',
+    totalSeats: 88,
+    status: 'MAINTENANCE',
+  };
+
+  const ctx = buildNormalizedCinemaContext({
+    movies: [
+      {
+        _id: MOVIE_ID,
+        title: 'Dune: Hành Tinh Cát 2',
+        genre: 'Hành động',
+        duration: 155,
+        ageRating: 'T13',
+        status: 'NOW_SHOWING',
+        releaseDate: new Date('2026-12-01T00:00:00+07:00'),
+      },
+    ],
+    showtimes: [
+      {
+        _id: SHOWTIME_ID,
+        movieId: MOVIE_ID,
+        roomId: maintRoom,
+        roomName: maintRoom.name,
+        startTime: new Date('2026-12-05T19:30:00+07:00'),
+        price: 90000,
+        status: 'OPEN',
+      },
+    ],
+    rooms: [maintRoom],
+    seatsByShowtimeId: new Map([
+      [
+        SHOWTIME_ID,
+        [
+          { seatNumber: 'E4', row: 'E', col: 4, type: 'STANDARD', status: 'AVAILABLE' },
+          { seatNumber: 'E5', row: 'E', col: 5, type: 'STANDARD', status: 'AVAILABLE' },
+        ],
+      ],
+    ]),
+    concessions: [],
+    nowDate: NOW,
+  });
+
+  const res = await generateChatResponse(
+    '2 người ngân sách 350k tối nay xem phim Dune',
+    [],
+    { userName: 'Khách' },
+    {
+      nowDate: NOW,
+      mockConfig: { isEnabled: true, faqs: [], quickChips: [] },
+      mockContext: ctx,
+      skipLog: true,
+    }
+  );
+
+  assert.equal(res.intent, INTENTS.BUDGET_PLANNER);
+  assert.equal(res.richCard, null);
+  assert.doesNotMatch(res.reply, new RegExp(`/booking/seat/${SHOWTIME_ID}`));
+
+  // Defense-in-depth: even if a showtime object carries a stale bookingLink alongside isRoomUnavailable=true,
+  // budgetPlannerService must still reject it.
+  ctx.movies[0].showtimes[0].bookingLink = `/booking/seat/${SHOWTIME_ID}`;
+  const resDefense = await generateChatResponse(
+    '2 người ngân sách 350k tối nay xem phim Dune',
+    [],
+    { userName: 'Khách' },
+    {
+      nowDate: NOW,
+      mockConfig: { isEnabled: true, faqs: [], quickChips: [] },
+      mockContext: ctx,
+      skipLog: true,
+    }
+  );
+  assert.equal(resDefense.intent, INTENTS.BUDGET_PLANNER);
+  assert.equal(resDefense.richCard, null);
+  assert.doesNotMatch(resDefense.reply, new RegExp(`/booking/seat/${SHOWTIME_ID}`));
+});

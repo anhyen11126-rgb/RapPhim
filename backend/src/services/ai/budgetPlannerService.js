@@ -119,6 +119,7 @@ const evaluateShowtimeCandidate = ({
   concessions,
   nowDate,
 }) => {
+  if (showtime?.isRoomUnavailable || showtime?.bookingLink === null) return null;
   const bookingLink = buildValidBookingLink(showtime, movie._id, nowDate);
   if (!bookingLink) return null;
 
@@ -254,7 +255,7 @@ export const buildBudgetPlan = ({
     const evaluated = [];
     for (const movie of targetMovies) {
       const slots = filterShowtimesByEntities(movie.showtimes || [], filterObj).filter(
-        (s) => s.bookingLink && Number(s.availableSeats) >= headcount
+        (s) => !s.isRoomUnavailable && s.bookingLink && Number(s.availableSeats) >= headcount
       );
       for (const showtime of slots) {
         const candidate = evaluateShowtimeCandidate({
