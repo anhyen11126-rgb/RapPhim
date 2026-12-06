@@ -5,6 +5,8 @@ const schema = new mongoose.Schema({
   month: { type: String, required: true },
   movieId: { type: mongoose.Schema.Types.ObjectId, required: true },
   roomId: { type: mongoose.Schema.Types.ObjectId, required: true },
+  historicalCutoff: Date,
+  migrationId: String,
   roomType: { type: String, required: true },
 }, { timestamps: true });
 
