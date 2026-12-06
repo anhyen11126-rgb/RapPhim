@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import ShowtimePicker from './ShowtimePicker';
+import StatisticsMoviePicker from './StatisticsMoviePicker';
 
 const timeOptions = [
   ['today', 'Hôm nay'], ['yesterday', 'Hôm qua'], ['this_week', 'Tuần này'],
@@ -10,7 +11,7 @@ const ROOM_TYPES = ['IMAX Laser', 'Dolby Atmos', 'Gold Class'];
 const yearStep = 'grid h-10 w-9 shrink-0 place-items-center rounded-lg text-2xl text-slate-200 hover:bg-slate-700/50 focus-visible:outline focus-visible:outline-cyan-400';
 const control = 'min-w-0 rounded-lg bg-[var(--bg-surface)] px-2.5 py-1.5 border border-slate-700 text-white focus:border-cyan-400';
 
-const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], showtimes = [], catalogError, allowQuarter = false }) => {
+const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], showtimes = [], catalogRooms = [], catalogError, allowQuarter = false }) => {
   const [picker, setPicker] = useState(null);
   const [customMode, setCustomMode] = useState('custom');
   const [localStart, setLocalStart] = useState(filters.customStart || '');
@@ -19,9 +20,7 @@ const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], showtime
   const triggerRef = useRef(null);
   const pickerId = useId();
   const selectedYear = Number(filters.year);
-  const selectedMovie = movies.find((movie) =>
-    String(movie.id || movie._id || movie.movieId) === filters.movieId
-  );
+  const roomTypes = [...new Set([...ROOM_TYPES, ...rooms.map(room => room.roomType)])];
   const appliedMode = filters.timeRange === 'custom' ? customMode : filters.timeRange;
   const visibleMode = picker || appliedMode;
   const formatDay = (date) => date?.split('-').reverse().join('/');
@@ -100,19 +99,9 @@ const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], showtime
             ))}
           </select>
         </label>
-        <label className="statistics-filter-field statistics-filter-movie">
-          <span>Phim</span>
-          <select aria-label="Lọc theo phim" title={selectedMovie?.title || undefined} value={filters.movieId || 'ALL'}
-            onChange={event => onChange({ ...filters, movieId: event.target.value, search: '', page: 1 })}
-            className="statistics-filter-control">
-            <option value="ALL">Tất cả phim</option>
-            {movies.map(movie => (
-              <option key={movie.id || movie._id || movie.movieId} value={movie.id || movie._id || movie.movieId}>
-                {movie.title}
-              </option>
-            ))}
-          </select>
-        </label>
+        <StatisticsMoviePicker movies={movies} rooms={catalogRooms} value={filters.movieId}
+          onOpen={() => setPicker(null)}
+          onChange={movieId => onChange({ ...filters, movieId, search: '', page: 1 })} />
         <label className="statistics-filter-field">
           <span>Phòng</span>
           <select aria-label="Lọc theo phòng" className="statistics-filter-control"
@@ -124,7 +113,7 @@ const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], showtime
                 roomType: grouped ? value.slice(5) : 'ALL', page: 1 });
             }}>
             <option value="ALL">Tất cả phòng</option>
-            {ROOM_TYPES.map(type => {
+            {roomTypes.map(type => {
               const group = rooms.filter(room => room.roomType === type);
               if (!group.length) return null;
               return (

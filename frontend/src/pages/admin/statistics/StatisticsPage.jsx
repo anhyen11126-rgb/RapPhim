@@ -24,6 +24,12 @@ const roomsForMovie = (catalog, movieId) => {
   return catalog.rooms.filter(room => ids.has(room.id));
 };
 
+const roomsForFilter = (catalog, movieId) => {
+  const ids = new Set(catalog.movies.filter(movie => movieId === 'ALL' || movie.id === movieId)
+    .flatMap(movie => movie.roomIds ?? []));
+  return catalog.rooms.filter(room => ids.has(room.id));
+};
+
 const showtimesForFilters = (catalog, filters) => {
   const roomIds = new Set(roomsForMovie(catalog, filters.movieId)
     .filter(room => (filters.roomId === 'ALL' || room.id === filters.roomId)
@@ -34,7 +40,7 @@ const showtimesForFilters = (catalog, filters) => {
 
 function normalizeFilters(filters, catalog) {
   const movieId = catalog.movies.some(movie => movie.id === filters.movieId) ? filters.movieId : 'ALL';
-  const rooms = roomsForMovie(catalog, movieId);
+  const rooms = roomsForFilter(catalog, movieId);
   const roomId = rooms.some(room => room.id === filters.roomId) ? filters.roomId : 'ALL';
   const roomType = rooms.some(room => room.roomType === filters.roomType) ? filters.roomType : 'ALL';
   const scope = { ...filters, movieId, roomId, roomType };
@@ -93,7 +99,7 @@ const StatisticsPage = () => {
   const [loadedPeriod, setLoadedPeriod] = useState('');
   const catalogReady = loadedPeriod === periodKey;
   const moviesList = catalogReady ? catalog.movies : catalog.movies.filter(movie => movie.id === filters.movieId);
-  const roomsList = catalogReady ? roomsForMovie(catalog, filters.movieId) : [];
+  const roomsList = catalogReady ? roomsForFilter(catalog, filters.movieId) : [];
   const showtimeOptions = catalogReady ? showtimesForFilters(catalog, filters) : [];
 
   const requestControllerRef = useRef(null);
@@ -116,7 +122,7 @@ const StatisticsPage = () => {
   useEffect(() => {
     const controller = new AbortController();
     setCatalogError('');
-    statisticsApi.getFilterMovies({ timeRange, month, quarter, year, customStart, customEnd }, controller.signal)
+    statisticsApi.getFilterMovies({ timeRange, month, quarter, year, customStart, customEnd, includeMovieRooms: true }, controller.signal)
       .then(({ data }) => {
         if (controller.signal.aborted) return;
         const next = data.data;
@@ -326,6 +332,7 @@ const StatisticsPage = () => {
             movies={moviesList}
             rooms={roomsList}
             showtimes={showtimeOptions}
+            catalogRooms={catalogReady ? catalog.rooms : []}
             catalogError={catalogError}
             allowQuarter={activeTab !== 'efficiency'}
           />
