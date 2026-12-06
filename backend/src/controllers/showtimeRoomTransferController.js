@@ -1,3 +1,4 @@
+import { analyzeRoomIncident, applyRoomIncident, handoffRoomIncident } from '../services/roomIncident.js';
 import { roomUnavailable } from '../services/roomMaintenance.js';
 ﻿import crypto from 'node:crypto';
 import mongoose from 'mongoose';
@@ -202,3 +203,9 @@ export const getShowtimeRoomOptions = wrap(async req => {
         blockers.some(item => item.status === 'CONFLICT') ? 'CONFLICT' : 'AVAILABLE' };
   }));
 });
+
+export const analyzeShowtimeIncident = wrap(req => analyzeRoomIncident(req.body || {}));
+export const confirmShowtimeIncident = wrap(req => applyRoomIncident(req.body?.scope || {},
+  req.body?.signature, req.body?.reason, req.admin._id));
+
+export const handoffShowtimeIncident = wrap(req => handoffRoomIncident(req.body?.scope || {}, req.body?.reason, req.admin._id));

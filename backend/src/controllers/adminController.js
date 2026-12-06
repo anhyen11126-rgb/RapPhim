@@ -1325,7 +1325,7 @@ function planBatchSchedule({
 
     if (room.maintenance?.startTime) roomOcc.push({
       start: +new Date(room.maintenance.startTime),
-      end: room.maintenance.endTime ? +new Date(room.maintenance.endTime) : Infinity,
+      end: Infinity,
       isExisting: true,
       reason: 'Phòng bảo trì trong khung giờ này.',
     });

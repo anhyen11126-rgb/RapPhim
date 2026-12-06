@@ -158,9 +158,8 @@ export default function ShowtimeRoomTransferPanel({ cinemaId, showtimes, rooms, 
     ? physicalRoomId(selected) || form.fromRoomId : form.fromRoomId;
   const scopedRooms = rooms.filter(room => !room.cinemaId || String(room.cinemaId._id || room.cinemaId) === String(cinemaId));
   const source = scopedRooms.find(room => id(room) === roomId);
-  const targetRooms = scopedRooms.filter(room => id(room) !== roomId)
-    .sort((a, b) => Number(b.roomType === source?.roomType) - Number(a.roomType === source?.roomType));
   const { mode, showtimeId, fromRoomId, startDate, endDate, maintenanceOnly } = form;
+  const scope = { mode, showtimeId, fromRoomId, startDate, endDate, maintenanceOnly };
   useEffect(() => {
     setMonthSlots([]);
     setSlotError('');
@@ -184,15 +183,13 @@ export default function ShowtimeRoomTransferPanel({ cinemaId, showtimes, rooms, 
     if (!roomId || (mode === 'SINGLE' && !showtimeId) || (mode === 'RANGE' && (!startDate || !endDate || endDate < startDate))) return;
     const controller = new AbortController();
     setChecking(true);
-    api.post(endpoint + '/options', { mode, showtimeId, fromRoomId, startDate, endDate, maintenanceOnly }, { signal: controller.signal })
+    api.post(endpoint + '/incident/analyze', { mode, showtimeId, fromRoomId, startDate, endDate, maintenanceOnly }, { signal: controller.signal })
       .then(({ data }) => { if (!controller.signal.aborted) setOptions(data); })
       .catch(error => { if (!controller.signal.aborted) setOptionsError(error.response?.data?.message || 'Không kiểm tra được phòng đích.'); })
       .finally(() => { if (!controller.signal.aborted) setChecking(false); });
     return () => controller.abort();
   }, [mode, showtimeId, fromRoomId, startDate, endDate, maintenanceOnly, roomId]);
-  const optionById = new Map((options || []).map(option => [String(option.roomId), option]));
-  const selectedOption = optionById.get(form.toRoomId);
-  const selectable = option => option?.status === 'AVAILABLE' && !option.blockers.length && option.move.length > 0;
+  const chosenPlan = options?.plans.find(plan => plan.signature === form.toRoomId);
   const sourceSlots = new Map([...showtimes.filter(future), ...monthSlots]
     .filter(slot => physicalRoomId(slot) === roomId).map(slot => [id(slot), slot]));
   const scheduled = new Map();
@@ -201,8 +198,7 @@ export default function ShowtimeRoomTransferPanel({ cinemaId, showtimes, rooms, 
     scheduled.set(day, (scheduled.get(day) || 0) + 1);
   }
   const available = [...sourceSlots.values()].filter(slot => dayKey(slot.startTime) === calendarDay);
-  const sample = options?.[0];
-  const total = sample ? sample.move.length + sample.blockers.length : null;
+  const total = options?.count ?? null;
   const chooseDay = day => {
     if (mode === 'SINGLE') {
       setCalendarDay(day);
@@ -213,53 +209,21 @@ export default function ShowtimeRoomTransferPanel({ cinemaId, showtimes, rooms, 
         : { endDate: day, toRoomId: '' });
     }
   };
-  const ready = !pending && !checking && selectable(selectedOption)
-    && (!selectedOption.differentType || form.allowDifferentType);
-  const roomGroups = roomTypes.map(type => ({
-    type, rooms: targetRooms.filter(room => room.roomType === type && optionById.has(id(room))),
-  })).filter(group => group.rooms.length);
-  const filterGroups = predicate => roomGroups.map(group => ({ ...group, rooms: group.rooms.filter(room => predicate(optionById.get(id(room)))) }))
-    .filter(group => group.rooms.length);
-  const primary = filterGroups(option => !option.differentType && selectable(option));
-  const blocked = filterGroups(option => !selectable(option));
-  const alternatives = filterGroups(option => option.differentType && selectable(option));
-  const statuses = {
-    AVAILABLE: ['Khả dụng', 'bg-emerald-400/10 text-emerald-200'],
-    CONFLICT: ['Trùng lịch', 'bg-amber-400/10 text-amber-200'],
-    MAINTENANCE: ['Bảo trì', 'bg-rose-400/10 text-rose-200'],
-    PROTECTED: ['Cần xử lý riêng', 'bg-amber-400/10 text-amber-200'],
-  };
-  const renderGroups = groups => groups.map(group => <section key={group.type} className="space-y-2">
-    <h4 className="text-xs font-semibold text-slate-300">{group.type}</h4>
-    <ul className="grid gap-2 min-[390px]:grid-cols-2">
-      {group.rooms.map(room => {
-        const option = optionById.get(id(room));
-        const [label, color] = statuses[selectable(option) || option.status !== 'AVAILABLE' ? option.status : 'PROTECTED'];
-        const active = form.toRoomId === id(room);
-        return <li key={id(room)} className="min-w-0 rounded-lg bg-slate-950/50">
-          <button type="button" aria-pressed={active} disabled={pending || checking || !selectable(option)}
-            onClick={() => change({ toRoomId: id(room), allowDifferentType: false })}
-            className={'flex w-full flex-col items-start gap-2 rounded-lg p-3 text-left disabled:cursor-not-allowed '
-              + (active ? 'bg-cyan-900/70 ring-1 ring-cyan-300' : 'enabled:hover:bg-indigo-900/70')}>
-            <span className="text-sm font-semibold leading-snug">{room.name}</span>
-            <span className={'rounded px-2 py-0.5 text-[11px] font-medium ' + color}>{label}</span>
-          </button>
-          {!!option.blockers.length && <details className="px-3 pb-2 text-xs text-slate-300">
-            <summary className="cursor-pointer">{option.status === 'CONFLICT' ? 'Chi tiết xung đột' : 'Suất bị ảnh hưởng'} ({option.blockers.length})</summary>
-            <ul className="mt-2 space-y-2">
-              {option.blockers.map(slot => <li key={slot.id}>{slot.title} · {minute(slot.startTime)} · {slot.reason}
-                {slot.conflict && <span className="block text-amber-200">{slot.conflict.title} · {minute(slot.conflict.startTime)}–{clock.format(new Date(slot.conflict.endTime))}</span>}
-              </li>)}
-            </ul>
-          </details>}
-          {!!option.suggestions.length && <details className="px-3 pb-2 text-xs text-slate-300">
-            <summary className="cursor-pointer">Giờ gợi ý</summary>
-            <p className="mt-2">{option.suggestions.map(minute).join(' · ')}</p>
-          </details>}
-        </li>;
-      })}
-    </ul>
-  </section>);
+  const ready = !pending && !checking && Boolean(chosenPlan);
+  const labels = ['Cùng loại · giữ giờ', 'Cùng loại · dời giờ', 'Chuyển phòng khác loại', 'Tái phân bố suất chưa bán',
+    'Dời ngày', 'Giảm hoặc hủy suất chưa bán'];
+  const protectedCount = options?.protected.length || 0;
+  const renderTimeline = plan => <ol className="mt-3 space-y-2 text-xs text-slate-300">
+    {plan.changes.map(item => <li key={item.id} className="rounded-lg bg-slate-950/65 p-2">
+      <p className="font-medium text-white">{item.title}</p>
+      <div className="mt-1 grid gap-1 sm:grid-cols-2">
+        <p><span className="text-slate-400">Trước · </span>{item.before.room} · {minute(item.before.start)}–{clock.format(new Date(item.before.end))}</p>
+        <p className="text-cyan-200">Sau · {item.after
+          ? item.after.room + ' · ' + minute(item.after.start) + '–' + clock.format(new Date(item.after.end))
+          : 'Hủy suất chưa bán'}</p>
+      </div>
+    </li>)}
+  </ol>;
   return <dialog ref={dialog} aria-labelledby="room-transfer-title"
     onCancel={event => { event.preventDefault(); if (!pending) onClose(); }}
     className="fixed inset-0 m-auto w-[min(60rem,calc(100vw-1rem))] max-h-none max-w-none overflow-hidden rounded-2xl p-0 border border-cyan-300/30 bg-slate-950 text-slate-100 shadow-2xl backdrop:bg-slate-950/75">
@@ -267,7 +231,7 @@ export default function ShowtimeRoomTransferPanel({ cinemaId, showtimes, rooms, 
       <header className="shrink-0 border-b border-white/10 px-4 py-3 sm:px-6">
         <div className="flex items-center justify-between gap-2">
           <h2 id="room-transfer-title" className="flex items-center gap-2 font-semibold text-cyan-50">
-            <ArrowRightLeft size={18} className="text-cyan-300" /> Điều chuyển phòng chiếu
+            <ArrowRightLeft size={18} className="text-cyan-300" /> Xử lý sự cố & Điều phối lịch chiếu
           </h2>
           <div className="flex items-center gap-2">
             <button type="button" className="rounded px-2 py-1 text-xs text-cyan-200 hover:bg-white/10" aria-pressed={showHistory}
@@ -321,28 +285,48 @@ export default function ShowtimeRoomTransferPanel({ cinemaId, showtimes, rooms, 
             <p className="text-sm text-slate-300">{source?.name}{total != null && ' · ' + total + ' suất bị ảnh hưởng'}</p>
             {checking && <p role="status">Đang kiểm tra phòng…</p>}
             {optionsError && <p role="alert" className="text-sm text-amber-200">{optionsError} Quay lại để chọn ngày có lịch hoặc phạm vi khác.</p>}
-            {sample && !primary.length && <p className="text-sm text-slate-300">Chưa có phòng cùng loại khả dụng cho toàn bộ phạm vi.</p>}
-            {renderGroups(primary)}
-            {!!alternatives.length && <details className="space-y-3">
-              <summary className="cursor-pointer text-sm font-medium text-cyan-100">Phòng khác loại</summary>
-              {renderGroups(alternatives)}
-              {selectedOption?.differentType && <label className="flex items-center gap-2 text-xs">
-                <input type="checkbox" checked={form.allowDifferentType} onChange={event => change({ allowDifferentType: event.target.checked })} /> Xác nhận dùng phòng khác loại
-              </label>}
+            {options && <p className="text-xs text-slate-300">Đã đối chiếu lịch {options.rooms} phòng.</p>}
+            {options && !options.plans.length && <p role="status" className="rounded bg-amber-950/60 p-3 text-sm text-amber-200">
+              Không có phương án tự điều phối khả thi cho phạm vi đã chọn.
+            </p>}
+            {options?.plans.map(plan => <article key={plan.signature} className="rounded-xl bg-indigo-950/60 p-3">
+              <button type="button" aria-pressed={chosenPlan?.signature === plan.signature} disabled={pending}
+                className={'flex w-full flex-wrap items-center justify-between gap-2 rounded p-2 text-left ' +
+                  (chosenPlan?.signature === plan.signature ? 'bg-cyan-900 text-cyan-50' : 'hover:bg-indigo-900')}
+                onClick={() => change({ toRoomId: plan.signature })}>
+                <span className="font-semibold">{labels[plan.strategy - 1]}</span>
+                <span className="text-xs">{plan.changes.length} suất thay đổi · Giảm {plan.capacityLost} chỗ</span>
+              </button>
+              <p className="px-2 text-xs text-slate-300">{plan.sold} vé đã bán trong phương án · {plan.conflicts} xung đột còn lại</p>
+              <details className="p-2"><summary className="cursor-pointer text-xs text-cyan-200">Timeline trước / sau</summary>{renderTimeline(plan)}</details>
+            </article>)}
+            {!!options?.conflicts.length && <details className="rounded bg-slate-950/60 p-3 text-xs text-slate-300">
+              <summary className="cursor-pointer font-medium">Xung đột ở giờ gốc ({options.conflicts.length})</summary>
+              <ul className="mt-2 space-y-1">{options.conflicts.map(item => <li key={item.id}>
+                {item.room} · {item.title} · {minute(item.start)}–{clock.format(new Date(item.end))}
+              </li>)}</ul>
             </details>}
-            {!!blocked.length && <details className="space-y-3">
-              <summary className="cursor-pointer text-sm font-medium text-amber-200">Phòng bị chặn</summary>
-              {renderGroups(blocked)}
+            {protectedCount > 0 && <details className="rounded bg-amber-950/50 p-3 text-sm text-amber-100">
+              <summary className="cursor-pointer">Xử lý khách do sự cố · {protectedCount} suất</summary>
+              <p className="my-2 text-xs">Chuyển trường hợp có vé hoặc thanh toán cho bộ phận hỗ trợ. Danh sách sự cố này không dùng mốc đổi/hủy vé tự phục vụ 24 giờ.</p>
+              <ul className="space-y-1 text-xs">{options.protected.map(item => <li key={item.id}>
+                {item.title} · {minute(item.start)} · {item.sold} vé đã bán{item.payment && ' · Có payment intent'} · {item.status}{item.handedOff && ' · Đã bàn giao'}
+              </li>)}</ul>
+              <label className="mt-3 block text-xs">Lý do bàn giao<textarea className={field} rows={2} maxLength={300} value={form.reason}
+                onChange={event => change({ reason: event.target.value })} /></label>
+              <button type="button" className={button + ' mt-2'} disabled={pending || !form.reason.trim()}
+                onClick={() => execute(async () => {
+                  const { data } = await api.post(endpoint + '/incident/handoff', { scope, reason: form.reason });
+                  setFeedback('Đã ghi hồ sơ xử lý riêng cho ' + data.count + ' suất.');
+                  setOptions((await api.post(endpoint + '/incident/analyze', scope)).data);
+                })}>Ghi nhận hồ sơ sự cố</button>
             </details>}
           </>}
           {step === 3 && <>
             <section className="space-y-3 rounded-xl bg-slate-950/55 p-4 text-sm">
-              <h3 className="font-semibold text-cyan-100">{source?.name} → {targetRooms.find(room => id(room) === form.toRoomId)?.name}</h3>
-              <p>{total ?? 0} suất bị ảnh hưởng</p>
-              <ul className="space-y-1 text-xs text-slate-300">
-                {[...(selectedOption?.move || []), ...(selectedOption?.blockers || [])]
-                  .map(slot => <li key={slot.id}>{slot.title} · {minute(slot.startTime)}</li>)}
-              </ul>
+              <h3 className="font-semibold text-cyan-100">{labels[(chosenPlan?.strategy || 1) - 1]}</h3>
+              <p>{chosenPlan?.changes.length || 0} suất thay đổi · {protectedCount} suất cần xử lý riêng</p>
+              {chosenPlan && renderTimeline(chosenPlan)}
               <label className="block text-xs">Lý do<textarea rows={2} maxLength={300} className={field} disabled={pending}
                 value={form.reason} onChange={event => change({ reason: event.target.value })} /></label>
             </section>
@@ -361,11 +345,15 @@ export default function ShowtimeRoomTransferPanel({ cinemaId, showtimes, rooms, 
         {step === 3 && <div className="flex flex-wrap gap-2">
           <button type="button" className={button} disabled={!ready || !form.reason.trim()} onClick={() => execute(async () => {
             setImpact(null);
-            setImpact((await api.post(endpoint + '/preview', form)).data);
+            const { data } = await api.post(endpoint + '/incident/analyze', { mode, showtimeId, fromRoomId, startDate, endDate, maintenanceOnly });
+            const fresh = data.plans.find(plan => plan.signature === chosenPlan.signature);
+            if (!fresh) { setOptions(data); setStep(2); setError('Lịch hoặc thanh toán đã đổi. Hãy chọn lại phương án.'); return; }
+            setImpact({ move: fresh.changes, blockers: [], signature: fresh.signature });
           })}>Kiểm tra tác động</button>
           <button type="button" className={button} disabled={!ready || !impact?.move.length || Boolean(impact?.blockers.length)}
             onClick={() => execute(async () => {
-              const { data } = await api.post(endpoint + '/confirm', { ...form, signature: impact.signature });
+              const { data } = await api.post(endpoint + '/incident/confirm', { scope: { mode, showtimeId, fromRoomId, startDate, endDate, maintenanceOnly },
+                reason: form.reason, signature: impact.signature });
               setImpact(null); setForm(initial); setStep(1);
               setFeedback('Đã điều chuyển ' + data.replacements.length + ' suất.');
               await load(); onScheduleChanged();

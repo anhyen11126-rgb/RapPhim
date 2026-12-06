@@ -1609,7 +1609,7 @@ const ShowtimeManagePage = () => {
             <div className="flex flex-wrap items-center gap-2.5 shrink-0">
               <button type="button" disabled={!cinemas.length} onClick={() => setShowRoomTransfer(true)}
                 className="rounded-xl border border-cyan-400/50 bg-indigo-950 px-4 py-2.5 text-sm font-bold text-cyan-100 disabled:opacity-40">
-                Điều chuyển phòng
+                Xử lý sự cố & Điều phối lịch
               </button>
               {/* Nút Tạo suất */}
               <button

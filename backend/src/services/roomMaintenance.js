@@ -4,8 +4,8 @@ import { computeShowtimeLifecycle } from './showtimeLifecycleService.js';
 export function roomUnavailable(room, start, end) {
   if (room?.status === 'MAINTENANCE') return true;
   const window = room?.maintenance;
-  return Boolean(window?.startTime && +new Date(start) < (window.endTime ? +new Date(window.endTime) : Infinity)
-    && +new Date(end) > +new Date(window.startTime));
+  // The estimated end is informational. Only an Admin can resume the room.
+  return Boolean(window?.startTime && +new Date(end) > +new Date(window.startTime));
 }
 
 export async function roomAllowsSale(showtime, session) {

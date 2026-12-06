@@ -380,8 +380,9 @@ const RoomManagePage = () => {
             onChange={event => setMaintenance({ ...maintenance, reason: event.target.value })} /></label>
           <label className="block">Bắt đầu (giờ VN)<input className="block bg-slate-800 p-2" type="datetime-local" required value={maintenance.start}
             onChange={event => setMaintenance({ ...maintenance, start: event.target.value })} /></label>
-          <label className="block">Kết thúc dự kiến (bỏ trống nếu chưa xác định)<input className="block bg-slate-800 p-2" type="datetime-local" value={maintenance.end}
+          <label className="block">Kết thúc dự kiến (tùy chọn)<input className="block bg-slate-800 p-2" type="datetime-local" value={maintenance.end}
             onChange={event => setMaintenance({ ...maintenance, end: event.target.value })} /></label>
+          <p className="text-xs text-slate-300">Phòng chỉ mở lại khi Admin xác nhận hoạt động trở lại.</p>
           <div className="flex flex-wrap gap-3 text-sm">
             <button className="text-cyan-200" disabled={maintenancePending}>Lưu bảo trì</button>
             {(maintenance.room.maintenance?.startTime || maintenance.room.status === 'MAINTENANCE') && <>

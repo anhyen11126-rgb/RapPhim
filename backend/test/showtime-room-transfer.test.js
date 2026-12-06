@@ -128,7 +128,7 @@ test('maintenance windows block scheduling and seat sales, and room options expl
   await expect(200, urlFor(source), 'PUT', interval);
   const blocked = await req('/api/admin/showtimes', 'POST', single(maintenance, movie, '20'));
   assert.equal(blocked.status, 409, JSON.stringify(blocked.body));
-  await expect(201, '/api/admin/showtimes', 'POST', single(maintenance, movie, '20', '15:00'));
+  await expect(409, '/api/admin/showtimes', 'POST', single(maintenance, movie, '20', '15:00'));
   const batch = { ...dates('20'), movieIds: [id(movie)], roomIds: [id(maintenance)], scheduleMode: 'manual', timeSlots: ['09:30'], preview: true };
   assert.equal((await expect(200, '/api/admin/showtimes/schedule-batch', 'POST', batch)).validCount, 0);
   const transfer = '/api/admin/showtimes/room-transfers';
@@ -144,4 +144,65 @@ test('maintenance windows block scheduling and seat sales, and room options expl
   assert.equal(locked.saleStatus, 'LOCKED');
   await expect(200, urlFor(source), 'PUT', { resume: true });
   assert.equal((await expect(200, seatRoute)).saleStatus, 'OPEN_FOR_SALE');
+  await expect(200, urlFor(maintenance), 'PUT', { resume: true });
+});
+
+test('incident planning protects paid and in-flight tickets across nine occupied rooms and explicit recovery', async () => {
+  const base = '/api/admin/showtimes/room-transfers/incident';
+  const long = await Movie.create({ title: 'Incident full-day fixture', duration: 240, genre: 'Fixture', posterUrl: '/fixture',
+    releaseMonths: [month], releaseDate: new Date(month + '-01T00:00:00+07:00') });
+  const slotByRoom = [];
+  for (const room of rooms) {
+    const slots = [];
+    for (const time of ['08:00', '12:30', '17:00', '21:30']) {
+      const { showtime } = await expect(201, '/api/admin/showtimes', 'POST', single(room, long, '26', time));
+      slots.push(showtime);
+    }
+    slotByRoom.push(slots);
+  }
+  const change = (room, body) => expect(200, '/api/admin/rooms/' + id(room) + '/maintenance', 'PUT', body);
+  const outage = { reason: 'Projector fault', startTime: date('26', '07:30') + ':00+07:00', endTime: date('26', '09:00') + ':00+07:00' };
+  await change(rooms[0], outage);
+  const chosen = slotByRoom[0][0];
+  const scope = { mode: 'SINGLE', showtimeId: id(chosen) };
+  const first = await expect(200, base + '/analyze', 'POST', scope);
+  assert.equal(first.rooms, 9);
+  assert(first.plans.some(plan => plan.strategy === 5));
+  assert(first.plans.every(plan => plan.strategy >= 5));
+  await change(rooms[1], outage);
+  await change(rooms[2], outage);
+  const fresh = await expect(200, base + '/analyze', 'POST', scope);
+  assert(fresh.plans.every(plan => plan.changes.every(item => !item.after || !rooms.slice(0, 3).some(room => id(room) === item.after.roomId))));
+  const pending = mongoose.connection.db.collection('paymentintents');
+  const session = await mongoose.startSession();
+  try {
+    let inserted;
+    let release;
+    const continuePayment = new Promise(resolve => { release = resolve; });
+    const intentStarted = new Promise(resolve => { inserted = resolve; });
+    const payment = session.withTransaction(async () => {
+      await Room.updateOne({ _id: rooms[0]._id }, { $inc: { scheduleRevision: 1 } }, { session });
+      await Showtime.updateOne({ _id: chosen._id }, { $inc: { bookingRevision: 1 } }, { session });
+      await pending.insertOne({ ticket: { showtimeId: id(chosen) }, status: 'PENDING' }, { session });
+      inserted();
+      await continuePayment;
+    });
+    await intentStarted;
+    const confirm = req(base + '/confirm', 'POST', { scope, signature: fresh.plans[0].signature, reason: 'Incident race' });
+    release();
+    await payment;
+    assert.equal((await confirm).status, 409);
+  } finally { await session.endSession(); }
+  const unavailable = await expect(200, base + '/analyze', 'POST', scope);
+  assert.equal(unavailable.plans.length, 0);
+  assert.equal(unavailable.protected[0].payment, true);
+  await expect(200, base + '/handoff', 'POST', { scope, reason: 'Customer support' });
+  await expect(200, base + '/handoff', 'POST', { scope, reason: 'Customer support retry' });
+  assert.equal((await expect(200, base + '/analyze', 'POST', scope)).protected[0].handedOff, true);
+  await ShowtimeSeat.updateOne({ showtimeId: chosen._id }, { $set: { status: 'BOOKED' } });
+  assert.equal((await expect(200, base + '/analyze', 'POST', scope)).protected[0].sold, 1);
+  assert.equal((await Showtime.findById(chosen._id)).cancelledAt ?? null, null);
+  await expect(409, '/api/admin/showtimes', 'POST', single(rooms[2], long, '27', '08:00'));
+  await change(rooms[2], { resume: true });
+  await expect(201, '/api/admin/showtimes', 'POST', single(rooms[2], long, '27', '08:00'));
 });

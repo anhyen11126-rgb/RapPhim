@@ -454,7 +454,7 @@ async function checkout(slot, account, seatNumbers, overrides = {}, key) {
 }
 
 test('global concession catalog and tracked inventory work across nine rooms', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-03T09:00:00+07:00') });
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(Math.max(Date.now(), +new Date(movie.releaseDate))) });
   const config = { name: 'Current Admin combo', price: 89000, category: 'COMBO', stock: 10, isActive: true,
     image: '/images/combos/combo-family.png' };
   const create = fields => request('/admin/concessions', { account: admin, method: 'POST', data: { ...config, ...fields } });
