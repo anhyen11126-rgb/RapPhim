@@ -403,6 +403,7 @@ class StatisticsService {
    */
   async getPeriodFilterMovies(filters = {}) {
     const { start, end, showtimeEnd, label } = this.resolvePeriodFilter(filters);
+    const includeMovieRooms = filters.includeMovieRooms === 'true';
     const financeMode = selectedFinanceMode(filters);
     const financialEnd = new Date(Math.min(+end, Date.now()));
     const { match } = await this.buildShowtimeFilter({ cinemaId: filters.cinemaId }, []);
@@ -437,13 +438,15 @@ class StatisticsService {
       if (!slot.movieId) continue;
       const movieId = String(slot.movieId._id);
       const movie = movies.get(movieId) || { id: movieId, title: slot.movieId.title, showtimesCount: 0 };
-      if (slot.startTime >= start && slot.startTime <= showtimeEnd
-          && !slot.cancelledAt && slot.lifecycleStatus !== 'CANCELLED') {
+      const scheduledInPeriod = slot.startTime >= start && slot.startTime <= showtimeEnd
+        && !slot.cancelledAt && slot.lifecycleStatus !== 'CANCELLED';
+      if (scheduledInPeriod) {
         movie.showtimesCount += 1;
       }
       movies.set(movieId, movie);
       if (!slot.roomId) continue;
       const roomId = String(slot.roomId._id);
+      if (includeMovieRooms && scheduledInPeriod) (movie.roomIds ??= new Set()).add(roomId);
       rooms.set(roomId, { id: roomId, name: slot.roomId.name, roomNumber: slot.roomId.roomNumber, roomType: slot.roomId.roomType });
       showtimes.push({ id: String(slot._id), movieId, roomId, startTime: slot.startTime });
     }
@@ -453,6 +456,21 @@ class StatisticsService {
         const id = String(movie._id);
         if (!movies.has(id)) movies.set(id, { id, title: movie.title, showtimesCount: 0 });
       }
+    }
+    if (includeMovieRooms) {
+      const releaseMovies = await Movie.find({
+        $or: [
+          { releaseMonths: { $elemMatch: { $gte: businessDate(start).slice(0, 7), $lte: businessDate(showtimeEnd).slice(0, 7) } } },
+          { releaseMonths: { $exists: false }, releaseDate: { $lte: showtimeEnd }, $or: [
+            { releaseEndDate: { $gte: start } }, { releaseEndDate: null, releaseDate: { $gte: start } },
+          ] },
+        ],
+      }).select('title').lean();
+      for (const movie of releaseMovies) {
+        const id = String(movie._id);
+        if (!movies.has(id)) movies.set(id, { id, title: movie.title, showtimesCount: 0 });
+      }
+      for (const movie of movies.values()) movie.roomIds = [...(movie.roomIds ?? [])];
     }
     const matchingSlot = slot => (!filters.roomId || filters.roomId === 'ALL' || slot.roomId === filters.roomId)
       && (!filters.roomType || filters.roomType === 'ALL' || rooms.get(slot.roomId)?.roomType === filters.roomType);

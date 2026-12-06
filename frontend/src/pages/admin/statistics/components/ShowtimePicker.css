@@ -23,8 +23,27 @@
 .statistics-filter-field :is(button, select) { cursor: pointer; }
 .statistics-filter-control option { background: var(--bg-secondary); color: #eff6ff; }
 
+.statistics-movie-trigger {
+  height: auto; min-height: 2.5rem; padding-block: .35rem; white-space: normal;
+}
+.statistics-movie-trigger > span {
+  overflow: visible; white-space: normal;
+}
+.statistics-movie-options {
+  position: absolute; z-index: 45; inset-block-start: calc(100% + .35rem); inset-inline: .625rem;
+  max-height: min(22rem, 55vh); overflow: auto;
+  border: 1px solid #354660; border-radius: .65rem;
+  background: var(--bg-secondary); padding: .25rem; box-shadow: 0 12px 28px rgb(0 0 0 / .35);
+}
+.statistics-movie-option {
+  display: block; width: 100%; padding: .5rem; color: #eff6ff; border-radius: .45rem;
+}
+.statistics-movie-option:is(:hover, :focus-visible, [aria-selected="true"]) { background: var(--bg-surface); }
+
 @media (min-width: 48rem) {
   .statistics-filter-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .statistics-movie-field { position: relative; }
+  .statistics-movie-options { inset-inline: auto 0; width: min(28rem, 50vw); }
 }
 
 .showtime-picker-trigger {
