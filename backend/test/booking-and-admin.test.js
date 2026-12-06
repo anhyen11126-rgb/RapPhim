@@ -387,19 +387,23 @@ test('imported movie flows from monthly planning to simulated sale and private a
 test('durable batch confirmation recovers lost replies in smart and manual mode up to 31 days', async t => {
   const releaseMonth = '2031-01';
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2030-12-01T10:00:00+07:00') });
-  const film = await Movie.create({ title: 'Durable batch fixture', genre: 'Batch', posterUrl: '/fixture.jpg',
-    duration: 100, releaseMonths: [releaseMonth], releaseDate: new Date(releaseMonth + '-01T00:00:00+07:00') });
   const path = '/admin/showtimes/schedule-batch';
   for (const days of [1, 3, 7, 31]) {
     for (const scheduleMode of ['smart', 'manual']) {
       await t.test(`${days} days · ${scheduleMode}`, async () => {
+        const films = await Movie.create(Array.from({ length: days === 31 ? 3 : 1 }, (_, index) => ({
+          title: 'Durable fixture ' + days + ' ' + scheduleMode + ' ' + index,
+          genre: 'Batch', posterUrl: '/fixture.jpg', duration: 100, releaseMonths: [releaseMonth],
+          releaseDate: new Date(releaseMonth + '-01T00:00:00+07:00'),
+        })));
         const rooms = await Room.create(Array.from({length: days === 31 ? 9 : 1}, (_, index) => ({
           name: `Durable IMAX ${days} ${scheduleMode} ${index}`,
-          cinemaId: cinema._id, roomType: 'IMAX Laser', totalSeats: 88,
+          cinemaId: cinema._id, roomType: ['IMAX Laser', 'Dolby Atmos', 'Gold Class'][Math.floor(index / 3)], totalSeats: 88,
         })));
         const roomIds = rooms.map(room => String(room._id));
         const expected = days * rooms.length;
-        const plan = { movieIds: [String(film._id)], roomIds,
+        const movieIds = films.map(film => String(film._id));
+        const plan = { movieIds, roomIds, roomAssignments: roomIds.map((roomId, index) => ({ roomId, movieId: movieIds[index % movieIds.length] })),
           startDate: releaseMonth + '-01', endDate: releaseMonth + '-' + String(days).padStart(2, '0'),
           scheduleMode, targetSlotsPerRoom: 1, timeSlots: ['09:30'] };
         const submit = data => request(path, { method: 'POST', account: admin, data });
@@ -900,7 +904,7 @@ test('smart batch schedules by release window, independently of booking and show
       assert.match(blocked.data.allocationIssues.join(' '), /chưa đến ngày khởi chiếu/);
       assert.match(blocked.data.allocationIssues.join(' '), /thiếu dữ liệu thời lượng/);
     }
-    const expiredPreview = await call({ ...config, movieIds: [String(expired._id)], preview: true });
+    const expiredPreview = await call({ ...config, movieIds: [String(expired._id)], roomIds: config.roomIds.slice(0, 1), preview: true });
     assert.equal(expiredPreview.data.validCount, 0);
     assert.match(expiredPreview.data.allocationIssues.join(' '), /đã hết thời gian phát hành/);
   });
@@ -941,7 +945,7 @@ test('smart batch schedules by release window, independently of booking and show
   const mixedDate = monthDay(0, 19);
   const mixedMovieIds = [String(firstRelease._id), String(secondRelease._id)];
   const mixedPayload = {
-    ...single, movieIds: [...mixedMovieIds, String(missingDurationId)], roomIds: config.roomIds.slice(1, 4),
+    ...single, movieIds: [...mixedMovieIds, String(missingDurationId)], roomIds: config.roomIds.slice(0, 3),
     startDate: mixedDate, endDate: mixedDate, targetSlotsPerRoom: 2,
   };
   const mixedPreview = await call({ ...mixedPayload, preview: true });
@@ -968,7 +972,7 @@ test('smart batch schedules by release window, independently of booking and show
     assert.equal(max.data.slotAllocationMode, 'MAX');
     assert.ok(max.data.validCount > 27);
     assert.equal(max.data.unallocatedCount, 0);
-    const payload = { ...single, roomIds: config.roomIds.slice(2, 3), optimizeMaxSlots: true };
+    const payload = { ...single, roomIds: config.roomIds.slice(3, 4), optimizeMaxSlots: true };
     const preview = await call({ ...payload, preview: true });
     maxResult = await confirm(payload, preview.data);
     assert.equal(maxResult.status, 200, JSON.stringify(maxResult.data));
@@ -978,8 +982,13 @@ test('smart batch schedules by release window, independently of booking and show
     const longMovies = await Movie.create([148, 180, 192].map(duration => ({
       ...movieData, title: `Long release ${duration}`, duration, releaseDate: soon,
     })));
+    const longCinema = await Cinema.create({ name: 'Long batch cinema', slug: 'long-batch-cinema',
+      city: 'Da Nang', address: 'Fixture' });
+    const longRooms = await Room.create(rooms.map(room => ({
+      cinemaId: longCinema._id, name: 'Long ' + room.name, roomType: room.roomType, totalSeats: 88,
+    })));
     const payload = {
-      ...config, movieIds: longMovies.map(item => String(item._id)),
+      ...config, roomIds: longRooms.map(room => String(room._id)), movieIds: longMovies.map(item => String(item._id)),
       firstShowtimeTime: '09:30', latestStartTime: '22:30',
     };
     const [target, max] = await Promise.all([false, true].map(optimizeMaxSlots =>

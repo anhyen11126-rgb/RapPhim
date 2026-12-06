@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { finishBatchJob, queueBatchSchedule } from '../services/batchScheduleJobs.js';
 import statisticsService from '../services/statisticsService.js';
 import Room from '../models/Room.js';
-import { batchRoomPreferences, validateBatchAssignments } from '../services/batchRoomAssignments.js';
+import { checkBatchMonthlyRooms, validateBatchAssignments } from '../services/batchRoomAssignments.js';
 import { businessDate, getReleaseMonthBounds, isMovieInReleaseWindow, isReleaseMonth } from '../services/bookingPolicy.js';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
@@ -1782,7 +1782,6 @@ export const batchScheduleShowtimes = async (req, res) => {
       expectedValidCount,
       expectedSignature,
       roomAssignments,
-      acceptRoomChanges,
     } = req.body;
 
     const day = 86400000;
@@ -1903,9 +1902,6 @@ export const batchScheduleShowtimes = async (req, res) => {
         getPricingConfigReadOnly(),
       ]);
 
-      const preferences = await batchRoomPreferences(roomsInOrder, moviesInOrder, startDate, endDate);
-      const roomChanges = preferences.filter(item => fixedRooms.has(item.roomId) === false || fixedRooms.get(item.roomId) !== item.movieId)
-        .filter(item => roomsInOrder.some(room => resolveCanonicalRoomType(room) === item.roomType && fixedRooms.get(String(room._id)) === item.movieId));
       const plan = planBatchSchedule({
         fixedRooms,
         roomsInOrder,
@@ -1925,12 +1921,8 @@ export const batchScheduleShowtimes = async (req, res) => {
         now,
       });
 
-      return res.json({
-        success: true,
-        preview: true,
-        roomChanges,
-        ...plan,
-      });
+      await checkBatchMonthlyRooms(roomsInOrder, plan.validSlots, startDate, endDate);
+      return res.json({ success: true, preview: true, ...plan });
     }
 
     // 2. NHÁNH CONFIRM (TẠO LỊCH HÀNG LOẠT TRONG 1 TRANSACTION DUY NHẤT - BULK INSERT):
@@ -1981,10 +1973,6 @@ export const batchScheduleShowtimes = async (req, res) => {
       for (const id of [...uniqueMovieIds].sort()) txMovies.push(await lockMovieSchedule(id, session));
       const txMoviesById = new Map(txMovies.map((movie) => [String(movie._id), movie]));
       if (txMoviesById.size !== uniqueMovieIds.length) throw new ScheduleConflict('Một số phim đã chọn không còn tồn tại.');
-      const preferences = await batchRoomPreferences(roomsInOrder, txMovies, startDate, endDate, session);
-      const changes = preferences.some(item => fixedRooms.get(item.roomId) !== item.movieId
-        && roomsInOrder.some(room => resolveCanonicalRoomType(room) === item.roomType && fixedRooms.get(String(room._id)) === item.movieId));
-      if (changes && (acceptRoomChanges !== true || !expectedSignature)) throw new ScheduleConflict("Phòng khác lịch trước. Hãy xem trước và xác nhận đổi phòng.");
       const txPlan = planBatchSchedule({
         fixedRooms,
         roomsInOrder: roomsInOrder.map((room) => lockedRoomMap.get(String(room._id)) || room),
@@ -2166,6 +2154,7 @@ export const batchScheduleShowtimes = async (req, res) => {
       }
 
       // Bước 3: Ghi toàn bộ Showtime hợp lệ bằng 1 lệnh Showtime.insertMany trong cùng Transaction session
+      await checkBatchMonthlyRooms(roomsInOrder, txPlan.validSlots, startDate, endDate, session);
       await Showtime.insertMany(showtimeDocsToInsert, { session, ordered: true });
 
       // Seat templates were validated once per room. Use the native driver to avoid
@@ -2203,12 +2192,9 @@ export const batchScheduleShowtimes = async (req, res) => {
     });
   } catch (error) {
     if (error.code === "INVALID_ROOM_ASSIGNMENT") return res.status(400).json({ message: error.message });
-    if (error instanceof ScheduleConflict) {
-      return res.status(409).json({
-        message: error.message,
-        requiresRePreview: true,
-        rolledBack: true,
-      });
+    if (error instanceof ScheduleConflict || error.code === 'MONTHLY_ROOM_CONFLICT' || error.code === 11000) {
+      return res.status(409).json({ message: error.code === 11000 ? 'Phân bố phòng vừa thay đổi. Hãy xem trước lại.' : error.message,
+        requiresRePreview: true, rolledBack: true });
     }
     console.error('Batch scheduling failed:', error.name, error.message);
     return res.status(500).json({

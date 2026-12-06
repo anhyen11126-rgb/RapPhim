@@ -83,10 +83,8 @@ test('fixed batch assignments, supplements and safe single/range/future transfer
   }
   const changed = {...initial,...dates('09'),roomIds:[id(rooms[1])],movieIds:[id(movies[0])],
     roomAssignments:[{roomId:id(rooms[1]),movieId:id(movies[0])}]};
-  const warnings = await expect(200,batch,'POST',{...changed,preview:true});
-  assert.equal(warnings.roomChanges.length,1);
-  await expect(409,batch,'POST',{...changed,expectedSignature:warnings.validSignature});
-  await expect(200,batch,'POST',{...changed,expectedSignature:warnings.validSignature,acceptRoomChanges:true});
+  await expect(409,batch,'POST',{...changed,preview:true});
+  await expect(409,batch,'POST',{...changed,acceptRoomChanges:true});
   const {showtime} = await expect(201,'/api/admin/showtimes','POST',single(rooms[3],movies[0],'10'));
   const change = { mode:'SINGLE', showtimeId:id(showtime),toRoomId:id(rooms[4]),reason:'Sandbox maintenance' };
   const booking = await Booking.collection.insertOne({ showtimeId:new mongoose.Types.ObjectId(id(showtime)),status:'PAID',paymentStatus:'SIMULATED' });
@@ -239,4 +237,54 @@ test('incident handoff preserves a valid plan for nine unsold slots beside a scr
   const result = await expect(200, route + '/confirm', 'POST', { scope, signature: plan.signature, reason: 'Điều phối 9 suất' });
   assert.equal(result.replacements.length, 9);
   assert.equal((await Showtime.findById(slots[0]._id)).cancelledAt ?? null, null);
+});
+
+test('three films stay in nine physical rooms across days and supplements and can change next month', async () => {
+  const batch = '/api/admin/showtimes/schedule-batch';
+  const theatre = await Cinema.create({ name: 'Monthly mapping fixture', slug: 'monthly-mapping-fixture', city: 'Da Nang', address: 'Sandbox' });
+  const block = await Room.create(ACTIVE_CINEMA_ROOM_TYPES.flatMap((roomType, tier) => Array.from({ length: 3 }, (_, seat) => ({
+    name: 'Monthly ' + (tier * 3 + seat + 1), roomNumber: tier * 3 + seat + 1, roomType, totalSeats: 88, cinemaId: theatre._id,
+  }))));
+  const following = nextBusinessMonth(month);
+  const films = await Movie.create([1, 2, 3].map(n => ({ title: 'Monthly fixture ' + n, slug: 'monthly-fixture-' + n,
+    duration: 100, genre: 'Fixture', posterUrl: '/fixture', releaseMonths: [month, following], releaseDate: new Date(month + '-01T00:00:00+07:00') })));
+  const mappings = offset => block.map((room, i) => ({ roomId: id(room), movieId: id(films[(i + offset) % 3]) }));
+  const batchData = (period, from, to, offset = 0) => ({ roomIds: block.map(id), movieIds: films.map(id),
+    roomAssignments: mappings(offset), scheduleMode: 'manual', timeSlots: ['10:00'],
+    startDate: period + '-' + from, endDate: period + '-' + to });
+  const base = batchData(month, '14', '16');
+  const preview = await expect(200, batch, 'POST', { ...base, preview: true });
+  assert.equal(preview.validSlots.length, 27);
+  assert.equal(await mongoose.connection.db.collection('batchmonthlyrooms').countDocuments({ cinemaId: theatre._id }), 0);
+  const saved = await expect(200, batch, 'POST', { ...base, expectedSignature: preview.validSignature });
+  const slots = await Showtime.find({ _id: { $in: saved.createdSlotIds } }).lean();
+  assert.equal(slots.length, 27);
+  assert(slots.every(slot => mappings(0).some(pair => id({ _id: slot.movieId }) === pair.movieId && String(slot.roomId) === pair.roomId)));
+  assert.equal(await ShowtimeSeat.countDocuments({ showtimeId: { $in: saved.createdSlotIds } }), 27 * 88);
+  assert.equal((await expect(200, '/api/showtimes/' + saved.createdSlotIds[0] + '/seats')).seats.length, 88);
+  assert.equal((await expect(200, '/api/admin/showtimes?viewDate=' + month + '-14&cinemaId=' + id(theatre))).length, 9);
+  const supplementary = batchData(month, '17', '17');
+  const later = await expect(200, batch, 'POST', { ...supplementary, preview: true });
+  assert.equal(later.validCount, 9);
+  await expect(200, batch, 'POST', { ...supplementary, expectedSignature: later.validSignature });
+  await expect(409, batch, 'POST', { ...batchData(month, '18', '18', 1), preview: true });
+  await expect(409, batch, 'POST', batchData(month, '18', '18', 1));
+  const next = batchData(following, '03', '03', 1);
+  const nextPreview = await expect(200, batch, 'POST', { ...next, preview: true });
+  const nextSaved = await expect(200, batch, 'POST', { ...next, expectedSignature: nextPreview.validSignature });
+  assert.equal(nextSaved.totalCreatedShowtimes, 9);
+  assert.equal(await mongoose.connection.db.collection('batchmonthlyrooms').countDocuments({ cinemaId: theatre._id }), 18);
+  const lone = { ...batchData(month, '18', '18'), movieIds: [id(films[0])], roomIds: [id(block[0])],
+    roomAssignments: [mappings(0)[0]], timeSlots: ['15:00'] };
+  const replaceable = await expect(200, batch, 'POST', lone);
+  const transfer = '/api/admin/showtimes/room-transfers';
+  const shift = { mode: 'SINGLE', showtimeId: replaceable.createdSlotIds[0], toRoomId: id(block[1]), reason: 'Sandbox incident exception' };
+  const shiftPreview = await expect(200, transfer + '/preview', 'POST', shift);
+  await expect(200, transfer + '/confirm', 'POST', { ...shift, signature: shiftPreview.signature });
+  await expect(200, batch, 'POST', { ...batchData(month, '19', '19'), preview: true });
+  const options = await expect(200, '/api/admin/showtimes/room-suggestions', 'POST', {
+    cinemaId: id(theatre), movieIds: films.map(id), startDate: month + '-19', endDate: month + '-19',
+  });
+  assert.equal(options.preferences.length, 9);
+  assert(options.preferences.every(row => !row.legacyConflict));
 });

@@ -163,14 +163,19 @@ const ShowtimeManagePage = () => {
   });
   const [batchMovieSearch, setBatchMovieSearch] = useState('');
   const [batchRoomPreferences, setBatchRoomPreferences] = useState([]);
+  const [batchRoomOccupancy, setBatchRoomOccupancy] = useState([]);
   const { cinemaId: batchCinema, startDate: batchStart, endDate: batchEnd, selectedMovieIds: batchMovies } = batchData;
   useEffect(() => {
     setBatchRoomPreferences([]);
+    setBatchRoomOccupancy([]);
     if (!isBatchModalOpen || !batchMovies.length || !batchStart || !batchEnd || batchStart > batchEnd) return;
     const controller = new AbortController();
     api.post('/admin/showtimes/room-suggestions', { cinemaId: batchCinema, movieIds: batchMovies,
       startDate: batchStart, endDate: batchEnd }, { signal: controller.signal })
-      .then(({ data }) => { if (!controller.signal.aborted) setBatchRoomPreferences(data.preferences || []); })
+      .then(({ data }) => { if (!controller.signal.aborted) {
+        setBatchRoomPreferences(data.preferences || []);
+        setBatchRoomOccupancy(data.occupancy || []);
+      } })
       .catch(() => {});
     return () => controller.abort();
   }, [isBatchModalOpen, batchCinema, batchStart, batchEnd, batchMovies]);
@@ -1041,7 +1046,6 @@ const ShowtimeManagePage = () => {
     if (!isPreview && batchPreview) {
       base.expectedValidCount = batchPreview.validCount;
       base.expectedSignature = batchPreview.validSignature;
-      if (batchPreview.roomChanges?.length) base.acceptRoomChanges = true;
     }
 
     return base;
@@ -1123,8 +1127,6 @@ const ShowtimeManagePage = () => {
     if (isConfirmingBatchRef.current || batchLoading) {
       return;
     }
-    if (!pendingBatch && batchPreview?.roomChanges?.length
-      && !window.confirm('Phòng đã chọn khác lịch bổ sung trước đó. Xác nhận dùng phòng mới cho các suất sắp tạo?')) return;
     if (!pendingBatch && (!batchPreview || !batchPreview.validCount)) {
       alert('Vui lòng bấm "Xem trước lịch dự kiến" và đảm bảo có ít nhất 1 suất chiếu hợp lệ trước khi xác nhận!');
       return;
@@ -3830,27 +3832,33 @@ const ShowtimeManagePage = () => {
                               const options = sortedPhysicalRooms.filter(room => resolveCanonicalRoomType(room) === type
                                 && (!room.cinemaId || String(room.cinemaId._id || room.cinemaId) === String(batchData.cinemaId)));
                               const current = batchData.roomAssignments.find(item => item.movieId === movieId && item.type === type);
-                              const preference = batchRoomPreferences.find(item => item.movieId === movieId && item.roomType === type);
+                              const preferences = batchRoomPreferences.filter(item => item.movieId === movieId && item.roomType === type);
+                              const lockedIds = new Set(preferences.map(item => item.roomId));
+                              const conflicted = lockedIds.size > 1 || preferences.some(item => item.legacyConflict);
+                              const preference = !conflicted && preferences[0];
                               const assign = roomId => updateBatchField(prev => ({
                                 ...prev, roomAssignments: [...prev.roomAssignments.filter(item => item.movieId !== movieId || item.type !== type),
                                   ...(roomId ? [{ movieId, roomId, type }] : [])],
                               }));
                               const available = room => room.status !== 'MAINTENANCE'
+                                && (!preference || preference.roomId === String(room.id || room._id))
+                                && !batchRoomOccupancy.some(item => item.movieId !== movieId && item.roomId === String(room.id || room._id))
                                 && !batchData.roomAssignments.some(item => item.movieId !== movieId && item.roomId === String(room.id || room._id));
                               return <div key={type}>
                                 <label className="text-xs text-slate-200">{type}
                                   <select aria-label={movie?.title + ' · ' + type} className="mt-1 w-full rounded-lg border border-indigo-400/35 bg-slate-950 p-2"
-                                    value={current?.roomId || ''} onChange={event => assign(event.target.value)}>
+                                    value={current?.roomId || ''} disabled={conflicted} onChange={event => assign(event.target.value)}>
                                     <option value="">Chưa chọn phòng</option>
                                     {options.map(room => <option key={room.id || room._id} value={room.id || room._id}
                                       disabled={!available(room)}>{room.name}</option>)}
                                   </select>
                                 </label>
+                                {conflicted && <p className="mt-1 text-xs text-amber-200">Phân bố kỳ này không đồng nhất. Đối soát lịch hoặc chọn một tháng riêng.</p>}
                                 {preference && <p className="mt-1 text-xs text-cyan-200">
-                                  Phòng trước: {preference.roomName}{' '}
+                                  Đã cố định · {preference.roomName}{' '}
                                   {options.some(room => available(room) && String(room.id || room._id) === preference.roomId) &&
-                                    <button type="button" className="underline" onClick={() => assign(preference.roomId)}>Dùng phòng trước</button>}
-                                  {current && current.roomId !== preference.roomId && <span className="block text-amber-200">Khác lịch trước; cần xác nhận.</span>}
+                                    <button type="button" className="underline" onClick={() => assign(preference.roomId)}>Dùng phòng đã gán</button>}
+                                  {current && current.roomId !== preference.roomId && <span className="block text-amber-200">Chọn lại phòng đã gán để bổ sung lịch.</span>}
                                 </p>}
                               </div>;
                             })}

@@ -707,11 +707,13 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
   });
 
   // Tạo đủ 9 phòng vật lý chuẩn (01-03 IMAX Laser, 04-06 Dolby Atmos, 07-09 Gold Class)
+  const nineRoomCinema = await Cinema.create({ name: 'Nine-room batch fixture', slug: 'nine-room-batch-fixture',
+    city: 'Da Nang', address: 'Fixture' });
   const nineRooms = [];
   for (let num = 1; num <= 9; num++) {
     const rType = num <= 3 ? 'IMAX Laser' : num <= 6 ? 'Dolby Atmos' : 'Gold Class';
     const rm = await Room.create({
-      cinemaId: cinema._id,
+      cinemaId: nineRoomCinema._id,
       name: `Phòng 0${num} - ${rType}`,
       shortName: `P0${num}`,
       roomNumber: num,
