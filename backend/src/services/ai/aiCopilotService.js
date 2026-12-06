@@ -6,6 +6,8 @@ import { getVNDateParts, createVNDate } from './timezoneUtils.js';
 import { formatVND } from './pricingService.js';
 import { removeVietnameseTones, detectMessageLanguage } from './intentService.js';
 import { countSeatsFromString } from '../../utils/statisticsUtils.js';
+import { roomUnavailable } from '../roomMaintenance.js';
+import { computeShowtimeLifecycle } from '../showtimeLifecycleService.js';
 
 export const COPILOT_INTENTS = Object.freeze({
   OCCUPANCY_REPORT: 'OCCUPANCY_REPORT',
@@ -116,7 +118,7 @@ const resolveCopilotBookingSplit = (booking) => {
  */
 export const getRoomOccupancyAnalytics = async ({ startDate, endDate, nowDate = new Date() }) => {
   const [rooms, showtimes] = await Promise.all([
-    Room.find({}).select('_id name roomType totalSeats status').lean(),
+    Room.find({}).select('_id name roomType totalSeats status maintenance').lean(),
     Showtime.find({
       startTime: { $gte: startDate, $lte: endDate },
       cancelledAt: null,
@@ -124,7 +126,7 @@ export const getRoomOccupancyAnalytics = async ({ startDate, endDate, nowDate = 
     })
       .sort({ startTime: -1 })
       .limit(MAX_SHOWTIMES_SCAN)
-      .select('_id roomId roomName startTime')
+      .select('_id roomId roomName startTime endTime cleaningMinutes cleaningEndTime')
       .lean(),
   ]);
 
@@ -159,6 +161,7 @@ export const getRoomOccupancyAnalytics = async ({ startDate, endDate, nowDate = 
   let upcomingSellable = 0;
   let upcomingBooked = 0;
 
+  let activeShowtimesCount = 0;
   for (const st of showtimes) {
     const roomDoc = st.roomId ? roomMap.get(String(st.roomId)) : null;
     const roomKey = roomDoc ? String(roomDoc._id) : `name:${st.roomName || 'Unknown'}`;
@@ -166,11 +169,22 @@ export const getRoomOccupancyAnalytics = async ({ startDate, endDate, nowDate = 
     const roomType = sanitizeDataLabel(roomDoc?.roomType || 'Khác');
     const capacity = Number(roomDoc?.totalSeats) > 0 ? Number(roomDoc.totalSeats) : 0;
     const booked = Math.min(capacity || Number.MAX_SAFE_INTEGER, bookedByShowtime.get(String(st._id)) || 0);
+    const isScreened = new Date(st.startTime).getTime() <= nowDate.getTime();
 
+    // Không tính suất sắp chiếu chưa có ghế BOOKED nằm trong phòng bảo trì (hoặc cửa sổ bảo trì) vào mẫu số lấp đầy
+    if (
+      !isScreened &&
+      booked === 0 &&
+      roomDoc &&
+      roomUnavailable(roomDoc, st.startTime, computeShowtimeLifecycle(st, nowDate).cleaningEndTime)
+    ) {
+      continue;
+    }
+
+    activeShowtimesCount += 1;
     totalSellableSeats += capacity;
     totalBookedSeats += booked;
 
-    const isScreened = new Date(st.startTime).getTime() <= nowDate.getTime();
     if (isScreened) {
       screenedShowtimes += 1;
       screenedSellable += capacity;
@@ -237,7 +251,7 @@ export const getRoomOccupancyAnalytics = async ({ startDate, endDate, nowDate = 
 
   return {
     totalRoomsInDb: rooms.length,
-    totalShowtimes: showtimes.length,
+    totalShowtimes: activeShowtimesCount,
     totalSellableSeats,
     totalBookedSeats,
     overallOccupancyRate: safePct(totalBookedSeats, totalSellableSeats),

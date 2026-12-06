@@ -356,3 +356,64 @@ test('5. Regression: Customer probing revenue/database via /api/ai/chat is still
   assert.equal(body.source, 'SECURITY_GUARD');
   assert.doesNotMatch(body.reply, /270\.000|290\.000/);
 });
+
+test('6. [Maintenance Gap 3] Copilot occupancy excludes unsellable upcoming showtimes in MAINTENANCE or scheduled-maintenance rooms', async () => {
+  const baseline = await generateAdminCopilotResponse({ message: 'Tỷ lệ lấp đầy theo phòng', days: 7 });
+  const existingMovie = await Movie.findOne({}).lean();
+  const now = new Date();
+
+  const maintRoom = await Room.create({
+    cinemaId: roomA.cinemaId,
+    roomNumber: 9,
+    name: 'Phòng Bảo Trì Test',
+    roomType: 'Dolby Atmos',
+    totalSeats: 100,
+    status: 'MAINTENANCE',
+  });
+  const scheduledRoom = await Room.create({
+    cinemaId: roomA.cinemaId,
+    roomNumber: 10,
+    name: 'Phòng Lịch Bảo Trì Test',
+    roomType: 'Gold Class',
+    totalSeats: 50,
+    status: 'ACTIVE',
+    maintenance: {
+      reason: 'Bảo trì âm thanh',
+      startTime: new Date(now.getTime() + 60 * 60 * 1000),
+      endTime: new Date(now.getTime() + 6 * 60 * 60 * 1000),
+    },
+  });
+
+  const stMaint = await Showtime.create({
+    movieId: existingMovie._id,
+    cinemaId: roomA.cinemaId,
+    roomId: maintRoom._id,
+    roomName: maintRoom.name,
+    startTime: new Date(now.getTime() + 2 * 60 * 60 * 1000),
+    endTime: new Date(now.getTime() + 4 * 60 * 60 * 1000),
+    cleaningEndTime: new Date(now.getTime() + 4 * 60 * 60 * 1000 + 20 * 60 * 1000),
+    price: 100000,
+    lifecycleStatus: 'UPCOMING',
+  });
+  const stSched = await Showtime.create({
+    movieId: existingMovie._id,
+    cinemaId: roomA.cinemaId,
+    roomId: scheduledRoom._id,
+    roomName: scheduledRoom.name,
+    startTime: new Date(now.getTime() + 2 * 60 * 60 * 1000),
+    endTime: new Date(now.getTime() + 4 * 60 * 60 * 1000),
+    cleaningEndTime: new Date(now.getTime() + 4 * 60 * 60 * 1000 + 20 * 60 * 1000),
+    price: 100000,
+    lifecycleStatus: 'UPCOMING',
+  });
+
+  try {
+    const after = await generateAdminCopilotResponse({ message: 'Tỷ lệ lấp đầy theo phòng', days: 7 });
+    assert.equal(after.occupancy.totalSellableSeats, baseline.occupancy.totalSellableSeats);
+    assert.equal(after.occupancy.upcoming.sellableSeats, baseline.occupancy.upcoming.sellableSeats);
+    assert.equal(after.occupancy.overallOccupancyRate, baseline.occupancy.overallOccupancyRate);
+  } finally {
+    await Showtime.deleteMany({ _id: { $in: [stMaint._id, stSched._id] } });
+    await Room.deleteMany({ _id: { $in: [maintRoom._id, scheduledRoom._id] } });
+  }
+});
