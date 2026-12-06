@@ -1,5 +1,7 @@
 import { businessDate, getEffectiveReleaseDate, getMovieReleaseStatus, isMovieInReleaseWindow, isMoviePublic, startsAfterPublicMonth, bookingOpenTime, DEFAULT_BOOKING_POLICY, getBookingPolicy } from '../bookingPolicy.js';
 import { summarizeReviews, verifyMovieReviewAttendance } from '../reviewSummary.js';
+import { computeShowtimeLifecycle } from '../showtimeLifecycleService.js';
+import { roomUnavailable } from '../roomMaintenance.js';
 import mongoose from 'mongoose';
 import Movie from '../../models/Movie.js';
 import Showtime from '../../models/Showtime.js';
@@ -265,6 +267,13 @@ export const buildNormalizedCinemaContext = ({
     }
   }
 
+  const roomMap = new Map();
+  for (const r of rooms) {
+    if (r && r._id) {
+      roomMap.set(String(r._id), r);
+    }
+  }
+
   // Nhóm các suất chiếu hợp lệ (chưa qua giờ chiếu) theo movieId
   const showtimesByMovieId = new Map();
 
@@ -373,6 +382,14 @@ export const buildNormalizedCinemaContext = ({
       null;
 
     const openAt = bookingOpenTime(startTime, bookingPolicy);
+    const roomDoc =
+      (st.roomId && typeof st.roomId === 'object' ? st.roomId : null) ||
+      roomMap.get(String(st.roomId || '')) ||
+      null;
+    const slotLifecycle = computeShowtimeLifecycle(st, nowDate);
+    const isRoomUnavailable = Boolean(
+      roomDoc && roomUnavailable(roomDoc, startTime, slotLifecycle.cleaningEndTime)
+    );
     const normalizedShowtime = {
       showtimeId: stId,
       movieId: movieIdStr,
@@ -406,8 +423,9 @@ export const buildNormalizedCinemaContext = ({
       availableByTier,
       rawSeats,
       isSoldOut: availableSeats === 0,
+      isRoomUnavailable,
       bookingOpenTime: openAt,
-      bookingLink: st.roomId?.status === 'MAINTENANCE' ? null : buildValidBookingLink(
+      bookingLink: isRoomUnavailable ? null : buildValidBookingLink(
         { showtimeId: stId, startTime, availableSeats, bookingOpenTime: openAt,
           isLocked: st.isLocked, cancelledAt: st.cancelledAt, status: st.status },
         movieIdStr,
@@ -699,8 +717,8 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
             cancelledAt: null,
             isLocked: { $ne: true },
           })
-            .select('movieId cinemaId roomId roomName formatFeature startTime price isLocked cancelledAt')
-            .populate('roomId', 'name roomType formatFeature totalSeats status')
+            .select('movieId cinemaId roomId roomName formatFeature startTime endTime cleaningMinutes cleaningEndTime price isLocked cancelledAt')
+            .populate('roomId', 'name roomType formatFeature totalSeats status maintenance')
             .sort({ startTime: 1 })
             .lean()
         : [];

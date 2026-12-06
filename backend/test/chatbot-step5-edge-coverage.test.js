@@ -298,3 +298,61 @@ test('6. Empty or whitespace-only message returns INPUT_VALIDATION safely', asyn
   assert.equal(res.intent, INTENTS.UNKNOWN);
   assert.match(res.reply, /vui lòng nhập nội dung/i);
 });
+
+test('7. [Maintenance Gap 1] cinemaContextService blocks bookingLink for ACTIVE room with scheduled maintenance window overlapping showtime', () => {
+  const activeRoomWithMaintenance = {
+    _id: '65f000000000000000000511',
+    name: 'Phòng 01 - 2D',
+    roomType: '2D Tiêu chuẩn',
+    totalSeats: 88,
+    status: 'ACTIVE',
+    maintenance: {
+      reason: 'Bảo trì máy chiếu tối nay',
+      startTime: new Date('2026-12-05T18:00:00+07:00'),
+      endTime: new Date('2026-12-05T23:00:00+07:00'),
+    },
+  };
+
+  const ctx = buildNormalizedCinemaContext({
+    movies: [
+      {
+        _id: MOVIE_ID,
+        title: 'Dune: Hành Tinh Cát 2',
+        genre: 'Hành động',
+        duration: 155,
+        ageRating: 'T13',
+        status: 'NOW_SHOWING',
+        releaseDate: new Date('2026-12-01T00:00:00+07:00'),
+      },
+    ],
+    showtimes: [
+      {
+        _id: SHOWTIME_ID,
+        movieId: MOVIE_ID,
+        roomId: activeRoomWithMaintenance,
+        roomName: activeRoomWithMaintenance.name,
+        startTime: new Date('2026-12-05T19:30:00+07:00'),
+        endTime: new Date('2026-12-05T22:05:00+07:00'),
+        cleaningEndTime: new Date('2026-12-05T22:25:00+07:00'),
+        price: 90000,
+        status: 'OPEN',
+      },
+    ],
+    rooms: [activeRoomWithMaintenance],
+    seatsByShowtimeId: new Map([
+      [
+        SHOWTIME_ID,
+        [
+          { seatNumber: 'E4', row: 'E', col: 4, type: 'STANDARD', status: 'AVAILABLE' },
+          { seatNumber: 'E5', row: 'E', col: 5, type: 'STANDARD', status: 'AVAILABLE' },
+        ],
+      ],
+    ]),
+    nowDate: NOW,
+  });
+
+  const normalizedShowtime = ctx.movies[0]?.showtimes?.[0];
+  assert.ok(normalizedShowtime, 'Showtime should be present in normalized context');
+  assert.equal(normalizedShowtime.isRoomUnavailable, true);
+  assert.equal(normalizedShowtime.bookingLink, null);
+});
