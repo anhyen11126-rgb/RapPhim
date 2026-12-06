@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import statisticsService from '../services/statisticsService.js';
 import Expense, { DIRECT_MOVIE_EXPENSE_TYPES, EXPENSE_CATEGORY_LABELS } from '../models/Expense.js';
+import PlannedExpense from '../models/PlannedExpense.js';
 import {
   getVietnamParts,
   parseDateFilter,
@@ -9,11 +10,23 @@ import {
   CINEMA_OPERATION_START_MONTH,
 } from '../utils/statisticsUtils.js';
 
+function expenseModel(req) {
+  if (req.query.basis == null || req.query.basis === 'ACTUAL') return Expense;
+  if (req.query.basis === 'PLANNED') return PlannedExpense;
+  return null;
+}
+
+function invalidBasis(res) {
+  return res.status(400).json({ success: false, message: 'Nguồn chi phí không hợp lệ.' });
+}
+
 /**
  * Lấy danh sách khoản chi phí (có lọc theo kỳ thời gian, tháng, năm, phim, phòng, phân loại)
  */
 export const getExpenses = async (req, res) => {
   try {
+    const model = expenseModel(req);
+    if (!model) return invalidBasis(res);
     const {
       timeRange,
       customStart,
@@ -28,7 +41,7 @@ export const getExpenses = async (req, res) => {
 
     const query = {};
     const period = timeRange || (month && year)
-      ? parseDateFilter({ timeRange: timeRange || 'by_month', customStart, customEnd, month, year })
+      ? parseDateFilter({ ...req.query, timeRange: timeRange || 'by_month', customStart, customEnd, month, year })
       : null;
     if (period) {
       query.date = { $gte: period.start, $lte: period.end };
@@ -38,8 +51,8 @@ export const getExpenses = async (req, res) => {
     }
 
     const { match } = await statisticsService.buildShowtimeFilter(req.query);
-    const entries = period ? await statisticsService.findExpensesInPeriod({
-      start: period.start, end: period.end, match,
+    let entries = period ? await statisticsService.findExpensesInPeriod({
+      start: period.start, end: period.end, match, model,
     }) : null;
     if (entries) {
       query._id = { $in: entries.map(entry => entry._id) };
@@ -47,8 +60,8 @@ export const getExpenses = async (req, res) => {
       const { _id: showtimeId, ...entityMatch } = match;
       Object.assign(query, entityMatch);
       if (showtimeId) {
-        const scoped = statisticsService.scopeExpenses(await statisticsService.loadExpenseAllocation(), match);
-        query._id = { $in: scoped.map(entry => entry._id) };
+        entries = statisticsService.scopeExpenses(await statisticsService.loadExpenseAllocation({ model }), match);
+        query._id = { $in: entries.map(entry => entry._id) };
       }
     }
     if (type && type !== 'ALL') {
@@ -63,10 +76,10 @@ export const getExpenses = async (req, res) => {
       query.$or = searchCond;
     }
 
-    const total = await Expense.countDocuments(query);
+    const total = await model.countDocuments(query);
     const skip = (Number(page) - 1) * Number(limit);
 
-    const rawItems = await Expense.find(query)
+    const rawItems = await model.find(query)
       .populate('movieId', 'title poster posterUrl')
       .populate('roomId', 'roomNumber name shortName roomType')
       .populate('cinemaId', 'name')
@@ -75,14 +88,16 @@ export const getExpenses = async (req, res) => {
       .limit(Number(limit))
       .lean();
 
+    const scopedAmounts = new Map((entries ?? []).map(entry => [String(entry._id), entry.amount]));
     const items = rawItems.map((item) => ({
       ...item,
       id: item._id.toString(),
+      scopedAmount: scopedAmounts.get(String(item._id)) ?? item.amount,
       categoryLabel: EXPENSE_CATEGORY_LABELS[item.type] || item.type,
       isDirectMovieCost: Boolean(item.movieId) || DIRECT_MOVIE_EXPENSE_TYPES.includes(item.type),
     }));
 
-    const aggregateSummary = await Expense.aggregate([
+    const aggregateSummary = await model.aggregate([
       { $match: query },
       {
         $group: {
@@ -171,6 +186,8 @@ export const getExpenses = async (req, res) => {
 
 export const createExpense = async (req, res) => {
   try {
+    const model = expenseModel(req);
+    if (!model) return invalidBasis(res);
     const {
       title,
       type,
@@ -196,8 +213,8 @@ export const createExpense = async (req, res) => {
 
     const expenseDate = date ? new Date(date) : new Date();
     const vnParts = getVietnamParts(expenseDate);
-    const month = reqMonth ? Number(reqMonth) : vnParts.month;
-    const year = reqYear ? Number(reqYear) : vnParts.year;
+    const month = model === PlannedExpense || !reqMonth ? vnParts.month : Number(reqMonth);
+    const year = model === PlannedExpense || !reqYear ? vnParts.year : Number(reqYear);
 
     if (
       year < CINEMA_OPERATION_START_YEAR ||
@@ -213,11 +230,12 @@ export const createExpense = async (req, res) => {
     }
 
     // Tạo mã chi phí tự động không trùng lặp: CP-YYYYMM-XXXX
-    const count = await Expense.countDocuments({ month, year });
+    const count = await model.countDocuments({ month, year });
     const randSuffix = String(Date.now()).slice(-3);
-    const costCode = `CP-${year}${String(month).padStart(2, '0')}-${String(count + 1).padStart(3, '0')}${randSuffix}`;
+    const prefix = model === PlannedExpense ? 'DK' : 'CP';
+    const costCode = `${prefix}-${year}${String(month).padStart(2, '0')}-${String(count + 1).padStart(3, '0')}${randSuffix}`;
 
-    const newExpense = new Expense({
+    const newExpense = new model({
       costCode,
       title: title.trim(),
       type,
@@ -241,7 +259,7 @@ export const createExpense = async (req, res) => {
     });
 
     await newExpense.save();
-    const populated = await Expense.findById(newExpense._id)
+    const populated = await model.findById(newExpense._id)
       .populate('movieId', 'title poster posterUrl')
       .populate('roomId', 'roomNumber name shortName roomType')
       .lean();
@@ -263,6 +281,8 @@ export const createExpense = async (req, res) => {
 
 export const updateExpense = async (req, res) => {
   try {
+    const model = expenseModel(req);
+    if (!model) return invalidBasis(res);
     const { id } = req.params;
     const {
       title,
@@ -277,7 +297,7 @@ export const updateExpense = async (req, res) => {
       notes,
     } = req.body;
 
-    const expense = await Expense.findById(id);
+    const expense = await model.findById(id);
     if (!expense) {
       return res.status(404).json({ success: false, message: 'Không tìm thấy khoản chi phí' });
     }
@@ -308,9 +328,11 @@ export const updateExpense = async (req, res) => {
 
     if (date) {
       expense.date = new Date(date);
+    }
+    if (date || model === PlannedExpense) {
       const vnParts = getVietnamParts(expense.date);
-      expense.month = reqMonth ? Number(reqMonth) : vnParts.month;
-      expense.year = reqYear ? Number(reqYear) : vnParts.year;
+      expense.month = model === PlannedExpense || !reqMonth ? vnParts.month : Number(reqMonth);
+      expense.year = model === PlannedExpense || !reqYear ? vnParts.year : Number(reqYear);
     } else {
       if (reqMonth) expense.month = Number(reqMonth);
       if (reqYear) expense.year = Number(reqYear);
@@ -331,7 +353,7 @@ export const updateExpense = async (req, res) => {
     }
 
     await expense.save();
-    const populated = await Expense.findById(expense._id)
+    const populated = await model.findById(expense._id)
       .populate('movieId', 'title poster posterUrl')
       .populate('roomId', 'roomNumber name shortName roomType')
       .lean();
@@ -353,8 +375,10 @@ export const updateExpense = async (req, res) => {
 
 export const deleteExpense = async (req, res) => {
   try {
+    const model = expenseModel(req);
+    if (!model) return invalidBasis(res);
     const { id } = req.params;
-    const deleted = await Expense.findByIdAndDelete(id);
+    const deleted = await model.findByIdAndDelete(id);
     if (!deleted) {
       return res.status(404).json({ success: false, message: 'Không tìm thấy khoản chi phí cần xóa' });
     }

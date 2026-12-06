@@ -11,6 +11,7 @@ import ShowtimesTab from './tabs/ShowtimesTab';
 import MovieDetailDrawer from './drawers/MovieDetailDrawer';
 import ShowtimeDetailDrawer from './drawers/ShowtimeDetailDrawer';
 import statisticsApi from './services/statisticsApi';
+import { formatExactCurrency } from './utils/statisticsFormatter';
 
 const TABS = [
   { id: 'overview', label: 'Tổng hợp', icon: '📊' },
@@ -62,6 +63,7 @@ const StatisticsPage = () => {
     return {
       timeRange: 'by_month',
       month: rawMonth,
+      quarter: Math.ceil(rawMonth / 3),
       year: rawYear,
       customStart: '',
       customEnd: '',
@@ -77,6 +79,7 @@ const StatisticsPage = () => {
   });
 
   // Dữ liệu cho các Tabs chính
+  const [financeMode, setFinanceMode] = useState(null);
   const [overviewData, setOverviewData] = useState(null);
   const [revenueData, setRevenueData] = useState(null);
   const [moviesData, setMoviesData] = useState(null);
@@ -85,11 +88,11 @@ const StatisticsPage = () => {
   const [catalog, setCatalog] = useState({ movies: [], rooms: [], showtimes: [] });
   const [catalogError, setCatalogError] = useState('');
   const [catalogRevision, setCatalogRevision] = useState(0);
-  const { timeRange, month, year, customStart, customEnd } = filters;
-  const periodKey = JSON.stringify([timeRange, month, year, customStart, customEnd]);
+  const { timeRange, month, quarter, year, customStart, customEnd } = filters;
+  const periodKey = JSON.stringify([timeRange, month, quarter, year, customStart, customEnd]);
   const [loadedPeriod, setLoadedPeriod] = useState('');
   const catalogReady = loadedPeriod === periodKey;
-  const moviesList = catalogReady ? catalog.movies : [];
+  const moviesList = catalogReady ? catalog.movies : catalog.movies.filter(movie => movie.id === filters.movieId);
   const roomsList = catalogReady ? roomsForMovie(catalog, filters.movieId) : [];
   const showtimeOptions = catalogReady ? showtimesForFilters(catalog, filters) : [];
 
@@ -113,7 +116,7 @@ const StatisticsPage = () => {
   useEffect(() => {
     const controller = new AbortController();
     setCatalogError('');
-    statisticsApi.getFilterMovies({ timeRange, month, year, customStart, customEnd }, controller.signal)
+    statisticsApi.getFilterMovies({ timeRange, month, quarter, year, customStart, customEnd }, controller.signal)
       .then(({ data }) => {
         if (controller.signal.aborted) return;
         const next = data.data;
@@ -126,7 +129,7 @@ const StatisticsPage = () => {
         if (!controller.signal.aborted) setCatalogError('Không tải được danh mục phim và phòng trong kỳ.');
       });
     return () => controller.abort();
-  }, [timeRange, month, year, customStart, customEnd, periodKey, catalogRevision]);
+  }, [timeRange, month, quarter, year, customStart, customEnd, periodKey, catalogRevision]);
 
   // 2. Nạp dữ liệu theo Tab và Bộ lọc đang kích hoạt (Chống race-condition bằng requestSeqRef + AbortController)
   const fetchTabData = useCallback(
@@ -149,8 +152,6 @@ const StatisticsPage = () => {
         if (isManualRefresh) setIsRefreshing(true);
         else setLoading(true);
 
-        const currentFilters = { ...filters };
-
         const reports = {
           overview: [statisticsApi.getOverview, setOverviewData],
           revenue: [statisticsApi.getRevenue, setRevenueData],
@@ -158,10 +159,12 @@ const StatisticsPage = () => {
           showtimes: [statisticsApi.getShowtimes, setShowtimesData],
         };
         const [loadReport, setReport] = reports[activeReport];
-        const response = await loadReport(currentFilters, controller.signal);
+        const response = await loadReport(filters, controller.signal);
         if (controller.signal.aborted || mySeq !== requestSeqRef.current) return;
         if (!response.data?.data) throw new Error('Thiếu dữ liệu báo cáo');
-        setReport(response.data.data);
+        const report = response.data.data;
+        setReport(report);
+        if (report.finance?.mode) setFinanceMode(report.finance.mode);
         const now = new Date();
         setLastUpdated(
           now.toLocaleTimeString('vi-VN', {
@@ -275,6 +278,7 @@ const StatisticsPage = () => {
   };
 
   const currentRequest = settledKey === requestKey;
+  const finance = currentRequest && activeTab === 'revenue' ? revenueData?.finance : null;
   const visibleLoading = !catalogReady ? !catalogError : loading || !currentRequest;
   const visibleError = !catalogReady ? catalogError : currentRequest ? loadError : '';
   const currentSortValue = `${filters.sortBy || 'ticketsSold'}:${filters.sortOrder || 'desc'}`;
@@ -296,7 +300,7 @@ const StatisticsPage = () => {
             onRefresh={refreshReports}
             onExport={handleExportReport}
             isRefreshing={isRefreshing}
-            isExporting={isExporting || !catalogReady}
+            isExporting={isExporting || !catalogReady || visibleLoading}
             activeTab={activeTab}
           />
 
@@ -316,13 +320,14 @@ const StatisticsPage = () => {
             onChange={(newFilters) => {
               setSelectedMovieId(null);
               setSelectedShowtimeId(null);
-              setFilters(JSON.stringify([newFilters.timeRange, newFilters.month, newFilters.year, newFilters.customStart, newFilters.customEnd]) === periodKey && catalogReady
+              setFilters(JSON.stringify([newFilters.timeRange, newFilters.month, newFilters.quarter, newFilters.year, newFilters.customStart, newFilters.customEnd]) === periodKey && catalogReady
                 ? normalizeFilters(newFilters, catalog) : newFilters);
             }}
             movies={moviesList}
             rooms={roomsList}
             showtimes={showtimeOptions}
             catalogError={catalogError}
+            allowQuarter={activeTab !== 'efficiency'}
           />
 
           {/* 3. Dãy 3 Tabs điều hướng chính: Tổng hợp, Doanh thu & Chi phí, Hiệu suất */}
@@ -333,7 +338,12 @@ const StatisticsPage = () => {
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setActiveTab(tab.id)}
+                  onClick={() => {
+                    if (tab.id === 'efficiency' && timeRange === 'by_quarter') {
+                      setFilters(current => ({ ...current, timeRange: 'by_month', month: current.quarter * 3 - 2, page: 1 }));
+                    }
+                    setActiveTab(tab.id);
+                  }}
                   className={`flex items-center space-x-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap cursor-pointer ${
                     isActive
                       ? 'cinema-action text-white shadow-lg shadow-violet-700/30 ring-1 ring-[var(--violet)]'
@@ -347,6 +357,26 @@ const StatisticsPage = () => {
             })}
           </div>
 
+          {finance && (
+            <div className="grid gap-3" aria-label="Đối chiếu tài chính">
+              {(finance.mode === 'SIMULATED'
+                ? [['Mô phỏng · SIMULATED', 'Chi phí dự kiến', finance.simulated]]
+                : [['Thực tế · VERIFIED', 'Chi phí thực tế', finance.actual]]).map(([source, costLabel, values]) => (
+                <section key={source} aria-label={source} className="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4">
+                  <h3 className="mb-2 text-sm font-bold text-white">{source}</h3>
+                  <dl className="grid grid-cols-3 gap-2 text-xs">
+                    <div><dt className="text-slate-400">Doanh thu</dt><dd>{formatExactCurrency(values.revenue)}</dd></div>
+                    <div><dt className="text-slate-400">{costLabel}</dt><dd>{values.cost == null ? 'Chưa ghi nhận' : formatExactCurrency(values.cost)}</dd></div>
+                    <div><dt className="text-slate-400">Lợi nhuận tạm tính</dt><dd>{values.profit == null ? 'Chưa xác định' : formatExactCurrency(values.profit)}</dd></div>
+                  </dl>
+                </section>
+              ))}
+              <p className="text-xs text-slate-400 sm:col-span-2">
+                Lợi nhuận tạm tính dựa trên chi phí của nguồn đang áp dụng trong kỳ. Chưa có chỉ số lợi nhuận ròng.
+              </p>
+            </div>
+          )}
+
           {/* 4. Nội dung chi tiết của Tab đang chọn */}
           <div className="min-w-0 transition-all duration-300">
             {activeTab === 'overview' && (
@@ -358,16 +388,19 @@ const StatisticsPage = () => {
                 onSelectMovie={(id) => setSelectedMovieId(id)}
                 onSelectShowtime={(id) => setSelectedShowtimeId(id)}
                 onOpenExpenseManager={() => setActiveTab('revenue')}
+                financeMode={financeMode}
               />
             )}
 
             {activeTab === 'revenue' && (
               <RevenueTab
+                key={financeMode}
                 data={currentRequest ? revenueData : null}
                 loading={visibleLoading}
                 error={visibleError}
                 onRetry={refreshReports}
                 filters={filters}
+                financeMode={financeMode}
                 moviesList={moviesList}
                 roomsList={roomsList}
                 refreshRevision={catalogRevision}

@@ -20,6 +20,9 @@ const computeFullRoomRangeLabel = (roomType, cfg) => {
 };
 
 const RoomManagePage = () => {
+  const [maintenance, setMaintenance] = useState(null);
+  const [maintenanceError, setMaintenanceError] = useState('');
+  const [maintenancePending, setMaintenancePending] = useState(false);
   const [rooms, setRooms] = useState([]);
   const [pricingConfig, setPricingConfig] = useState(DEFAULT_PRICING_CONFIG);
   const [loading, setLoading] = useState(true);
@@ -132,13 +135,28 @@ const RoomManagePage = () => {
     }
   };
 
-  const handleToggleStatus = async (room) => {
+  const handleToggleStatus = room => {
+    const local = value => value ? new Date(+new Date(value) + 7 * 3600000).toISOString().slice(0, 16) : '';
+    setMaintenanceError('');
+    setMaintenance({ room, reason: room.maintenance?.reason || '',
+      start: local(room.maintenance?.startTime || new Date()), end: local(room.maintenance?.endTime) });
+  };
+
+  const saveMaintenance = async resume => {
+    setMaintenancePending(true);
+    setMaintenanceError('');
     try {
-      const nextStatus = room.status === 'ACTIVE' ? 'MAINTENANCE' : 'ACTIVE';
-      await api.put(`/admin/rooms/${room.id || room._id}`, { status: nextStatus });
-      fetchRooms();
-    } catch (err) {
-      alert('Không thể đổi trạng thái: ' + (err.response?.data?.message || err.message));
+      const roomId = maintenance.room.id || maintenance.room._id;
+      await api.put('/admin/rooms/' + roomId + '/maintenance', resume ? { resume: true } : {
+        reason: maintenance.reason, startTime: maintenance.start + ':00+07:00',
+        endTime: maintenance.end ? maintenance.end + ':00+07:00' : null,
+      });
+      setMaintenance(null);
+      await fetchRooms();
+    } catch (error) {
+      setMaintenanceError(error.response?.data?.message || 'Không cập nhật được bảo trì.');
+    } finally {
+      setMaintenancePending(false);
     }
   };
 
@@ -148,7 +166,7 @@ const RoomManagePage = () => {
       (r.shortName || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
       (r.formatFeature || '').toLowerCase().includes(searchTerm.toLowerCase());
     const matchType = filterType === 'ALL' || r.roomType === filterType;
-    const matchStatus = filterStatus === 'ALL' || r.status === filterStatus;
+    const matchStatus = filterStatus === 'ALL' || (r.maintenance?.startTime ? 'MAINTENANCE' : r.status) === filterStatus;
     return matchSearch && matchType && matchStatus;
   });
 
@@ -322,7 +340,7 @@ const RoomManagePage = () => {
                               }`}
                               title="Bấm để chuyển trạng thái"
                             >
-                              {room.status === 'ACTIVE' ? '● Đang hoạt động' : '▲ Đang bảo trì'}
+                              {room.maintenance?.startTime || room.status === 'MAINTENANCE' ? 'Bảo trì' : 'Khai báo bảo trì'}
                             </button>
                           </td>
                           <td className="py-3.5 px-4 text-center whitespace-nowrap">
@@ -353,7 +371,31 @@ const RoomManagePage = () => {
           </div>
 
           {/* Modal Thêm / Chỉnh sửa phòng chiếu */}
-          {isModalOpen && (
+          {maintenance && <div className="fixed inset-0 z-[100] grid place-items-center bg-slate-950/80 p-4">
+        <form role="dialog" aria-label="Bảo trì phòng chiếu" className="w-full max-w-md space-y-3 rounded-xl border border-cyan-400/40 bg-slate-900 p-5 text-white"
+          onSubmit={event => { event.preventDefault(); saveMaintenance(false); }}>
+          <h2 className="font-bold text-cyan-200">Bảo trì · {maintenance.room.name}</h2>
+          {maintenanceError && <p role="alert">{maintenanceError}</p>}
+          <label className="block">Lý do<input className="block w-full bg-slate-800 p-2" required maxLength={300} value={maintenance.reason}
+            onChange={event => setMaintenance({ ...maintenance, reason: event.target.value })} /></label>
+          <label className="block">Bắt đầu (giờ VN)<input className="block bg-slate-800 p-2" type="datetime-local" required value={maintenance.start}
+            onChange={event => setMaintenance({ ...maintenance, start: event.target.value })} /></label>
+          <label className="block">Kết thúc dự kiến (tùy chọn)<input className="block bg-slate-800 p-2" type="datetime-local" value={maintenance.end}
+            onChange={event => setMaintenance({ ...maintenance, end: event.target.value })} /></label>
+          <p className="text-xs text-slate-300">Phòng chỉ mở lại khi Admin xác nhận hoạt động trở lại.</p>
+          <div className="flex flex-wrap gap-3 text-sm">
+            <button className="text-cyan-200" disabled={maintenancePending}>Lưu bảo trì</button>
+            {(maintenance.room.maintenance?.startTime || maintenance.room.status === 'MAINTENANCE') && <>
+              <Link className="text-amber-200" to={'/admin/showtimes?maintenanceRoom=' + (maintenance.room.id || maintenance.room._id)}>Xử lý suất bị ảnh hưởng</Link>
+              <button type="button" disabled={maintenancePending} onClick={() => {
+                if (window.confirm('Xác nhận phòng hoạt động trở lại?')) saveMaintenance(true);
+              }}>Xác nhận hoạt động trở lại</button>
+            </>}
+            <button type="button" disabled={maintenancePending} onClick={() => setMaintenance(null)}>Đóng</button>
+          </div>
+        </form>
+      </div>}
+      {isModalOpen && (
             <div className="fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
               <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-lg w-full p-6 shadow-2xl text-white">
                 <div className="flex items-center justify-between pb-4 border-b border-slate-800 mb-4">

@@ -1,3 +1,4 @@
+import { roomAllowsSale } from '../roomMaintenance.js';
 import Movie from '../../models/Movie.js';
 import mongoose from 'mongoose';
 import { randomBytes } from 'node:crypto';
@@ -26,14 +27,27 @@ export async function createIntent({ userId, key, signature, ticket, seatNumbers
   await ensureSandboxIndexes();
   if (!Number.isSafeInteger(ticket.totalAmount * 100) || ticket.totalAmount <= 0) throw new Error('Invalid amount');
   const now = Date.now();
-  const intent = await PaymentIntent.findOneAndUpdate(
-    { userId, requestKey: key },
-    { $setOnInsert: {
-      reference: reference(), userId, requestKey: key, signature, ticket, seatNumbers,
-      merchant: process.env.VNP_TMN_CODE, amount: ticket.totalAmount, gatewayDate: gatewayDate(now),
-      expiresAt: new Date(now + 15 * 60000), nextCheckAt: new Date(now + 60000),
-    } }, { upsert: true, returnDocument: 'after' }
-  );
+  const intent = await mongoose.connection.transaction(async session => {
+    // Serialize intent creation with checkout and with any replacement of this screening.
+    const showtime = await Showtime.findById(ticket.showtimeId).session(session).lean();
+    if (!showtime || !(await roomAllowsSale(showtime, session))) {
+      throw Object.assign(new InventoryConflict('Phòng không mở bán.'), { code: 'SHOWTIME_CLOSED' });
+    }
+    const locked = await Showtime.updateOne({
+      _id: ticket.showtimeId, movieId: ticket.movieId, roomId: ticket.roomId,
+      startTime: { $gt: new Date() }, cancelledAt: null,
+      lifecycleStatus: { $ne: 'CANCELLED' }, isLocked: { $ne: true },
+    }, { $inc: { bookingRevision: 1 } }, { session });
+    if (!locked.matchedCount) throw Object.assign(new InventoryConflict('Suất chiếu không còn mở bán.'), { code: 'SHOWTIME_CLOSED' });
+    return PaymentIntent.findOneAndUpdate(
+      { userId, requestKey: key },
+      { $setOnInsert: {
+        reference: reference(), userId, requestKey: key, signature, ticket, seatNumbers,
+        merchant: process.env.VNP_TMN_CODE, amount: ticket.totalAmount, gatewayDate: gatewayDate(now),
+        expiresAt: new Date(now + 15 * 60000), nextCheckAt: new Date(now + 60000),
+      } }, { upsert: true, returnDocument: 'after', session }
+    );
+  });
   return pendingPaymentResponse(intent, signature, ip);
 }
 

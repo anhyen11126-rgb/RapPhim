@@ -105,9 +105,10 @@ export const parseDateFilter = (
   timeRange = 'this_month', customStart = null, customEnd = null, month = null, year = null
 ) => {
   let now = new Date();
+  let quarter;
   if (timeRange && typeof timeRange === 'object') {
     const options = timeRange;
-    ({ timeRange = 'this_month', customStart, customEnd, month, year } = options);
+    ({ timeRange = 'this_month', customStart, customEnd, month, year, quarter } = options);
     now = options.now ?? now;
   }
   const vn = getVietnamParts(now);
@@ -143,6 +144,16 @@ export const parseDateFilter = (
       }
       label = `${formatVietnamDateKey(start)} – ${formatVietnamDateKey(new Date(+until - 1))}`;
       break;
+    case 'by_quarter': {
+      const selectedQuarter = calendarNumber(quarter, Math.ceil(vn.month / 3), 1, 4);
+      const firstMonth = selectedQuarter * 3 - 2;
+      start = makeVietnamDate(selectedYear, firstMonth);
+      until = makeVietnamDate(selectedYear, firstMonth + 3);
+      prevStart = makeVietnamDate(selectedYear, firstMonth - 3);
+      label = `Quý ${selectedQuarter}/${selectedYear}`;
+      prevLabel = selectedQuarter === 1 ? `Quý 4/${selectedYear - 1}` : `Quý ${selectedQuarter - 1}/${selectedYear}`;
+      break;
+    }
     case 'this_year':
     case 'by_year':
       start = makeVietnamDate(selectedYear, 1);

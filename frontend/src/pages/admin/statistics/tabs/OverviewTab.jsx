@@ -1,8 +1,15 @@
 import React from 'react';
+import { ChartNoAxesCombined, Receipt, Wallet } from 'lucide-react';
 import StatisticCard from '../components/StatisticCard';
 import RevenueChart from '../components/RevenueChart';
 import OccupancyChart from '../components/OccupancyChart';
 import { formatExactCurrency, formatNumber, formatPercent } from '../utils/statisticsFormatter';
+
+const formatGrowthComparison = (comparison) => {
+  const growth = comparison?.growth;
+  if (growth != null) return (growth > 0 ? '+' : '') + growth + '%';
+  return comparison?.previous === 0 ? 'Kỳ trước bằng 0' : 'Chưa đủ dữ liệu';
+};
 
 const ROOM_TYPE_COLORS = {
   'IMAX Laser': {
@@ -37,7 +44,30 @@ const getShortRoomTypeLabel = (roomType = '') => {
   return roomType;
 };
 
+function FinanceCard({ title, amount, missingLabel, detail, icon: Icon, accent, valueColor, loading }) {
+  return (
+    <article aria-busy={loading}
+      className={`flex min-h-40 min-w-0 flex-col gap-4 rounded-2xl border bg-gradient-to-br p-4 shadow-lg sm:p-5 lg:min-h-44 lg:p-6 ${accent}`}>
+      <div className="flex items-center gap-3">
+        <span className="rounded-xl border border-white/10 bg-white/5 p-2 text-slate-200">
+          <Icon aria-hidden="true" className="h-5 w-5" />
+        </span>
+        <h3 className="text-sm font-semibold text-slate-200">{title}</h3>
+      </div>
+      {loading ? (
+        <span className="h-9 w-3/4 animate-pulse rounded-lg bg-white/10" aria-hidden="true" />
+      ) : (
+        <p className={`break-words font-black leading-tight tracking-tight tabular-nums ${amount == null ? 'text-xl lg:text-2xl' : 'text-2xl lg:text-4xl'} ${valueColor}`}>
+          {amount == null ? missingLabel : formatExactCurrency(amount)}
+        </p>
+      )}
+      {!loading && detail && <p className="mt-auto text-xs leading-relaxed text-slate-400">{detail}</p>}
+    </article>
+  );
+}
+
 const OverviewTab = ({
+  financeMode,
   data,
   loading,
   error,
@@ -85,7 +115,8 @@ const OverviewTab = ({
     [slot.showtimesCount, slot.sellableSeats, slot.tickets, slot.bookings, slot.revenue].some(Boolean)
   );
   const upcomingShowtimes = data?.upcomingShowtimes || [];
-  const revenueSplit = data?.revenueSplitByPaymentStatus || {};
+  const planned = financeMode === 'SIMULATED';
+  const expenseLabel = planned ? 'Chi phí dự kiến' : 'Chi phí thực tế';
 
   const physicalRoomsCount = cinemaCapacity.physicalRoomsCount ?? occupancy.roomCount ?? 0;
   const totalPhysicalSeats = cinemaCapacity.totalPhysicalSeats ?? occupancy.totalPhysicalSeats ?? 0;
@@ -112,179 +143,147 @@ const OverviewTab = ({
 
   return (
     <div className="space-y-6">
-      {/* Thanh trạng thái đối soát giao dịch SIMULATED / VERIFIED & cấu hình 9 phòng vật lý */}
-      {!loading && data && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-700/80 bg-[var(--bg-secondary)]/90 px-4 py-3 text-xs text-slate-300 shadow">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="font-bold text-cyan-300">
-              Cấu hình rạp chuẩn: {physicalRoomsCount} phòng chiếu vật lý • {formatNumber(totalPhysicalSeats)} ghế vật lý
-            </span>
-            <span className="text-slate-600">|</span>
-            <span>
-              Kỳ báo cáo: <strong className="text-white">{data.timeRangeLabel}</strong>
-            </span>
-            {cinemaCapacity.missingSeatShowtimesCount > 0 && (
-              <span className="px-2 py-0.5 rounded-full bg-amber-950/80 border border-amber-500/40 text-amber-300 font-semibold">
-                Cảnh báo: {cinemaCapacity.missingSeatShowtimesCount} suất thiếu dữ liệu ShowtimeSeat
+      <section aria-label="KPI tài chính" className="grid gap-4 sm:grid-cols-3">
+        <FinanceCard
+          title="Tổng doanh thu"
+          amount={kpis.netRevenue?.value}
+          missingLabel="Chưa có dữ liệu"
+          detail={planned ? 'Doanh thu mô phỏng (SIMULATED)' : 'Doanh thu đã xác minh (VERIFIED)'}
+          icon={Wallet}
+          accent="border-cyan-500/25 from-cyan-500/[0.12] via-[var(--bg-secondary)] to-[var(--bg-secondary)]"
+          valueColor="text-cyan-200"
+          loading={loading}
+        />
+        <FinanceCard
+          title="Tổng chi phí"
+          amount={kpis.totalExpenses?.hasExpenseData ? kpis.totalExpenses.value : null}
+          missingLabel="Chưa ghi nhận"
+          detail={expenseLabel}
+          icon={Receipt}
+          accent="border-fuchsia-500/25 from-fuchsia-500/10 via-[var(--bg-secondary)] to-[var(--bg-secondary)]"
+          valueColor="text-fuchsia-200"
+          loading={loading}
+        />
+        <FinanceCard
+          title="Lợi nhuận tạm tính"
+          amount={kpis.profit?.value}
+          missingLabel="Chưa xác định"
+          detail={planned ? 'Doanh thu mô phỏng trừ chi phí dự kiến' : 'Doanh thu đã xác minh trừ chi phí thực tế'}
+          icon={ChartNoAxesCombined}
+          accent="border-violet-500/30 from-violet-500/[0.14] via-[var(--bg-secondary)] to-[var(--bg-secondary)]"
+          valueColor={profitValueColor}
+          loading={loading}
+        />
+      </section>
+
+      <section aria-labelledby="overview-operations" className="space-y-4">
+        <h2 id="overview-operations" className="text-sm font-bold text-slate-200">Chỉ số vận hành</h2>
+
+        {/* Thanh trạng thái đối soát giao dịch SIMULATED / VERIFIED & cấu hình 9 phòng vật lý */}
+        {!loading && data && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-700/80 bg-[var(--bg-secondary)]/90 px-4 py-3 text-xs text-slate-300 shadow">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="font-bold text-cyan-300">
+                Cấu hình rạp chuẩn: {physicalRoomsCount} phòng chiếu vật lý • {formatNumber(totalPhysicalSeats)} ghế vật lý
               </span>
+              <span className="text-slate-600">|</span>
+              <span>
+                Kỳ báo cáo: <strong className="text-white">{data.timeRangeLabel}</strong>
+              </span>
+              {cinemaCapacity.missingSeatShowtimesCount > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-amber-950/80 border border-amber-500/40 text-amber-300 font-semibold">
+                  Cảnh báo: {cinemaCapacity.missingSeatShowtimesCount} suất thiếu dữ liệu ShowtimeSeat
+                </span>
+              )}
+            </div>
+            {data.paymentCounts && (
+              <div className="flex flex-wrap items-center gap-3 text-slate-400">
+                <span>
+                  {planned ? 'Mô phỏng (SIMULATED)' : 'Đã xác minh (VERIFIED)'}:{' '}
+                  <strong className={planned ? 'text-purple-300' : 'text-emerald-400'}>
+                    {data.paymentCounts[financeMode] ?? 0} đơn
+                  </strong>
+                </span>
+              </div>
             )}
           </div>
-          {data.paymentCounts && (
-            <div className="flex flex-wrap items-center gap-3 text-slate-400">
-              <span>
-                Đã xác minh (VERIFIED):{' '}
-                <strong className="text-emerald-400">
-                  {data.paymentCounts.VERIFIED ?? 0} đơn ({revenueSplit.verifiedRevenueFormatted || '0 ₫'})
-                </strong>
-              </span>
-              <span>·</span>
-              <span>
-                Mô phỏng (SIMULATED):{' '}
-                <strong className="text-purple-300">
-                  {data.paymentCounts.SIMULATED ?? 0} đơn ({revenueSplit.simulatedRevenueFormatted || kpis.netRevenue?.exactFormatted || '0 ₫'})
-                </strong>
-              </span>
-            </div>
-          )}
+        )}
+
+        {/* Cảnh báo nghiệp vụ nếu kỳ báo cáo có > 3 bộ phim phát sinh lịch chiếu */}
+        {!loading && data?.schedulePolicyWarning && (
+          <div className="rounded-2xl border border-amber-500/30 bg-amber-950/25 px-4 py-3 text-xs text-amber-200 flex items-center justify-between">
+            <span>⚠️ {data.schedulePolicyWarning}</span>
+          </div>
+        )}
+
+        {/* Trạng thái Empty khi kỳ được chọn hoàn toàn chưa có dữ liệu */}
+        {!loading && data && !data.hasActivityInPeriod && (
+          <div className="rounded-2xl border border-amber-500/30 bg-amber-950/20 px-4 py-3 text-xs text-amber-200 flex items-center justify-between">
+            <span>
+              ℹ️ Chưa có dữ liệu giao dịch hoặc suất chiếu trong kỳ <strong>{data.timeRangeLabel}</strong>.
+            </span>
+          </div>
+        )}
+
+        <div className="grid gap-4 sm:grid-cols-3">
+          {/* Vé Hợp Lệ Đã Bán */}
+          <StatisticCard
+            title="Vé giao dịch hợp lệ"
+            value={`${formatNumber(data?.crossPeriodReconciliation?.transactionTicketsSoldInPeriod ?? 0)} vé`}
+            exactValue={
+              kpis.validTicketsSold
+                ? `${formatNumber(kpis.validTicketsSold.successfulOrders || 0)} đơn hợp lệ`
+                : ''
+            }
+            growth={kpis.validTicketsSold?.growth}
+            subtitle={kpis.validTicketsSold?.subtitle}
+            showGrowthNA={kpis.validTicketsSold?.growth === null && !kpis.validTicketsSold?.subtitle}
+            tooltip={kpis.validTicketsSold?.tooltip}
+            loading={loading}
+            icon="🎟️"
+            iconBg="bg-cyan-500/10 text-cyan-400"
+          />
+
+          {/* Phim Có Lịch Chiếu */}
+          <StatisticCard
+            title={kpis.distinctMovies?.title || 'Phim có lịch chiếu'}
+            value={kpis.distinctMovies?.formatted || '0 phim'}
+            exactValue={
+              kpis.distinctMovies
+                ? `${kpis.distinctMovies.screenedMoviesCount || 0} phim đã/đang chiếu trong kỳ`
+                : ''
+            }
+            subtitle="Tính từ suất chiếu thực tế"
+            tooltip={kpis.distinctMovies?.tooltip}
+            loading={loading}
+            icon="🎬"
+            iconBg="bg-purple-500/10 text-purple-400"
+          />
+
+          {/* Suất Chiếu Hoạt Động */}
+          <StatisticCard
+            title={kpis.totalShowtimes?.title || 'Suất chiếu hoạt động'}
+            value={kpis.totalShowtimes?.formatted || '0 suất'}
+            exactValue={
+              kpis.totalShowtimes
+                ? `Sắp chiếu: ${kpis.totalShowtimes.upcomingCount} • Đang chiếu: ${kpis.totalShowtimes.nowShowingCount} • Đang dọn: ${kpis.totalShowtimes.cleaningCount} • Hoàn thành: ${kpis.totalShowtimes.completedCount} • Hủy: ${kpis.totalShowtimes.cancelledCount}`
+                : ''
+            }
+            growth={kpis.totalShowtimes?.growth}
+            subtitle={
+              kpis.totalShowtimes?.cancelledCount > 0
+                ? `Đã loại trừ ${kpis.totalShowtimes.cancelledCount} suất hủy`
+                : kpis.totalShowtimes?.subtitle
+            }
+            showGrowthNA={kpis.totalShowtimes?.growth === null && !kpis.totalShowtimes?.subtitle}
+            tooltip={kpis.totalShowtimes?.tooltip}
+            loading={loading}
+            icon="⏱️"
+            iconBg="bg-amber-500/10 text-amber-400"
+          />
+
         </div>
-      )}
-
-      {/* Cảnh báo nghiệp vụ nếu kỳ báo cáo có > 3 bộ phim phát sinh lịch chiếu */}
-      {!loading && data?.schedulePolicyWarning && (
-        <div className="rounded-2xl border border-amber-500/30 bg-amber-950/25 px-4 py-3 text-xs text-amber-200 flex items-center justify-between">
-          <span>⚠️ {data.schedulePolicyWarning}</span>
-        </div>
-      )}
-
-      {/* Trạng thái Empty khi kỳ được chọn hoàn toàn chưa có dữ liệu */}
-      {!loading && data && !data.hasActivityInPeriod && (
-        <div className="rounded-2xl border border-amber-500/30 bg-amber-950/20 px-4 py-3 text-xs text-amber-200 flex items-center justify-between">
-          <span>
-            ℹ️ Chưa có dữ liệu giao dịch hoặc suất chiếu trong kỳ <strong>{data.timeRangeLabel}</strong>.
-          </span>
-        </div>
-      )}
-
-      {/* 1. DÃY 6 KPI CARDS CHỦ CHỐT */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
-        {/* KPI 1: Doanh Thu Thuần */}
-        <StatisticCard
-          title={kpis.netRevenue?.title || 'Doanh thu thuần'}
-          value={kpis.netRevenue?.formatted || '0 ₫'}
-          valueTitle={kpis.netRevenue?.value == null ? undefined : formatExactCurrency(kpis.netRevenue.value)}
-          exactValue={
-            kpis.netRevenue?.value != null
-              ? `Vé: ${kpis.netRevenue?.ticketRevenueFormatted || '0 ₫'} | Combo: ${kpis.netRevenue?.concessionRevenueFormatted || '0 ₫'}`
-              : ''
-          }
-          growth={kpis.netRevenue?.growth}
-          subtitle={kpis.netRevenue?.subtitle}
-          showGrowthNA={kpis.netRevenue?.growth === null && !kpis.netRevenue?.subtitle}
-          tooltip={kpis.netRevenue?.tooltip}
-          loading={loading}
-          icon="💳"
-          iconBg="bg-emerald-500/10 text-emerald-400"
-        />
-
-        {/* KPI 2: Vé Hợp Lệ Đã Bán */}
-        <StatisticCard
-          title="Vé giao dịch hợp lệ"
-          value={`${formatNumber(data?.crossPeriodReconciliation?.transactionTicketsSoldInPeriod ?? 0)} vé`}
-          exactValue={
-            kpis.validTicketsSold
-              ? `${formatNumber(kpis.validTicketsSold.successfulOrders || 0)} đơn hợp lệ`
-              : ''
-          }
-          growth={kpis.validTicketsSold?.growth}
-          subtitle={kpis.validTicketsSold?.subtitle}
-          showGrowthNA={kpis.validTicketsSold?.growth === null && !kpis.validTicketsSold?.subtitle}
-          tooltip={kpis.validTicketsSold?.tooltip}
-          loading={loading}
-          icon="🎟️"
-          iconBg="bg-cyan-500/10 text-cyan-400"
-        />
-
-        {/* KPI 3: Phim Có Lịch Chiếu */}
-        <StatisticCard
-          title={kpis.distinctMovies?.title || 'Phim có lịch chiếu'}
-          value={kpis.distinctMovies?.formatted || '0 phim'}
-          exactValue={
-            kpis.distinctMovies
-              ? `${kpis.distinctMovies.screenedMoviesCount || 0} phim đã/đang chiếu trong kỳ`
-              : ''
-          }
-          subtitle="Tính từ suất chiếu thực tế"
-          tooltip={kpis.distinctMovies?.tooltip}
-          loading={loading}
-          icon="🎬"
-          iconBg="bg-purple-500/10 text-purple-400"
-        />
-
-        {/* KPI 4: Suất Chiếu Hoạt Động */}
-        <StatisticCard
-          title={kpis.totalShowtimes?.title || 'Suất chiếu hoạt động'}
-          value={kpis.totalShowtimes?.formatted || '0 suất'}
-          exactValue={
-            kpis.totalShowtimes
-              ? `Sắp chiếu: ${kpis.totalShowtimes.upcomingCount} • Đang chiếu: ${kpis.totalShowtimes.nowShowingCount} • Đang dọn: ${kpis.totalShowtimes.cleaningCount} • Hoàn thành: ${kpis.totalShowtimes.completedCount} • Hủy: ${kpis.totalShowtimes.cancelledCount}`
-              : ''
-          }
-          growth={kpis.totalShowtimes?.growth}
-          subtitle={
-            kpis.totalShowtimes?.cancelledCount > 0
-              ? `Đã loại trừ ${kpis.totalShowtimes.cancelledCount} suất hủy`
-              : kpis.totalShowtimes?.subtitle
-          }
-          showGrowthNA={kpis.totalShowtimes?.growth === null && !kpis.totalShowtimes?.subtitle}
-          tooltip={kpis.totalShowtimes?.tooltip}
-          loading={loading}
-          icon="⏱️"
-          iconBg="bg-amber-500/10 text-amber-400"
-        />
-
-        {/* KPI 5: Tổng Chi Phí */}
-        <StatisticCard
-          title={kpis.totalExpenses?.title || 'Tổng chi phí'}
-          value={kpis.totalExpenses?.hasExpenseData ? kpis.totalExpenses.formatted : 'Chưa ghi nhận'}
-          valueTitle={kpis.totalExpenses?.value == null ? undefined : formatExactCurrency(kpis.totalExpenses.value)}
-          exactValue={
-            kpis.totalExpenses?.hasExpenseData
-              ? `${kpis.totalExpenses.expenseRecordsCount} chứng từ (${kpis.totalExpenses.exactFormatted})`
-              : 'Chưa ghi nhận chi phí trong kỳ'
-          }
-          growth={kpis.totalExpenses?.growth}
-          subtitle={!kpis.totalExpenses?.hasExpenseData ? 'Bấm Tab Doanh thu & Chi phí để nhập' : undefined}
-          tooltip={kpis.totalExpenses?.tooltip}
-          loading={loading}
-          icon="📉"
-          iconBg="bg-rose-500/10 text-rose-400"
-        />
-
-        {/* KPI 6: Lợi Nhuận Rạp */}
-        <StatisticCard
-          title={'Lợi nhuận theo chi phí đã ghi nhận'}
-          value={kpis.profit?.formatted || 'Chưa đủ dữ liệu'}
-          valueTitle={kpis.profit?.value == null ? undefined : formatExactCurrency(kpis.profit.value)}
-          exactValue={kpis.profit?.exactFormatted || ''}
-          growth={kpis.profit?.growth}
-          valueColor={profitValueColor}
-          subtitle={
-            data?.profitKnown && kpis.profit?.margin != null
-              ? `${kpis.profit.statusLabel} • Biên LN: ${kpis.profit.margin}%`
-              : kpis.profit?.statusLabel || 'Chưa đủ dữ liệu tính lợi nhuận'
-          }
-          tooltip={kpis.profit?.tooltip}
-          loading={loading}
-          icon={kpis.profit?.status === 'LOSS' ? '⚠️' : '💰'}
-          iconBg={
-            kpis.profit?.status === 'LOSS'
-              ? 'bg-rose-500/10 text-rose-400'
-              : !data?.profitKnown
-                ? 'bg-amber-500/10 text-amber-400'
-                : 'bg-emerald-500/10 text-emerald-400'
-          }
-        />
-      </div>
+      </section>
 
       {/* 1.2 DÃY CHỈ SỐ BỔ SUNG THÁNG & SO SÁNH THÁNG TRƯỚC */}
       {!loading && data && (
@@ -347,12 +346,12 @@ const OverviewTab = ({
               ) : (
                 <>
                   <strong className="text-xs sm:text-sm font-bold text-slate-200 mt-0.5 block">
-                    DT: {mom.revenue?.growth != null ? `${mom.revenue.growth > 0 ? '+' : ''}${mom.revenue.growth}%` : 'N/A'} • Vé:{' '}
-                    {mom.tickets?.growth != null ? `${mom.tickets.growth > 0 ? '+' : ''}${mom.tickets.growth}%` : 'N/A'}
+                    DT: {formatGrowthComparison(mom.revenue)} • Vé:{' '}
+                    {formatGrowthComparison(mom.tickets)}
                   </strong>
                   <span className="text-[10px] text-slate-500">
-                    Suất: {mom.showtimes?.growth != null ? `${mom.showtimes.growth > 0 ? '+' : ''}${mom.showtimes.growth}%` : 'N/A'} • Lấp đầy:{' '}
-                    {mom.occupancyRate?.growth != null ? `${mom.occupancyRate.growth > 0 ? '+' : ''}${mom.occupancyRate.growth}%` : 'N/A'}
+                    Suất: {formatGrowthComparison(mom.showtimes)} • Lấp đầy:{' '}
+                    {formatGrowthComparison(mom.occupancyRate)}
                   </span>
                 </>
               )}
@@ -386,15 +385,11 @@ const OverviewTab = ({
             </span>
           </div>
 
-          <p className="text-xs text-slate-300 flex flex-wrap gap-x-3 gap-y-1">
-            <span>Xác minh: {formatExactCurrency(data?.revenueSplitByPaymentStatus?.verifiedRevenue)}</span>
-            <span>Mô phỏng: {formatExactCurrency(data?.revenueSplitByPaymentStatus?.simulatedRevenue)}</span>
-            <span>Tổng hợp lệ: {formatExactCurrency(kpis.netRevenue?.value)}</span>
-          </p>
           {kpis.netRevenue?.revenueSplitWarning && <p role="status" className="text-xs text-amber-300">
             Chưa phân loại {formatExactCurrency(kpis.netRevenue.unclassifiedRevenue)} do thiếu chi tiết giá giao dịch.
           </p>}
-          <RevenueChart data={data?.revenueChartData || []} loading={loading} showExpenseOverlay={true} />
+          <RevenueChart data={data?.revenueChartData || []} loading={loading} showExpenseOverlay
+            financeMode={financeMode} expenseLabel={expenseLabel} />
         </div>
 
         {/* Cột phải (5 cols): Tỷ lệ bán vé trung bình & công suất phòng chiếu */}
