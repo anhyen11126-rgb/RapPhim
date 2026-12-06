@@ -18,6 +18,43 @@ const roomNumber = room => room.roomNumber ?? room.name.match(/\d+/)?.[0] ?? roo
 const title = slot => slot.movieId?.title || slot.movie?.title || slot.movieTitle || 'Phim';
 const physicalRoomId = slot => id(slot?.roomId) || String(slot?.roomId || '');
 
+const dayKey = value => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date(value));
+const future = slot => !slot.cancelledAt && slot.lifecycleStatus !== 'CANCELLED' && +new Date(slot.startTime) > Date.now();
+const headers = ['Chọn phòng và suất cần chuyển', 'Chọn phòng thay thế', 'Kiểm tra và xác nhận'];
+
+function TransferCalendar({ month, setMonth, scheduled, start, end, onDay, pending }) {
+  const first = new Date(month + '-01T00:00:00Z');
+  const shift = offset => {
+    const next = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + offset, 1));
+    setMonth(next.toISOString().slice(0, 7));
+  };
+  const blanks = (first.getUTCDay() + 6) % 7;
+  const length = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  return <section aria-label="Lịch suất chiếu" className="rounded-xl bg-slate-950/60 p-3">
+    <div className="mb-2 flex items-center justify-between">
+      <button type="button" className={button} aria-label="Tháng trước" onClick={() => shift(-1)}>‹</button>
+      <h4 className="text-sm font-semibold text-cyan-100">Tháng {month.slice(5)}/{month.slice(0, 4)}</h4>
+      <button type="button" className={button} aria-label="Tháng sau" onClick={() => shift(1)}>›</button>
+    </div>
+    <div className="grid grid-cols-7 gap-1 text-center text-xs">
+      {['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map(label => <span key={label} className="py-1 text-slate-400">{label}</span>)}
+      {Array.from({ length: blanks }, (_, index) => <span key={'blank' + index} />)}
+      {Array.from({ length }, (_, index) => {
+        const day = month + '-' + String(index + 1).padStart(2, '0');
+        const count = scheduled.get(day) || 0;
+        const marked = day === start || day === end;
+        return <button key={day} type="button" aria-label={day + (count ? ' · ' + count + ' suất' : '')}
+          aria-pressed={marked} disabled={pending || day < dayKey(new Date())} onClick={() => onDay(day)}
+          className={'min-h-8 rounded disabled:text-slate-600 ' + (marked ? 'bg-cyan-700 text-white' :
+            start && end && day > start && day < end ? 'bg-cyan-950 text-cyan-100' :
+              count ? 'bg-indigo-900 text-cyan-200 hover:bg-indigo-700' : 'hover:bg-slate-800')}>
+          {index + 1}{count > 0 && <span aria-hidden="true" className="ml-0.5 text-cyan-300">•</span>}
+        </button>;
+      })}
+    </div>
+  </section>;
+}
+
 function TransferShowtimePicker({ slots, rooms, selected, disabled, onSelect }) {
   const [film, setFilm] = useState(() => selected ? movieId(selected) : '');
   const films = new Map(slots.map(slot => [movieId(slot), title(slot)]));
@@ -74,10 +111,19 @@ function TransferShowtimePicker({ slots, rooms, selected, disabled, onSelect }) 
   </section>;
 }
 
-export default function ShowtimeRoomTransferPanel({ cinemaId, showtimes, rooms, maintenanceRoomId, initialShowtimeId, onClose, onScheduleChanged }) {
+export default function ShowtimeRoomTransferPanel({ cinemaId, showtimes, rooms, maintenanceRoomId, initialShowtimeId, viewDate, onClose, onScheduleChanged }) {
   const dialog = useRef(null);
   const [form, setForm] = useState(() => maintenanceRoomId ? { ...initial, mode: 'FUTURE', fromRoomId: maintenanceRoomId, maintenanceOnly: true,
     reason: rooms.find(room => id(room) === maintenanceRoomId)?.maintenance?.reason || 'Bảo trì phòng chiếu' } : { ...initial, showtimeId: initialShowtimeId || '' });
+  const initialSlot = showtimes.find(slot => id(slot) === initialShowtimeId);
+  const enteredWithSource = Boolean(maintenanceRoomId || initialSlot);
+  const [step, setStep] = useState(enteredWithSource ? 2 : 1);
+  const [calendarDay, setCalendarDay] = useState(() => initialSlot ? dayKey(initialSlot.startTime) : viewDate || dayKey(new Date()));
+  const [month, setMonth] = useState(calendarDay.slice(0, 7));
+  const [monthSlots, setMonthSlots] = useState([]);
+  const [slotLoading, setSlotLoading] = useState(false);
+  const [slotError, setSlotError] = useState('');
+  const [showHistory, setShowHistory] = useState(false);
   const [options, setOptions] = useState(null);
   const [checking, setChecking] = useState(false);
   const [optionsError, setOptionsError] = useState('');
@@ -107,19 +153,35 @@ export default function ShowtimeRoomTransferPanel({ cinemaId, showtimes, rooms, 
     catch (err) { setError(err.response?.data?.message || 'Không thực hiện được điều chuyển.'); }
     finally { setPending(false); }
   };
-  const selected = showtimes.find(slot => id(slot) === form.showtimeId);
+  const selected = [...showtimes, ...monthSlots].find(slot => id(slot) === form.showtimeId);
   const roomId = form.mode === 'SINGLE'
-    ? physicalRoomId(selected) : form.fromRoomId;
+    ? physicalRoomId(selected) || form.fromRoomId : form.fromRoomId;
   const scopedRooms = rooms.filter(room => !room.cinemaId || String(room.cinemaId._id || room.cinemaId) === String(cinemaId));
   const source = scopedRooms.find(room => id(room) === roomId);
   const targetRooms = scopedRooms.filter(room => id(room) !== roomId)
     .sort((a, b) => Number(b.roomType === source?.roomType) - Number(a.roomType === source?.roomType));
   const { mode, showtimeId, fromRoomId, startDate, endDate, maintenanceOnly } = form;
   useEffect(() => {
+    setMonthSlots([]);
+    setSlotError('');
+    setSlotLoading(false);
+    if (!roomId || step !== 1 || mode === 'FUTURE') return;
+    const controller = new AbortController();
+    const first = new Date(month + '-01T00:00:00Z');
+    const from = new Date(+first - 86400000).toISOString().slice(0, 10);
+    const to = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
+    setSlotLoading(true);
+    api.get('/admin/showtimes', { params: { roomId, cinemaId, startDate: from, endDate: to }, signal: controller.signal })
+      .then(({ data }) => { if (!controller.signal.aborted) setMonthSlots(data.filter(slot => future(slot) && dayKey(slot.startTime).startsWith(month))); })
+      .catch(() => { if (!controller.signal.aborted) setSlotError('Không tải được lịch của phòng.'); })
+      .finally(() => { if (!controller.signal.aborted) setSlotLoading(false); });
+    return () => controller.abort();
+  }, [month, roomId, cinemaId, mode, step === 1]);
+  useEffect(() => {
     setOptions(null);
     setOptionsError('');
     setChecking(false);
-    if (!roomId || (mode === 'RANGE' && (!startDate || !endDate || endDate < startDate))) return;
+    if (!roomId || (mode === 'SINGLE' && !showtimeId) || (mode === 'RANGE' && (!startDate || !endDate || endDate < startDate))) return;
     const controller = new AbortController();
     setChecking(true);
     api.post(endpoint + '/options', { mode, showtimeId, fromRoomId, startDate, endDate, maintenanceOnly }, { signal: controller.signal })
@@ -131,15 +193,36 @@ export default function ShowtimeRoomTransferPanel({ cinemaId, showtimes, rooms, 
   const optionById = new Map((options || []).map(option => [String(option.roomId), option]));
   const selectedOption = optionById.get(form.toRoomId);
   const selectable = option => option?.status === 'AVAILABLE' && !option.blockers.length && option.move.length > 0;
-  const available = showtimes.filter(slot => !slot.cancelledAt && slot.lifecycleStatus !== 'CANCELLED'
-    && +new Date(slot.startTime) > Date.now() && scopedRooms.some(room => id(room) === physicalRoomId(slot)));
+  const sourceSlots = new Map([...showtimes.filter(future), ...monthSlots]
+    .filter(slot => physicalRoomId(slot) === roomId).map(slot => [id(slot), slot]));
+  const scheduled = new Map();
+  for (const slot of sourceSlots.values()) {
+    const day = dayKey(slot.startTime);
+    scheduled.set(day, (scheduled.get(day) || 0) + 1);
+  }
+  const available = [...sourceSlots.values()].filter(slot => dayKey(slot.startTime) === calendarDay);
+  const sample = options?.[0];
+  const total = sample ? sample.move.length + sample.blockers.length : null;
+  const chooseDay = day => {
+    if (mode === 'SINGLE') {
+      setCalendarDay(day);
+      change({ showtimeId: '', fromRoomId: roomId, toRoomId: '' });
+    } else {
+      change(!startDate || endDate || day < startDate
+        ? { startDate: day, endDate: '', toRoomId: '' }
+        : { endDate: day, toRoomId: '' });
+    }
+  };
   const ready = !pending && !checking && selectable(selectedOption)
     && (!selectedOption.differentType || form.allowDifferentType);
   const roomGroups = roomTypes.map(type => ({
     type, rooms: targetRooms.filter(room => room.roomType === type && optionById.has(id(room))),
   })).filter(group => group.rooms.length);
-  const primary = roomGroups.filter(group => group.rooms.some(room => !optionById.get(id(room)).differentType));
-  const alternatives = roomGroups.filter(group => !primary.includes(group));
+  const filterGroups = predicate => roomGroups.map(group => ({ ...group, rooms: group.rooms.filter(room => predicate(optionById.get(id(room)))) }))
+    .filter(group => group.rooms.length);
+  const primary = filterGroups(option => !option.differentType && selectable(option));
+  const blocked = filterGroups(option => !selectable(option));
+  const alternatives = filterGroups(option => option.differentType && selectable(option));
   const statuses = {
     AVAILABLE: ['Khả dụng', 'bg-emerald-400/10 text-emerald-200'],
     CONFLICT: ['Trùng lịch', 'bg-amber-400/10 text-amber-200'],
@@ -180,97 +263,115 @@ export default function ShowtimeRoomTransferPanel({ cinemaId, showtimes, rooms, 
   return <dialog ref={dialog} aria-labelledby="room-transfer-title"
     onCancel={event => { event.preventDefault(); if (!pending) onClose(); }}
     className="fixed inset-0 m-auto w-[min(60rem,calc(100vw-1rem))] max-h-none max-w-none overflow-hidden rounded-2xl p-0 border border-cyan-300/30 bg-slate-950 text-slate-100 shadow-2xl backdrop:bg-slate-950/75">
-    <form className="flex max-h-[calc(100dvh-1rem-2px)] flex-col bg-gradient-to-br from-slate-900 via-[#11152d] to-indigo-950"
-      onSubmit={event => {
-        event.preventDefault();
-        if (ready) execute(async () => {
-          setImpact(null);
-          setImpact((await api.post(endpoint + '/preview', form)).data);
-        });
-      }}>
-      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-4 py-3 sm:px-6">
-        <h2 id="room-transfer-title" className="flex items-center gap-2 text-base font-semibold text-cyan-50 sm:text-lg">
-          <ArrowRightLeft size={18} className="text-cyan-300" /> Điều chuyển phòng chiếu
-        </h2>
-        <button type="button" className="rounded-lg p-2 text-slate-300 hover:bg-white/10" aria-label="Đóng điều chuyển" disabled={pending} onClick={onClose}><X size={18} /></button>
+    <div className="flex max-h-[calc(100dvh-1rem-2px)] flex-col bg-gradient-to-br from-slate-900 via-[#11152d] to-indigo-950">
+      <header className="shrink-0 border-b border-white/10 px-4 py-3 sm:px-6">
+        <div className="flex items-center justify-between gap-2">
+          <h2 id="room-transfer-title" className="flex items-center gap-2 font-semibold text-cyan-50">
+            <ArrowRightLeft size={18} className="text-cyan-300" /> Điều chuyển phòng chiếu
+          </h2>
+          <div className="flex items-center gap-2">
+            <button type="button" className="rounded px-2 py-1 text-xs text-cyan-200 hover:bg-white/10" aria-pressed={showHistory}
+              onClick={() => setShowHistory(!showHistory)}>{showHistory ? 'Về điều chuyển' : 'Lịch sử'}</button>
+            <button type="button" className="rounded-lg p-2 hover:bg-white/10" aria-label="Đóng điều chuyển" disabled={pending} onClick={onClose}><X size={18} /></button>
+          </div>
+        </div>
+        {!showHistory && <p className="mt-2 text-sm text-slate-200"><span className="mr-2 font-mono text-cyan-300">{step}/3</span>{headers[step - 1]}</p>}
       </header>
-      <div className="min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5">
-        {error && <p role="alert" className="mb-3 text-sm text-rose-200">{error}</p>}
-        {feedback && <p role="status" className="mb-3 text-sm text-cyan-200">{feedback}</p>}
-        <div className="grid gap-5 md:grid-cols-2">
-          <section className="min-w-0 space-y-3" aria-labelledby="transfer-source-heading">
-            <h3 id="transfer-source-heading" className="text-sm font-semibold text-cyan-100">Suất chiếu nguồn</h3>
-            {maintenanceOnly && <p className="text-xs text-amber-200">Chỉ kiểm tra các suất tương lai nằm trong thời gian bảo trì của phòng nguồn.</p>}
-            <label className="block text-xs">Phạm vi<select aria-label="Phạm vi điều chuyển" className={field} value={mode} disabled={pending}
-              onChange={event => change({ mode: event.target.value, toRoomId: '', allowDifferentType: false })}>
-              <option value="SINGLE">Một suất của ngày đang xem</option><option value="RANGE">Theo khoảng ngày</option>
-              <option value="FUTURE">Toàn bộ suất tương lai của phòng</option>
-            </select></label>
-            {mode === 'SINGLE' ? <TransferShowtimePicker slots={available} rooms={scopedRooms} selected={selected} disabled={pending}
-              onSelect={showtimeId => change({ showtimeId, toRoomId: '', allowDifferentType: false })} /> :
-              <label className="block text-xs">Phòng nguồn
-                <select aria-label="Phòng nguồn" required className={field} disabled={pending} value={form.fromRoomId}
-                  onChange={event => change({ fromRoomId: event.target.value, toRoomId: '', allowDifferentType: false })}>
-                  <option value="">Chọn phòng</option>{scopedRooms.map(room => <option key={id(room)} value={id(room)}>{room.name}</option>)}
-                </select>
-              </label>}
-            {mode === 'RANGE' && <div className="grid grid-cols-2 gap-2">
-              <label className="min-w-0 text-xs">Từ ngày (giờ VN)<input required className={field} type="date" disabled={pending} value={startDate} onChange={event => change({ startDate: event.target.value, toRoomId: '' })} /></label>
-              <label className="min-w-0 text-xs">Đến ngày (giờ VN)<input required className={field} type="date" disabled={pending} min={startDate} value={endDate} onChange={event => change({ endDate: event.target.value, toRoomId: '' })} /></label>
-            </div>}
-            <label className="block text-xs">Lý do<textarea required rows={2} maxLength={300} className={field} disabled={pending}
-              value={form.reason} onChange={event => change({ reason: event.target.value })} /></label>
-            {options?.[0] && mode !== 'SINGLE' && <details className="text-xs text-slate-300">
-              <summary className="cursor-pointer">Suất thuộc phạm vi</summary>
-              <ul className="mt-2 space-y-1">{[...options[0].move, ...options[0].blockers]
-                .sort((a, b) => +new Date(a.startTime) - +new Date(b.startTime))
-                .map(slot => <li key={slot.id}>{slot.title} · {minute(slot.startTime)}</li>)}</ul>
-            </details>}
-          </section>
-          <section aria-labelledby="transfer-target-heading" className="min-w-0 space-y-3 rounded-xl bg-indigo-950/35 p-3 sm:p-4">
-            <h3 id="transfer-target-heading" className="text-sm font-semibold text-cyan-100">Phòng thay thế</h3>
-            {!source && <p className="text-sm text-slate-300">Chọn suất chiếu hoặc phòng nguồn.</p>}
-            {checking && <p role="status" className="text-sm text-slate-300">Đang kiểm tra phòng…</p>}
-            {optionsError && <p role="alert" className="text-sm text-amber-200">{optionsError}</p>}
+      <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
+        {error && <p role="alert" className="text-sm text-rose-200">{error}</p>}
+        {feedback && <p role="status" className="text-sm text-cyan-200">{feedback}</p>}
+        {showHistory ? <section aria-label="Lịch sử điều chuyển" className="space-y-2 text-sm">
+          <h3 className="font-semibold text-cyan-100">Lịch sử điều chuyển ({history.length})</h3>
+          {!history.length && <p>Chưa có điều chuyển.</p>}
+          {history.map(item => <p key={item._id}>{minute(item.createdAt)} · {item.fromRoomId?.name} → {item.toRoomId?.name} · {item.replacements.length} suất · {item.reason}</p>)}
+        </section> : <>
+          {maintenanceOnly && <p className="text-xs text-amber-200">Chỉ xét suất tương lai trong thời gian bảo trì.</p>}
+          {step === 1 && <>
+            <div className="grid gap-3 sm:grid-cols-3">
+              {roomTypes.map(type => <section key={type} className="space-y-2 rounded-xl bg-slate-950/40 p-3">
+                <h3 className="text-xs font-semibold text-cyan-100">{type}</h3>
+                {scopedRooms.filter(room => room.roomType === type).map(room => <button key={id(room)} type="button"
+                  aria-pressed={roomId === id(room)} onClick={() => change({ fromRoomId: id(room), showtimeId: '', toRoomId: '' })}
+                  className={'block w-full rounded-lg p-2 text-left text-xs ' + (roomId === id(room) ? 'bg-cyan-900 text-cyan-50' : 'bg-indigo-950 hover:bg-indigo-900')}>{room.name}</button>)}
+              </section>)}
+            </div>
+            {source ? <div className="grid items-start gap-4 sm:grid-cols-2">
+              <div className="space-y-3">
+                <label className="block text-xs">Phạm vi<select aria-label="Phạm vi điều chuyển" className={field} value={mode}
+                  onChange={event => change({ mode: event.target.value, fromRoomId: roomId, toRoomId: '' })}>
+                  <option value="SINGLE">Một suất</option><option value="RANGE">Theo khoảng ngày</option><option value="FUTURE">Toàn bộ suất tương lai</option>
+                </select></label>
+                {mode === 'SINGLE' && <TransferShowtimePicker key={roomId + calendarDay} slots={available} rooms={scopedRooms}
+                  selected={available.find(slot => id(slot) === showtimeId)} disabled={slotLoading}
+                  onSelect={nextId => change({ showtimeId: nextId, fromRoomId: roomId, toRoomId: '', allowDifferentType: false })} />}
+                {mode === 'RANGE' && <p className="text-sm">{startDate || 'Chọn ngày bắt đầu'} → {endDate || 'Chọn ngày kết thúc'}</p>}
+              </div>
+              {mode !== 'FUTURE' && <TransferCalendar month={month} setMonth={setMonth} scheduled={scheduled} pending={slotLoading}
+                start={mode === 'SINGLE' ? calendarDay : startDate} end={endDate} onDay={chooseDay} />}
+            </div> : <p className="text-sm text-slate-300">Chọn phòng nguồn để xem lịch.</p>}
+            {slotLoading && <p role="status" className="text-xs">Đang tải lịch phòng…</p>}
+            {slotError && <p role="alert" className="text-sm text-amber-200">{slotError}</p>}
+            {source && mode !== 'FUTURE' && !slotLoading && !slotError && (scheduled.size
+              ? <p className="text-xs text-slate-300">Ngày có suất được đánh dấu trên lịch.</p>
+              : <p className="text-sm text-slate-300">Tháng này chưa có suất tương lai tại phòng nguồn. Đổi tháng hoặc chọn phòng khác.</p>)}
+          </>}
+          {step === 1 && optionsError && <p role="alert" className="text-sm text-amber-200">{optionsError} Chọn ngày được đánh dấu hoặc đổi phạm vi.</p>}
+          {step === 1 && total != null && <p className="text-sm text-cyan-200">{total} suất bị ảnh hưởng</p>}
+          {step === 2 && <>
+            <p className="text-sm text-slate-300">{source?.name}{total != null && ' · ' + total + ' suất bị ảnh hưởng'}</p>
+            {checking && <p role="status">Đang kiểm tra phòng…</p>}
+            {optionsError && <p role="alert" className="text-sm text-amber-200">{optionsError} Quay lại để chọn ngày có lịch hoặc phạm vi khác.</p>}
+            {sample && !primary.length && <p className="text-sm text-slate-300">Chưa có phòng cùng loại khả dụng cho toàn bộ phạm vi.</p>}
             {renderGroups(primary)}
             {!!alternatives.length && <details className="space-y-3">
-              <summary className="cursor-pointer text-sm font-medium text-cyan-100">Phòng khác loại ({alternatives.reduce((count, group) => count + group.rooms.length, 0)})</summary>
+              <summary className="cursor-pointer text-sm font-medium text-cyan-100">Phòng khác loại</summary>
               {renderGroups(alternatives)}
-              {selectedOption?.differentType && <label className="flex items-center gap-2 text-xs text-slate-200">
-                <input type="checkbox" checked={form.allowDifferentType} disabled={pending}
-                  onChange={event => change({ allowDifferentType: event.target.checked })} /> Xác nhận dùng phòng khác loại
+              {selectedOption?.differentType && <label className="flex items-center gap-2 text-xs">
+                <input type="checkbox" checked={form.allowDifferentType} onChange={event => change({ allowDifferentType: event.target.checked })} /> Xác nhận dùng phòng khác loại
               </label>}
             </details>}
-          </section>
-        </div>
-        {impact && <details className="mt-4 text-sm text-cyan-100">
-          <summary className="cursor-pointer">Chi tiết tác động</summary>
-          <ul className="mt-2 space-y-1 text-xs">
-            {impact.blockers.map(slot => <li key={slot.id} className="text-amber-200">{minute(slot.startTime)} · {slot.reason}</li>)}
-            {impact.move.map(slot => <li key={slot.id}>{minute(slot.startTime)} · {slot.price.toLocaleString('vi-VN')} đ</li>)}
-          </ul>
-        </details>}
-        <details className="mt-4 border-t border-white/10 pt-3 text-xs text-slate-300">
-          <summary className="cursor-pointer font-medium">Lịch sử điều chuyển ({history.length})</summary>
-          {!history.length && <p className="mt-2">Chưa có điều chuyển.</p>}
-          {history.map(item => <p key={item._id} className="mt-2">
-            {minute(item.createdAt)} · {item.fromRoomId?.name} → {item.toRoomId?.name} · {item.replacements.length} suất · {item.reason}
-          </p>)}
-        </details>
+            {!!blocked.length && <details className="space-y-3">
+              <summary className="cursor-pointer text-sm font-medium text-amber-200">Phòng bị chặn</summary>
+              {renderGroups(blocked)}
+            </details>}
+          </>}
+          {step === 3 && <>
+            <section className="space-y-3 rounded-xl bg-slate-950/55 p-4 text-sm">
+              <h3 className="font-semibold text-cyan-100">{source?.name} → {targetRooms.find(room => id(room) === form.toRoomId)?.name}</h3>
+              <p>{total ?? 0} suất bị ảnh hưởng</p>
+              <ul className="space-y-1 text-xs text-slate-300">
+                {[...(selectedOption?.move || []), ...(selectedOption?.blockers || [])]
+                  .map(slot => <li key={slot.id}>{slot.title} · {minute(slot.startTime)}</li>)}
+              </ul>
+              <label className="block text-xs">Lý do<textarea rows={2} maxLength={300} className={field} disabled={pending}
+                value={form.reason} onChange={event => change({ reason: event.target.value })} /></label>
+            </section>
+            {impact && <p role="status" className="text-sm text-cyan-200">
+              {impact.move.length} suất có thể thay thế · {impact.blockers.length} suất cần xử lý riêng
+            </p>}
+            {impact?.blockers.map(slot => <p key={slot.id} className="text-sm text-amber-200">{minute(slot.startTime)} · {slot.reason}</p>)}
+          </>}
+        </>}
       </div>
-      <footer className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-white/10 bg-slate-900/90 px-4 py-3 sm:px-6">
-        {impact && <p role="status" className="w-full self-center text-xs text-slate-300 sm:mr-auto sm:w-auto">
-          {impact.move.length} suất có thể thay thế · {impact.blockers.length} suất cần xử lý riêng
-        </p>}
-        <button type="submit" className={button} disabled={!ready}>Xem trước tác động</button>
-        {impact && <button type="button" className={button} disabled={!ready || Boolean(impact.blockers.length) || !impact.move.length}
-          onClick={() => execute(async () => {
-            const { data } = await api.post(endpoint + '/confirm', { ...form, signature: impact.signature });
-            setImpact(null); setForm(initial);
-            setFeedback('Đã điều chuyển ' + data.replacements.length + ' suất.');
-            await load(); onScheduleChanged();
-          })}>Xác nhận điều chuyển</button>}
-      </footer>
-    </form>
+      {!showHistory && <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-slate-900/90 px-4 py-3 sm:px-6">
+        {step > 1 ? <button type="button" className={button} disabled={pending} onClick={() => setStep(step - 1)}>Quay lại</button> : <span />}
+        {step === 1 && <button type="button" className={button} disabled={!source || checking || !total || (mode === 'SINGLE' && !showtimeId)}
+          onClick={() => setStep(2)}>Tiếp tục</button>}
+        {step === 2 && <button type="button" className={button} disabled={!ready} onClick={() => setStep(3)}>Tiếp tục</button>}
+        {step === 3 && <div className="flex flex-wrap gap-2">
+          <button type="button" className={button} disabled={!ready || !form.reason.trim()} onClick={() => execute(async () => {
+            setImpact(null);
+            setImpact((await api.post(endpoint + '/preview', form)).data);
+          })}>Kiểm tra tác động</button>
+          <button type="button" className={button} disabled={!ready || !impact?.move.length || Boolean(impact?.blockers.length)}
+            onClick={() => execute(async () => {
+              const { data } = await api.post(endpoint + '/confirm', { ...form, signature: impact.signature });
+              setImpact(null); setForm(initial); setStep(1);
+              setFeedback('Đã điều chuyển ' + data.replacements.length + ' suất.');
+              await load(); onScheduleChanged();
+            })}>Xác nhận điều chuyển</button>
+        </div>}
+      </footer>}
+    </div>
   </dialog>;
 }

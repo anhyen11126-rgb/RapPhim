@@ -1651,7 +1651,7 @@ const ShowtimeManagePage = () => {
 
           {showRoomTransfer && (!maintenanceRoomId || sortedPhysicalRooms.length > 0) && (
             <ShowtimeRoomTransferPanel cinemaId={cinemas[0]?.id || cinemas[0]?._id}
-              rooms={sortedPhysicalRooms} showtimes={showtimes} maintenanceRoomId={maintenanceRoomId} initialShowtimeId={transferShowtimeId}
+              rooms={sortedPhysicalRooms} showtimes={showtimes} maintenanceRoomId={maintenanceRoomId} initialShowtimeId={transferShowtimeId} viewDate={viewDate}
               onClose={() => { setShowRoomTransfer(false); setMaintenanceRoomId(null); setTransferShowtimeId(''); }} onScheduleChanged={() => loadData(true)} />
           )}
           {/* Thông báo kết quả xóa hàng loạt */}
