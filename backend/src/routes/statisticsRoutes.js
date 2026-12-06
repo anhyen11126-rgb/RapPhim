@@ -1,4 +1,5 @@
 import express from 'express';
+import { previewFilmBusiness } from '../controllers/filmBusinessController.js';
 import {
   getFilterMovies,
   getOverview,
@@ -23,6 +24,7 @@ const router = express.Router();
 
 router.get('/filter-movies', authenticateAdmin, getFilterMovies);
 router.get('/overview', authenticateAdmin, getOverview);
+router.post('/film-business/preview', authenticateAdmin, previewFilmBusiness);
 router.get('/revenue', authenticateAdmin, getRevenue);
 router.get('/movies', authenticateAdmin, getMovies);
 router.get('/movies/:id', authenticateAdmin, getMovieDetail);

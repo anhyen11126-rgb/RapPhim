@@ -1,0 +1,80 @@
+import { strict as assert } from 'node:assert';
+import { test } from 'node:test';
+import mongoose from 'mongoose';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
+import { calculateBusinessPlan, getFilmBusinessReport } from '../src/services/filmBusinessService.js';
+
+const assumptions = {
+  ticketPrice: 150000, comboPrice: 100000, comboRate: 0.5,
+  comboCostRate: 0.306, paymentRate: 0.01, taxRate: 0.2, forecastFill: 0.5,
+};
+
+test('zero occupancy retains fixed costs and seven scenarios use the same contribution', () => {
+  const result = calculateBusinessPlan(365400, 10, assumptions);
+  assert.equal(result.contribution, 182700);
+  assert.equal(result.breakEven, 2);
+  assert.equal(result.breakEvenFill, 0.2);
+  assert.deepEqual(result.scenarios.map(row => row.fill), [0, 10, 25, 50, 75, 90, 100]);
+  assert.equal(result.scenarios[0].profit, -365400);
+  assert.equal(result.scenarios[0].afterTax, -365400);
+  assert.equal(result.scenarios.at(-1).profit, 1461600);
+});
+
+test('report reconciles idle and booked cost without mixing payment sources or reserves', async t => {
+  const mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
+  t.after(async () => { await mongoose.disconnect(); await mongo.stop(); });
+  await mongoose.connect(mongo.getUri('davenor_film_business_test'));
+  const db = mongoose.connection.db;
+  const id = () => new mongoose.Types.ObjectId();
+  const cinemaId = id(), movieId = id(), roomId = id(), showtimeId = id(), cancelled = id(), verifiedId = id();
+  const future = id();
+  const tickets = [{ seatNumber: 'A1', price: 150000 }];
+  const insert = (model, docs) => db.collection(mongoose.model(model).collection.name).insertMany(docs);
+  await Promise.all([
+    insert('Movie', [{ _id: movieId, title: 'Film', duration: 100 }]),
+    insert('Room', [{ _id: roomId, cinemaId, totalSeats: 10 }]),
+    insert('Showtime', [
+      { _id: showtimeId, cinemaId, roomId, movieId, startTime: new Date('2020-01-01T01:00Z') },
+      { _id: cancelled, cinemaId, roomId, movieId, startTime: new Date('2020-01-03T01:00Z'), cancelledAt: new Date('2020-01-02') },
+      { _id: future, cinemaId, roomId, movieId, startTime: new Date('2020-02-01T01:00Z') },
+    ]),
+    insert('ShowtimeSeat', [{ showtimeId, seatNumber: 'A1' }, { showtimeId, seatNumber: 'A2' }]),
+    insert('Booking', [
+      { _id: verifiedId, bookingCode: 'VER', showtimeId, status: 'PAID', paymentStatus: 'VERIFIED', seats: 'A1', totalAmount: 150000, priceSnapshot: { tickets } },
+      { bookingCode: 'SIM', showtimeId, status: 'PAID', paymentStatus: 'SIMULATED', seats: 'A2', totalAmount: 240000,
+        priceSnapshot: { tickets, combos: [{ quantity: 1, price: 100000 }], discount: 10000 } },
+      { bookingCode: 'PENDING', showtimeId, status: 'PENDING', paymentStatus: 'VERIFIED', seats: 'A3', totalAmount: 150000 },
+    ]),
+    insert('PaymentRefund', [{ bookingId: verifiedId, operation: 'test-refund', requestId: 'test-refund', amount: 10000, status: 'REFUNDED' }]),
+    insert('Expense', [{ cinemaId, movieId, date: new Date('2020-01-02'), amount: 8000 }]),
+  ]);
+  const model = {
+    version: 'test', cinemaId: String(cinemaId), assumptions,
+    films: [{ movieId: String(movieId), month: '2020-01', license: 100000 }],
+    roomMonths: [{ roomId: String(roomId), month: '2020-01', budget: 120000, standardMinutes: 1200 }],
+    reserves: [{ month: '2020-01', amount: 30000 }],
+    plannedSlots: [{ movieId: String(movieId), roomId: String(roomId), month: '2020-01', count: 1, minutes: 120 }],
+  };
+  const report = await getFilmBusinessReport({ model });
+  const [film] = report.rows;
+  assert.equal(report.details.length, 2);
+  assert.equal(film.cancelled, 1);
+  assert.equal(film.roomCost, 12000);
+  assert.equal(film.plannedRoomCost, 12000);
+  assert.equal(report.summary.idle, 96000);
+  assert.equal(report.summary.fixed, 220000);
+  assert.equal(report.summary.reserve, 30000);
+  assert.equal(report.summary.recordedExpense, 8000);
+  assert.equal(report.summary.allocationVariance, 0);
+  assert.equal(report.summary.scheduledBreakEvenFill, 1);
+  assert.equal(report.summary.breakEvenFill, 2/12);
+  assert.equal(film.revenue.VERIFIED.completed, 140000);
+  assert.equal(film.revenue.VERIFIED.refunded, 10000);
+  assert.equal(film.revenue.SIMULATED.completed, 240000);
+  assert.equal(film.revenue.SIMULATED.discount, 10000);
+  assert.equal(film.revenue.SIMULATED.comboRevenue, 100000);
+  const scoped = await getFilmBusinessReport({ model, filters: { showtimeId: String(showtimeId) } });
+  assert.equal(scoped.details.length, 1);
+  assert.equal(scoped.summary.fixed, 12000);
+  assert.equal(scoped.summary.reserve, null);
+});
