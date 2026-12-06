@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import mongoose from 'mongoose';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { calculateBusinessPlan, getFilmBusinessReport } from '../src/services/filmBusinessService.js';
+import { getFilmBusinessRevision, saveFilmBusinessRevision } from '../src/services/filmBusinessConfigService.js';
 
 const assumptions = {
   ticketPrice: 150000, comboPrice: 100000, comboRate: 0.5,
@@ -84,4 +85,35 @@ test('report reconciles idle and booked cost without mixing payment sources or r
   incorrect.roomMonths[0].breakdown.overhead++;
   incorrect.roomMonths[0].breakdown.staff++;
   await assert.rejects(getFilmBusinessReport({ model: incorrect }), { status: 400 });
+
+  const operatingPlan = { ...model, capacityPlan: { seats: 712800, operatingDays: 180 } };
+  const full = await getFilmBusinessReport({ model: operatingPlan });
+  assert.equal(full.summary.capacity, 2);
+  assert.equal(full.summary.capacityPlan.seats, 712800);
+  assert.equal(full.summary.scenarios.at(-1).tickets, 712800);
+  assert.equal(full.summary.breakEvenFill, 2/712800);
+  const day = date => ({ wholeModel:false,timeRange:'custom',customStart:date,customEnd:date });
+  const partial = await getFilmBusinessReport({ model:operatingPlan,filters:day('2020-01-01') });
+  assert.equal(partial.summary.capacityPlan.seats, Math.round(712800/31));
+  assert.equal(partial.summary.capacity, 2);
+  assert.equal(partial.summary.breakEvenFill, partial.summary.breakEven/partial.summary.capacityPlan.seats);
+  const empty = await getFilmBusinessReport({ model:operatingPlan,filters:day('2020-02-01') });
+  assert.equal(empty.summary.capacityPlan, null);
+  assert.equal(empty.summary.breakEvenFill, null);
+  const filtered = await getFilmBusinessReport({ model:operatingPlan,filters:{movieId:String(movieId)} });
+  assert.equal(filtered.summary.capacityPlan, null);
+  assert.equal(filtered.summary.scenarioCapacity, 2);
+
+  const adminId = id();
+  const v1 = await saveFilmBusinessRevision({ expectedRevision:0,model:operatingPlan }, adminId);
+  assert.equal(v1._id, 1);
+  const next = { expectedRevision:1, model:{ ...operatingPlan, version:'test update' } };
+  const concurrent = await Promise.allSettled([
+    saveFilmBusinessRevision(next,adminId), saveFilmBusinessRevision(next,adminId),
+  ]);
+  assert.equal(concurrent.filter(result=>result.status==='fulfilled').length, 1);
+  assert.equal(concurrent.find(result=>result.status==='rejected').reason.status, 409);
+  assert.equal((await getFilmBusinessRevision())._id, 2);
+  assert.equal((await getFilmBusinessRevision(1)).model.version, 'test');
+  assert.equal(String((await getFilmBusinessRevision(1)).updatedBy), String(adminId));
 });

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import api from '../../../../services/api';
+import FilmBusinessConfigEditor, { roomCostLabels } from './FilmBusinessConfigEditor';
 
-const localKey = 'davenor.film-business-model.v1';
+const configEndpoint = '/admin/statistics/film-business/config';
 const sources = ['VERIFIED', 'SIMULATED'];
 const format = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 });
 const currency = value => value == null ? '—' : format.format(value) + ' đ';
@@ -9,19 +10,6 @@ const number = value => value == null ? '—' : format.format(value);
 const percent = value => value == null ? '—' : new Intl.NumberFormat('vi-VN', { style:'percent', maximumFractionDigits:2 }).format(value);
 const panel = 'rounded-2xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4';
 const field = 'rounded-lg border border-slate-700 bg-[var(--bg-surface)] px-3 py-2 text-sm text-white';
-const parameters = [
-  ['ticketPrice','Giá vé bình quân',1], ['comboPrice','Giá combo bình quân',1],
-  ['comboRate','Tỷ lệ mua combo (%)',100], ['comboCostRate','Giá vốn combo (%)',100],
-  ['paymentRate','Phí thanh toán (%)',100], ['taxRate','Thuế mô hình (%)',100],
-  ['forecastFill','Lấp đầy dự báo (%)',100],
-];
-const roomCostLabels = [
-  ['utilities','Điện nước và điều hòa'], ['staff','Nhân sự'], ['marketing','Marketing'],
-  ['maintenance','Bảo trì'], ['depreciation','Khấu hao'], ['overhead','Chi phí chung'],
-];
-function storedModel(){
-  try{return JSON.parse(localStorage.getItem(localKey));}catch{return null;}
-}
 
 function Table({ columns, children }) {
   return <div className="overflow-x-auto"><table className="w-full text-left text-xs text-slate-200">
@@ -35,9 +23,12 @@ function Cells({ values }) {
 }
 
 export default function FilmBusinessTab({ filters, revision }) {
-  const [model,setModel]=useState(storedModel);
+  const [config,setConfig]=useState(null);
+  const [catalog,setCatalog]=useState(null);
+  const [configError,setConfigError]=useState('');
+  const [configRefresh,setConfigRefresh]=useState(0);
   const [wholeModel,setWholeModel]=useState(true);
-  const [draft,setDraft]=useState(null);
+  const [editing,setEditing]=useState(false);
   const [result,setResult]=useState(null);
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState('');
@@ -45,36 +36,35 @@ export default function FilmBusinessTab({ filters, revision }) {
   const [view,setView]=useState('films');
   const [shown,setShown]=useState(50);
   const { timeRange, month, quarter, year, customStart, customEnd, movieId, roomId, roomType }=filters;
+  const configRevision=config?.revision;
+  useEffect(()=>{
+    const controller=new AbortController();
+    setConfigError('');
+    api.get(configEndpoint,{signal:controller.signal}).then(({data})=>{
+      if(controller.signal.aborted)return;
+      setConfig(data.data.config);setCatalog(data.data.catalog);
+    }).catch(err=>{
+      if(!controller.signal.aborted)setConfigError(err.response?.data?.message || 'Không tải được cấu hình.');
+    });
+    return ()=>controller.abort();
+  },[configRefresh,revision]);
 
   useEffect(()=>{
-    if(!model) return;
+    if(!configRevision) return;
     const controller=new AbortController();
     setLoading(true);setResult(null);setError('');
     api.post('/admin/statistics/film-business/preview',{
-      model,filters:{wholeModel,timeRange,month,quarter,year,customStart,customEnd,movieId,roomId,roomType},
+      revision:configRevision,filters:{wholeModel,timeRange,month,quarter,year,customStart,customEnd,movieId,roomId,roomType},
     },{signal:controller.signal})
       .then(({data})=>{if(!controller.signal.aborted)setResult(data.data);})
       .catch(err=>{if(!controller.signal.aborted)setError(err.response?.data?.message || 'Không tải được mô hình tài chính.');})
       .finally(()=>{if(!controller.signal.aborted)setLoading(false);});
     return ()=>controller.abort();
-  },[model,wholeModel,timeRange,month,quarter,year,customStart,customEnd,movieId,roomId,roomType,revision]);
+  },[configRevision,wholeModel,timeRange,month,quarter,year,customStart,customEnd,movieId,roomId,roomType,revision]);
 
-  function replaceModel(next){
-    setModel(next);
-    try{localStorage.setItem(localKey,JSON.stringify(next));}catch{/* Browser storage is optional. */}
-  }
-
-  async function importModel(event){
-    const file=event.target.files?.[0];
-    event.target.value='';
-    if(!file)return;
-    setError('');
-    try{
-      if(file.size>200000)throw new Error();
-      const next=JSON.parse(await file.text());
-      if(!next.assumptions || !Array.isArray(next.films) || !Array.isArray(next.roomMonths))throw new Error();
-      setDraft(null);replaceModel(next);
-    }catch{setError('Chọn tệp JSON mô hình hợp lệ, dung lượng tối đa 200 KB.');}
+  async function save(model){
+    const {data}=await api.put(configEndpoint,{expectedRevision:configRevision??0,model});
+    setConfig(data.data);setEditing(false);
   }
 
   const report=result?.summary;
@@ -92,32 +82,21 @@ export default function FilmBusinessTab({ filters, revision }) {
   return <section className="space-y-4" aria-label="Hiệu quả kinh doanh phim">
     <div className={panel+' flex flex-wrap items-center justify-between gap-3'}>
       <div><h2 className="text-lg font-semibold text-white">Hiệu quả kinh doanh phim</h2>
-        {model?.version && <p className="text-sm text-slate-300">{model.version}</p>}</div>
-      <label className="text-sm text-slate-200">Nhập mô hình JSON
-        <input aria-label="Nhập mô hình JSON" className="ml-2 max-w-full text-xs" type="file" accept=".json,application/json" onChange={importModel}/>
-      </label>
-      {model && <label className="flex items-center gap-2 text-sm">
+        {config && <p className="text-sm text-slate-300">{config.model.version} · Phiên bản {config.revision}</p>}</div>
+      {config && <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={wholeModel} onChange={event=>setWholeModel(event.target.checked)}/> Toàn kỳ mô hình
       </label>}
-      {model && <button className={field} type="button" onClick={()=>setDraft(draft?null:Object.fromEntries(parameters.map(([key,,scale])=>[key,model.assumptions[key]*scale])))}>
-        {draft?'Đóng tham số':'Tham số dự báo'}
-      </button>}
+      <div className="flex flex-wrap gap-2">
+        {catalog&&!editing&&<button className={field} type="button" onClick={()=>setEditing(true)}>{config?'Chỉnh sửa cấu hình':'Tạo cấu hình'}</button>}
+        {(catalog||configError)&&<button className={field} type="button" onClick={()=>{setEditing(false);setConfigRefresh(current=>current+1);}}>Tải lại cấu hình</button>}
+      </div>
     </div>
-    {draft && <form className={panel+' grid gap-3 sm:grid-cols-3'} onSubmit={event=>{
-      event.preventDefault();
-      replaceModel({...model,assumptions:Object.fromEntries(parameters.map(([key,,scale])=>[key,Number(draft[key])/scale]))});
-      setDraft(null);
-    }}>
-      {parameters.map(([key,label,scale])=><label key={key} className="grid gap-1 text-xs">
-        {label}<input required type="number" min="0" step="any" max={scale===100?100:undefined} className={field}
-          value={draft[key]}
-          onChange={event=>setDraft({...draft,[key]:event.target.value})}/>
-      </label>)}
-      <button type="submit" className={field}>Áp dụng tham số</button>
-    </form>}
+    {editing&&catalog&&<FilmBusinessConfigEditor key={configRevision??0} config={config} catalog={catalog}
+      onSave={save} onClose={()=>setEditing(false)} panel={panel} field={field}/>}
+    {configError&&<p role="alert" className="text-rose-300">{configError}</p>}
     {loading&&<p role="status">Đang tính báo cáo…</p>}
     {error&&<p role="alert" className="text-rose-300">{error}</p>}
-    {!model&&<p className="text-sm text-slate-300">Nhập tệp dữ liệu của mô hình tài chính đã duyệt để tính chi phí và hòa vốn.</p>}
+    {catalog&&!config&&!editing&&<p className="text-sm text-slate-300">Chưa có cấu hình tài chính được lưu.</p>}
     {report && <>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {[
@@ -137,8 +116,10 @@ export default function FilmBusinessTab({ filters, revision }) {
       </details>}
       <div className={panel+' space-y-2 text-sm'}>
         <p>Hòa vốn toàn phạm vi · <strong>{number(report.breakEven)} vé</strong> · Lấp đầy theo lịch hiện có {percent(report.scheduledBreakEvenFill)} · Theo kế hoạch {percent(report.breakEvenFill)}</p>
-        <p>Công suất lịch DB {number(report.capacity)} ghế · Kế hoạch bổ sung {number(report.plannedCapacity)} ghế</p>
-        {!report.completePlan && <p className="text-amber-200">Chưa đủ dữ liệu công suất kế hoạch để tính tỷ lệ hòa vốn cả kỳ. Các kịch bản dùng số ghế theo lịch và kế hoạch đã nhập.</p>}
+        <p>Công suất lịch DB {number(report.capacity)} ghế · Suất bổ sung đã phân bổ {number(report.plannedCapacity)} ghế</p>
+        {report.capacityPlan && <p>Công suất kế hoạch giả định {number(report.capacityPlan.seats)} ghế · {new Intl.NumberFormat('vi-VN',{maximumFractionDigits:2}).format(report.capacityPlan.operatingDays)} ngày vận hành quy đổi</p>}
+        {report.capacityPlan && <p>Phân bổ theo tỷ trọng ngày lịch trong kỳ mô hình. Bảy kịch bản dùng công suất giả định riêng.</p>}
+        {!report.completePlan && <p className="text-amber-200">Chưa có công suất giả định cho phạm vi này. Các kịch bản đang dùng cơ sở {number(report.scenarioCapacity)} ghế.</p>}
         {diagnostics.missingSeats>0 && <p className="text-amber-200">{diagnostics.missingSeats} suất thiếu dữ liệu ghế.</p>}
         {diagnostics.missingRates>0 && <p className="text-amber-200">{diagnostics.missingRates} suất thiếu đơn giá phòng.</p>}
         {diagnostics.overCapacity>0 && <p className="text-amber-200">{diagnostics.overCapacity} phòng-tháng vượt thời lượng chuẩn.</p>}

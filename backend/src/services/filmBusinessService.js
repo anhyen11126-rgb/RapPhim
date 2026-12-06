@@ -32,11 +32,13 @@ const moneyField = (row,k) => money(row?.[k]);
 const blank = () => ({ completed:0, advance:0, refunded:0, tickets:0, occupiedTickets:0, splitUnknown:0, ticketRevenue:0, comboRevenue:0, discount:0 });
 
 export function validateFilmBusinessModel(model) {
-  const { version, cinemaId, films, roomMonths, reserves, assumptions, plannedSlots=[] } = model || {};
+  const { version, cinemaId, films, roomMonths, reserves, assumptions, plannedSlots=[], capacityPlan=null } = model || {};
   if (typeof version !== 'string' || !version.trim() || version.length > 100 || !oid(cinemaId)
     || !Array.isArray(films) || !films.length || films.length > 60
     || !Array.isArray(roomMonths) || !roomMonths.length || roomMonths.length > 180
     || !Array.isArray(reserves) || reserves.length > 12 || !Array.isArray(plannedSlots) || plannedSlots.length > 600
+    || (capacityPlan != null && (!Number.isSafeInteger(capacityPlan.seats) || capacityPlan.seats < 1 || capacityPlan.seats > 1e9
+      || !Number.isInteger(capacityPlan.operatingDays) || capacityPlan.operatingDays < 1 || capacityPlan.operatingDays > 366))
     || !['ticketPrice','comboPrice'].every(k=>moneyField(assumptions,k))
     || !['comboRate','comboCostRate','paymentRate','taxRate','forecastFill'].every(k=>moneyField(assumptions,k) && assumptions[k] <= 1)) fail();
   const filmIds = new Set();
@@ -67,7 +69,8 @@ export function validateFilmBusinessModel(model) {
       || !Number.isInteger(slot.minutes) || slot.minutes<1 || slot.minutes>1440) fail();
     planKeys.add(id);
   }
-  return { version, cinemaId, films, roomMonths, reserves, assumptions, plannedSlots };
+  return { version, cinemaId, films, roomMonths, reserves, assumptions, plannedSlots,
+    capacityPlan: capacityPlan && { seats: capacityPlan.seats, operatingDays: capacityPlan.operatingDays } };
 }
 
 export function calculateBusinessPlan(fixed, capacity, assumptions) {
@@ -241,6 +244,7 @@ export async function getFilmBusinessReport(body) {
     row.profit=Object.fromEntries(sources.map(mode=>[mode,row.expenses==null?null:row.revenue[mode].completed-row.expenses]));
     row.model=calculateBusinessPlan(row.fixed,row.capacity+row.plannedCapacity,model.assumptions);
     row.scheduledBreakEvenFill=row.capacity&&row.model.breakEven!=null ? row.model.breakEven/row.capacity : null;
+    if(model.capacityPlan && !row.planSlots)row.model.breakEvenFill=null;
     const projectedSeats=Math.max(0,row.futureCapacity*model.assumptions.forecastFill-row.futureSold)
       +row.plannedCapacity*model.assumptions.forecastFill;
     const projected=calculateBusinessPlan(row.fixed,projectedSeats,model.assumptions).scenarios.at(-1);
@@ -259,6 +263,16 @@ export async function getFilmBusinessReport(body) {
   const fixed=total(rows,'fixed')+idle;
   const capacity=total(rows,'capacity'),planned=total(rows,'plannedCapacity');
   const completePlan=rows.length>0&&rows.every(r=>r.capacity+r.plannedCapacity>0)&&!missingSeats&&!missingRates;
+  const modelDuration=months.reduce((sum,m)=>sum+nextMonth(m)-monthsStart(m),0);
+  const elapsedTo=date=>months.reduce((sum,m)=>sum+Math.max(0,Math.min(date,nextMonth(m))-monthsStart(m)),0);
+  const planFor=(start,end)=>{
+    if(!wholeRoom||!model.capacityPlan||start>=end)return null;
+    const startShare=elapsedTo(start)/modelDuration, endShare=elapsedTo(end)/modelDuration;
+    if(endShare<=startShare)return null;
+    const {seats,operatingDays}=model.capacityPlan;
+    return {seats:Math.round(seats*endShare)-Math.round(seats*startShare),operatingDays:operatingDays*(endShare-startShare)};
+  };
+  const capacityPlan=planFor(from,to);
   const completeBreakdown=model.roomMonths.every(rate=>rate.breakdown)&&!missingRates;
   if(!completeBreakdown)rows.forEach(row=>{row.roomBreakdown=null;});
   const reserve=wholeRoom?model.reserves.reduce((sum,r)=>sum+r.amount*durationShare(r.month),0):null;
@@ -266,7 +280,8 @@ export async function getFilmBusinessReport(body) {
   rows.forEach(row=>sumRevenue(revenue,row.revenue));
   const recognizedExpense=wholeRoom&&expenses.length?total(expenses,'amount'):null;
   const allocatedRecorded=total(rows.map(row=>({amount:row.expenses||0})),'amount');
-  const modelTotals=calculateBusinessPlan(fixed,capacity+planned,model.assumptions);
+  const scenarioCapacity=capacityPlan?.seats ?? (model.capacityPlan ? capacity : capacity+planned);
+  const modelTotals=calculateBusinessPlan(fixed,scenarioCapacity,model.assumptions);
   const monthly=months.filter(m=>durationShare(m)>0).map(month=>{
     const group=rows.filter(row=>row.month===month), idle=idleByMonth.get(month)||0;
     const revenue={VERIFIED:blank(),SIMULATED:blank()};
@@ -275,15 +290,15 @@ export async function getFilmBusinessReport(body) {
       const projections=group.map(row=>row.forecast.bySource[source]);
       return [source,{revenue:total(projections,'revenue'),profit:projections.some(item=>item.profit==null)?null:total(projections,'profit')-idle}];
     }));
-    return {month,revenue,forecast,reserve:wholeRoom?(model.reserves.find(r=>r.month===month)?.amount||0)*durationShare(month):null,license:total(group,'license'),roomCost:total(group,'roomCost'),plannedRoomCost:total(group,'plannedRoomCost'),
+    return {month,revenue,forecast,capacityPlan:planFor(Math.max(from,monthsStart(month)),Math.min(to,nextMonth(month))),reserve:wholeRoom?(model.reserves.find(r=>r.month===month)?.amount||0)*durationShare(month):null,license:total(group,'license'),roomCost:total(group,'roomCost'),plannedRoomCost:total(group,'plannedRoomCost'),
       idle,fixed:total(group,'fixed')+idle,capacity:total(group,'capacity'),plannedCapacity:total(group,'plannedCapacity')};
   });
   return { version:model.version,asOf:now,rows,details,monthly,rooms:rooms.map(r=>({id:String(r._id),name:r.name})),
-    summary:{fixed,allocationVariance:wholeRoom?fixed-total(rows,'license')-roomBudgetTotal:null,capacity,plannedCapacity:planned,completePlan,reserve,idle,roomBudgetTotal,revenue,
+    summary:{fixed,allocationVariance:wholeRoom?fixed-total(rows,'license')-roomBudgetTotal:null,capacity,plannedCapacity:planned,capacityPlan,hasCapacityPlan:Boolean(model.capacityPlan),scenarioCapacity,completePlan:Boolean(capacityPlan)||(!model.capacityPlan&&completePlan),reserve,idle,roomBudgetTotal,revenue,
       budgetBreakdown:wholeRoom&&completeBreakdown?budgetBreakdown:null,
       recordedExpense:recognizedExpense,unallocatedRecorded:recognizedExpense==null?null:recognizedExpense-allocatedRecorded,
       forecastRevenue:total(rows.map(r=>r.forecast),'projectedRevenue'),forecastVariable:total(rows.map(r=>r.forecast),'variable'),
       ...modelTotals, scheduledBreakEvenFill:capacity&&modelTotals.breakEven!=null?modelTotals.breakEven/capacity:null,
-      breakEvenFill:completePlan?modelTotals.breakEvenFill:null},
+      breakEvenFill:(capacityPlan||(!model.capacityPlan&&completePlan))?modelTotals.breakEvenFill:null},
     diagnostics:{missingSeats,missingRates,overCapacity,scopeSelected} };
 }
