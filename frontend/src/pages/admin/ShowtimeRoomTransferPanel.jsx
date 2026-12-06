@@ -150,7 +150,7 @@ export default function ShowtimeRoomTransferPanel({ cinemaId, showtimes, rooms, 
     setError('');
     setFeedback('');
     try { await operation(); }
-    catch (err) { setError(err.response?.data?.message || 'Không thực hiện được điều chuyển.'); }
+    catch (err) { setError(err.response?.data?.message || err.message || 'Không thực hiện được điều chuyển.'); }
     finally { setPending(false); }
   };
   const selected = [...showtimes, ...monthSlots].find(slot => id(slot) === form.showtimeId);
@@ -212,7 +212,13 @@ export default function ShowtimeRoomTransferPanel({ cinemaId, showtimes, rooms, 
   const ready = !pending && !checking && Boolean(chosenPlan);
   const labels = ['Cùng loại · giữ giờ', 'Cùng loại · dời giờ', 'Chuyển phòng khác loại', 'Tái phân bố suất chưa bán',
     'Dời ngày', 'Giảm hoặc hủy suất chưa bán'];
-  const protectedCount = options?.protected.length || 0;
+  const protectedSlots = options?.protected || [];
+  const protectedCount = protectedSlots.length;
+  const hasUnrecordedCase = protectedSlots.some(slot => !slot.incidentCase);
+  const groups = [
+    ['OPERATIONS', 'Sự cố vận hành'],
+    ['CUSTOMER', 'Khách có vé hoặc thanh toán'],
+  ];
   const renderTimeline = plan => <ol className="mt-3 space-y-2 text-xs text-slate-300">
     {plan.changes.map(item => <li key={item.id} className="rounded-lg bg-slate-950/65 p-2">
       <p className="font-medium text-white">{item.title}</p>
@@ -307,19 +313,41 @@ export default function ShowtimeRoomTransferPanel({ cinemaId, showtimes, rooms, 
               </li>)}</ul>
             </details>}
             {protectedCount > 0 && <details className="rounded bg-amber-950/50 p-3 text-sm text-amber-100">
-              <summary className="cursor-pointer">Xử lý khách do sự cố · {protectedCount} suất</summary>
-              <p className="my-2 text-xs">Chuyển trường hợp có vé hoặc thanh toán cho bộ phận hỗ trợ. Danh sách sự cố này không dùng mốc đổi/hủy vé tự phục vụ 24 giờ.</p>
-              <ul className="space-y-1 text-xs">{options.protected.map(item => <li key={item.id}>
-                {item.title} · {minute(item.start)} · {item.sold} vé đã bán{item.payment && ' · Có payment intent'} · {item.status}{item.handedOff && ' · Đã bàn giao'}
-              </li>)}</ul>
-              <label className="mt-3 block text-xs">Lý do bàn giao<textarea className={field} rows={2} maxLength={300} value={form.reason}
-                onChange={event => change({ reason: event.target.value })} /></label>
-              <button type="button" className={button + ' mt-2'} disabled={pending || !form.reason.trim()}
-                onClick={() => execute(async () => {
-                  const { data } = await api.post(endpoint + '/incident/handoff', { scope, reason: form.reason });
-                  setFeedback('Đã ghi hồ sơ xử lý riêng cho ' + data.count + ' suất.');
-                  setOptions((await api.post(endpoint + '/incident/analyze', scope)).data);
-                })}>Ghi nhận hồ sơ sự cố</button>
+              <summary className="cursor-pointer">Hồ sơ sự cố · {protectedCount} suất</summary>
+              {groups.map(([kind, label]) => {
+                const slots = protectedSlots.filter(slot => slot.kind === kind);
+                return slots.length > 0 && <section key={kind} className="my-3 space-y-2 text-xs">
+                  <h4 className="font-semibold">{label}</h4>
+                  {kind === 'CUSTOMER' && <p>Xử lý vé và thanh toán qua hỗ trợ sự cố, ngoài luồng tự phục vụ 24 giờ.</p>}
+                  <ul className="space-y-2">{slots.map(item => <li key={item.id} className="rounded bg-slate-950/40 p-2">
+                    <p>{item.title} · {minute(item.start)} · {item.status === 'NOW_SHOWING' ? 'Đang chiếu' : item.status}
+                      {kind === 'CUSTOMER' && (' · ' + item.sold + ' vé đã bán')}
+                      {item.payment && ' · Có giao dịch thanh toán'}</p>
+                    {item.incidentCase && <div className="mt-1 space-y-1 text-emerald-200">
+                      <p>{item.incidentCase.code} · {item.incidentCase.status === 'NEEDS_REVIEW' ? 'Chờ xử lý' : item.incidentCase.status}</p>
+                      <p>Lý do · {item.incidentCase.reason}</p>
+                    </div>}
+                  </li>)}</ul>
+                </section>;
+              })}
+              {hasUnrecordedCase && <>
+                <label className="mt-3 block text-xs">Lý do ghi nhận<textarea className={field} rows={2} maxLength={300}
+                  value={form.reason} disabled={pending} onChange={event => change({ reason: event.target.value })} /></label>
+                <button type="button" className={button + ' mt-2'} disabled={pending || !form.reason.trim()}
+                  onClick={() => execute(async () => {
+                    let data;
+                    try {
+                      ({ data } = await api.post(endpoint + '/incident/handoff', { scope, reason: form.reason }));
+                    } catch (error) {
+                      throw new Error(error.response?.data?.message || 'Không ghi được hồ sơ. Vui lòng thử lại.');
+                    }
+                    const byShowtime = new Map(data.cases.map(record => [record.showtimeId, record]));
+                    setOptions(previous => ({ ...previous, protected: previous.protected.map(item => ({
+                      ...item, incidentCase: byShowtime.get(item.id) || item.incidentCase,
+                    })) }));
+                    setFeedback('Đã ghi nhận hồ sơ cho ' + data.count + ' suất.');
+                  })}>Ghi nhận hồ sơ sự cố</button>
+              </>}
             </details>}
           </>}
           {step === 3 && <>
@@ -341,7 +369,10 @@ export default function ShowtimeRoomTransferPanel({ cinemaId, showtimes, rooms, 
         {step > 1 ? <button type="button" className={button} disabled={pending} onClick={() => setStep(step - 1)}>Quay lại</button> : <span />}
         {step === 1 && <button type="button" className={button} disabled={!source || checking || !total || (mode === 'SINGLE' && !showtimeId)}
           onClick={() => setStep(2)}>Tiếp tục</button>}
-        {step === 2 && <button type="button" className={button} disabled={!ready} onClick={() => setStep(3)}>Tiếp tục</button>}
+        {step === 2 && <>
+          {!!options?.plans.length && !chosenPlan && <p className="text-xs text-slate-300">Chọn phương án điều phối để tiếp tục.</p>}
+          <button type="button" className={button} disabled={!ready} onClick={() => setStep(3)}>Tiếp tục</button>
+        </>}
         {step === 3 && <div className="flex flex-wrap gap-2">
           <button type="button" className={button} disabled={!ready || !form.reason.trim()} onClick={() => execute(async () => {
             setImpact(null);

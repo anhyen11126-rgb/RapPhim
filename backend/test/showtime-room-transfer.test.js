@@ -206,3 +206,37 @@ test('incident planning protects paid and in-flight tickets across nine occupied
   await change(rooms[2], { resume: true });
   await expect(201, '/api/admin/showtimes', 'POST', single(rooms[2], long, '27', '08:00'));
 });
+
+test('incident handoff preserves a valid plan for nine unsold slots beside a screening in progress', async t => {
+  const route = '/api/admin/showtimes/room-transfers/incident';
+  const source = rooms[8];
+  const film = movies[0];
+  const slots = [];
+  for (let day = 1; day <= 10; day++) {
+    const { showtime } = await expect(201, '/api/admin/showtimes', 'POST', single(source, film, String(day).padStart(2, '0')));
+    slots.push(showtime);
+  }
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(date('01', '09:45') + ':00+07:00') });
+  const scope = { mode: 'RANGE', fromRoomId: id(source), startDate: month + '-01', endDate: month + '-10' };
+  const before = await expect(200, route + '/analyze', 'POST', scope);
+  assert.equal(before.count, 10);
+  assert.equal(before.protected.length, 1);
+  assert.equal(before.protected[0].status, 'NOW_SHOWING');
+  assert.equal(before.protected[0].sold, 0);
+  const plan = before.plans.find(item => item.strategy === 1);
+  assert.equal(plan.changes.length, 9);
+  assert(!plan.changes.some(item => item.id === id(slots[0])));
+  const saved = await expect(200, route + '/handoff', 'POST', { scope, reason: 'Suất đang chiếu cần trực vận hành' });
+  assert.equal(saved.cases.length, 1);
+  assert.equal(saved.cases[0].kind, 'OPERATIONS');
+  assert.equal(saved.cases[0].status, 'NEEDS_REVIEW');
+  assert.match(saved.cases[0].code, /^SC-[A-F0-9]{24}$/);
+  const repeated = await expect(200, route + '/handoff', 'POST', { scope, reason: 'Do not overwrite' });
+  assert.deepEqual(repeated.cases, saved.cases);
+  const after = await expect(200, route + '/analyze', 'POST', scope);
+  assert.deepEqual(after.protected[0].incidentCase, saved.cases[0]);
+  assert(after.plans.some(item => item.signature === plan.signature));
+  const result = await expect(200, route + '/confirm', 'POST', { scope, signature: plan.signature, reason: 'Điều phối 9 suất' });
+  assert.equal(result.replacements.length, 9);
+  assert.equal((await Showtime.findById(slots[0]._id)).cancelledAt ?? null, null);
+});

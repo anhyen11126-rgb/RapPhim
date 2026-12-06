@@ -43,7 +43,7 @@ async function inventory(rows, now, session) {
     { 'ticket.showtimeId': { $in: [...ids, ...ids.map(textId)] } }, session ? { session } : {});
   return { sold: new Map(seats.map(row => [key(row), row.sold])),
     protectedIds: new Set([...bookingIds, ...seats.map(row => row._id), ...intents].map(textId)),
-    paymentIds: new Set(intents.map(textId)) };
+    paymentIds: new Set(intents.map(textId)), bookingIds: new Set(bookingIds.map(textId)) };
 }
 
 async function readIncident(scope, session) {
@@ -93,7 +93,7 @@ async function readIncident(scope, session) {
     return [id, { id, row, movie: row.movieId, title: row.movieId?.title, cleaning: life.cleaningMinutes,
       start: +life.startTime, end: +life.cleaningEndTime, roomId: row.roomId ? textId(row.roomId) : roomNames.get(row.roomName),
       changeable: Boolean(row.roomId && row.movieId?.duration > 0 && life.lifecycleStatus === 'UPCOMING' && +life.startTime > +now && !parties.protectedIds.has(id)),
-      sold: parties.sold.get(id) || 0, payment: parties.paymentIds.has(id), status: life.lifecycleStatus }];
+      sold: parties.sold.get(id) || 0, payment: parties.paymentIds.has(id), hasBooking: parties.bookingIds.has(id), status: life.lifecycleStatus }];
   }));
   return { now: +now, mode, source: currentSource, rooms, roomMap, slots, affected: origin.map(row => slots.get(key(row))) };
 }
@@ -191,10 +191,17 @@ function plans(ctx) {
   }).sort((a, b) => a.sold - b.sold || a.strategy - b.strategy || a.changes.length - b.changes.length || a.timingChanges - b.timingChanges);
 }
 
+const incidentKind = slot => slot.sold || slot.payment || slot.hasBooking ? 'CUSTOMER' : 'OPERATIONS';
+const caseDetails = (record, slot) => ({
+  showtimeId: slot.id, code: 'SC-' + key(record).toUpperCase(),
+  reason: record.reason, status: record.status, kind: record.kind || incidentKind(slot),
+});
+
 export async function analyzeRoomIncident(scope) {
   const ctx = await readIncident(scope);
   const affectedIds = new Set(ctx.affected.map(slot => slot.id));
-  const handedOff = new Set((await ShowtimeIncidentCase.find({ _id: { $in: [...affectedIds] } }).select('_id').lean()).map(key));
+  const recorded = await ShowtimeIncidentCase.find({ _id: { $in: [...affectedIds] } }).lean();
+  const cases = new Map(recorded.map(record => [key(record), record]));
   const conflictsById = new Map();
   for (const slot of ctx.affected) {
     for (const other of ctx.slots.values()) {
@@ -205,8 +212,12 @@ export async function analyzeRoomIncident(scope) {
     }
   }
   return { count: ctx.affected.length, rooms: ctx.rooms.length, plans: plans(ctx), conflicts: [...conflictsById.values()],
-    protected: ctx.affected.filter(slot => !slot.changeable).map(({ id, title, sold, payment, status, start }) =>
-      ({ id, title, sold, payment, status, start: new Date(start), handedOff: handedOff.has(id) })) };
+    protected: ctx.affected.filter(slot => !slot.changeable).map(slot => {
+      const { id, title, sold, payment, status, start } = slot;
+      const record = cases.get(id);
+      return { id, title, sold, payment, status, start: new Date(start), kind: incidentKind(slot),
+        handedOff: Boolean(record), incidentCase: record ? caseDetails(record, slot) : null };
+    }) };
 }
 
 export async function applyRoomIncident(scope, signature, reason, adminId) {
@@ -257,12 +268,14 @@ export async function handoffRoomIncident(scope, reason, adminId) {
     const ctx = await readIncident(scope, session);
     const protectedSlots = ctx.affected.filter(slot => !slot.changeable);
     if (!protectedSlots.length) fail('Không có suất cần bàn giao.');
+    const cases = [];
     for (const slot of protectedSlots) {
       const bookingIds = await Booking.distinct('_id', { showtimeId: slot.id }).session(session);
-      await ShowtimeIncidentCase.updateOne({ _id: slot.id }, { $setOnInsert: {
-        roomId: slot.roomId, createdBy: adminId, reason: reason.trim(), status: 'NEEDS_REVIEW',
-      }, $addToSet: { bookingIds: { $each: bookingIds } } }, { session, upsert: true });
+      const recorded = await ShowtimeIncidentCase.findOneAndUpdate({ _id: slot.id }, { $setOnInsert: {
+        roomId: slot.roomId, createdBy: adminId, reason: reason.trim(), status: 'NEEDS_REVIEW', kind: incidentKind(slot),
+      }, $addToSet: { bookingIds: { $each: bookingIds } } }, { session, upsert: true, returnDocument: 'after' }).lean();
+      cases.push(caseDetails(recorded, slot));
     }
-    return { count: protectedSlots.length };
+    return { count: cases.length, cases };
   });
 }
