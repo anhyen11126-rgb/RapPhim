@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import SidebarAdmin from '../../components/admin/SidebarAdmin';
 import TopbarAdmin from '../../components/admin/TopbarAdmin';
 import api from '../../services/api';
+import AdminAiCopilotPanel from '../../components/admin/AdminAiCopilotPanel';
 
 const INTENT_LABELS = {
   GREETING: { label: '👋 Chào hỏi mở đầu', cls: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' },
@@ -27,8 +28,27 @@ const INTENT_LABELS = {
   GEMINI_RAG: { label: '🤖 Gemini AI RAG', cls: 'bg-blue-600/20 text-blue-300 border-blue-400/40' },
 };
 
+const VIEW_META = {
+  COPILOT: {
+    badge: 'AI Copilot',
+    subtitle: 'Trợ lý phân tích vận hành chỉ đọc • Biểu đồ & đề xuất thời gian thực',
+  },
+  CONFIG: {
+    badge: 'Cấu hình & FAQ',
+    subtitle: 'Quản lý danh tính AVEN, lời chào, gợi ý nhanh và Kho Tri Thức FAQ',
+  },
+  TEST: {
+    badge: 'Kiểm thử phản hồi',
+    subtitle: 'Live Sandbox kiểm tra trực tiếp phản hồi của AVEN trước khi vận hành',
+  },
+  LOGS: {
+    badge: 'Lịch sử & Thống kê',
+    subtitle: 'Theo dõi hội thoại AiChatLog và tỷ lệ hài lòng AI Feedback',
+  },
+};
+
 const ChatbotManagePage = () => {
-  const [activeTab, setActiveTab] = useState('CONFIG');
+  const [activeTab, setActiveTab] = useState('COPILOT');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -42,6 +62,14 @@ const ChatbotManagePage = () => {
     faqs: [],
   });
   const [logs, setLogs] = useState([]);
+  const [feedbackStats, setFeedbackStats] = useState({
+    total: 0,
+    upCount: 0,
+    downCount: 0,
+    satisfactionRate: 0,
+    byIntent: [],
+  });
+  const [selectedIntentFilter, setSelectedIntentFilter] = useState('ALL');
   const [ragStats, setRagStats] = useState({
     hasGeminiKey: false,
     engineMode: 'Database RAG Engine (Trực tiếp MongoDB)',
@@ -76,6 +104,17 @@ const ChatbotManagePage = () => {
       if (res.data) {
         if (res.data.config) setConfig(res.data.config);
         if (Array.isArray(res.data.logs)) setLogs(res.data.logs);
+        if (res.data.feedbackStats) {
+          setFeedbackStats({
+            total: Number(res.data.feedbackStats.total) || 0,
+            upCount: Number(res.data.feedbackStats.upCount) || 0,
+            downCount: Number(res.data.feedbackStats.downCount) || 0,
+            satisfactionRate: Number(res.data.feedbackStats.satisfactionRate) || 0,
+            byIntent: Array.isArray(res.data.feedbackStats.byIntent)
+              ? res.data.feedbackStats.byIntent
+              : [],
+          });
+        }
         if (res.data.ragStats) setRagStats(res.data.ragStats);
       }
     } catch (err) {
@@ -227,7 +266,27 @@ const ChatbotManagePage = () => {
     }
   };
 
+  const availableIntents = Array.from(
+    new Set([
+      ...logs.map((l) => l.intent).filter(Boolean),
+      ...(feedbackStats.byIntent || []).map((item) => item.intent).filter(Boolean),
+    ])
+  ).sort();
+
+  const activeFeedbackSummary =
+    selectedIntentFilter === 'ALL'
+      ? feedbackStats
+      : (feedbackStats.byIntent || []).find((item) => item.intent === selectedIntentFilter) || {
+          total: 0,
+          upCount: 0,
+          downCount: 0,
+          satisfactionRate: 0,
+        };
+
   const filteredLogs = logs.filter((l) => {
+    if (selectedIntentFilter !== 'ALL' && l.intent !== selectedIntentFilter) {
+      return false;
+    }
     const q = searchLog.toLowerCase().trim();
     if (!q) return true;
     return (
@@ -238,129 +297,226 @@ const ChatbotManagePage = () => {
     );
   });
 
+  const toggleAdminView = (targetTab) => {
+    setActiveTab((prev) => (prev === targetTab ? 'COPILOT' : targetTab));
+  };
+
+  const currentViewMeta = VIEW_META[activeTab] || VIEW_META.COPILOT;
+
+  const isCopilotView = activeTab === 'COPILOT';
+
   return (
-    <div className="flex min-h-screen bg-slate-950 text-white">
+    <div
+      className={`flex bg-slate-950 text-white ${
+        isCopilotView ? 'min-h-screen lg:h-screen lg:overflow-hidden' : 'min-h-screen'
+      }`}
+    >
       <SidebarAdmin />
-      <div className="flex-1 flex flex-col min-w-0">
+      <div
+        className={`flex-1 flex flex-col min-w-0 ${
+          isCopilotView ? 'lg:h-screen lg:overflow-hidden' : ''
+        }`}
+      >
         <TopbarAdmin />
 
-        <main className="p-6 space-y-6 flex-1 overflow-y-auto">
-          {/* Header */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h1 className="text-2xl font-black flex items-center gap-2.5">
-                <span>🤖</span>
-                <span>Quản Lý Trợ Lý Ảo Chatbot AI & Kho Tri Thức (RAG)</span>
-              </h1>
-              <p className="text-xs text-slate-400 mt-1">
-                Đồng bộ trực tiếp dữ liệu Phim, Suất chiếu 2D/3D/IMAX, Combo bắp nước & Voucher từ MongoDB vào bộ não AI.
-              </p>
+        <main
+          className={
+            isCopilotView
+              ? 'p-4 sm:p-5 flex-1 min-h-0 flex flex-col gap-4 overflow-y-auto lg:overflow-hidden'
+              : 'p-5 sm:p-6 space-y-5 flex-1 overflow-y-auto'
+          }
+        >
+          {/* Header gọn hiện đại: AVEN AI Copilot ở trung tâm + 3 icon quản trị tích hợp ngay trên thanh công cụ */}
+          <div className="bg-slate-900/90 border border-slate-800 rounded-2xl px-4 py-3 shadow-lg flex flex-col xl:flex-row xl:items-center justify-between gap-3.5 shrink-0">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => setActiveTab('COPILOT')}
+                title="Về màn hình chính AI Copilot"
+                className="relative w-10 h-10 rounded-2xl overflow-hidden border border-cyan-400/50 shadow-[0_0_16px_rgba(34,211,238,0.22)] shrink-0 cursor-pointer hover:scale-105 transition-transform"
+              >
+                <img
+                  src="/aven-avatar.jpg"
+                  alt="AVEN AI"
+                  draggable={false}
+                  className="w-full h-full object-cover"
+                />
+              </button>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="text-lg sm:text-xl font-black tracking-tight text-white truncate">
+                    Trợ lý AI AVEN
+                  </h1>
+                  <span className="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-400/35">
+                    {currentViewMeta.badge}
+                  </span>
+                  <span className="hidden md:inline-flex items-center gap-1.5 text-[11px] text-slate-400 bg-slate-950/80 border border-slate-800 px-2.5 py-0.5 rounded-lg">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                    {ragStats.movies} phim • {ragStats.showtimes} suất • {config.faqs?.length || 0} FAQ • {logs.length} log
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400 truncate mt-0.5">
+                  {currentViewMeta.subtitle}
+                </p>
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {/* Nút quay lại AI Copilot khi đang mở 1 trong 3 công cụ quản trị */}
+              {activeTab !== 'COPILOT' && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('COPILOT')}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-400/40 transition-all cursor-pointer"
+                >
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M19 12H5" />
+                    <path d="M12 19l-7-7 7-7" />
+                  </svg>
+                  <span>AI Copilot</span>
+                </button>
+              )}
+
+              {/* Cụm 3 icon chức năng quản trị ẩn gọn trên Header: Cấu hình & FAQ | Kiểm thử phản hồi | Lịch sử & Thống kê */}
+              <div className="inline-flex items-center gap-1 bg-slate-950/90 border border-slate-800 p-1 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => toggleAdminView('CONFIG')}
+                  title="Cấu hình & FAQ"
+                  aria-label="Cấu hình & FAQ"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    activeTab === 'CONFIG'
+                      ? 'bg-red-600 text-white shadow-md shadow-red-600/25'
+                      : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                  }`}
+                >
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="12" cy="12" r="3" />
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                  </svg>
+                  <span className="hidden 2xl:inline">Cấu hình & FAQ</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => toggleAdminView('TEST')}
+                  title="Kiểm thử phản hồi (Live Sandbox)"
+                  aria-label="Kiểm thử phản hồi"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    activeTab === 'TEST'
+                      ? 'bg-red-600 text-white shadow-md shadow-red-600/25'
+                      : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                  }`}
+                >
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                  </svg>
+                  <span className="hidden 2xl:inline">Kiểm thử</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => toggleAdminView('LOGS')}
+                  title="Lịch sử hội thoại & Thống kê Feedback"
+                  aria-label="Lịch sử & Thống kê"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    activeTab === 'LOGS'
+                      ? 'bg-red-600 text-white shadow-md shadow-red-600/25'
+                      : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                  }`}
+                >
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M3 3v18h18" />
+                    <path d="M18 17V9" />
+                    <path d="M13 17V5" />
+                    <path d="M8 17v-3" />
+                  </svg>
+                  <span className="hidden 2xl:inline">Lịch sử</span>
+                </button>
+              </div>
+
+              <span className="hidden sm:block w-px h-6 bg-slate-800" />
+
+              {/* Nhóm điều khiển nhanh */}
               <Link
                 to="/admin/support-chat"
-                className="bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 px-3.5 py-2 rounded-xl text-xs font-bold border border-cyan-400/40 transition-all cursor-pointer"
+                title="Mở Hộp thư Chat CSKH trực tiếp"
+                className="inline-flex items-center gap-1.5 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 px-3 py-2 rounded-xl text-xs font-bold border border-cyan-400/35 transition-all cursor-pointer"
               >
-                🎧 Mở Hộp thư Chat CSKH trực tiếp
+                <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
+                  <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
+                </svg>
+                <span>CSKH</span>
               </Link>
+
               <button
                 type="button"
                 onClick={handleToggleBotEnabled}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                title={config.isEnabled ? 'Chatbot đang bật ngoài trang chủ — bấm để tạm tắt' : 'Chatbot đang tạm tắt — bấm để bật lại'}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
                   config.isEnabled
                     ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40 hover:bg-emerald-500/25'
                     : 'bg-rose-500/15 text-rose-400 border-rose-500/40 hover:bg-rose-500/25'
                 }`}
               >
-                {config.isEnabled ? '● Đang bật Chatbot ngoài trang chủ' : '○ Đang tạm tắt Chatbot'}
+                <span className={`w-2 h-2 rounded-full ${config.isEnabled ? 'bg-emerald-400' : 'bg-rose-400'}`} />
+                <span>{config.isEnabled ? 'Đang bật' : 'Đang tắt'}</span>
               </button>
+
               <button
                 type="button"
                 onClick={fetchChatbotData}
-                className="bg-slate-800 hover:bg-slate-700 text-slate-200 px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-700 transition-all cursor-pointer"
+                title="Làm mới dữ liệu"
+                aria-label="Làm mới dữ liệu"
+                className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl border border-slate-700 transition-all cursor-pointer"
               >
-                🔄 Làm mới
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 2v6h-6" />
+                  <path d="M21 13a9 9 0 1 1-3-7.7L21 8" />
+                </svg>
               </button>
             </div>
           </div>
 
-          {/* 4 Thẻ thống kê trạng thái RAG & Database */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-              <span className="text-[11px] uppercase font-bold text-slate-400">Chế độ vận hành AI</span>
-              <div className="text-sm font-black text-blue-400 mt-1 truncate">
-                {ragStats.engineMode}
+          {/* Thanh thông số RAG gọn + nút xóa log (chỉ hiện khi mở 1 trong 3 công cụ quản trị) */}
+          {activeTab !== 'COPILOT' && (
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900/60 border border-slate-800/80 rounded-xl px-4 py-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-300">
+                <span>
+                  <span className="text-slate-500">Engine:</span>{' '}
+                  <strong className="text-blue-400">{ragStats.engineMode}</strong>
+                </span>
+                <span>
+                  <span className="text-slate-500">RAG DB:</span>{' '}
+                  <strong className="text-white">{ragStats.movies}</strong> phim •{' '}
+                  <strong className="text-white">{ragStats.showtimes}</strong> suất •{' '}
+                  <strong className="text-white">{ragStats.concessions}</strong> combo •{' '}
+                  <strong className="text-white">{ragStats.promotions}</strong> ưu đãi
+                </span>
+                <span>
+                  <span className="text-slate-500">Kho FAQ:</span>{' '}
+                  <strong className="text-amber-400">{config.faqs?.length || 0}</strong>
+                </span>
+                <span>
+                  <span className="text-slate-500">Hội thoại:</span>{' '}
+                  <strong className="text-emerald-400">{logs.length}</strong>
+                </span>
               </div>
-              <div className="text-[11px] text-emerald-400 font-semibold mt-1">
-                ● Trả lời thời gian thực 24/7
-              </div>
-            </div>
 
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-              <span className="text-[11px] uppercase font-bold text-slate-400">Dữ liệu RAG nạp từ DB</span>
-              <div className="text-base font-black text-white mt-1">
-                {ragStats.movies} Phim • {ragStats.showtimes} Suất chiếu
-              </div>
-              <div className="text-[11px] text-slate-400 mt-1">
-                {ragStats.concessions} Combo bắp nước • {ragStats.promotions} Khuyến mãi
-              </div>
-            </div>
-
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-              <span className="text-[11px] uppercase font-bold text-slate-400">Kịch bản Kho Tri Thức</span>
-              <div className="text-2xl font-black text-amber-400 mt-1">
-                {config.faqs?.length || 0} kịch bản
-              </div>
-              <div className="text-[11px] text-slate-500 mt-0.5">
-                Tự động khớp từ khóa câu hỏi khách
-              </div>
-            </div>
-
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-              <span className="text-[11px] uppercase font-bold text-slate-400">Lịch sử hội thoại đã lưu</span>
-              <div className="text-2xl font-black text-emerald-400 mt-1">
-                {logs.length} lượt hỏi đáp
-              </div>
-              <div className="text-[11px] text-slate-500 mt-0.5">
-                Lưu trong bảng AiChatLog
-              </div>
-            </div>
-          </div>
-
-          {/* 3 Tabs điều hướng Quản trị Chatbot */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
-            <div className="flex flex-wrap gap-2">
-              {[
-                { key: 'CONFIG', label: 'Cấu hình & FAQ' },
-                { key: 'TEST', label: 'Kiểm thử phản hồi' },
-                { key: 'LOGS', label: 'Lịch sử & Thống kê' },
-              ].map((tab) => (
+              {activeTab === 'LOGS' && logs.length > 0 && (
                 <button
-                  key={tab.key}
                   type="button"
-                  onClick={() => setActiveTab(tab.key)}
-                  className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-                    activeTab === tab.key
-                      ? 'bg-red-600 text-white shadow-lg shadow-red-600/25'
-                      : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
-                  }`}
+                  onClick={handleClearAllLogs}
+                  className="text-xs bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white px-3 py-1.5 rounded-lg font-bold border border-rose-500/30 transition-all cursor-pointer"
                 >
-                  {tab.label}
+                  🧹 Xóa toàn bộ lịch sử chat
                 </button>
-              ))}
+              )}
             </div>
+          )}
 
-            {activeTab === 'LOGS' && logs.length > 0 && (
-              <button
-                type="button"
-                onClick={handleClearAllLogs}
-                className="text-xs bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white px-3.5 py-2 rounded-xl font-bold border border-rose-500/30 transition-all cursor-pointer"
-              >
-                🧹 Xóa toàn bộ lịch sử chat
-              </button>
-            )}
-          </div>
+          {activeTab === 'COPILOT' && <AdminAiCopilotPanel />}
 
           {activeTab === 'TEST' && <>
           {/* Khung Test nhanh phản hồi AI ngay trong Admin */}
@@ -431,6 +587,59 @@ const ChatbotManagePage = () => {
           {/* ==================== TAB 1: LỊCH SỬ HỘI THOẠI KHÁCH HÀNG ==================== */}
           {activeTab === 'LOGS' && (
             <div className="space-y-4">
+              {/* Khối Thống kê AI Feedback (👍 / 👎) cạnh AI Chat Logs */}
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div>
+                    <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                      <span>📊</span>
+                      <span>Thống kê đánh giá AI Feedback</span>
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      Tỷ lệ hài lòng của khách hàng trên các câu trả lời của Trợ lý AI (lọc theo Intent).
+                    </p>
+                  </div>
+
+                  <select
+                    value={selectedIntentFilter}
+                    onChange={(e) => setSelectedIntentFilter(e.target.value)}
+                    className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-blue-500"
+                  >
+                    <option value="ALL">Tất cả Intent</option>
+                    {availableIntents.map((intentKey) => (
+                      <option key={intentKey} value={intentKey}>
+                        {INTENT_LABELS[intentKey]?.label || intentKey}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {activeFeedbackSummary.total === 0 ? (
+                  <div className="text-xs text-slate-500 bg-slate-950/70 border border-slate-800 rounded-xl px-4 py-3">
+                    Chưa có lượt đánh giá 👍/👎 nào{selectedIntentFilter !== 'ALL' ? ` cho Intent ${selectedIntentFilter}` : ''}.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
+                      <div className="text-[11px] text-slate-400">Tổng đánh giá</div>
+                      <div className="text-lg font-black text-white mt-0.5">{activeFeedbackSummary.total}</div>
+                    </div>
+                    <div className="bg-slate-950 border border-emerald-500/20 rounded-xl p-3">
+                      <div className="text-[11px] text-emerald-400">👍 Hài lòng</div>
+                      <div className="text-lg font-black text-emerald-300 mt-0.5">{activeFeedbackSummary.upCount}</div>
+                    </div>
+                    <div className="bg-slate-950 border border-rose-500/20 rounded-xl p-3">
+                      <div className="text-[11px] text-rose-400">👎 Chưa tốt</div>
+                      <div className="text-lg font-black text-rose-300 mt-0.5">{activeFeedbackSummary.downCount}</div>
+                    </div>
+                    <div className="bg-slate-950 border border-blue-500/20 rounded-xl p-3">
+                      <div className="text-[11px] text-blue-400">Tỷ lệ hài lòng</div>
+                      <div className="text-lg font-black text-blue-300 mt-0.5">{activeFeedbackSummary.satisfactionRate}%</div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <div className="flex justify-end">
                 <input
                   type="text"
@@ -490,6 +699,17 @@ const ChatbotManagePage = () => {
                                 <span className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border inline-block ${badge.cls}`}>
                                   {badge.label}
                                 </span>
+                                {log.feedbackRating && (
+                                  <span
+                                    className={`ml-1.5 text-[10px] font-bold px-2 py-0.5 rounded-md border inline-block ${
+                                      log.feedbackRating === 'UP'
+                                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                        : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                                    }`}
+                                  >
+                                    {log.feedbackRating === 'UP' ? '👍' : '👎'}
+                                  </span>
+                                )}
                                 {log.recommendedMovie && (
                                   <div className="text-[10px] text-amber-400 font-semibold mt-1">
                                     ★ {log.recommendedMovie}

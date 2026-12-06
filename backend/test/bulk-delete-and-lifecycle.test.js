@@ -558,7 +558,7 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
     method: 'POST',
     data: {
       roomIds: [String(room88._id)],
-      movieIds: [String(dune166._id), String(mai131._id)],
+      movieIds: [String(dune166._id)],
       startDate: futureDay,
       endDate: futureDay,
       scheduleMode: 'smart',
@@ -584,12 +584,7 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
   assert.equal(slots20[0].cleaningEndTimeText, '12:36');
   assert.equal(slots20[0].readyTimeText, '12:40');
 
-  // Suất 2 (Chế độ A - cân đối 5 mốc ưu tiên 09:30, 12:45, 16:00, 19:15, 22:30): Mai 131p bắt đầu tại mốc ưu tiên 12:45 (>= 12:40 sẵn sàng) -> kết thúc 14:56 -> vệ sinh 20p xong 15:16 -> sẵn sàng 15:20
-  assert.equal(slots20[1].movieTitle, 'Mai (131p)');
-  assert.equal(slots20[1].startTimeText, '12:45');
-  assert.equal(slots20[1].endTimeText, '14:56');
-  assert.equal(slots20[1].cleaningEndTimeText, '15:16');
-  assert.equal(slots20[1].readyTimeText, '15:20');
+  assert(slots20.every(slot => slot.movieId === String(dune166._id)));
 
   // Kiểm tra với vệ sinh 15 phút và bật optimizeMaxSlots = true (Chế độ B - nối tiếp ngay khi phòng sẵn sàng: 12:16 + 15p = 12:31 -> làm tròn lên 5p = 12:35)
   const smartPrev15 = await apiReq('/api/admin/showtimes/schedule-batch', {
@@ -597,7 +592,7 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
     method: 'POST',
     data: {
       roomIds: [String(room88._id)],
-      movieIds: [String(dune166._id), String(mai131._id)],
+      movieIds: [String(dune166._id)],
       startDate: futureDay,
       endDate: futureDay,
       scheduleMode: 'smart',
@@ -646,7 +641,7 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
     method: 'POST',
     data: {
       roomIds: [String(room88._id)],
-      movieIds: [String(dune166._id), String(mai131._id)],
+      movieIds: [String(dune166._id)],
       startDate: futureDay,
       endDate: futureDay,
       scheduleMode: 'smart',
@@ -683,7 +678,7 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
     method: 'POST',
     data: {
       roomIds: [String(room88._id)],
-      movieIds: [String(dune166._id), String(mai131._id)],
+      movieIds: [String(dune166._id)],
       startDate: futureDay,
       endDate: futureDay,
       scheduleMode: 'smart',
@@ -712,11 +707,13 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
   });
 
   // Tạo đủ 9 phòng vật lý chuẩn (01-03 IMAX Laser, 04-06 Dolby Atmos, 07-09 Gold Class)
+  const nineRoomCinema = await Cinema.create({ name: 'Nine-room batch fixture', slug: 'nine-room-batch-fixture',
+    city: 'Da Nang', address: 'Fixture' });
   const nineRooms = [];
   for (let num = 1; num <= 9; num++) {
     const rType = num <= 3 ? 'IMAX Laser' : num <= 6 ? 'Dolby Atmos' : 'Gold Class';
     const rm = await Room.create({
-      cinemaId: cinema._id,
+      cinemaId: nineRoomCinema._id,
       name: `Phòng 0${num} - ${rType}`,
       shortName: `P0${num}`,
       roomNumber: num,
@@ -805,6 +802,7 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
     data: {
       roomIds: [nineRoomIds[0], nineRoomIds[1]],
       movieIds: [String(dune166._id), String(mai131._id)],
+      roomAssignments: [{roomId: nineRoomIds[0], movieId: String(dune166._id)}, {roomId: nineRoomIds[1], movieId: String(mai131._id)}],
       startDate: dayT1,
       endDate: dayT1,
       scheduleMode: 'manual',
@@ -823,7 +821,7 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
     method: 'POST',
     data: {
       roomIds: [nineRoomIds[0]],
-      movieIds: [String(dune166._id), String(mai131._id)],
+      movieIds: [String(dune166._id)],
       startDate: dayT1,
       endDate: dayT1,
       scheduleMode: 'manual',
@@ -843,6 +841,7 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
     data: {
       roomIds: nineRoomIds,
       movieIds: [String(dune166._id), String(mai131._id), String(deadpool128._id)],
+      roomAssignments: nineRoomIds.map((roomId,i) => ({roomId, movieId: String([dune166, mai131, deadpool128][i % 3]._id)})),
       startDate: dayT1,
       endDate: dayT1,
       scheduleMode: 'smart',
@@ -865,6 +864,7 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
     data: {
       roomIds: nineRoomIds,
       movieIds: [String(dune166._id), String(mai131._id), String(deadpool128._id)],
+      roomAssignments: nineRoomIds.map((roomId,i) => ({roomId, movieId: String([dune166, mai131, deadpool128][i % 3]._id)})),
       startDate: dayT1,
       endDate: dayT1,
       scheduleMode: 'smart',
@@ -888,6 +888,7 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
     data: {
       roomIds: nineRoomIds,
       movieIds: [String(dune166._id), String(mai131._id), String(deadpool128._id)],
+      roomAssignments: nineRoomIds.map((roomId,i) => ({roomId, movieId: String([dune166, mai131, deadpool128][i % 3]._id)})),
       startDate: dayT1,
       endDate: dayT9End,
       scheduleMode: 'smart',
@@ -926,6 +927,7 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
     data: {
       roomIds: nineRoomIds,
       movieIds: [String(dune166._id), String(mai131._id), String(deadpool128._id)],
+      roomAssignments: nineRoomIds.map((roomId,i) => ({roomId, movieId: String([dune166, mai131, deadpool128][i % 3]._id)})),
       startDate: day180Start,
       endDate: day180End,
       scheduleMode: 'smart',
@@ -933,7 +935,7 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
       latestStartTime: '22:30',
       targetSlotsPerRoom: 5,
       cleaningMinutes: 20,
-      optimizeMaxSlots: true,
+      optimizeMaxSlots: false,
       preview: true,
     },
   });
@@ -957,6 +959,7 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
       data: {
         roomIds: nineRoomIds,
         movieIds: [String(dune166._id), String(mai131._id), String(deadpool128._id)],
+      roomAssignments: nineRoomIds.map((roomId,i) => ({roomId, movieId: String([dune166, mai131, deadpool128][i % 3]._id)})),
         startDate: day180Start,
         endDate: day180End,
         scheduleMode: 'smart',
@@ -964,8 +967,8 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
         latestStartTime: '22:30',
         targetSlotsPerRoom: 5,
         cleaningMinutes: 20,
-        optimizeMaxSlots: true,
-        expectedValidCount: prev180.body.validCount,
+        optimizeMaxSlots: false,
+        acceptRoomChanges: true, expectedValidCount: prev180.body.validCount,
         expectedSignature: prev180.body.validSignature,
         preview: false,
       },
@@ -997,6 +1000,7 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
       data: {
         roomIds: nineRoomIds,
         movieIds: [String(dune166._id), String(mai131._id), String(deadpool128._id)],
+      roomAssignments: nineRoomIds.map((roomId,i) => ({roomId, movieId: String([dune166, mai131, deadpool128][i % 3]._id)})),
         startDate: day180Start,
         endDate: day180End,
         scheduleMode: 'smart',
@@ -1004,8 +1008,8 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
         latestStartTime: '22:30',
         targetSlotsPerRoom: 5,
         cleaningMinutes: 20,
-        optimizeMaxSlots: true,
-        expectedValidCount: prev180.body.validCount,
+        optimizeMaxSlots: false,
+        acceptRoomChanges: true, expectedValidCount: prev180.body.validCount,
         expectedSignature: prev180.body.validSignature,
         preview: false,
       },
@@ -1016,6 +1020,7 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
       data: {
         roomIds: nineRoomIds,
         movieIds: [String(dune166._id), String(mai131._id), String(deadpool128._id)],
+      roomAssignments: nineRoomIds.map((roomId,i) => ({roomId, movieId: String([dune166, mai131, deadpool128][i % 3]._id)})),
         startDate: day180Start,
         endDate: day180End,
         scheduleMode: 'smart',
@@ -1023,8 +1028,8 @@ test('Case 10 & 11: Smart & Manual Batch Scheduling (166p Dune + 131p Mai + 192p
         latestStartTime: '22:30',
         targetSlotsPerRoom: 5,
         cleaningMinutes: 20,
-        optimizeMaxSlots: true,
-        expectedValidCount: prev180.body.validCount,
+        optimizeMaxSlots: false,
+        acceptRoomChanges: true, expectedValidCount: prev180.body.validCount,
         expectedSignature: prev180.body.validSignature,
         preview: false,
       },

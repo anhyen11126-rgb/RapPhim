@@ -161,7 +161,7 @@ export const buildSystemInstruction = (
   contextData = {},
   language = 'vi'
 ) => {
-  return buildSystemPrompt({
+  const basePrompt = buildSystemPrompt({
     botConfig,
     userInfo,
     selectiveContextText,
@@ -169,6 +169,11 @@ export const buildSystemInstruction = (
     nowVN: contextData?.nowVN,
     language,
   });
+  const antiSpoilerGuard =
+    language === 'en'
+      ? '\n\nANTI-SPOILER GUARD: When describing any movie, ONLY use the official public description provided in the cinema context above. NEVER use external knowledge to reveal plot twists, character fates, or endings.'
+      : '\n\nQUY TẮC CHỐNG SPOIL: Khi mô tả bất kỳ bộ phim nào, CHỈ sử dụng đúng đoạn mô tả chính thức được cung cấp trong ngữ cảnh rạp phía trên. TUYỆT ĐỐI KHÔNG dùng kiến thức bên ngoài để tiết lộ tình tiết bất ngờ, số phận nhân vật hay kết phim.';
+  return `${basePrompt}${antiSpoilerGuard}`;
 };
 
 /**

@@ -152,16 +152,18 @@ const executeAtomicBookingInDb = async ({
  * Kiểm tra xem lượt hội thoại hiện tại có nên xử lý qua Quy trình đặt vé thông minh 6 bước (Mục 7) hay không.
  */
 export const shouldHandleSmartBookingFlow = ({ intent, entities, sessionContext }) => {
+  if (intent === INTENTS.BUDGET_PLANNER) return false;
   const activeFlow = sessionContext?.bookingFlow?.active === true;
   if (entities.wantsSmartBooking) return true;
   if (!activeFlow) return false;
 
   if (entities.isCancelFlowAction || entities.isConfirmAction) return true;
 
-  // Nếu khách chuyển hẳn sang tra cứu vé, hỏi địa chỉ, chính sách, bảo mật hoặc ngoài phạm vi -> thoát luồng tạm thời
+  // Nếu khách chuyển hẳn sang tra cứu vé, hỏi địa chỉ, chính sách, bảo mật, ngân sách hoặc ngoài phạm vi -> thoát luồng tạm thời
   const escapeIntents = [
     INTENTS.OUT_OF_SCOPE,
     INTENTS.BOOKING_LOOKUP,
+    INTENTS.BUDGET_PLANNER,
     INTENTS.CINEMA_LOCATION,
     INTENTS.ROOM_INFO,
     INTENTS.PROMOTION_VOUCHER,
@@ -638,7 +640,29 @@ export const handleSmartBookingTurn = async ({
       }
 
       if (invalidCodes.length > 0) {
+        // Nếu khách hỏi tư vấn ghế đẹp ngay trong bước chọn ghế -> gợi ý ghế đẹp thực tế và giữ nguyên bookingFlow
+      if (entities.seatAdviceMode && realtimeSeats.length > 0) {
+        const contiguous = findContiguousAvailableSeats(realtimeSeats, prevFlow.ticketQuantity, nowDate);
+        const adviceLine =
+          contiguous.length > 0
+            ? isEn
+              ? `💡 **Best available seats (${prevFlow.ticketQuantity} together, middle rows D–F prioritized):** **${contiguous.slice(0, 3).map((b) => b.join(', ')).join('** | **')}**`
+              : `💡 **Gợi ý ghế đẹp còn trống (${prevFlow.ticketQuantity} ghế liền nhau, ưu tiên hàng trung tâm D–F):** **${contiguous.slice(0, 3).map((b) => b.join(', ')).join('** | **')}**`
+            : isEn
+              ? '💡 Middle rows **D – F** offer the most balanced view.'
+              : '💡 Hàng **D – F** ở giữa phòng cho góc nhìn cân đối nhất.';
         const mapSummary = formatSeatMapSummary(realtimeSeats, prevFlow.selectedSeats, prevFlow.ticketQuantity, nowDate, isEn);
+        return {
+          reply: `${adviceLine}\n\n${mapSummary}\n\n${isEn ? `Please reply with **${prevFlow.ticketQuantity}** seat code(s) to select.` : `Bạn hãy nhắn **${prevFlow.ticketQuantity} mã ghế** muốn chọn nhé.`}`,
+          intent: INTENTS.BOOKING_GUIDE,
+          movieCard: buildSafeMovieCard(chosenShowtime, selectedMovie, nowDate),
+          movieCards: [],
+          quickReplies: [],
+          bookingFlow: prevFlow,
+        };
+      }
+
+      const mapSummary = formatSeatMapSummary(realtimeSeats, prevFlow.selectedSeats, prevFlow.ticketQuantity, nowDate, isEn);
         return {
           reply: isEn
             ? `⚠️ Seat(s) **${invalidCodes.join(', ')}** do not exist in **${chosenShowtime.roomName}**. Please choose valid available seat codes:\n\n${mapSummary}`
@@ -669,7 +693,29 @@ export const handleSmartBookingTurn = async ({
       if (mergedSeats.length !== prevFlow.ticketQuantity) {
         prevFlow.selectedSeats = mergedSeats.slice(0, prevFlow.ticketQuantity);
         const remaining = prevFlow.ticketQuantity - prevFlow.selectedSeats.length;
+        // Nếu khách hỏi tư vấn ghế đẹp ngay trong bước chọn ghế -> gợi ý ghế đẹp thực tế và giữ nguyên bookingFlow
+      if (entities.seatAdviceMode && realtimeSeats.length > 0) {
+        const contiguous = findContiguousAvailableSeats(realtimeSeats, prevFlow.ticketQuantity, nowDate);
+        const adviceLine =
+          contiguous.length > 0
+            ? isEn
+              ? `💡 **Best available seats (${prevFlow.ticketQuantity} together, middle rows D–F prioritized):** **${contiguous.slice(0, 3).map((b) => b.join(', ')).join('** | **')}**`
+              : `💡 **Gợi ý ghế đẹp còn trống (${prevFlow.ticketQuantity} ghế liền nhau, ưu tiên hàng trung tâm D–F):** **${contiguous.slice(0, 3).map((b) => b.join(', ')).join('** | **')}**`
+            : isEn
+              ? '💡 Middle rows **D – F** offer the most balanced view.'
+              : '💡 Hàng **D – F** ở giữa phòng cho góc nhìn cân đối nhất.';
         const mapSummary = formatSeatMapSummary(realtimeSeats, prevFlow.selectedSeats, prevFlow.ticketQuantity, nowDate, isEn);
+        return {
+          reply: `${adviceLine}\n\n${mapSummary}\n\n${isEn ? `Please reply with **${prevFlow.ticketQuantity}** seat code(s) to select.` : `Bạn hãy nhắn **${prevFlow.ticketQuantity} mã ghế** muốn chọn nhé.`}`,
+          intent: INTENTS.BOOKING_GUIDE,
+          movieCard: buildSafeMovieCard(chosenShowtime, selectedMovie, nowDate),
+          movieCards: [],
+          quickReplies: [],
+          bookingFlow: prevFlow,
+        };
+      }
+
+      const mapSummary = formatSeatMapSummary(realtimeSeats, prevFlow.selectedSeats, prevFlow.ticketQuantity, nowDate, isEn);
         return {
           reply: isEn
             ? `You are booking **${prevFlow.ticketQuantity}** ticket(s) and have selected **${prevFlow.selectedSeats.join(', ')}**. Please choose **${remaining}** more available seat(s):\n\n${mapSummary}`
@@ -691,6 +737,28 @@ export const handleSmartBookingTurn = async ({
           reply: isEn
             ? `You selected **${selectedMovie.title}** at **${chosenShowtime.time}** (${chosenShowtime.roomName}). Please open the interactive seat map to pick your **${prevFlow.ticketQuantity}** seat(s):\n\n👉 [Select Seats & Checkout ➔](${chosenShowtime.bookingLink})`
             : `Bạn đã chọn phim **${selectedMovie.title}** — suất **${chosenShowtime.time}** (${chosenShowtime.roomName}). Vui lòng mở sơ đồ phòng chiếu để chọn **${prevFlow.ticketQuantity} ghế** và xác nhận đặt vé:\n\n👉 [Mở sơ đồ chọn ghế ➔](${chosenShowtime.bookingLink})`,
+          intent: INTENTS.BOOKING_GUIDE,
+          movieCard: buildSafeMovieCard(chosenShowtime, selectedMovie, nowDate),
+          movieCards: [],
+          quickReplies: [],
+          bookingFlow: prevFlow,
+        };
+      }
+
+      // Nếu khách hỏi tư vấn ghế đẹp ngay trong bước chọn ghế -> gợi ý ghế đẹp thực tế và giữ nguyên bookingFlow
+      if (entities.seatAdviceMode && realtimeSeats.length > 0) {
+        const contiguous = findContiguousAvailableSeats(realtimeSeats, prevFlow.ticketQuantity, nowDate);
+        const adviceLine =
+          contiguous.length > 0
+            ? isEn
+              ? `💡 **Best available seats (${prevFlow.ticketQuantity} together, middle rows D–F prioritized):** **${contiguous.slice(0, 3).map((b) => b.join(', ')).join('** | **')}**`
+              : `💡 **Gợi ý ghế đẹp còn trống (${prevFlow.ticketQuantity} ghế liền nhau, ưu tiên hàng trung tâm D–F):** **${contiguous.slice(0, 3).map((b) => b.join(', ')).join('** | **')}**`
+            : isEn
+              ? '💡 Middle rows **D – F** offer the most balanced view.'
+              : '💡 Hàng **D – F** ở giữa phòng cho góc nhìn cân đối nhất.';
+        const mapSummary = formatSeatMapSummary(realtimeSeats, prevFlow.selectedSeats, prevFlow.ticketQuantity, nowDate, isEn);
+        return {
+          reply: `${adviceLine}\n\n${mapSummary}\n\n${isEn ? `Please reply with **${prevFlow.ticketQuantity}** seat code(s) to select.` : `Bạn hãy nhắn **${prevFlow.ticketQuantity} mã ghế** muốn chọn nhé.`}`,
           intent: INTENTS.BOOKING_GUIDE,
           movieCard: buildSafeMovieCard(chosenShowtime, selectedMovie, nowDate),
           movieCards: [],
@@ -728,7 +796,6 @@ export const handleSmartBookingTurn = async ({
   const tierPrices = {
     STANDARD: chosenShowtime.priceStandard,
     VIP: chosenShowtime.priceVip,
-    SWEETBOX: chosenShowtime.priceSweetbox,
   };
   const subtotal = prevFlow.selectedSeats.reduce((sum, code) => {
     const sDoc = seatLookup.get(code);

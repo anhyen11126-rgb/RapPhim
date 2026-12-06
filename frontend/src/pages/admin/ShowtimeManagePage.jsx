@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
+  ArrowRightLeft,
   CalendarPlus,
   Clock,
   ChevronDown,
@@ -18,6 +19,7 @@ import SidebarAdmin from '../../components/admin/SidebarAdmin';
 import TopbarAdmin from '../../components/admin/TopbarAdmin';
 import ShowtimeDetailDrawer from './statistics/drawers/ShowtimeDetailDrawer';
 import api from '../../services/api';
+import ShowtimeRoomTransferPanel from './ShowtimeRoomTransferPanel';
 import { canScheduleMovieInRange, cinemaDate } from '../../utils/cinemaCalendar';
 import {
   calculateDynamicPrices,
@@ -28,6 +30,9 @@ import {
 } from '../../utils/pricing';
 
 const ShowtimeManagePage = () => {
+  const [maintenanceRoomId, setMaintenanceRoomId] = useState(() => new URLSearchParams(window.location.search).get('maintenanceRoom'));
+  const [transferShowtimeId, setTransferShowtimeId] = useState('');
+  const [showRoomTransfer, setShowRoomTransfer] = useState(Boolean(maintenanceRoomId));
   const [showtimes, setShowtimes] = useState([]);
   const [movies, setMovies] = useState([]);
   const [cinemas, setCinemas] = useState([]);
@@ -145,6 +150,7 @@ const ShowtimeManagePage = () => {
     startDate: todayStr,
     endDate: todayStr,
     selectedMovieIds: [],
+    roomAssignments: [],
     roomIds: [],
     scheduleMode: 'smart', // 'smart' | 'manual'
     firstShowtimeTime: '09:30',
@@ -156,6 +162,23 @@ const ShowtimeManagePage = () => {
     timeSlots: [...DEFAULT_BATCH_MANUAL_SLOTS],
   });
   const [batchMovieSearch, setBatchMovieSearch] = useState('');
+  const [batchRoomPreferences, setBatchRoomPreferences] = useState([]);
+  const [batchRoomOccupancy, setBatchRoomOccupancy] = useState([]);
+  const { cinemaId: batchCinema, startDate: batchStart, endDate: batchEnd, selectedMovieIds: batchMovies } = batchData;
+  useEffect(() => {
+    setBatchRoomPreferences([]);
+    setBatchRoomOccupancy([]);
+    if (!isBatchModalOpen || !batchMovies.length || !batchStart || !batchEnd || batchStart > batchEnd) return;
+    const controller = new AbortController();
+    api.post('/admin/showtimes/room-suggestions', { cinemaId: batchCinema, movieIds: batchMovies,
+      startDate: batchStart, endDate: batchEnd }, { signal: controller.signal })
+      .then(({ data }) => { if (!controller.signal.aborted) {
+        setBatchRoomPreferences(data.preferences || []);
+        setBatchRoomOccupancy(data.occupancy || []);
+      } })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [isBatchModalOpen, batchCinema, batchStart, batchEnd, batchMovies]);
   const [batchNewTimeInput, setBatchNewTimeInput] = useState('');
   const [batchTimeSlotError, setBatchTimeSlotError] = useState('');
   const [batchPreviewFilter, setBatchPreviewFilter] = useState('ALL'); // 'ALL' | 'VALID' | 'CONFLICT'
@@ -895,7 +918,8 @@ const ShowtimeManagePage = () => {
       startDate: viewDate,
       endDate: viewDate,
       selectedMovieIds: [],
-      roomIds: sortedPhysicalRooms.map((r) => String(r.id || r._id)),
+      roomAssignments: [],
+      roomIds: [],
       scheduleMode: 'smart',
       firstShowtimeTime: '09:30',
       latestStartTime: '22:30',
@@ -914,12 +938,16 @@ const ShowtimeManagePage = () => {
     invalidateBatchPreview();
     setBatchData((prev) => {
       const next = typeof updater === 'function' ? updater(prev) : { ...prev, ...updater };
-      if (next.startDate === prev.startDate && next.endDate === prev.endDate) return next;
-      if (!next.startDate || !next.endDate || next.startDate > next.endDate) return next;
+      const normalize = movieIds => {
+        const roomAssignments = next.roomAssignments.filter(item => movieIds.includes(item.movieId));
+        return { ...next, selectedMovieIds: movieIds, roomAssignments, roomIds: roomAssignments.map(item => item.roomId) };
+      };
+      if (next.startDate === prev.startDate && next.endDate === prev.endDate) return normalize(next.selectedMovieIds);
+      if (!next.startDate || !next.endDate || next.startDate > next.endDate) return normalize(next.selectedMovieIds);
       const eligibleIds = new Set(movies
         .filter((movie) => canScheduleMovieInRange(movie, next.startDate, next.endDate))
         .map((movie) => String(movie.id || movie._id)));
-      return { ...next, selectedMovieIds: next.selectedMovieIds.filter((id) => eligibleIds.has(id)) };
+      return normalize(next.selectedMovieIds.filter(id => eligibleIds.has(id)));
     });
   };
 
@@ -999,6 +1027,7 @@ const ShowtimeManagePage = () => {
       endDate: batchData.endDate,
       movieIds: batchData.selectedMovieIds.map(String),
       roomIds: batchData.roomIds.map(String),
+      roomAssignments: batchData.roomAssignments,
       scheduleMode: batchData.scheduleMode,
       cleaningMinutes: Number(batchData.cleaningMinutes) === 15 ? 15 : 20,
       preview: Boolean(isPreview),
@@ -1580,6 +1609,10 @@ const ShowtimeManagePage = () => {
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <button type="button" disabled={!cinemas.length} onClick={() => setShowRoomTransfer(true)}
+                className="rounded-xl border border-cyan-400/50 bg-indigo-950 px-4 py-2.5 text-sm font-bold text-cyan-100 disabled:opacity-40">
+                Xử lý sự cố & Điều phối lịch
+              </button>
               {/* Nút Tạo suất */}
               <button
                 type="button"
@@ -1618,6 +1651,11 @@ const ShowtimeManagePage = () => {
             </div>
           </div>
 
+          {showRoomTransfer && (!maintenanceRoomId || sortedPhysicalRooms.length > 0) && (
+            <ShowtimeRoomTransferPanel cinemaId={cinemas[0]?.id || cinemas[0]?._id}
+              rooms={sortedPhysicalRooms} showtimes={showtimes} maintenanceRoomId={maintenanceRoomId} initialShowtimeId={transferShowtimeId} viewDate={viewDate}
+              onClose={() => { setShowRoomTransfer(false); setMaintenanceRoomId(null); setTransferShowtimeId(''); }} onScheduleChanged={() => loadData(true)} />
+          )}
           {/* Thông báo kết quả xóa hàng loạt */}
           {bulkDeleteBanner && (
             <div className="bg-emerald-950/80 border border-emerald-500/50 rounded-2xl px-4 py-3 flex items-center justify-between gap-3 text-xs text-emerald-200 shadow-lg animate-fadeIn">
@@ -2231,10 +2269,19 @@ const ShowtimeManagePage = () => {
                                                     ⚠️
                                                   </span>
                                                 )}
+                                                {!isBulkSelectMode && !st.cancelledAt && st.lifecycleStatus !== 'CANCELLED' && +new Date(st.startTime) > Date.now() && (
+                                                  <button type="button" title="Điều chuyển suất chiếu" aria-label="Điều chuyển suất chiếu"
+                                                    className="rounded p-0.5 text-cyan-200 hover:bg-cyan-400/20"
+                                                    onClick={event => {
+                                                      event.stopPropagation();
+                                                      setTransferShowtimeId(String(st.id || st._id));
+                                                      setShowRoomTransfer(true);
+                                                    }}>
+                                                    <ArrowRightLeft className="h-3 w-3" />
+                                                  </button>
+                                                )}
                                                 {!isBulkSelectMode && (
-                                                  <button
-                                                    type="button"
-                                                    onClick={(e) => {
+                                                  <button type="button" onClick={(e) => {
                                                       e.stopPropagation();
                                                       handleRequestDelete(st);
                                                     }}
@@ -3522,9 +3569,6 @@ const ShowtimeManagePage = () => {
             const filteredBatchMovies = batchOptions.filter(eligible);
             const sortedBatchOptions = [...batchOptions].sort((a, b) => Number(eligible(b)) - Number(eligible(a)));
 
-            const allRoomIds = sortedPhysicalRooms.map((r) => String(r.id || r._id));
-            const isAllRoomsSelected =
-              allRoomIds.length > 0 && allRoomIds.every((id) => batchData.roomIds.includes(id));
 
             const previewAllSlots = Array.isArray(batchPreview?.allSlots)
               ? batchPreview.allSlots
@@ -3776,114 +3820,52 @@ const ShowtimeManagePage = () => {
                         ))}
                     </div>
 
-                    {/* Chọn 9 phòng vật lý với 3 bảng màu nhận diện chuẩn: IMAX Laser (Cyan), Dolby Atmos (Purple), Gold Class (Gold) */}
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <label className="text-slate-200 font-bold">
-                          Chọn phòng chiếu (<span data-testid="batch-selected-rooms-count" className="text-cyan-400">{batchData.roomIds.length}</span>/{sortedPhysicalRooms.length})
-                        </label>
-                        <div className="flex items-center gap-3 text-[11px] font-bold">
-                          <button
-                            type="button"
-                            data-testid="batch-select-all-rooms-btn"
-                            onClick={() => updateBatchField({ roomIds: allRoomIds })}
-                            className="text-cyan-400 hover:text-cyan-300 cursor-pointer"
-                          >
-                            Chọn tất cả
-                          </button>
-                          <span className="text-slate-700">|</span>
-                          <button
-                            type="button"
-                            data-testid="batch-clear-all-rooms-btn"
-                            onClick={() => updateBatchField({ roomIds: [] })}
-                            className="text-slate-400 hover:text-rose-400 cursor-pointer"
-                          >
-                            Bỏ chọn tất cả
-                          </button>
-                        </div>
-                      </div>
-
-                      <div data-testid="batch-rooms-grid" className="grid grid-cols-3 gap-2">
-                        {sortedPhysicalRooms.map((r, idx) => {
-                          const rId = String(r.id || r._id);
-                          const isSelected = batchData.roomIds.includes(rId);
-                          const canonicalType = resolveCanonicalRoomType(r);
-                          const numMatch = r.name?.match(/\d+/);
-                          const roomNumStr = r.roomNumber
-                            ? String(r.roomNumber).padStart(2, '0')
-                            : numMatch
-                            ? String(numMatch[0]).padStart(2, '0')
-                            : String(idx + 1).padStart(2, '0');
-
-                          const isImax = canonicalType === 'IMAX Laser';
-                          const isAtmos = canonicalType === 'Dolby Atmos';
-
-                          // Phân biệt rõ 3 màu: IMAX Laser (#22D3EE Cyan), Dolby Atmos (#C084FC Purple), Gold Class (#F6CF65 Gold)
-                          const selectedCardClass = isImax
-                            ? 'bg-[#082B3E]/85 border-[#22D3EE] text-white shadow-[0_0_12px_rgba(34,211,238,0.16)]'
-                            : isAtmos
-                            ? 'bg-[#22133B]/85 border-[#C084FC] text-white shadow-[0_0_12px_rgba(192,132,252,0.16)]'
-                            : 'bg-[#2D220E]/85 border-[#F6CF65] text-white shadow-[0_0_12px_rgba(246,207,101,0.16)]';
-
-                          const unselectedCardClass = isImax
-                            ? 'bg-[#070B16] border-[#22D3EE]/25 text-slate-400 hover:border-[#22D3EE]/50'
-                            : isAtmos
-                            ? 'bg-[#070B16] border-[#C084FC]/25 text-slate-400 hover:border-[#C084FC]/50'
-                            : 'bg-[#070B16] border-[#F6CF65]/25 text-slate-400 hover:border-[#F6CF65]/50';
-
-                          const techLabelColor = isImax
-                            ? 'text-[#22D3EE]'
-                            : isAtmos
-                            ? 'text-[#C084FC]'
-                            : 'text-[#F6CF65]';
-
-                          const checkCircleClass = isSelected
-                            ? isImax
-                              ? 'bg-[#22D3EE] border-[#22D3EE] text-slate-950'
-                              : isAtmos
-                              ? 'bg-[#C084FC] border-[#C084FC] text-slate-950'
-                              : 'bg-[#F6CF65] border-[#F6CF65] text-slate-950'
-                            : 'border-slate-600 bg-transparent';
-
-                          return (
-                            <div
-                              key={rId}
-                              data-testid={`batch-room-option-${roomNumStr}`}
-                              data-room-type={canonicalType}
-                              data-selected={isSelected ? 'true' : 'false'}
-                              onClick={() => {
-                                updateBatchField((prev) => {
-                                  const exists = prev.roomIds.includes(rId);
-                                  return {
-                                    ...prev,
-                                    roomIds: exists
-                                      ? prev.roomIds.filter((id) => id !== rId)
-                                      : [...prev.roomIds, rId],
-                                  };
-                                });
-                              }}
-                              className={`p-2.5 rounded-xl border cursor-pointer transition-all flex items-start gap-2.5 select-none ${
-                                isSelected ? selectedCardClass : unselectedCardClass
-                              }`}
-                            >
-                              <div
-                                className={`w-4 h-4 rounded-full mt-0.5 flex items-center justify-center shrink-0 border transition-colors ${checkCircleClass}`}
-                              >
-                                {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                              </div>
-                              <div className="min-w-0">
-                                <div className="font-bold text-xs text-white leading-tight">
-                                  Phòng {roomNumStr}
-                                </div>
-                                <div className={`text-[11px] font-semibold truncate mt-0.5 ${techLabelColor}`}>
-                                  {canonicalType}
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
+                    <section className="space-y-3 rounded-xl border border-cyan-400/30 bg-gradient-to-br from-slate-900 to-indigo-950 p-3">
+                      <h3 className="font-bold text-cyan-100">Gán phòng theo từng phim</h3>
+                      {!batchData.selectedMovieIds.length && <p className="text-xs text-slate-400">Chọn phim để gán phòng vật lý.</p>}
+                      {batchData.selectedMovieIds.map(movieId => {
+                        const movie = movies.find(item => String(item.id || item._id) === movieId);
+                        return <div key={movieId} className="space-y-2 rounded-lg border border-indigo-400/25 p-2">
+                          <h4 className="text-sm font-bold">{movie?.title}</h4>
+                          <div className="grid gap-2 sm:grid-cols-3">
+                            {['IMAX Laser', 'Dolby Atmos', 'Gold Class'].map(type => {
+                              const options = sortedPhysicalRooms.filter(room => resolveCanonicalRoomType(room) === type
+                                && (!room.cinemaId || String(room.cinemaId._id || room.cinemaId) === String(batchData.cinemaId)));
+                              const current = batchData.roomAssignments.find(item => item.movieId === movieId && item.type === type);
+                              const preferences = batchRoomPreferences.filter(item => item.movieId === movieId && item.roomType === type);
+                              const lockedIds = new Set(preferences.map(item => item.roomId));
+                              const conflicted = lockedIds.size > 1 || preferences.some(item => item.legacyConflict);
+                              const preference = !conflicted && preferences[0];
+                              const assign = roomId => updateBatchField(prev => ({
+                                ...prev, roomAssignments: [...prev.roomAssignments.filter(item => item.movieId !== movieId || item.type !== type),
+                                  ...(roomId ? [{ movieId, roomId, type }] : [])],
+                              }));
+                              const available = room => room.status !== 'MAINTENANCE'
+                                && (!preference || preference.roomId === String(room.id || room._id))
+                                && !batchRoomOccupancy.some(item => item.movieId !== movieId && item.roomId === String(room.id || room._id))
+                                && !batchData.roomAssignments.some(item => item.movieId !== movieId && item.roomId === String(room.id || room._id));
+                              return <div key={type}>
+                                <label className="text-xs text-slate-200">{type}
+                                  <select aria-label={movie?.title + ' · ' + type} className="mt-1 w-full rounded-lg border border-indigo-400/35 bg-slate-950 p-2"
+                                    value={current?.roomId || ''} disabled={conflicted} onChange={event => assign(event.target.value)}>
+                                    <option value="">Chưa chọn phòng</option>
+                                    {options.map(room => <option key={room.id || room._id} value={room.id || room._id}
+                                      disabled={!available(room)}>{room.name}</option>)}
+                                  </select>
+                                </label>
+                                {conflicted && <p className="mt-1 text-xs text-amber-200">Phân bố kỳ này không đồng nhất. Đối soát lịch hoặc chọn một tháng riêng.</p>}
+                                {preference && <p className="mt-1 text-xs text-cyan-200">
+                                  Đã cố định · {preference.roomName}{' '}
+                                  {options.some(room => available(room) && String(room.id || room._id) === preference.roomId) &&
+                                    <button type="button" className="underline" onClick={() => assign(preference.roomId)}>Dùng phòng đã gán</button>}
+                                  {current && current.roomId !== preference.roomId && <span className="block text-amber-200">Chọn lại phòng đã gán để bổ sung lịch.</span>}
+                                </p>}
+                              </div>;
+                            })}
+                          </div>
+                        </div>;
+                      })}
+                    </section>
 
                     {/* Phương thức xếp lịch: Chế độ A (Xếp lịch thông minh - mặc định) | Chế độ B (Tùy chỉnh khung giờ) */}
                     <div className="space-y-3 pt-1">

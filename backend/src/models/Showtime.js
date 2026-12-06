@@ -35,6 +35,7 @@ const showtimeSchema = new mongoose.Schema(
     endTime: Date,
     cancelledAt: Date,
     cancelReason: { type: String, default: '' },
+    replacesShowtimeId: { type: mongoose.Schema.Types.ObjectId, ref: 'Showtime' },
     batchId: { type: String, default: null, index: true },
     requestId: { type: String, default: null, index: true },
     requestFingerprint: { type: String, default: null },

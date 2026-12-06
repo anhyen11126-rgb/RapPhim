@@ -48,8 +48,10 @@ const createEphemeralNonce = () => {
   return `ephem_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 14)}`;
 };
 
+const AVEN_AVATAR_URL = '/aven-avatar.jpg';
+
 const DEFAULT_WELCOME_TEMPLATE =
-  "Xin chào **{name}**! Mình là trợ lý tư vấn của D'AVENOR Thanh Khê Plaza. Bạn cần mình hỗ trợ tư vấn phim, xem lịch chiếu, kiểm tra ghế trống, đặt vé hay giải đáp chính sách rạp ạ?";
+  "Xin chào **{name}**! Mình là **AVEN**, trợ lý AI của D'AVENOR Thanh Khê Plaza. Bạn cần mình hỗ trợ tư vấn phim, xem lịch chiếu, kiểm tra ghế trống, đặt vé hay giải đáp chính sách rạp ạ?";
 
 const formatWelcomeMessage = (template, user) => {
   const displayName = user?.name ? user.name.trim() : 'bạn';
@@ -90,6 +92,178 @@ const formatMessageClock = (isoStr) => {
     hour: '2-digit',
     minute: '2-digit',
   });
+};
+
+const BudgetPlanRichCard = ({ richCard, onNavigateBooking }) => {
+  if (!richCard || richCard.type !== 'BUDGET_PLAN') return null;
+
+  const miniRows = Array.isArray(richCard.miniSeatMap?.rows) ? richCard.miniSeatMap.rows : [];
+  const aisleAfterCol = richCard.miniSeatMap?.aisleAfterCol ?? null;
+  const suggestedSeats = Array.isArray(richCard.seats?.suggested) ? richCard.seats.suggested : [];
+
+  return (
+    <div className="mt-3 rounded-xl bg-[#0B1026] border border-[#42DFFF]/35 p-3 space-y-2.5 text-[11px] text-[#E6E9FF]">
+      {/* Header: Phim & trạng thái ngân sách */}
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="font-extrabold text-[#F8F7FF] text-xs truncate">
+            🎬 {richCard.movie?.title}
+          </div>
+          <div className="text-[10px] text-[#BEC5E5] mt-0.5">
+            {richCard.showtime?.time} • {richCard.showtime?.date} • {richCard.showtime?.roomName}
+            {richCard.showtime?.format ? ` (${richCard.showtime.format})` : ''}
+          </div>
+        </div>
+        <span
+          className={`shrink-0 px-2 py-0.5 rounded-full text-[9px] font-black border ${
+            richCard.withinBudget
+              ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-300'
+              : 'bg-amber-500/15 border-amber-400/45 text-amber-300'
+          }`}
+        >
+          {richCard.withinBudget ? '✓ Trong ngân sách' : '⚠ Tiết kiệm nhất'}
+        </span>
+      </div>
+
+      {/* Bảng chi phí chi tiết */}
+      <div className="rounded-lg bg-[#11152F] border border-[#AA9BFF]/20 p-2 space-y-1 text-[10px]">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[#BEC5E5]">
+            💺 Vé ({richCard.headcount} × {richCard.seats?.unitPriceFormatted} • {richCard.seats?.seatType})
+          </span>
+          <span className="font-bold text-[#F8F7FF]">{richCard.seats?.totalFormatted}</span>
+        </div>
+        <div className="text-[10px] text-[#42DFFF] font-bold">
+          Ghế gợi ý: {suggestedSeats.join(', ')}
+        </div>
+        {richCard.combo ? (
+          <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#AA9BFF]/15">
+            <span className="text-[#BEC5E5] truncate">
+              🍿 {richCard.combo.name} <span className="text-[#929ABD]">(chọn ở bước thanh toán)</span>
+            </span>
+            <span className="font-bold text-[#F8F7FF] shrink-0">{richCard.combo.priceFormatted}</span>
+          </div>
+        ) : (
+          <div className="text-[#929ABD] pt-1 border-t border-[#AA9BFF]/15">
+            🍿 Không kèm combo (có thể thêm ở bước thanh toán)
+          </div>
+        )}
+        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#AA9BFF]/25">
+          <span className="font-extrabold text-[#F8F7FF]">Tổng dự kiến</span>
+          <span className="font-black text-xs text-[#42DFFF]">{richCard.totalCostFormatted}</span>
+        </div>
+        <div className="flex items-center justify-between text-[10px] text-[#929ABD]">
+          <span>Ngân sách: {richCard.budgetFormatted}</span>
+          <span className={richCard.withinBudget ? 'text-emerald-300 font-bold' : 'text-amber-300 font-bold'}>
+            {richCard.withinBudget
+              ? `Dư ${richCard.remainingBudgetFormatted}`
+              : `Vượt ${richCard.remainingBudgetFormatted}`}
+          </span>
+        </div>
+      </div>
+
+      {/* Ghi chú nới điều kiện (nếu có) */}
+      {Array.isArray(richCard.relaxedNotes) && richCard.relaxedNotes.length > 0 && (
+        <div className="rounded-lg bg-amber-500/10 border border-amber-400/30 px-2 py-1.5 text-[10px] text-amber-200">
+          ℹ️ {richCard.relaxedNotes.join(' • ')}
+        </div>
+      )}
+
+      {/* Mini Seat Map gọn, có nhãn mã ghế (không chỉ dựa vào màu) */}
+      {miniRows.length > 0 && (
+        <div className="rounded-lg bg-[#080C1E] border border-[#AA9BFF]/20 p-2 space-y-1.5">
+          <div className="text-center">
+            <div className="mx-auto w-3/4 h-1 rounded-full bg-gradient-to-r from-transparent via-[#42DFFF]/70 to-transparent" />
+            <div className="text-[9px] uppercase tracking-widest text-[#929ABD] mt-0.5 font-bold">
+              Màn hình • Sơ đồ ghế thu gọn
+            </div>
+          </div>
+
+          <div className="overflow-x-auto pb-1">
+            <div className="inline-flex flex-col gap-1 min-w-full">
+              {miniRows.map((rowObj) => (
+                <div key={rowObj.row} className="flex items-center justify-center gap-1">
+                  <span className="w-3.5 text-[9px] font-black text-[#929ABD] text-center shrink-0">
+                    {rowObj.row}
+                  </span>
+                  <div className="flex items-center gap-0.5">
+                    {rowObj.seats.map((seat) => {
+                      const isSuggested = seat.status === 'SUGGESTED';
+                      const isUnavailable = seat.status === 'BOOKED' || seat.status === 'HOLDING';
+                      const isVip = seat.type === 'VIP';
+                      const addAisleGap = aisleAfterCol !== null && seat.col === aisleAfterCol;
+
+                      const seatClasses = isSuggested
+                        ? 'bg-emerald-400 text-[#071022] border-emerald-200 font-black ring-1 ring-emerald-300/80'
+                        : isUnavailable
+                          ? 'bg-[#1A1E3A] text-[#5B6285] border-[#2A3056] line-through'
+                          : isVip
+                            ? 'bg-[#241B4D] text-[#D8B4FE] border-[#A855F7]/60'
+                            : 'bg-[#13193A] text-[#C8D0F0] border-[#42DFFF]/25';
+
+                      return (
+                        <React.Fragment key={seat.code}>
+                          <span
+                            title={`${seat.code} (${seat.type}) - ${seat.status}`}
+                            className={`inline-flex items-center justify-center min-w-[20px] h-[18px] px-0.5 rounded-[4px] border text-[8px] leading-none select-none ${seatClasses}`}
+                          >
+                            {isUnavailable ? '×' : seat.code}
+                          </span>
+                          {addAisleGap && <span className="w-1.5 shrink-0" aria-hidden="true" />}
+                        </React.Fragment>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[9px] text-[#BEC5E5] pt-1 border-t border-[#AA9BFF]/15">
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-block w-2.5 h-2.5 rounded-[3px] bg-emerald-400 border border-emerald-200" />
+              Ghế gợi ý ({suggestedSeats.join(', ')})
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-block w-2.5 h-2.5 rounded-[3px] bg-[#13193A] border border-[#42DFFF]/40" />
+              Trống
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-block w-2.5 h-2.5 rounded-[3px] bg-[#241B4D] border border-[#A855F7]/60" />
+              VIP
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-flex items-center justify-center w-2.5 h-2.5 rounded-[3px] bg-[#1A1E3A] border border-[#2A3056] text-[8px] text-[#7A82A8]">
+                ×
+              </span>
+              Đã đặt/giữ
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Lưu ý minh bạch */}
+      {Array.isArray(richCard.disclaimers) && richCard.disclaimers.length > 0 && (
+        <div className="text-[9px] text-[#929ABD] leading-snug space-y-0.5">
+          {richCard.disclaimers.map((note, idx) => (
+            <div key={idx}>• {note}</div>
+          ))}
+        </div>
+      )}
+
+      {/* Nút điều hướng sang trang chọn ghế (chỉ gợi ý UI qua router state, không khóa ghế) */}
+      {richCard.bookingLink && (
+        <button
+          type="button"
+          onClick={() => onNavigateBooking(richCard.bookingLink, suggestedSeats)}
+          className="w-full py-2 px-3 rounded-lg bg-gradient-to-r from-[#F4A5FF] via-[#A855F7] via-[#42DFFF] to-[#83F5FF] text-[#0B1026] text-xs font-black shadow-md hover:brightness-110 transition-all cursor-pointer flex items-center justify-center gap-1.5"
+        >
+          <span>{richCard.ctaLabel || 'Tiếp tục chọn vé'}</span>
+          <span>➔</span>
+        </button>
+      )}
+    </div>
+  );
 };
 
 /**
@@ -148,10 +322,62 @@ const mergeUniqueSortedMessages = (existing = [], incoming = []) => {
 
 const PAGE_LIMIT = 30;
 
+const DEFAULT_PAGE_SUGGESTIONS = {
+  'movie-detail': [
+    { label: '🕒 Suất tối nay', query: 'Phim này có suất tối nay không?' },
+    { label: '🎟️ Giá vé phim này', query: 'Giá vé phim này bao nhiêu?' },
+    { label: '💺 Còn ghế đẹp không?', query: 'Phim này còn ghế đẹp không?' },
+    { label: '🎬 Thời lượng & Độ tuổi', query: 'Phim này dài bao nhiêu phút và giới hạn độ tuổi thế nào?' },
+  ],
+  'seat-selection': [
+    { label: '💺 Hàng ghế nào đẹp?', query: 'Hàng ghế nào đẹp?' },
+    { label: '👫 2 ghế trống cạnh nhau', query: 'Suất này còn 2 ghế trống liền nhau không?' },
+    { label: '🍿 Combo bắp nước', query: 'Có combo bắp nước nào cho 2 người không?' },
+    { label: '🎁 Mã giảm giá hôm nay', query: 'Hôm nay có mã giảm giá hay ưu đãi gì không?' },
+  ],
+  'my-bookings': [
+    { label: '🔄 Vé này đổi suất được không?', query: 'Vé này đổi suất được không?' },
+    { label: '❌ Vé này hủy được không?', query: 'Vé này hủy được không?' },
+    { label: '🎟️ Kiểm tra vé sắp xem', query: 'Kiểm tra vé của mình' },
+    { label: '🕒 Đi trễ 15 phút', query: 'Đi trễ 15 phút có được vào rạp không?' },
+  ],
+  other: [
+    { label: '🎬 Phim chiếu tối nay', query: 'Tối nay rạp có những phim gì đang chiếu?' },
+    { label: '👓 Suất chiếu IMAX / 3D', query: 'Có suất chiếu IMAX hoặc 3D nào đang mở bán không?' },
+    { label: '🎟️ Bảng giá vé', query: 'Bảng giá vé các loại phòng chiếu thế nào?' },
+    { label: '🍿 Combo & Khuyến mãi', query: 'Hôm nay có combo bắp nước và ưu đãi gì?' },
+  ],
+};
+
+const getDefaultSuggestionsForPage = (page = 'other', adminQuickChips = []) => {
+  if (page === 'other' && Array.isArray(adminQuickChips)) {
+    const valid = adminQuickChips
+      .filter((c) => c && c.label && c.query)
+      .slice(0, 4)
+      .map((c) => ({ label: String(c.label).trim(), query: String(c.query).trim() }));
+    if (valid.length >= 2) return valid;
+  }
+  return DEFAULT_PAGE_SUGGESTIONS[page] || DEFAULT_PAGE_SUGGESTIONS.other;
+};
+
 const ChatWidget = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const isSeatSelection = Boolean(useMatch('/booking/seat/:showtimeId'));
+  const movieDetailMatch = useMatch('/movie/:id');
+  const moviesDetailFallbackMatch = useMatch('/movies/:id');
+  const seatSelectionMatch = useMatch('/booking/seat/:showtimeId');
+  const myTicketsMatch = useMatch('/my-tickets');
+  const isSeatSelection = Boolean(seatSelectionMatch);
+
+  const matchedMovieId = movieDetailMatch?.params?.id || moviesDetailFallbackMatch?.params?.id || null;
+  const matchedShowtimeId = seatSelectionMatch?.params?.showtimeId || null;
+  const currentPageContext = matchedMovieId
+    ? { page: 'movie-detail', movieId: String(matchedMovieId), showtimeId: null }
+    : matchedShowtimeId
+      ? { page: 'seat-selection', movieId: null, showtimeId: String(matchedShowtimeId) }
+      : myTicketsMatch
+        ? { page: 'my-bookings', movieId: null, showtimeId: null }
+        : { page: 'other', movieId: null, showtimeId: null };
 
   const initialAuth = getStoredAuth();
   const [authState, setAuthState] = useState(initialAuth);
@@ -178,7 +404,11 @@ const ChatWidget = () => {
     botVersion: 'Concierge v3.0',
     welcomeMessage: DEFAULT_WELCOME_TEMPLATE,
     isEnabled: true,
+    quickChips: [],
   });
+  const [activeQuickReplies, setActiveQuickReplies] = useState(() =>
+    getDefaultSuggestionsForPage(currentPageContext.page, [])
+  );
   const [aiMessages, setAiMessages] = useState(() => [
     {
       id: 'welcome-1',
@@ -397,6 +627,7 @@ const ChatWidget = () => {
             botVersion: res.data.botVersion || prev.botVersion,
             welcomeMessage: res.data.welcomeMessage || prev.welcomeMessage,
             isEnabled: res.data.isEnabled !== undefined ? res.data.isEnabled : prev.isEnabled,
+            quickChips: Array.isArray(res.data.quickChips) ? res.data.quickChips : prev.quickChips,
           }));
           const latest = getStoredAuth();
           setAiMessages((prev) => {
@@ -767,6 +998,7 @@ const ChatWidget = () => {
         userName: currentUser?.name || 'Khách vãng lai',
         userEmail: currentUser?.email || '',
         sessionContext,
+        pageContext: currentPageContext,
         history: aiMessages.slice(-10).map((m) => ({
           role: m.sender === 'user' ? 'user' : 'model',
           text: m.text,
@@ -793,15 +1025,28 @@ const ChatWidget = () => {
         setSessionContext(res.data.sessionContext);
       }
 
+      if (Array.isArray(res.data.quickReplies)) {
+        setActiveQuickReplies(
+          res.data.quickReplies
+            .filter((item) => item && item.label && item.query)
+            .slice(0, 4)
+        );
+      }
+
       setAiMessages((prev) => [
         ...prev,
         {
           id: `b-${Date.now()}`,
+          messageId: res.data.messageId || null,
+          intent: res.data.intent || null,
+          feedbackRating: null,
+          feedbackSubmitting: false,
           sender: 'bot',
           time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
           text: botReply,
           movieCard,
           movieCards,
+          richCard: res.data.richCard || null,
         },
       ]);
     } catch (err) {
@@ -826,8 +1071,51 @@ const ChatWidget = () => {
     }
   };
 
+  const handleSubmitFeedback = async (msg, rating) => {
+    if (!msg?.messageId || msg.feedbackRating || msg.feedbackSubmitting) return;
+
+    setAiMessages((prev) =>
+      prev.map((m) => (m.id === msg.id ? { ...m, feedbackSubmitting: true } : m))
+    );
+
+    try {
+      const payload = {
+        messageId: msg.messageId,
+        rating,
+        page: currentPageContext.page,
+      };
+      if (!authToken) {
+        payload.clientKey = ephemeralNonceRef.current;
+      }
+
+      const res = await api.post('/ai/feedback', payload);
+      if (res.data?.success) {
+        setAiMessages((prev) =>
+          prev.map((m) =>
+            m.id === msg.id
+              ? { ...m, feedbackRating: rating, feedbackSubmitting: false }
+              : m
+          )
+        );
+      } else {
+        setAiMessages((prev) =>
+          prev.map((m) => (m.id === msg.id ? { ...m, feedbackSubmitting: false } : m))
+        );
+      }
+    } catch {
+      setAiMessages((prev) =>
+        prev.map((m) => (m.id === msg.id ? { ...m, feedbackSubmitting: false } : m))
+      );
+    }
+  };
+
+  useEffect(() => {
+    setActiveQuickReplies(getDefaultSuggestionsForPage(currentPageContext.page, botConfig.quickChips));
+  }, [currentPageContext.page, botConfig.quickChips]);
+
   const handleResetAiChat = () => {
     setSessionContext(null);
+    setActiveQuickReplies(getDefaultSuggestionsForPage(currentPageContext.page, botConfig.quickChips));
     setAiMessages([
       {
         id: 'welcome-1',
@@ -1205,7 +1493,7 @@ const ChatWidget = () => {
           >
             <div className="max-w-0 opacity-0 overflow-hidden whitespace-nowrap group-hover:max-w-[185px] group-hover:opacity-100 group-hover:mr-2.5 text-right transition-all duration-300 ease-out">
               <span className="text-xs font-black text-[#F8F7FF] tracking-wide block">
-                D&apos;AVENOR Concierge
+                AVEN • D&apos;AVENOR AI
               </span>
               <span className="text-[10px] text-[#42DFFF] font-semibold block leading-tight">
                 {isLoggedIn && unreadCount > 0
@@ -1214,10 +1502,13 @@ const ChatWidget = () => {
               </span>
             </div>
 
-            <div className="relative w-9 h-9 shrink-0 rounded-full bg-gradient-to-r from-[#42DFFF] to-[#A855F7] text-[#0B1026] flex items-center justify-center text-sm font-bold shadow-md group-hover:scale-105 transition-transform duration-300">
-              <svg className="w-4 h-4 text-white" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h1a7 7 0 0 1 7 7h1a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-1v1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-1H2a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1h1a7 7 0 0 1 7-7h1V5.73c-.6-.34-1-.99-1-1.73a2 2 0 0 1 2-2M7.5 13A2.5 2.5 0 0 0 5 15.5 2.5 2.5 0 0 0 7.5 18a2.5 2.5 0 0 0 2.5-2.5A2.5 2.5 0 0 0 7.5 13m9 0a2.5 2.5 0 0 0-2.5 2.5 2.5 2.5 0 0 0 2.5 2.5 2.5 2.5 0 0 0 2.5-2.5z" />
-              </svg>
+            <div className="relative w-9 h-9 shrink-0 rounded-full bg-[#0B1026] ring-2 ring-[#42DFFF]/70 shadow-[0_0_12px_rgba(66,223,255,0.45)] flex items-center justify-center group-hover:scale-105 transition-transform duration-300">
+              <img
+                src={AVEN_AVATAR_URL}
+                alt="AVEN AI"
+                draggable={false}
+                className="w-full h-full rounded-full object-cover"
+              />
               <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-[#11152F] animate-pulse" />
             </div>
 
@@ -1289,9 +1580,12 @@ const ChatWidget = () => {
                     <path d="M9.5 12l2 2 3.5-3.5" />
                   </svg>
                 ) : (
-                  <svg className="w-5 h-5 text-[#42DFFF]" viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h1a7 7 0 0 1 7 7h1a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-1v1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-1H2a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1h1a7 7 0 0 1 7-7h1V5.73c-.6-.34-1-.99-1-1.73a2 2 0 0 1 2-2M7.5 13A2.5 2.5 0 0 0 5 15.5 2.5 2.5 0 0 0 7.5 18a2.5 2.5 0 0 0 2.5-2.5A2.5 2.5 0 0 0 7.5 13m9 0a2.5 2.5 0 0 0-2.5 2.5 2.5 2.5 0 0 0 2.5 2.5 2.5 2.5 0 0 0 2.5-2.5z" />
-                  </svg>
+                  <img
+                    src={AVEN_AVATAR_URL}
+                    alt="AVEN AI"
+                    draggable={false}
+                    className="w-full h-full rounded-2xl object-cover"
+                  />
                 )}
                 <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-[#11152F]" />
               </div>
@@ -1335,17 +1629,20 @@ const ChatWidget = () => {
                 </button>
               )}
 
-              {/* Ở khung CSKH: thêm icon AI (để quay lại Trợ lý AI) ngay cạnh nút Reset & Thu phóng */}
+              {/* Ở khung CSKH: thêm icon AI AVEN (để quay lại Trợ lý AI) ngay cạnh nút Reset & Thu phóng */}
               {chatMode === 'STAFF' && (
                 <button
                   type="button"
                   onClick={() => setChatMode('AI')}
-                  className="p-1.5 hover:bg-[#20204B] rounded-lg text-[#42DFFF] hover:text-white border border-transparent hover:border-[#42DFFF]/40 transition-colors cursor-pointer"
-                  title="Quay lại Trợ lý AI"
+                  className="p-1 hover:bg-[#20204B] rounded-lg border border-transparent hover:border-[#42DFFF]/40 transition-colors cursor-pointer"
+                  title="Quay lại Trợ lý AI AVEN"
                 >
-                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h1a7 7 0 0 1 7 7h1a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-1v1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-1H2a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1h1a7 7 0 0 1 7-7h1V5.73c-.6-.34-1-.99-1-1.73a2 2 0 0 1 2-2M7.5 13A2.5 2.5 0 0 0 5 15.5 2.5 2.5 0 0 0 7.5 18a2.5 2.5 0 0 0 2.5-2.5A2.5 2.5 0 0 0 7.5 13m9 0a2.5 2.5 0 0 0-2.5 2.5 2.5 2.5 0 0 0 2.5 2.5 2.5 2.5 0 0 0 2.5-2.5z" />
-                  </svg>
+                  <img
+                    src={AVEN_AVATAR_URL}
+                    alt="AVEN AI"
+                    draggable={false}
+                    className="w-5 h-5 rounded-full object-cover ring-1 ring-[#42DFFF]/60"
+                  />
                 </button>
               )}
 
@@ -1569,16 +1866,21 @@ const ChatWidget = () => {
                         }`}
                       >
                         {msg.sender === 'bot' && (
-                          <div className="w-7 h-7 rounded-xl bg-[#20204B] border border-[#AA9BFF]/40 text-[#42DFFF] flex items-center justify-center text-xs shrink-0 shadow-sm mt-0.5">
-                            <svg className="w-4 h-4 text-[#42DFFF]" viewBox="0 0 24 24" fill="currentColor">
-                              <path d="M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h1a7 7 0 0 1 7 7h1a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-1v1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-1H2a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1h1a7 7 0 0 1 7-7h1V5.73c-.6-.34-1-.99-1-1.73a2 2 0 0 1 2-2M7.5 13A2.5 2.5 0 0 0 5 15.5 2.5 2.5 0 0 0 7.5 18a2.5 2.5 0 0 0 2.5-2.5A2.5 2.5 0 0 0 7.5 13m9 0a2.5 2.5 0 0 0-2.5 2.5 2.5 2.5 0 0 0 2.5 2.5 2.5 2.5 0 0 0 2.5-2.5z" />
-                            </svg>
+                          <div className="w-7 h-7 rounded-xl overflow-hidden bg-[#0B1026] border border-[#AA9BFF]/45 flex items-center justify-center shrink-0 shadow-sm mt-0.5">
+                            <img
+                              src={AVEN_AVATAR_URL}
+                              alt="AVEN"
+                              draggable={false}
+                              className="w-full h-full object-cover"
+                            />
                           </div>
                         )}
 
                         {(() => {
-                          const cardsToRender =
-                            Array.isArray(msg.movieCards) && msg.movieCards.length > 0
+                          const hasBudgetRichCard = msg.richCard?.type === 'BUDGET_PLAN';
+                          const cardsToRender = hasBudgetRichCard
+                            ? []
+                            : Array.isArray(msg.movieCards) && msg.movieCards.length > 0
                               ? msg.movieCards
                               : msg.movieCard && msg.movieCard.showtimeId
                                 ? [msg.movieCard]
@@ -1607,6 +1909,21 @@ const ChatWidget = () => {
                                 )}
 
                                 {renderAiMessageContent(msg.text, hasCards)}
+
+                                {hasBudgetRichCard && (
+                                  <BudgetPlanRichCard
+                                    richCard={msg.richCard}
+                                    onNavigateBooking={(bookingLink, suggestedSeats) => {
+                                      navigate(bookingLink, {
+                                        state:
+                                          Array.isArray(suggestedSeats) && suggestedSeats.length > 0
+                                            ? { draftSeats: suggestedSeats }
+                                            : undefined,
+                                      });
+                                      closeWidgetSecurely();
+                                    }}
+                                  />
+                                )}
 
                                 {hasCards && (
                                   <div className={isWideGrid ? 'grid grid-cols-2 gap-2.5 mt-3' : 'space-y-2 mt-3'}>
@@ -1714,7 +2031,7 @@ const ChatWidget = () => {
                               </div>
 
                               <div
-                                className={`flex items-center space-x-1 mt-1 text-[10px] text-[#929ABD] ${
+                                className={`flex items-center space-x-1.5 mt-1 text-[10px] text-[#929ABD] ${
                                   msg.sender === 'user' ? 'justify-end' : 'justify-start'
                                 }`}
                               >
@@ -1722,6 +2039,40 @@ const ChatWidget = () => {
                                   <span className="text-[#42DFFF] font-bold">✔✔</span>
                                 )}
                                 <span>{msg.time}</span>
+                                {msg.sender === 'bot' && msg.messageId && (
+                                  <div className="inline-flex items-center gap-1 ml-1">
+                                    <button
+                                      type="button"
+                                      disabled={Boolean(msg.feedbackRating) || msg.feedbackSubmitting}
+                                      onClick={() => handleSubmitFeedback(msg, 'UP')}
+                                      title="Câu trả lời hữu ích"
+                                      className={`px-1.5 py-0.5 rounded border text-[10px] transition-colors ${
+                                        msg.feedbackRating === 'UP'
+                                          ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                                          : msg.feedbackRating
+                                            ? 'opacity-35 border-transparent cursor-not-allowed'
+                                            : 'border-[#AA9BFF]/20 hover:border-emerald-400/50 hover:text-emerald-300 cursor-pointer'
+                                      }`}
+                                    >
+                                      👍
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={Boolean(msg.feedbackRating) || msg.feedbackSubmitting}
+                                      onClick={() => handleSubmitFeedback(msg, 'DOWN')}
+                                      title="Câu trả lời chưa tốt"
+                                      className={`px-1.5 py-0.5 rounded border text-[10px] transition-colors ${
+                                        msg.feedbackRating === 'DOWN'
+                                          ? 'bg-rose-500/20 border-rose-400/50 text-rose-300'
+                                          : msg.feedbackRating
+                                            ? 'opacity-35 border-transparent cursor-not-allowed'
+                                            : 'border-[#AA9BFF]/20 hover:border-rose-400/50 hover:text-rose-300 cursor-pointer'
+                                      }`}
+                                    >
+                                      👎
+                                    </button>
+                                  </div>
+                                )}
                               </div>
                             </div>
                           );
@@ -1737,15 +2088,20 @@ const ChatWidget = () => {
 
                     {loadingAi && (
                       <div className="flex items-start gap-2.5">
-                        <div className="w-7 h-7 rounded-xl bg-[#20204B] border border-[#42DFFF]/40 text-[#42DFFF] flex items-center justify-center text-xs shrink-0">
-                          🤖
+                        <div className="w-7 h-7 rounded-xl overflow-hidden bg-[#0B1026] border border-[#42DFFF]/50 flex items-center justify-center shrink-0 shadow-sm">
+                          <img
+                            src={AVEN_AVATAR_URL}
+                            alt="AVEN"
+                            draggable={false}
+                            className="w-full h-full object-cover"
+                          />
                         </div>
                         <div className="bg-[#11152F] border border-[#AA9BFF]/25 rounded-2xl rounded-tl-xs px-4 py-3 text-[#BEC5E5] text-xs flex items-center space-x-2">
                           <span className="w-2 h-2 rounded-full bg-[#42DFFF] animate-bounce" />
                           <span className="w-2 h-2 rounded-full bg-[#A855F7] animate-bounce [animation-delay:0.2s]" />
                           <span className="w-2 h-2 rounded-full bg-[#F4A5FF] animate-bounce [animation-delay:0.4s]" />
                           <span className="text-[11px] font-medium pl-1">
-                            AI đang tra cứu dữ liệu thời gian thực...
+                            AVEN đang tra cứu dữ liệu thời gian thực...
                           </span>
                         </div>
                       </div>

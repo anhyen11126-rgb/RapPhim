@@ -1,3 +1,5 @@
+import { computeShowtimeLifecycle } from '../services/showtimeLifecycleService.js';
+import { roomUnavailable } from '../services/roomMaintenance.js';
 import { bookingOpenTime, getBookingPolicy, businessDate, getMovieReleaseStatus, isMovieInReleaseWindow, isMoviePublic, startsAfterPublicMonth, isBeforeSalesWindow } from '../services/bookingPolicy.js';
 import { checkoutMode } from '../services/payment/paymentMode.js';
 import mongoose from 'mongoose';
@@ -79,14 +81,14 @@ export const getShowtimeSeats = async (req, res) => {
 
     const targetShowtime = isLite
       ? await Showtime.findById(id)
-          .select('_id startTime endTime cleaningMinutes isLocked cancelledAt roomId movieId')
+          .select('_id startTime endTime cleaningMinutes cleaningEndTime isLocked cancelledAt roomId movieId')
           .populate('movieId', 'duration releaseDate releaseEndDate releaseMonths status')
-          .populate('roomId', 'status')
+          .populate('roomId', 'status maintenance.startTime maintenance.endTime')
           .lean()
       : await Showtime.findById(id)
           .populate('movieId', 'title slug posterUrl duration genre ageRating releaseDate releaseEndDate releaseMonths status')
           .populate('cinemaId', 'name address city')
-          .populate('roomId', 'name shortName roomType formatFeature totalSeats status')
+          .populate('roomId', 'name shortName roomType formatFeature totalSeats status maintenance.startTime maintenance.endTime')
           .lean();
 
     if (!isPublicSlot(targetShowtime)) {
@@ -140,7 +142,7 @@ export const getShowtimeSeats = async (req, res) => {
     } else if (isBeforeSalesWindow(stStart, now, policy)) {
       saleStatus = 'COMING_SOON';
       saleMessage = 'Chưa mở bán vé.';
-    } else if (targetShowtime.isLocked || targetShowtime.roomId?.status === 'MAINTENANCE' || !rawSeats.length) {
+    } else if (targetShowtime.isLocked || roomUnavailable(targetShowtime.roomId, targetShowtime.startTime, computeShowtimeLifecycle(targetShowtime).cleaningEndTime) || !rawSeats.length) {
       saleStatus = 'LOCKED';
       saleMessage = 'Suất chiếu chưa khả dụng để đặt vé.';
     }
@@ -287,10 +289,11 @@ export const recommendSeats = async (req, res) => {
 
     if (!mongoose.isObjectIdOrHexString(id)) return res.sendStatus(400);
     const targetShowtime = await Showtime.findById(id)
-      .populate('movieId', 'duration releaseDate releaseEndDate releaseMonths status');
+      .populate('movieId', 'duration releaseDate releaseEndDate releaseMonths status')
+      .populate('roomId', 'status maintenance.startTime maintenance.endTime');
 
     const checkedAt = new Date();
-    if (!isPublicSlot(targetShowtime) || +targetShowtime.startTime <= +checkedAt
+    if (!isPublicSlot(targetShowtime) || targetShowtime.isLocked || roomUnavailable(targetShowtime.roomId, targetShowtime.startTime, computeShowtimeLifecycle(targetShowtime).cleaningEndTime) || +targetShowtime.startTime <= +checkedAt
       || isBeforeSalesWindow(targetShowtime.startTime, checkedAt, policy)) {
       return res.status(404).json({ success: false, message: 'Không tìm thấy suất chiếu' });
     }

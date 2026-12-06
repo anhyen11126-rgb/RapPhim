@@ -1,3 +1,5 @@
+import { analyzeShowtimeIncident, confirmShowtimeIncident, handoffShowtimeIncident, getShowtimeRoomOptions, listShowtimeRoomTransfers, previewShowtimeRoomTransfer, confirmShowtimeRoomTransfer } from '../controllers/showtimeRoomTransferController.js';
+import { getBatchRoomSuggestions } from '../services/batchRoomAssignments.js';
 import { exportAdminBookings, getAdminBookingDetail, getAdminBookingFilters, getAdminBookings } from '../controllers/adminBookingController.js';
 import { getAdminBookingPolicy, updateAdminBookingPolicy } from '../controllers/bookingPolicyController.js';
 import {
@@ -101,6 +103,14 @@ router.delete('/cinemas/:id', authenticateAdmin, deleteCinema);
 // Quản lý Suất chiếu & Thống kê Tỷ lệ lấp đầy
 router.get('/showtimes', authenticateAdmin, getAdminShowtimes);
 router.get('/showtimes/available-slots', authenticateAdmin, getAvailableShowtimeSlots);
+router.post('/showtimes/room-suggestions', authenticateAdmin, getBatchRoomSuggestions);
+router.get('/showtimes/room-transfers', authenticateAdmin, listShowtimeRoomTransfers);
+router.post('/showtimes/room-transfers/incident/analyze', authenticateAdmin, analyzeShowtimeIncident);
+router.post('/showtimes/room-transfers/incident/handoff', authenticateAdmin, handoffShowtimeIncident);
+router.post('/showtimes/room-transfers/incident/confirm', authenticateAdmin, confirmShowtimeIncident);
+router.post('/showtimes/room-transfers/options', authenticateAdmin, getShowtimeRoomOptions);
+router.post('/showtimes/room-transfers/preview', authenticateAdmin, previewShowtimeRoomTransfer);
+router.post('/showtimes/room-transfers/confirm', authenticateAdmin, confirmShowtimeRoomTransfer);
 router.post('/showtimes/schedule-batch', authenticateAdmin, batchScheduleShowtimes);
 router.get('/showtimes/schedule-batch/:requestId', authenticateAdmin, getBatchScheduleJob);
 router.post('/showtimes/recurring/preview', authenticateAdmin, previewRecurringShowtimes);

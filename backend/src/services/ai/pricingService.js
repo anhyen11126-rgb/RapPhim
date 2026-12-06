@@ -55,32 +55,53 @@ export const resolveDisplayPrice = (showtimeOrRoomName = {}, startTime = null, r
   }).priceStandard;
 };
 
+export const SUPPORTED_SEAT_TIERS = Object.freeze(['STANDARD', 'VIP']);
+
 /**
- * Tính tổng tiền cho số lượng vé theo hạng ghế yêu cầu
+ * Tính tổng tiền cho số lượng vé theo hạng ghế thực tế được cấu hình (STANDARD / VIP).
+ * Tuyệt đối không hiển thị hoặc giả lập giá 0đ cho hạng ghế không tồn tại (như SWEETBOX).
  */
 export const calculateTicketQuote = (showtime, quantity = 1, seatType = 'STANDARD') => {
   const count = Math.max(1, Math.min(50, Number(quantity) || 1));
   const prices = calculateShowtimePrices(showtime);
   const normalizedType = String(seatType || 'STANDARD').toUpperCase();
 
-  let unitPrice = prices.priceStandard;
+  if (!SUPPORTED_SEAT_TIERS.includes(normalizedType)) {
+    return {
+      quantity: count,
+      seatType: normalizedType,
+      seatTypeLabel: normalizedType,
+      isUnsupportedTier: true,
+      hasValidPrice: false,
+      unitPrice: null,
+      totalPrice: null,
+      unitPriceFormatted: null,
+      totalPriceFormatted: null,
+      allTierPrices: prices,
+    };
+  }
+
+  let unitPrice = Number(prices.priceStandard);
   let seatTypeLabel = 'Ghế Thường (Standard)';
 
   if (normalizedType === 'VIP') {
-    unitPrice = prices.priceVip;
+    unitPrice = Number(prices.priceVip);
     seatTypeLabel = 'Ghế VIP';
   }
 
-  const totalPrice = unitPrice * count;
+  const hasValidPrice = Number.isFinite(unitPrice) && unitPrice > 0;
+  const totalPrice = hasValidPrice ? unitPrice * count : null;
 
   return {
     quantity: count,
     seatType: normalizedType,
     seatTypeLabel,
-    unitPrice,
+    isUnsupportedTier: false,
+    hasValidPrice,
+    unitPrice: hasValidPrice ? unitPrice : null,
     totalPrice,
-    unitPriceFormatted: formatVND(unitPrice),
-    totalPriceFormatted: formatVND(totalPrice),
+    unitPriceFormatted: hasValidPrice ? formatVND(unitPrice) : null,
+    totalPriceFormatted: hasValidPrice ? formatVND(totalPrice) : null,
     allTierPrices: prices,
   };
 };

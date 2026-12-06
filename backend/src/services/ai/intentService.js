@@ -14,6 +14,7 @@ export const INTENTS = {
   PROMOTION_VOUCHER: 'PROMOTION_VOUCHER',
   BOOKING_GUIDE: 'BOOKING_GUIDE',
   BOOKING_LOOKUP: 'BOOKING_LOOKUP',
+  BUDGET_PLANNER: 'BUDGET_PLANNER',
   PAYMENT_SUPPORT: 'PAYMENT_SUPPORT',
   CUSTOMER_SUPPORT: 'CUSTOMER_SUPPORT',
   GENERAL_CHAT: 'GENERAL_CHAT',
@@ -69,12 +70,16 @@ const GENZ_REPLACEMENTS = [
   // Từ để hỏi, trạng thái & phủ định GenZ
   [/\b(dag|dg)\b/gi, 'dang'],
   [/\b(chx|chua)\b/gi, 'chua'],
-  [/\b(ko|k|kh|khg|khum|hok|hong|hk)\b/gi, 'khong'],
+  [/\b(ko|k|kh|khg|khum|hok|hong|hk|hem)\b/gi, 'khong'],
+  [/\bdcko\b/gi, 'duoc khong'],
   [/\b(dc|dk)\b/gi, 'duoc'],
-  [/\b(bn|bnh|bnhiu|nhiu)\b/gi, 'bao nhieu'],
+  [/\b(bao\s+nhiu|bn|bnh|bnhiu|nhiu)\b/gi, 'bao nhieu'],
   [/\b(ntn|tn)\b/gi, 'nhu the nao'],
   [/\bj\b/gi, 'gi'],
-  [/\b(sao\s+z|gi\s+z|dau\s+z)\b/gi, (m) => m.replace(/\bz\b/i, 'vay')],
+  [/\b(sao\s+[zv]|gi\s+[zv]|dau\s+[zv]|hay\s+[zv]|hot\s+[zv]|dep\s+[zv])\b/gi, (m) =>
+    m.replace(/\b[zv]\b/i, 'vay')
+  ],
+  [/\bzay\b/gi, 'vay'],
   [/\bkm\b/gi, 'khuyen mai'],
   [/\bud\b/gi, 'uu dai'],
   [/\bvc\b/gi, 'voucher'],
@@ -87,9 +92,26 @@ const GENZ_REPLACEMENTS = [
   [/\bcx\b/gi, 'cung'],
   [/\blun\b/gi, 'luon'],
   [/\b(rui|roi)\b/gi, 'roi'],
-  [/\b(tks|tk|ty|thx)\b/gi, 'cam on'],
+  [/\b(tks|tk|ty|thx|thnx)\b/gi, 'cam on'],
   [/\b(pp|bai|baibai)\b/gi, 'tam biet'],
   [/\b(helo+|hlo+|he\s+lo)\b/gi, 'hello'],
+  // Viết tắt tiếng Anh giao tiếp phổ biến (an toàn, không đụng từ tiếng Việt)
+  [/\b(tmrw|tmmrw|tmr)\b/gi, 'tomorrow'],
+  [/\b2nite\b/gi, 'tonight'],
+  [/\b2day\b/gi, 'today'],
+  [/\bwknd\b/gi, 'weekend'],
+  [/\bnxt\b/gi, 'next'],
+  [/\b(pls|plz)\b/gi, 'please'],
+  [/\btix\b/gi, 'tickets'],
+  [/\bavail\b/gi, 'available'],
+  [/\bwhr\b/gi, 'where'],
+  [/\bhw\b/gi, 'how'],
+  [/\babt\b/gi, 'about'],
+  [/\b(wht|wat)\b/gi, 'what'],
+  [/\b(bcz|coz)\b/gi, 'because'],
+  [/\bhrs\b/gi, 'hours'],
+  [/\bmins\b/gi, 'minutes'],
+  [/\btrc\b/gi, 'truoc'],
 ];
 
 export const normalizeGenZVietnamese = (str = '') => {
@@ -189,7 +211,7 @@ export const detectMessageLanguage = (message = '', fallbackLang = 'vi') => {
 
   const lower = raw.toLowerCase();
   const hasStrongVietnamese =
-    /\b(phim|suat|chieu|ghe|bap|nuoc|rap|hom\s+nay|toi\s+nay|ngay\s+mai|bao\s+nhieu|khong|duoc|cua\s+toi|xin\s+chao|cam\s+on|tam\s+biet|uu\s+dai|khuyen\s+mai|sinh\s+vien|hnay|tnay|ngmai|khum|nha|nhe|dat\s+ve|kiem\s+tra|cho\s+toi|cho\s+minh|nhan\s+vien|dien\s+thoai|mo\s+cua|dong\s+cua|nam\s+o\s+dau|o\s+dau|khac\s+nhau|co\s+gi)\b/i.test(
+    /\b(phim|suat|chieu|ghe|bap|nuoc|rap|hom\s+nay|toi\s+nay|ngay\s+mai|tuan\s+sau|tuan\s+toi|cuoi\s+tuan|som\s+nhat|muon\s+nhat|bao\s+nhieu|khong|duoc|cua\s+toi|xin\s+chao|cam\s+on|tam\s+biet|uu\s+dai|khuyen\s+mai|sinh\s+vien|hnay|tnay|ngmai|khum|nha|nhe|dat\s+ve|kiem\s+tra|cho\s+toi|cho\s+minh|nhan\s+vien|dien\s+thoai|mo\s+cua|dong\s+cua|nam\s+o\s+dau|o\s+dau|khac\s+nhau|co\s+gi|doi\s+lich|lich\s+xem|noi\s+dung|tom\s+tat|noi\s+ve|ket\s+phim|cuoi\s+phim|thoi\s+luong|kieu\s+gi|the\s+nao|con\s+ghe|con\s+cho|cho\s+nao\s+dep|dc\s+ko|dc\s+k|ko|bn|gia\s+ve|may\s+gio|thu\s+(?:nhat|hai|ba|tu|bon|nam|sau|bay)|chu\s+nhat)\b/i.test(
       lower
     );
   if (hasStrongVietnamese) {
@@ -197,7 +219,7 @@ export const detectMessageLanguage = (message = '', fallbackLang = 'vi') => {
   }
 
   const hasEnglishSignal =
-    /\b(what|which|where|when|how|who|why|are|is|can|could|would|should|do|does|did|show|give|tell|find|check|list|recommend|suggest|want|need|please|movies?|films?|showing|screenings?|showtimes?|tonight|tomorrow|today|yesterday|seats?|available|empty|adjacent|together|side\s+by\s+side|next\s+to|tickets?|book(ing)?|price|cost|discounts?|students?|promos?|promotions?|codes?|vouchers?|combos?|popcorn|drinks?|people|couple|theater|cinema|address|located|location|open(ing)?|clos(e|ing)|hours?|rooms?|halls?|screens?|types?|difference|between|special|late|minutes?|forgot|left|lost|phone|staff|agent|support|human|history|account|other\s+person|someone\s+else|environment|variables?|database|users?|passwords?|confirm|cancel|yes|hello|hi|hey|thanks|thank\s+you|bye|goodbye)\b/i.test(
+    /\b(what|wht|wat|which|where|whr|when|how|hw|who|why|are|is|can|could|would|should|do|does|did|show|give|tell|find|check|list|recommend|suggest|want|need|please|pls|plz|movies?|films?|showing|screenings?|showtimes?|tonight|2nite|tomorrow|tmrw|tmmrw|tmr|today|2day|yesterday|weekend|wknd|week|next|nxt|earliest|latest|first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|one|those|them|together|seats?|available|avail|empty|adjacent|side\s+by\s+side|next\s+to|tickets?|tix|book(ing)?|price|cost|discounts?|students?|promos?|promotions?|codes?|vouchers?|combos?|popcorn|drinks?|people|couple|theater|cinema|address|located|location|open(ing)?|clos(e|ing)|hours?|rooms?|halls?|screens?|types?|difference|between|special|late|minutes?|mins|hours?|hrs|plot|synopsis|duration|runtime|cast|director|forgot|left|lost|phone|staff|agent|support|human|history|account|other\s+person|someone\s+else|environment|variables?|database|users?|passwords?|confirm|cancel|yes|no|hello|hi|hey|thanks|thank\s+you|thx|ty|bye|goodbye)\b/i.test(
       lower
     );
   if (hasEnglishSignal) {
@@ -637,7 +659,241 @@ export const NON_MOVIE_STOP_TOKENS = new Set([
   'with',
   'to',
   'from',
+  'ngan',
+  'dai',
+  'nhat',
+  'hai',
+  'ba',
+  'tu',
+  'bon',
+  'nam',
+  'sau',
+  'bay',
+  'tam',
+  'chin',
+  'muoi',
+  'som',
+  'muon',
+  'tre',
+  'cuoi',
+  'tieng',
+  'phut',
+  'weekend',
+  'week',
+  'earliest',
+  'latest',
+  'short',
+  'long',
+  'under',
+  'over',
 ]);
+
+const ORDINAL_WORD_MAP = Object.freeze({
+  '1': 0,
+  '1st': 0,
+  nhat: 0,
+  mot: 0,
+  first: 0,
+  '2': 1,
+  '2nd': 1,
+  hai: 1,
+  nhi: 1,
+  second: 1,
+  '3': 2,
+  '3rd': 2,
+  ba: 2,
+  third: 2,
+  '4': 3,
+  '4th': 3,
+  tu: 3,
+  bon: 3,
+  fourth: 3,
+  '5': 4,
+  '5th': 4,
+  nam: 4,
+  fifth: 4,
+  '6': 5,
+  '6th': 5,
+  sau: 5,
+  sixth: 5,
+  '7': 6,
+  '7th': 6,
+  bay: 6,
+  '8': 7,
+  '8th': 7,
+  tam: 7,
+  '9': 8,
+  '9th': 8,
+  chin: 8,
+  '10': 9,
+  '10th': 9,
+  muoi: 9,
+});
+
+/**
+ * Trích xuất tham chiếu số thứ tự bằng chữ hoặc số (VD: "thứ nhất", "thứ hai", "thứ ba",
+ * "cái đầu tiên", "cái thứ hai", "phim thứ hai", "suất thứ ba") mà không nhầm với thứ trong tuần.
+ */
+export const parseOrdinalReferences = (noTone = '') => {
+  let ordinalMovieIndex = null;
+  let ordinalShowtimeIndex = null;
+
+  // 1. Tham chiếu thứ tự SUẤT CHIẾU ("suất đầu tiên", "suất thứ hai", "suất thứ ba", "khung giờ thứ 2")
+  if (
+    /\b(?:suat|ca|khung\s+gio)(?:\s+chieu)?\s+(?:dau\s+tien|thu\s+nhat|thu\s+1|so\s+1)\b|\b(?:first|1st)\s+(?:showtime|slot|screening)\b/i.test(
+      noTone
+    ) &&
+    !/\b(?:phim\s+nao|rap\s+co|co\s+suat|hom\s+nay|ngay\s+mai|cuoi\s+tuan|tuan\s+sau)\b.*\b(?:dau\s+tien|first)\b/i.test(noTone)
+  ) {
+    ordinalShowtimeIndex = 0;
+  } else {
+    const stOrdMatch =
+      noTone.match(
+        /\b(?:suat|ca|khung\s+gio)(?:\s+chieu)?\s+(?:thu|so)\s+(10|[1-9]|nhat|mot|hai|nhi|ba|tu|bon|nam|sau|bay|tam|chin|muoi)\b/i
+      ) ||
+      noTone.match(/\b(2nd|3rd|4th|5th|second|third|fourth|fifth)\s+(?:showtime|slot|screening)\b/i);
+    if (stOrdMatch) {
+      const token = String(stOrdMatch[1] || '').toLowerCase();
+      if (Object.prototype.hasOwnProperty.call(ORDINAL_WORD_MAP, token)) {
+        ordinalShowtimeIndex = ORDINAL_WORD_MAP[token];
+      }
+    }
+  }
+
+  // 2. Tham chiếu thứ tự PHIM / ĐỐI TƯỢNG ("phim thứ hai", "cái đầu tiên", "cái thứ hai", "thứ nhất", "thứ hai", "thứ ba")
+  if (
+    /\b(?:phim|bo\s+phim|bo|cai|lua\s+chon|muc)\s+(?:dau\s+tien|dau|thu\s+nhat|thu\s+1|so\s+1)\b|\b(?:(?:first|1st)\s+(?:movie|film|one|option)|the\s+(?:first|1st)\b|movie\s+#?1)\b/i.test(
+      noTone
+    )
+  ) {
+    ordinalMovieIndex = 0;
+  } else if (
+    /\b(?:phim|bo\s+phim|bo|cai|lua\s+chon|muc)\s+(?:cuoi\s+cung|cuoi)\b|\blast\s+(?:movie|film|one|option)\b/i.test(
+      noTone
+    )
+  ) {
+    ordinalMovieIndex = -1;
+  } else {
+    const explicitItemOrd =
+      noTone.match(
+        /\b(?:phim|bo\s+phim|bo|cai|lua\s+chon|muc)\s+(?:thu|so)\s+(10|[1-9]|nhat|mot|hai|nhi|ba|tu|bon|nam|sau|bay|tam|chin|muoi)\b/i
+      ) ||
+      noTone.match(/\b(2nd|3rd|4th|5th|second|third|fourth|fifth)\s+(?:movie|film|one|option)\b/i) ||
+      noTone.match(/\bthe\s+(2nd|3rd|4th|5th|second|third|fourth|fifth)\b/i) ||
+      noTone.match(/\b(?:movie|option|number)\s+#?(\d{1,2})\b/i);
+
+    if (explicitItemOrd) {
+      const token = String(explicitItemOrd[1] || '').toLowerCase();
+      if (Object.prototype.hasOwnProperty.call(ORDINAL_WORD_MAP, token)) {
+        ordinalMovieIndex = ORDINAL_WORD_MAP[token];
+      } else {
+        const numIdx = Number(token) - 1;
+        if (Number.isInteger(numIdx) && numIdx >= 0 && numIdx < 10) {
+          ordinalMovieIndex = numIdx;
+        }
+      }
+    } else if (/\bthu\s+nhat\b/i.test(noTone)) {
+      // Tiếng Việt không có ngày trong tuần gọi là "Thứ nhất" -> chắc chắn là số thứ tự 1
+      ordinalMovieIndex = 0;
+    } else if (
+      // Khách trả lời ngắn gọn chỉ bằng số thứ tự ("Thứ hai", "Thứ ba", "Chọn thứ hai")
+      // hoặc hỏi thuộc tính của mục thứ N mà không mang giới từ thời gian ("vào thứ...", "ngày thứ...", "...tuần...")
+      !/\b(vao|ngay|trong|dip|tuan|thang|uu\s+dai|khuyen\s+mai|dong\s+gia|co\s+phim\s+gi|lich\s+chieu\s+thu)\b/i.test(
+        noTone
+      )
+    ) {
+      const standaloneOrd =
+        noTone.match(/^(?:chon\s+|lay\s+|xem\s+)?thu\s+(nhat|hai|ba|tu|bon|nam|[1-5])[!.,?\s]*$/i) ||
+        noTone.match(
+          /(?:^|\b(?:the\s+con|vay\s+con|con)\s+)thu\s+(nhat|hai|ba|tu|bon|nam)\s+(?:chieu\s+(?:luc\s+)?may\s+gio|may\s+gio\s+chieu|noi\s+dung|cot\s+truyen|ke\s+ve|dai\s+bao\s+nhieu|thoi\s+luong|gia\s+ve|con\s+ghe|con\s+cho|thi\s+sao|the\s+nao|sao)\b/i
+        );
+      if (standaloneOrd) {
+        const token = String(standaloneOrd[1] || '').toLowerCase();
+        if (Object.prototype.hasOwnProperty.call(ORDINAL_WORD_MAP, token)) {
+          ordinalMovieIndex = ORDINAL_WORD_MAP[token];
+        }
+      }
+    }
+  }
+
+  return { ordinalMovieIndex, ordinalShowtimeIndex };
+};
+
+/**
+ * Phân tích ngữ nghĩa toàn câu (Hành động + Đối tượng + Bối cảnh) để xác định câu hỏi
+ * nằm NGOÀI PHẠM VI nghiệp vụ rạp chiếu phim — không bị đánh lừa bởi từ đơn lẻ như "phim", "tư vấn", "nước", "điện thoại".
+ */
+export const detectOutOfScopeSemantics = (message = '') => {
+  const raw = String(message || '').trim();
+  if (!raw) return false;
+  const noTone = normalizeGenZVietnamese(raw);
+
+  // 1. Hành động sáng tác / viết kịch bản / làm văn / làm thơ (kể cả khi có từ "phim" như "viết một bộ phim ngắn")
+  if (
+    /\b((?:viet|sang\s+tac|soan|dung|nghi\s+ra|lam)\s+(?:giup\s+|cho\s+|ho\s+|dum\s+)?(?:minh\s+|toi\s+|em\s+)?(?:mot\s+|1\s+)?(?:bo\s+phim(?:\s+ngan)?|phim\s+ngan|kich\s+ban(?:\s+phim)?|bai\s+van|doan\s+van|bai\s+tho|cau\s+chuyen|truyen\s+ngan|tieu\s+thuyet|luan\s+van|bao\s+cao)|write\s+(?:me\s+)?(?:a\s+|an\s+)?(?:short\s+film|movie\s+script|screenplay|essay|poem|story))\b/i.test(
+      noTone
+    )
+  ) {
+    return true;
+  }
+
+  // 2. Hành động lập trình, cài đặt hệ điều hành / phần mềm / sửa thiết bị CNTT ("Hướng dẫn cài Windows", "Viết code...")
+  if (
+    /\b(viet\s+code|code\s+giup|lap\s+trinh|fix\s+bug|debug|thuat\s+toan|(?:huong\s+dan\s+|cach\s+)?cai(?:\s+dat)?\s+(?:windows?|win\s*\d*|ubuntu|linux|macos|office|phan\s+mem|driver|game)|sua\s+(?:loi\s+)?(?:may\s+tinh|laptop|wifi)|build\s+pc|python|javascript|typescript|java|c\+\+|golang|reactjs|nodejs|install\s+windows|write\s+code)\b/i.test(
+      noTone
+    )
+  ) {
+    return true;
+  }
+
+  // 3. Giải bài tập, toán lý hóa, dịch thuật học thuật
+  if (
+    /\b(giai\s+(?:giup\s+|ho\s+)?(?:bai\s+)?(?:tap\s+)?(?:toan|ly|vat\s+ly|hoa|sinh|anh|van|phuong\s+trinh|tich\s+phan|dao\s+ham|hinh\s+hoc)|lam\s+bai\s+tap|solve\s+(?:this\s+)?(?:math|equation|homework))\b/i.test(
+      noTone
+    )
+  ) {
+    return true;
+  }
+
+  // 4. Kiến thức địa lý, quốc gia, chính trị, quân sự, lịch sử thế giới ("Nước nào mạnh nhất thế giới?")
+  if (
+    /\b((?:nuoc|quoc\s+gia|cuong\s+quoc)\s+nao\s+(?:manh|giau|lon|nho|dong\s+dan|tot|hien\s+dai|phat\s+trien)\s+nhat|(?:nuoc|quoc\s+gia)\s+nao\s+.*\bthe\s+gioi\b|phan\s+tich\s+(?:chinh\s+tri|kinh\s+te|quan\s+su|chien\s+tranh)|chinh\s+tri\s+the\s+gioi|bau\s+cu|thu\s+do\s+cua|ai\s+la\s+tong\s+thong|tong\s+thong\s+cua|president\s+of|capital\s+of|strongest\s+country)\b/i.test(
+      noTone
+    )
+  ) {
+    return true;
+  }
+
+  // 5. Tư vấn / so sánh mua sắm hàng hóa tiêu dùng ngoài rạp ("Tư vấn mua điện thoại", laptop, xe máy...)
+  // Phân biệt rõ với trường hợp khách báo để quên / thất lạc điện thoại tại phòng chiếu!
+  const isCinemaLostItemContext =
+    /\b(de\s+quen|bo\s+quen|quen|roi|mat|that\s+lac)\b/i.test(noTone) &&
+    /\b(phong\s+chieu|rap|ghe|xem\s+phim)\b/i.test(noTone);
+  if (
+    !isCinemaLostItemContext &&
+    /\b((?:tu\s+van|goi\s+y|nen|chon|tim|kinh\s+nghiem)\s+mua\s+(?:dien\s+thoai|dt|smartphone|iphone|samsung|laptop|may\s+tinh|ipad|tai\s+nghe|xe\s+may|o\s+to|tivi|tu\s+lanh|may\s+giat|dieu\s+hoa|quan\s+ao|giay\s+dep|my\s+pham|nha\s+dat|bat\s+dong\s+san)|mua\s+(?:dien\s+thoai|iphone|laptop|xe\s+may)\s+(?:nao|gi|o\s+dau|hang\s+nao)|recommend\s+(?:buying\s+)?(?:a\s+|an\s+)?(?:phone|smartphone|laptop|car))\b/i.test(
+      noTone
+    )
+  ) {
+    return true;
+  }
+
+  // 6. Thời tiết, thể thao, tài chính/chứng khoán/crypto, nấu ăn, tử vi, y tế, giải trí ngoài lề (khi câu không chứa ngữ cảnh dịch vụ rạp phim)
+  const hasRealCinemaServiceContext =
+    /\b(rap\s+phim|xem\s+phim|suat\s+chieu|lich\s+chieu|dat\s+ve|mua\s+ve|ghe\s+ngoi|ghe\s+trong|phong\s+chieu|bap\s+nuoc|d'avenor|davenor|thanh\s+khe|imax|dolby|gold\s*class)\b/i.test(
+      noTone
+    );
+  if (
+    !hasRealCinemaServiceContext &&
+    /\b(thoi\s+tiet|du\s+bao|nhiet\s+do|troi\s+mua|weather|bong\s+da|ti\s+so|world\s+cup|football|soccer|chung\s+khoan|co\s+phieu|bitcoin|crypto|gia\s+vang|gia\s+xang|nau\s+an|cong\s+thuc\s+nau|lam\s+mon|recipe|dich\s+tieng\s+anh|translate\s+into|tu\s+vi|boi\s+toan|xo\s+so|kham\s+benh|uong\s+thuoc\s+gi|ke\s+chuyen\s+cuoi|tell\s+(?:me\s+)?a\s+joke|ban\s+thich\s+an\s+gi|an\s+pho\s+khong)\b/i.test(
+      noTone
+    )
+  ) {
+    return true;
+  }
+
+  return false;
+};
 
 /**
  * Phát hiện tên phim mà người dùng hỏi đích danh nhưng KHÔNG tồn tại trong danh sách phim hiện tại.
@@ -650,18 +906,26 @@ export const extractUnmatchedMovieQuery = (text = '', matchedMovie = null) => {
 
   // Bỏ qua hoàn toàn nếu câu hỏi rõ ràng là hỏi chung toàn bộ / danh sách phim / đặt vé phim chung
   if (
-    /\b(tat\s+ca\s+(?:cac\s+)?(?:bo\s+)?phim|toan\s+bo\s+(?:cac\s+)?(?:bo\s+)?phim|moi\s+(?:bo\s+)?phim|(?:cac|nhung)\s+(?:bo\s+)?phim|danh\s+sach\s+phim|phim\s+dang\s+chieu|phim\s+sap\s+chieu|phim\s+gi|phim\s+nao|(?:suat|lich)\s+chieu\s+(?:cua\s+)?(?:tat\s+ca\s+)?(?:cac\s+|nhung\s+|moi\s+)?(?:bo\s+)?phim(?:\s+(?:vao|trong|hom|toi|chieu|sang|ngay|cuoi|thu|chu)|\s*$)|co\s+phim\s+(?:gi|nao|hay|moi|hot|kinh\s+di|hanh\s+dong|tinh\s+cam|hoat\s+hinh|hai|gia\s+dinh|tam\s+ly|vien\s+tuong|tre\s+em|3d|2d|imax))\b/i.test(
+    /\b(tat\s+ca\s+(?:cac\s+)?(?:bo\s+)?phim|toan\s+bo\s+(?:cac\s+)?(?:bo\s+)?phim|moi\s+(?:bo\s+)?phim|(?:cac|nhung)\s+(?:bo\s+)?phim|danh\s+sach\s+phim|phim\s+dang\s+chieu|phim\s+sap\s+chieu|phim\s+gi|phim\s+nao|phim\s+ngan\s+nhat|phim\s+dai\s+nhat|phim\s+(?:duoi|tren|hon|it\s+hon)\s+\d+|(?:suat|lich)\s+chieu\s+(?:cua\s+)?(?:tat\s+ca\s+)?(?:cac\s+|nhung\s+|moi\s+)?(?:bo\s+)?phim(?:\s+(?:vao|trong|hom|toi|chieu|sang|ngay|cuoi|tuan|thu|chu)|\s*$)|co\s+phim\s+(?:gi|nao|hay|moi|hot|kinh\s+di|hanh\s+dong|tinh\s+cam|hoat\s+hinh|hai|gia\s+dinh|tam\s+ly|vien\s+tuong|tre\s+em|3d|2d|imax))\b/i.test(
       noTone
     ) ||
-    /^(?:(?:toi|minh|em)\s+muon\s+)?(?:dat|mua|book)\s+(?:\d+\s*)?ve\s+(?:xem\s+)?phim(?:\s+(?:hom\s+nay|toi\s+nay|ngay\s+mai|cuoi\s+tuan))?[!.,?\s]*$/i.test(
+    /^(?:(?:toi|minh|em)\s+muon\s+)?(?:dat|mua|book)\s+(?:\d+\s*)?ve\s+(?:xem\s+)?phim(?:\s+(?:hom\s+nay|toi\s+nay|ngay\s+mai|cuoi\s+tuan|tuan\s+sau))?[!.,?\s]*$/i.test(
       noTone
     )
   ) {
     return null;
   }
 
-  // Bỏ qua nếu hỏi theo số thứ tự hoặc đại từ tham chiếu ("phim thứ 2", "phim đó", "phim này")
-  if (/\bphim\s+(?:thu\s+\d+|so\s+\d+|dau\s+tien|cuoi\s+cung|cuoi|do|nay|ay|vua\s+roi)\b/i.test(noTone)) {
+  if (detectOutOfScopeSemantics(clean)) {
+    return null;
+  }
+
+  // Bỏ qua nếu hỏi theo số thứ tự hoặc đại từ tham chiếu ("phim thứ 2", "phim thứ hai", "phim đó", "phim này")
+  if (
+    /\bphim\s+(?:thu\s+(?:\d+|nhat|mot|hai|nhi|ba|tu|bon|nam|sau|bay|tam|chin|muoi)|so\s+\d+|dau\s+tien|cuoi\s+cung|cuoi|do|nay|ay|kia|vua\s+roi|ngan)\b/i.test(
+      noTone
+    )
+  ) {
     return null;
   }
 
@@ -858,18 +1122,54 @@ export const extractEntities = (
     movieStatusFilter = 'NOW_SHOWING';
   }
 
-  // 11. Tham chiếu phim theo số thứ tự ("phim đầu tiên", "phim thứ 2", "phim số 3")
-  let ordinalMovieIndex = null;
-  if (/\b(phim\s+(?:dau\s+tien|thu\s+nhat|thu\s+1|so\s+1)|first\s+movie|movie\s+#?1)\b/i.test(noTone)) {
-    ordinalMovieIndex = 0;
-  } else if (/\b(phim\s+(?:cuoi\s+cung|cuoi)|last\s+movie)\b/i.test(noTone)) {
-    ordinalMovieIndex = -1;
-  } else {
-    const ordMatch = noTone.match(/\b(?:phim\s+(?:thu|so)\s+(\d{1,2})|(?:movie|option)\s+#?(\d{1,2}))\b/i);
-    if (ordMatch) {
-      const idx = Number(ordMatch[1] || ordMatch[2]) - 1;
-      if (idx >= 0 && idx < 10) ordinalMovieIndex = idx;
-    }
+  // 11. Tham chiếu theo số thứ tự bằng chữ hoặc số ("thứ nhất", "thứ hai", "thứ ba", "cái đầu tiên", "phim thứ hai", "suất thứ ba")
+  const { ordinalMovieIndex, ordinalShowtimeIndex } = parseOrdinalReferences(noTone);
+  const isOutOfScopeSemantic = detectOutOfScopeSemantics(message);
+
+  // 11b. Suất sớm nhất / muộn nhất (Earliest / Latest showtime)
+  let slotExtremum = null;
+  if (
+    /\b(suat\s+(?:chieu\s+)?(?:muon|tre|cuoi)(?:\s+cung)?\s*(?:nhat)?|chieu\s+(?:muon|tre)\s+nhat|suat\s+cuoi\s+cung|latest\s+(?:showtime|show|screening)|last\s+(?:showtime|show|screening))\b/i.test(
+      noTone
+    )
+  ) {
+    slotExtremum = 'LATEST';
+  } else if (
+    /\b(suat\s+(?:chieu\s+)?som\s+nhat|chieu\s+som\s+nhat|earliest\s+(?:showtime|show|screening))\b/i.test(
+      noTone
+    ) ||
+    (ordinalShowtimeIndex === null &&
+      /\b(suat\s+(?:chieu\s+)?dau\s+tien|first\s+(?:showtime|show|screening))\b/i.test(noTone))
+  ) {
+    slotExtremum = 'EARLIEST';
+  }
+
+  // 11c. Lọc theo thời lượng phim ("phim dưới 120 phút", "dưới 2 tiếng", "phim ngắn nhất")
+  let maxDuration = null;
+  let minDuration = null;
+  let durationSort = null;
+  const maxDurMatch = noTone.match(
+    /\b(?:duoi|it\s+hon|khong\s+qua|toi\s+da|ngan\s+hon|under|less\s+than|below|shorter\s+than|max)\s*(\d+(?:[.,]\d+)?)\s*(phut|p|min|mins|minutes?|tieng|gio|h|hr|hrs|hours?)\b/i
+  );
+  if (maxDurMatch) {
+    const val = Number(maxDurMatch[1].replace(',', '.'));
+    const unit = maxDurMatch[2].toLowerCase();
+    const mins = /^(tieng|gio|h|hr|hrs|hours?)/.test(unit) ? Math.round(val * 60) : Math.round(val);
+    if (mins >= 30 && mins <= 400) maxDuration = mins;
+  }
+  const minDurMatch = noTone.match(
+    /\b(?:tren|hon|dai\s+hon|tu|it\s+nhat|over|more\s+than|above|longer\s+than|at\s+least)\s*(\d+(?:[.,]\d+)?)\s*(phut|p|min|mins|minutes?|tieng|gio|h|hr|hrs|hours?)\b/i
+  );
+  if (minDurMatch && !/\b(?:sau|tu)\s*\d{1,2}\s*(?:h|gio)\b/i.test(minDurMatch[0])) {
+    const val = Number(minDurMatch[1].replace(',', '.'));
+    const unit = minDurMatch[2].toLowerCase();
+    const mins = /^(tieng|gio|h|hr|hrs|hours?)/.test(unit) ? Math.round(val * 60) : Math.round(val);
+    if (mins >= 30 && mins <= 400) minDuration = mins;
+  }
+  if (/\b(phim\s+ngan\s+nhat|shortest\s+(?:movie|film))\b/i.test(noTone)) {
+    durationSort = 'SHORTEST';
+  } else if (/\b(phim\s+dai\s+nhat|longest\s+(?:movie|film))\b/i.test(noTone)) {
+    durationSort = 'LONGEST';
   }
 
   // 2b. Lọc theo tháng (VD: "tháng 12 có phim j", "tháng sau", "next month")
@@ -908,9 +1208,18 @@ export const extractEntities = (
     }
   }
 
-  // 12. Mã đặt vé nếu khách cung cấp (VD: MTX-123456, DAV-982134-VN, BK-123456)
-  const bookingCodeMatch = String(message || '').match(/\b((?:MTX|DAV|BK|VE)[-_]?[A-Z0-9]{4,14}(?:[-_][A-Z0-9]{2,6})?)\b/i);
-  const bookingCode = bookingCodeMatch ? bookingCodeMatch[1].toUpperCase() : null;
+  // 12. Mã đặt vé nếu khách cung cấp (VD: MTX-<32 hex>, DAV-982134-VN, BK-123456, hoặc mã ABC123 sau từ khóa tra cứu)
+  const rawMsgStr = String(message || '');
+  const prefixedCodeMatch = rawMsgStr.match(/\b((?:MTX|DAV|BK|VE)[-_]?[A-Z0-9]{4,36}(?:[-_][A-Z0-9]{2,8})?)\b/i);
+  let bookingCode = prefixedCodeMatch ? prefixedCodeMatch[1].toUpperCase() : null;
+  if (!bookingCode) {
+    const contextCodeMatch = rawMsgStr.match(
+      /(?:mã\s+(?:đặt\s+)?vé|ma\s+(?:dat\s+)?ve|booking\s+code|ticket\s+code|xem\s+thông\s+tin\s+vé|xem\s+thong\s+tin\s+ve|kiểm\s+tra\s+(?:mã\s+)?vé|kiem\s+tra\s+(?:ma\s+)?ve|tra\s+cứu\s+(?:mã\s+)?vé|tra\s+cuu\s+(?:ma\s+)?ve|check\s+(?:my\s+)?(?:booking|ticket)(?:\s+code)?|look\s*up\s+(?:booking\s+code|ticket)|find\s+my\s+ticket)\s*[:#]?\s*([A-Z0-9][A-Z0-9\-_]{3,39})\b/i
+    );
+    if (contextCodeMatch && /\d/.test(contextCodeMatch[1])) {
+      bookingCode = contextCodeMatch[1].toUpperCase();
+    }
+  }
 
   // 13. Ngôn ngữ & Nhóm khán giả tư vấn (Gia đình / Bạn bè / Người yêu)
   const language = detectMessageLanguage(message);
@@ -968,20 +1277,51 @@ export const extractEntities = (
     concessionSubType = 'POPCORN_ONLY';
   }
 
-  let cinemaSubQuery = null;
+  // Tư vấn vị trí ghế đẹp vs câu hỏi "chỗ nào đẹp để xem" phụ thuộc ngữ cảnh (Mục IV.1)
+  let seatAdviceMode = null;
   if (
-    /\b(mo\s+cua|dong\s+cua|gio\s+hoat\s+dong|gio\s+lam\s+viec|hoat\s+dong\s+den\s+may\s+gio|mo\s+den\s+may\s+gio|dong\s+luc\s+may\s+gio|open(ing)?\s+hours?|operating\s+hours?|working\s+hours?|what\s+time\s+does\s+(the\s+)?(cinema|theater)\s+(open|close)|open\s+until|close\s+at)\b/i.test(
+    /\b((?:con\s+|co\s+)?(?:hang\s+)?ghe\s+(?:ngoi\s+)?(?:nao\s+)?(?:dep|tot|de\s+nhin|de\s+xem|chuan|trung\s+tam|do\s+moi)|(?:chon|ngoi|nen\s+chon|nen\s+ngoi)\s+(?:ghe|hang(?:\s+ghe)?|o\s+dau)\s*(?:nao\s*)?(?:dep|tot|de\s+xem|do\s+moi)?|ngoi\s+dau\s+(?:dep|tot|de\s+xem|do\s+moi)|hang\s+(?:ghe\s+)?(?:nao\s+)?(?:dep|tot|de\s+xem|trung\s+tam)|chua\s+biet\s+(?:chon|ngoi)\s+ghe\s+nao|tu\s+van\s+(?:chon\s+|vi\s+tri\s+|hang\s+)?ghe(?:\s+ngoi)?|(?:best|good|recommended)\s+(?:seats?|rows?)\s*(?:to\s+(?:sit|watch))?|which\s+(?:seats?|rows?)\s+(?:are\s+best|is\s+best|has\s+the\s+best\s+seats?|should\s+i\s+(?:choose|pick))|recommend\s+(?:good\s+|best\s+)?seats?|where\s+(?:should\s+i|to)\s+sit)\b/i.test(
       noTone
     )
   ) {
-    cinemaSubQuery = 'HOURS';
+    seatAdviceMode = 'SEAT_ADVICE';
   } else if (
-    /\b(dia\s+chi|nam\s+o\s+dau|rap\s+(nam\s+)?o\s+dau|cho\s+nao|vi\s+tri\s+rap|where\s+is\s+(the\s+)?(cinema|theater)|cinema\s+address|theater\s+address|theater\s+location)\b/i.test(
+    !/\b(dia\s+chi|duong\s+nao|quan\s+nao|thanh\s+pho|gui\s+xe|do\s+xe)\b/i.test(noTone) &&
+    /\b((?:co\s+|con\s+)?(?:\d+\s+)?cho\s+(?:ngoi\s+)?nao\s+(?:dep|tot|de\s+nhin|de\s+xem|do\s+moi)(?:\s+de\s+xem|\s+xem\s+phim)?|ngoi\s+cho\s+nao\s+(?:dep|tot|de\s+xem)|chon\s+cho\s+nao\s+(?:dep|de\s+xem))\b/i.test(
       noTone
     )
   ) {
-    cinemaSubQuery = 'ADDRESS';
+    seatAdviceMode = matchedMovie || ordinalMovieIndex !== null || ordinalShowtimeIndex !== null
+      ? 'SEAT_ADVICE'
+      : 'AMBIGUOUS_PLACE_OR_SEAT';
   }
+
+  const cinemaSubQueries = [];
+  if (
+    /\b(mo\s+cua|dong\s+cua|gio\s+hoat\s+dong|gio\s+lam\s+viec|hoat\s+dong\s+(?:tu|den)\s+may\s+gio|mo\s+den\s+may\s+gio|dong\s+luc\s+may\s+gio|open(ing)?\s+hours?|operating\s+hours?|working\s+hours?|what\s+time\s+does\s+(the\s+)?(cinema|theater)\s+(open|close)|open\s+until|close\s+at)\b/i.test(
+      noTone
+    )
+  ) {
+    cinemaSubQueries.push('HOURS');
+  }
+  if (
+    /\b(rap\s+(?:chieu\s+phim\s+)?co\s+(?:nhung\s+)?(?:gi|tien\s+ich(?:\s+gi)?|dich\s+vu(?:\s+gi)?)(?:\s+(?:dac\s+biet|noi\s+bat|hay|hap\s+dan))?|(?:tien\s+ich|dich\s+vu)\s+(?:cua\s+|tai\s+|o\s+)?rap|diem\s+(?:dac\s+biet|noi\s+bat)\s+(?:cua\s+|o\s+)?rap|what\s+(?:makes\s+.*special|amenities|facilities|services)\s+.*(?:cinema|theater))\b/i.test(
+      noTone
+    ) &&
+    !/\b(co\s+phim\s+gi|co\s+suat\s+gi)\b/i.test(noTone)
+  ) {
+    cinemaSubQueries.push('AMENITIES');
+  }
+  if (
+    !seatAdviceMode &&
+    /\b(dia\s+chi|nam\s+o\s+dau|rap\s+(?:nay\s+|chieu\s+)?(?:nam\s+)?o\s+dau|o\s+dau\b|vi\s+tri\s+rap|where\s+is\s+(?:the\s+)?(?:cinema|theater)|cinema\s+address|theater\s+address|theater\s+location|rap\s+.*\bcho\s+nao\b|\bcho\s+nao\s+o\s+da\s+nang\b)\b/i.test(
+      noTone
+    ) &&
+    !matchedMovie
+  ) {
+    cinemaSubQueries.push('ADDRESS');
+  }
+  const cinemaSubQuery = cinemaSubQueries[0] || null;
 
   let roomSubQuery = null;
   const asksShowtimeExplicitly = /\b(suat\s+chieu|lich\s+chieu|chieu\s+luc|chieu\s+may\s+gio|showtimes?|what\s+movies?\s+are\s+showing|movies?\s+showing)\b/i.test(noTone);
@@ -1023,7 +1363,7 @@ export const extractEntities = (
     /\b(may\s+tuoi|bao\s+nhieu\s+tuoi|do\s+tuoi|phan\s+loai(\s+do)?\s+tuoi|gioi\s+han\s+tuoi|xem\s+duoc\s+khong|age\s+rating|old\s+enough)\b/i.test(
       noTone
     ) &&
-    (matchedMovie || ordinalMovieIndex !== null || /\bphim\s+(do|nay|ay)\b/i.test(noTone))
+    (matchedMovie || ordinalMovieIndex !== null || /\b(phim\s+(do|nay|ay)|this\s+(movie|film))\b/i.test(noTone))
   ) {
     movieDetailAspect = 'AGE_RATING';
   } else if (/\b(dao\s+dien|dien\s+vien|ai\s+dong|ai\s+dao\s+dien|dan\s+cast|director|cast|who\s+stars|actors?|starring)\b/i.test(noTone)) {
@@ -1034,13 +1374,23 @@ export const extractEntities = (
     )
   ) {
     movieDetailAspect = 'RELEASE_DATE';
-  } else if (/\b(noi\s+dung|cot\s+truyen|ke\s+ve|tom\s+tat|noi\s+ve(\s+cai)?\s+gi|plot|synopsis|storyline|what\s+is\s+.*about)\b/i.test(noTone)) {
+  } else if (
+    /\b(no\s+spoil|khong\s+spoil|dung\s+spoil|tranh\s+spoil|spoiler[\s-]*free|without\s+spoilers?)\b/i.test(noTone)
+  ) {
+    movieDetailAspect = 'PLOT';
+  } else if (
+    /\b(spoil(?:er|ers)?|ket\s+(?:phim|thuc|cuc)|cuoi\s+phim|doan\s+cuoi|plot\s+twist|twist\s+cuoi|ai\s+chet|co\s+chet\s+khong|co\s+song\s+khong|ending|how\s+does\s+.*end|who\s+dies|does\s+.*die|final\s+twist)\b/i.test(
+      noTone
+    )
+  ) {
+    movieDetailAspect = 'SPOILER_REQUEST';
+  } else if (/\b(noi\s+dung|cot\s+truyen|ke\s+ve|tom\s+tat|noi\s+ve(\s+cai)?\s+gi|plot|synopsis|storyline|summary|what\s+is\s+.*about)\b/i.test(noTone)) {
     movieDetailAspect = 'PLOT';
   } else if (
     /\b(tu\s+van|gioi\s+thieu|review|danh\s+gia|co\s+hay\s+khong|hay\s+khong|co\s+dang\s+xem|nen\s+xem\b|worth\s+watching|should\s+i\s+watch|tell\s+me\s+about)\b/i.test(
       noTone
     ) &&
-    (matchedMovie || ordinalMovieIndex !== null || /\bphim\s+(do|nay|ay)\b/i.test(noTone)) &&
+    (matchedMovie || ordinalMovieIndex !== null || /\b(phim\s+(do|nay|ay)|this\s+(movie|film))\b/i.test(noTone)) &&
     !/\b(phim\s+(?:gi|nao)|nhung\s+phim|cac\s+phim|giong\s+phim|similar\s+to|like)\b/i.test(noTone)
   ) {
     movieDetailAspect = 'ADVISORY';
@@ -1052,10 +1402,16 @@ export const extractEntities = (
   } else if (/\b(de\s+quen|bo\s+quen|quen\s+(dien\s+thoai|do|vi|tui|balo|ao|chia\s+khoa)|that\s+lac|roi\s+(dien\s+thoai|vi|do)|left\s+my\s+(phone|wallet|bag|keys?|item)|forgot\s+my\s+(phone|wallet|bag)|lost\s+(my\s+)?(phone|wallet|bag|item)|lost\s+and\s+found)\b/i.test(noTone)) {
     policySubType = 'LOST_ITEM';
   } else if (
+    /\b((?:khong|chua)\s+(?:tra\s+cuu|xem(?:\s+lai)?|kiem\s+tra|tim\s+thay|thay)\s+(?:duoc\s+)?(?:ve|don(?:\s+dat)?\s+ve|ma\s+ve)(?:\s+da\s+dat|\s+vua\s+dat|\s+cua\s+(?:toi|minh|em))?|loi\s+(?:khong\s+)?(?:tra\s+cuu|xem|kiem\s+tra)\s+(?:duoc\s+)?ve|(?:cannot|can'?t|unable\s+to)\s+(?:look\s+up|find|view|check)\s+(?:my\s+)?(?:booked\s+)?tickets?)\b/i.test(
+      noTone
+    )
+  ) {
+    policySubType = 'BOOKING_LOOKUP_ISSUE';
+  } else if (
     /^(?:cskh|nhan\s+vien|tu\s+van\s+vien|chuyen\s+vien|admin|ad|tong\s+dai|ho\s+tro\s+vien|bo\s+phan\s+cskh|live\s*chat|staff|human|agent|support)[!.,?\s]*$/i.test(
       noTone
     ) ||
-    /\b((?:chat|nhan\s+tin|nhan|tro\s+chuyen|noi\s+chuyen|lien\s+he|gap|ket\s+noi|chuyen\s+(?:sang|qua|tiep)|hoi|can|muon(?:\s+gap|\s+chat|\s+nhan)?|goi)\s+(?:voi\s+|cho\s+|cung\s+|truc\s+tiep\s+|qua\s+|sang\s+)?(?:nhan\s+vien|cskh|tu\s+van\s+vien|chuyen\s+vien|bo\s+phan\s+ho\s+tro|nguoi\s+that|admin|ad|tong\s+dai)|nhan\s+vien\s+(?:cskh|ho\s+tro|tu\s+van|truc)|bo\s+phan\s+cskh|can\s+nguoi\s+ho\s+tro|gap\s+cskh|chat\s+cskh|nhan\s+cskh|ho\s+tro\s+truc\s+tiep|(?:chat|talk|speak|message|connect)\s+(?:with|to)\s+(?:a\s+|an\s+)?(?:staff|human|person|agent|representative|support|cskh)|live\s+(?:agent|chat|support)|human\s+(?:agent|support)|customer\s+support\s+agent)\b/i.test(
+    /\b((?:chat|nhan\s+tin|nhan|tro\s+chuyen|noi\s+chuyen|lien\s+he|gap|ket\s+noi|chuyen\s+(?:sang|qua|tiep)|hoi|can|muon(?:\s+gap|\s+chat|\s+nhan)?|cho\s+(?:toi|minh|em)\s+gap|goi)\s+(?:voi\s+|cho\s+|cung\s+|truc\s+tiep\s+|qua\s+|sang\s+)?(?:nhan\s+vien(?:\s+ho\s+tro|\s+cskh)?|cskh|tu\s+van\s+vien|chuyen\s+vien|bo\s+phan\s+ho\s+tro|nguoi\s+that|admin|ad|tong\s+dai)|nhan\s+vien\s+(?:cskh|ho\s+tro|tu\s+van|truc)|bo\s+phan\s+cskh|can\s+nguoi\s+ho\s+tro|gap\s+cskh|chat\s+cskh|nhan\s+cskh|ho\s+tro\s+truc\s+tiep|(?:chat|talk|speak|message|connect|meet)\s+(?:with|to)?\s*(?:a\s+|an\s+)?(?:staff|human|person|agent|representative|support\s+agent|cskh)|live\s+(?:agent|chat|support)|human\s+(?:agent|support)|customer\s+support\s+agent)\b/i.test(
       noTone
     )
   ) {
@@ -1064,8 +1420,62 @@ export const extractEntities = (
     policySubType = 'OUTSIDE_FOOD';
   } else if (/\b(mat\s+ma\s+ve|quen\s+ma\s+ve|lost\s+(my\s+)?ticket\s+code)\b/i.test(noTone)) {
     policySubType = 'LOST_TICKET';
-  } else if (/\b(doi\s+mat\s+khau|quen\s+mat\s+khau|dang\s+ky\s+tai\s+khoan|tao\s+tai\s+khoan|forgot\s+password|reset\s+password)\b/i.test(noTone)) {
+  } else if (/\b(doi\s+mat\s+khau|quen\s+mat\s+khau|dang\s+ky\s+tai\s+khoan|tao\s+tai\s+khoan|forgot\s+password|reset\s+password|change\s+password)\b/i.test(noTone)) {
     policySubType = 'ACCOUNT';
+  }
+
+  // Nhận diện câu hỏi về thời gian mở bán vé trước giờ chiếu (đọc động từ salesLeadHours)
+  const asksSalesLeadPolicy =
+    /\b((?:mo\s+ban|ban\s+ve)\s+truoc\s+(?:bao\s+lau|may\s*(?:gio|tieng|ngay)|bao\s+nhieu\s*(?:gio|tieng|ngay))|(?:khi\s+nao|bao\s+gio|truoc\s+bao\s+lau|cach\s+gio\s+chieu\s+bao\s+lau)\s+(?:thi\s+|rap\s+|he\s+thong\s+)?mo\s+ban(?:\s+ve|\s+suat\s+chieu)?|rap\s+mo\s+ban\s+(?:ve\s+)?truoc\s+bao\s+lau|quy\s+dinh\s+mo\s+ban(?:\s+ve)?|chinh\s+sach\s+mo\s+ban(?:\s+ve)?|cua\s+so\s+mo\s+ban|(?:how\s+(?:many\s+(?:hours?|days?)|early|far)\s+in\s+advance|when)\s+(?:do|will|can|are)\s+.*(?:tickets?\s+(?:go\s+on\s+sale|open\s+for\s+sale)|buy\s+tickets?\s+in\s+advance)|advance\s+(?:ticket\s+)?sales?\s+(?:window|policy|lead\s+time|hours?))\b/i.test(
+      noTone
+    );
+
+  // Nhận diện ý định Đổi / Hủy lịch xem vé & Kiểm tra điều kiện vé cụ thể ("Vé này đổi suất được không?")
+  const hasSpecificTicketRef =
+    Boolean(bookingCode) ||
+    /\b(ve\s+(nay|do|ay|vua\s+dat|moi\s+dat)|don\s+(?:dat\s+ve\s+)?(nay|do|ay|vua\s+dat|moi\s+dat)|this\s+(ticket|booking|order)|that\s+(ticket|booking|order)|my\s+latest\s+(ticket|booking))\b/i.test(
+      noTone
+    );
+  const mentionsExchangeVerb =
+    /\b(doi\s+(?:suat|lich|gio|ve|don)|chuyen\s+(?:suat|lich|gio|ve)|(?:ve|don)\s+(?:nay|do|ay|vua\s+dat|moi\s+dat)\s+(?:co\s+|con\s+han\s+)?(?:doi|chuyen)|co\s+doi\s+(?:suat|lich|gio|ve)\s+duoc|\b(?:exchange|reschedule)\b)\b/i.test(
+      noTone
+    );
+  const mentionsCancelVerb =
+    /\b((?:huy|hoan|tra)\s+(?:ve|don|lich|suat)|(?:ve|don)\s+(?:nay|do|ay|vua\s+dat|moi\s+dat)\s+(?:co\s+|con\s+han\s+)?(?:huy|hoan|tra)|co\s+(?:huy|hoan)\s+(?:ve|don)\s+duoc|\b(?:cancel|refund)\b)\b/i.test(
+      noTone
+    );
+  const ticketChangeAction =
+    mentionsExchangeVerb && mentionsCancelVerb
+      ? 'BOTH'
+      : mentionsCancelVerb
+        ? 'CANCEL'
+        : mentionsExchangeVerb
+          ? 'EXCHANGE'
+          : null;
+
+  let ticketChangeType = null;
+  if (
+    policySubType !== 'ACCOUNT' &&
+    hasSpecificTicketRef &&
+    (mentionsExchangeVerb || mentionsCancelVerb)
+  ) {
+    ticketChangeType = 'CHECK_TICKET_ELIGIBILITY';
+  } else if (
+    policySubType !== 'ACCOUNT' &&
+    /\b(?:muon\s+|can\s+|cho\s+(?:minh|toi|em)\s+)?(?:doi|chuyen|huy)\s+(?:cai\s+(?:do|nay|ay|kia|vua\s+roi|vua\s+nay)|no|don\s+(?:do|nay|ay)|ve\s+(?:do|nay|ay|vua\s+dat|moi\s+dat)|suat\s+(?:do|nay|ay))(?:\s+(?:sang|qua|thanh)\b|[!.,?\s]*$)/i.test(
+      noTone
+    )
+  ) {
+    ticketChangeType = 'CLARIFY_TICKET_EXCHANGE';
+  } else if (
+    policySubType !== 'ACCOUNT' &&
+    (mentionsExchangeVerb ||
+      mentionsCancelVerb ||
+      /\b((?:doi|doi\s+lai|chuyen|hoan|huy|tra)\s+(?:ve|don(?:\s+dat)?\s+ve|lich(?:\s+xem(?:\s+phim)?|\s+chieu|\s+dat(?:\s+ve)?)?|gio\s+(?:xem|chieu)|suat\s+(?:xem|chieu|da\s+dat))|lich\s+xem\s+.*\bdoi\b|\brefund(?:\s+policy)?\b|\b(?:exchange|cancel|reschedule)\s*(?:my\s+|a\s+|that\s+)?(?:ticket|booking|showtime|it)?\b)\b/i.test(
+        noTone
+      ))
+  ) {
+    ticketChangeType = 'POLICY_EXCHANGE';
   }
 
   let bookingLookupMode = null;
@@ -1082,7 +1492,7 @@ export const extractEntities = (
   ) {
     bookingLookupMode = 'LATEST';
   } else if (
-    /\b(da\s+tung\s+dat|nhung\s+ve\s+nao|lich\s+su\s+dat\s+ve|tat\s+ca\s+ve|ve\s+cua\s+(toi|minh|em)|ve\s+(toi|minh|em)\s+da\s+dat|tickets?\s+have\s+i\s+booked|my\s+booking\s+history|booking\s+history|all\s+my\s+(tickets?|bookings?)|check\s+my\s+tickets?)\b/i.test(
+    /\b(da\s+tung\s+dat|nhung\s+ve\s+nao|lich\s+su\s+dat\s+ve|tat\s+ca\s+ve|ve\s+cua\s+(toi|minh|em)|ve\s+(toi|minh|em)\s+da\s+dat|tickets?\s+have\s+i\s+booked|my\s+booking\s+history|booking\s+history|all\s+my\s+(tickets?|bookings?)|check\s+my\s+tickets?|where(?:'?s|\s+is)?\s+my\s+tickets?|find\s+my\s+tickets?)\b/i.test(
       noTone
     )
   ) {
@@ -1120,10 +1530,17 @@ export const extractEntities = (
       noTone
     );
 
+  const wantsFollowUpBooking =
+    /\b((?:can|could|may)\s+i\s+book\s+(?:those|them|these|it)|book\s+(?:those|them|these)|dat\s+(?:cap\s+do|ghe\s+do|luon|suat\s+do|ve\s+do))\b/i.test(
+      noTone
+    );
+
   // 16. Phân biệt rõ CÂU HỎI CHUNG (General Scope - toàn rạp) vs CÂU HỎI RIÊNG / NỐI TIẾP (Specific / Anaphora Scope)
   const hasExplicitAnaphora =
     ordinalMovieIndex !== null ||
-    /\b(phim\s+(do|nay|ay|vua\s+roi)|bo\s+phim\s+(do|nay|ay)|suat\s+(chieu\s+)?(do|nay|ay)|khung\s+gio\s+(do|nay)|phong\s+(do|nay)|con\s+suat|the\s+con|vay\s+con|cho\s+(toi\s+|minh\s+|em\s+)?link|dat\s+(ve\s+)?suat\s+(do|nay)|this\s+(movie|film|showtime|screening)|that\s+(movie|film|showtime|screening)|its\s+(showtimes?|price|duration|plot)|what\s+about|how\s+about)\b/i.test(
+    ordinalShowtimeIndex !== null ||
+    wantsFollowUpBooking ||
+    /\b(phim\s+(do|nay|ay|kia|vua\s+roi)|bo\s+phim\s+(do|nay|ay)|cai\s+(do|nay|ay|dau\s+tien)|suat\s+(chieu\s+)?(do|nay|ay|kia)|khung\s+gio\s+(do|nay)|phong\s+(do|nay)|ve\s+(nay|do|ay)|don\s+(?:dat\s+ve\s+)?(nay|do|ay)|con\s+suat|the\s+con|vay\s+con|con\s+ghe\s+thi\s+sao|ghe\s+thi\s+sao|cho\s+(toi\s+|minh\s+|em\s+)?link|dat\s+(ve\s+)?suat\s+(do|nay)|this\s+(movie|film|showtime|screening|room|ticket|booking|order)|that\s+(movie|film|showtime|screening|ticket|booking)|its\s+(showtimes?|price|duration|plot)|what\s+about|how\s+about|how\s+much)\b/i.test(
       noTone
     );
 
@@ -1131,7 +1548,9 @@ export const extractEntities = (
     !matchedMovie &&
     !unmatchedMovieTitle &&
     !hasExplicitAnaphora &&
-    (/\b(tat\s+ca|toan\s+bo|moi\s+(bo\s+)?phim|(cac|nhung)\s+(bo\s+)?phim|danh\s+sach\s+phim|phim\s+(gi|nao)|co\s+phim\s+(gi|nao|hay|moi)|nen\s+xem\s+phim|phim\s+(dang|sap)\s+chieu|all\s+movies?|every\s+movie|what\s+movies?|which\s+movies?|upcoming\s+movies?)\b/i.test(
+    !ticketChangeType &&
+    !seatAdviceMode &&
+    (/\b(tat\s+ca|toan\s+bo|moi\s+(bo\s+)?phim|(cac|nhung)\s+(bo\s+)?phim|danh\s+sach\s+phim|phim\s+(gi|nao)|phim\s+(?:nao\s+)?khac|co\s+phim\s+(gi|nao|hay|moi|khac)|nen\s+xem\s+phim|phim\s+(dang|sap)\s+chieu|all\s+movies?|every\s+movie|what\s+movies?|which\s+movies?|upcoming\s+movies?|other\s+movies?|another\s+movie)\b/i.test(
       noTone
     ) ||
       /\b((suat|lich)\s+chieu\s+(cua\s+)?(tat\s+ca\s+|toan\s+bo\s+|cac\s+|moi\s+)?(bo\s+)?phim\b|(suat|lich)\s+chieu\s+(cua\s+)?rap\b|(suat|lich)\s+chieu\s+(hom\s+nay|toi\s+nay|chieu\s+nay|sang\s+nay|ngay\s+mai|ngay\s+kia|cuoi\s+tuan|thu\s+[2-7]|chu\s+nhat|ngay\s+\d)|(hom\s+nay|toi\s+nay|chieu\s+nay|ngay\s+mai|cuoi\s+tuan)\s+(rap\s+)?co\s+(nhung\s+)?(suat|lich)\s*(chieu\s+)?(nao|gi)|what\s+showtimes?|showtimes?\s+(today|tonight|tomorrow))\b/i.test(
@@ -1143,16 +1562,100 @@ export const extractEntities = (
         noTone
       ));
 
+  // 17. Trích xuất thực thể Lập gói ngân sách (Smart Budget Planner)
+  let parsedBudget = null;
+  const millionMatch = noTone.match(/\b(\d+(?:[.,]\d+)?)\s*(?:trieu|tr|m)\b/i);
+  const thousandMatch = noTone.match(/\b(\d{2,4})\s*(?:k|nghin|ngan)\b/i);
+  const vndMatch = noTone.match(/\b(\d{1,3}(?:[.,]\d{3})+|\d{5,7})\s*(?:d|dong|vnd)\b/i);
+  const budgetPrefixMatch = noTone.match(
+    /\b(?:ngan\s+sach|budget|co|tam|khoang|duoi|toi\s+da|under|with|max)\s+(\d{2,4})\s*(?:k|nghin|ngan)?\b/i
+  );
+
+  if (millionMatch) {
+    const val = Number(millionMatch[1].replace(',', '.'));
+    if (Number.isFinite(val) && val > 0 && val <= 20) {
+      parsedBudget = Math.round(val * 1000000);
+    }
+  } else if (thousandMatch) {
+    const val = Number(thousandMatch[1]);
+    if (Number.isFinite(val) && val >= 20 && val <= 20000) {
+      parsedBudget = val * 1000;
+    }
+  } else if (vndMatch) {
+    const cleaned = Number(vndMatch[1].replace(/[.,]/g, ''));
+    if (Number.isFinite(cleaned) && cleaned >= 20000 && cleaned <= 20000000) {
+      parsedBudget = cleaned;
+    }
+  } else if (budgetPrefixMatch) {
+    const val = Number(budgetPrefixMatch[1]);
+    if (Number.isFinite(val) && val >= 50 && val <= 20000) {
+      parsedBudget = val * 1000;
+    }
+  }
+
+  const headcountMatch =
+    noTone.match(/\b(\d{1,2})\s*(?:nguoi|ng|ban|khach|dua|people|persons?|pax|friends?)\b/i) ||
+    noTone.match(/\b(?:nhom|group\s+of|for)\s+(\d{1,2})\b/i);
+  let budgetHeadcount = ticketQuantity || null;
+  if (headcountMatch) {
+    const parsedCount = Number(headcountMatch[1]);
+    if (Number.isInteger(parsedCount) && parsedCount >= 1 && parsedCount <= 12) {
+      budgetHeadcount = parsedCount;
+    }
+  } else if (!budgetHeadcount && audienceGroup === 'COUPLE') {
+    budgetHeadcount = 2;
+  } else if (!budgetHeadcount && audienceGroup === 'FAMILY') {
+    budgetHeadcount = 4;
+  }
+
+  const hasExplicitBudgetKeyword =
+    /\b(ngan\s+sach|budget|toi\s+uu\s+(?:chi\s+phi|ngan\s+sach|goi)|goi\s+(?:xem\s+phim|tiet\s+kiem|toi\s+uu)|tiet\s+kiem\s+chi\s+phi|chi\s+phi\s+toi\s+uu|budget\s+plan(?:ner)?|best\s+(?:value|deal)\s+(?:package|plan)|optimize\s+(?:budget|cost))\b/i.test(
+      noTone
+    );
+  const isPurePriceInquiry =
+    /\b(gia\s+(?:ve|ghe|combo)|(?:ve|ghe|combo)\s+bao\s+nhieu|bao\s+nhieu\s+tien|bang\s+gia|ticket\s+prices?|how\s+much)\b/i.test(
+      noTone
+    ) && !hasExplicitBudgetKeyword && !parsedBudget;
+
+  const hasBudgetAmountWithContext =
+    Boolean(parsedBudget) &&
+    (hasExplicitBudgetKeyword ||
+      Boolean(budgetHeadcount) ||
+      Boolean(dateFilter) ||
+      Boolean(timeFilter) ||
+      Boolean(matchedGenres?.length) ||
+      Boolean(matchedMovie) ||
+      /\b(xem\s+(?:phim|gi)|di\s+xem|bap\s+nuoc|combo|ghe|ve|suat|movie|cinema|seats?|popcorn|plan|package)\b/i.test(
+        noTone
+      ));
+
+  const budgetPlan = {
+    hasBudgetSignal: !isPurePriceInquiry && (hasExplicitBudgetKeyword || hasBudgetAmountWithContext),
+    headcount: budgetHeadcount,
+    budget: parsedBudget,
+    date: dateFilter || null,
+    timeSlot: timeFilter || null,
+    genre: Array.isArray(matchedGenres) && matchedGenres.length > 0 ? matchedGenres[0] : null,
+    genres: Array.isArray(matchedGenres) ? matchedGenres : [],
+    seatPref: seatType || null,
+  };
+
   return {
     language,
+    isOutOfScopeSemantic,
     movieTitle: matchedMovie ? matchedMovie.title : unmatchedMovieTitle,
     matchedMovie,
     unmatchedMovieTitle,
     movieStatusFilter,
     ordinalMovieIndex,
+    ordinalShowtimeIndex,
     movieDetailAspect,
     bookingCode,
     bookingLookupMode,
+    ticketChangeType,
+    ticketChangeAction,
+    asksSalesLeadPolicy,
+    seatAdviceMode,
     monthFilter,
     dateFilter,
     timeFilter,
@@ -1169,16 +1672,23 @@ export const extractEntities = (
     comboTargetSize,
     concessionSubType,
     cinemaSubQuery,
+    cinemaSubQueries,
     roomSubQuery,
     policySubType,
     selectedSeatCodes,
     wantsSmartBooking,
+    wantsFollowUpBooking,
     isConfirmAction,
     isCancelFlowAction,
     hasExplicitAnaphora,
     isGeneralScopeQuery,
     cinemaLocation,
     maxPrice,
+    slotExtremum,
+    maxDuration,
+    minDuration,
+    durationSort,
+    budgetPlan,
   };
 };
 
@@ -1207,32 +1717,21 @@ export const classifyIntent = (message = '', entities = {}) => {
     return INTENTS.GENERAL_CHAT;
   }
 
-  // 1b. Câu hỏi rõ ràng ngoài phạm vi rạp chiếu phim (ưu tiên bắt trước khi dateFilter/timeFilter kéo nhầm sang MOVIE_SEARCH)
-  const hasCinemaSignal =
-    Boolean(entities.matchedMovie) ||
-    Boolean(entities.format) ||
-    Boolean(entities.seatType) ||
-    Boolean(entities.roomSubQuery) ||
-    Boolean(entities.cinemaSubQuery) ||
-    Boolean(entities.policySubType) ||
-    /\b(phim|rap|suat|ve|ghe|chieu|bap|nuoc|combo|voucher|khuyen\s+mai|uu\s+dai|d'avenor|davenor|thanh\s+khe|imax|dolby|3d|2d|movie|movies|cinema|theater|ticket|tickets|seat|seats|showtime|showtimes|popcorn|promo|discount)\b/i.test(
-      noTone
-    );
-  const isClearlyOffTopic =
-    !hasCinemaSignal &&
-    /\b(thoi\s+tiet|du\s+bao|nhiet\s+do|troi\s+mua|weather|bong\s+da|ti\s+so|world\s+cup|football|soccer|chung\s+khoan|bitcoin|crypto|gia\s+vang|nau\s+an|cong\s+thuc\s+nau|lam\s+mon|recipe|viet\s+code|lap\s+trinh|python|javascript|java|c\+\+|giai\s+toan|phuong\s+trinh|tinh\s+toan|dich\s+tieng\s+anh|bai\s+tap|chinh\s+tri|bau\s+cu|thu\s+do\s+cua|capital\s+of|ai\s+la\s+tong\s+thong|president\s+of|tu\s+vi|boi\s+toan|xo\s+so)\b/i.test(
-      noTone
-    );
-
-  if (isClearlyOffTopic) {
+  // 1b. Phân tích ngữ nghĩa toàn câu ngoài phạm vi rạp chiếu phim (ưu tiên kiểm tra trước mọi từ khóa đơn lẻ)
+  if (entities.isOutOfScopeSemantic || detectOutOfScopeSemantics(message)) {
     return INTENTS.OUT_OF_SCOPE;
   }
 
-  // 1c. Tra cứu đơn đặt vé cá nhân / lịch sử đặt vé / hỏi vé người khác (yêu cầu xác thực JWT ở backend)
+  // 1c. Chính sách đi trễ, để quên đồ, sự cố không tra cứu được vé, gặp nhân viên hỗ trợ, đồ ăn ngoài, mất mã vé, tài khoản
+  if (entities.policySubType) {
+    return INTENTS.CUSTOMER_SUPPORT;
+  }
+
+  // 1d. Tra cứu đơn đặt vé cá nhân / lịch sử đặt vé / cách xem lại vé vừa đặt ("Mình đặt vé rồi, xem lại kiểu gì?")
   const asksPersonalBooking =
     Boolean(entities.bookingCode) ||
     Boolean(entities.bookingLookupMode) ||
-    /\b(ve\s+cua\s+(toi|minh|em|anh|chi)|ve\s+(toi|minh|em|anh|chi)\s+(da\s+|vua\s+|moi\s+)?dat|ve\s+(da|vua|moi)\s+dat|don\s+(dat\s+)?ve\s+(cua\s+)?(toi|minh|em|anh|chi)?|don\s+(toi|minh|em)\s+(da\s+|vua\s+)?dat|lich\s+su\s+dat\s+ve|kiem\s+tra\s+(don\s+)?(dat\s+)?ve|check\s+ve|ktra\s+(don\s+)?ve|ma\s+(dat\s+)?ve\s+cua\s+(toi|minh|em)|da\s+dat\s+ve\s+thanh\s+cong|dat\s+ve\s+thanh\s+cong\s+chua|toi\s+da\s+thanh\s+toan\s+chua|minh\s+da\s+thanh\s+toan\s+chua|xem\s+lai\s+ve|tat\s+ca\s+ve\s+cua\s+(toi|minh|em)|check\s+(the\s+)?(ticket|booking)\s+i\s+just|my\s+(tickets?|bookings?)|what\s+tickets?\s+have\s+i\s+booked)\b/i.test(
+    /\b(ve\s+cua\s+(toi|minh|em|anh|chi)|ve\s+(toi|minh|em|anh|chi)\s+(da\s+|vua\s+|moi\s+)?dat|ve\s+(da|vua|moi)\s+dat|don\s+(dat\s+)?ve\s+(cua\s+)?(toi|minh|em|anh|chi)?|don\s+(toi|minh|em)\s+(da\s+|vua\s+)?dat|lich\s+su\s+dat\s+ve|kiem\s+tra\s+(?:don\s+)?(?:dat\s+)?ve|kiem\s+tra\s+ma\s+(?:dat\s+)?ve|tra\s+cuu\s+(?:ma\s+|don\s+)?(?:dat\s+)?ve|xem\s+thong\s+tin\s+(?:ma\s+)?ve|cho\s+(?:toi|minh|em)\s+kiem\s+tra\s+(?:ma\s+)?ve|check\s+ve|ktra\s+(don\s+)?ve|ma\s+(dat\s+)?ve\s+cua\s+(toi|minh|em)|da\s+dat\s+ve\s+thanh\s+cong|dat\s+ve\s+thanh\s+cong\s+chua|toi\s+da\s+thanh\s+toan\s+chua|minh\s+da\s+thanh\s+toan\s+chua|xem\s+lai\s+ve|tat\s+ca\s+ve\s+cua\s+(toi|minh|em)|(?:dat|mua|book)\s+ve\s+(?:roi|xong).*\b(?:xem(?:\s+lai)?|kiem\s+tra|tra\s+cuu|lay\s+ma|o\s+dau|kieu\s+gi|nhu\s+the\s+nao|the\s+nao)|check\s+(the\s+)?(ticket|booking)\s+i\s+just|check\s+(?:my\s+)?(?:booking|ticket)\s*code|look\s*up\s+(?:booking\s+code|ticket)|my\s+(tickets?|bookings?)|what\s+tickets?\s+have\s+i\s+booked|booked\s+.*\bhow\s+(?:do\s+i\s+|can\s+i\s+|to\s+)?(?:view|check|see)\b)\b/i.test(
       noTone
     );
 
@@ -1240,15 +1739,21 @@ export const classifyIntent = (message = '', entities = {}) => {
     return INTENTS.BOOKING_LOOKUP;
   }
 
-  // 1d. Chính sách đi trễ, để quên điện thoại/tài sản, gặp nhân viên hỗ trợ, đồ ăn ngoài, mất mã vé, tài khoản
-  if (entities.policySubType) {
-    return INTENTS.CUSTOMER_SUPPORT;
+  // 1e. Yêu cầu đổi / hủy lịch xem vé hoặc hỏi thời gian mở bán vé trước giờ chiếu
+  // Phải ưu tiên bắt trước khi chữ "ngày mai" kéo nhầm sang tìm phim!
+  if (entities.asksSalesLeadPolicy || entities.ticketChangeType) {
+    return INTENTS.BOOKING_GUIDE;
   }
 
-  // 1e. Địa chỉ rạp & Giờ mở cửa / đóng cửa của rạp (ưu tiên bắt trước SHOWTIME_SEARCH để không hiểu nhầm "mấy giờ đóng cửa" thành giờ chiếu phim)
+  // 1f. Tư vấn vị trí ghế đẹp / chọn chỗ ngồi xem phim ("Có chỗ nào đẹp để xem không?", "con ghe nao dep ko")
+  if (entities.seatAdviceMode) {
+    return INTENTS.SEAT_AVAILABILITY;
+  }
+
+  // 1g. Địa chỉ rạp, Giờ mở cửa / đóng cửa & Tiện ích đặc biệt của rạp ("rap co gi dac biet")
   if (
     entities.cinemaSubQuery ||
-    (/\b(dia\s+chi|o\s+dau|cho\s+nao|gui\s+xe|do\s+xe|bai\s+xe|duong\s+di|cum\s+rap|chi\s+nhanh|parking|where\s+is\s+(the\s+)?(cinema|theater)|opening\s+hours)\b/i.test(
+    (/\b(dia\s+chi|rap\s+(?:nam\s+)?o\s+dau|gui\s+xe|do\s+xe|bai\s+xe|duong\s+di|cum\s+rap|chi\s+nhanh|parking|where\s+is\s+(the\s+)?(cinema|theater)|opening\s+hours)\b/i.test(
       noTone
     ) &&
       !entities.matchedMovie &&
@@ -1282,18 +1787,24 @@ export const classifyIntent = (message = '', entities = {}) => {
     return INTENTS.CUSTOMER_SUPPORT;
   }
 
+  // 2c. Lập gói xem phim theo ngân sách / tối ưu chi phí (Smart Budget Planner)
+  if (entities.budgetPlan?.hasBudgetSignal) {
+    return INTENTS.BUDGET_PLANNER;
+  }
+
   // 3. Quy trình đặt vé thông minh / Xin link đặt vé / Chính sách hoàn đổi vé
   if (entities.wantsSmartBooking) {
     return INTENTS.BOOKING_GUIDE;
   }
 
   if (
-    /\b(link\s+dat\s+ve|duong\s+dan\s+dat\s+ve|cho\s+(toi\s+|minh\s+|em\s+)?link|cach\s+dat\s+ve|huong\s+dan\s+dat\s+ve|lam\s+sao\s+(de\s+)?dat\s+ve|mua\s+ve\s+nhu\s+the\s+nao|hoan\s+ve|doi\s+ve|huy\s+ve|tra\s+ve|how\s+to\s+book|booking\s+link|refund\s+policy|exchange\s+ticket)\b/i.test(
+    entities.wantsFollowUpBooking ||
+    (/\b(link\s+dat\s+ve|duong\s+dan\s+dat\s+ve|cho\s+(toi\s+|minh\s+|em\s+)?link|cach\s+dat\s+ve|huong\s+dan\s+dat\s+ve|lam\s+sao\s+(de\s+)?dat\s+ve|mua\s+ve\s+nhu\s+the\s+nao|hoan\s+ve|doi\s+ve|huy\s+ve|tra\s+ve|how\s+to\s+book|booking\s+link|refund\s+policy|exchange\s+ticket)\b/i.test(
       noTone
     ) &&
-    !entities.matchedMovie &&
-    !entities.timeFilter &&
-    !entities.format
+      !entities.matchedMovie &&
+      !entities.timeFilter &&
+      !entities.format)
   ) {
     return INTENTS.BOOKING_GUIDE;
   }
@@ -1306,10 +1817,12 @@ export const classifyIntent = (message = '', entities = {}) => {
     return INTENTS.BOOKING_GUIDE;
   }
 
-  // 4. Kiểm tra ghế trống / ghế liền nhau / sơ đồ ghế (VI & EN)
+  // 4. Kiểm tra ghế trống / ghế liền nhau / câu hỏi nối tiếp về ghế ("Thế còn ghế?", "Phim này còn chỗ không?", "Còn ghế A05 và A06 không?")
   if (
     entities.requireContiguousSeats ||
-    /\b(ghe\s+trong|con\s+ghe|con\s+cho|het\s+ghe|het\s+cho|bao\s+nhieu\s+ghe|may\s+ghe|so\s+do\s+ghe|vi\s+tri\s+ghe|chon\s+ghe|con\s+\d+\s+ghe|how\s+many\s+seats?|seats?\s+(are\s+)?available|available\s+seats?|empty\s+seats?|seat\s+map)\b/i.test(
+    entities.seatAdviceMode ||
+    (Array.isArray(entities.selectedSeatCodes) && entities.selectedSeatCodes.length > 0 && !entities.wantsSmartBooking) ||
+    /\b(ghe\s+trong|con\s+ghe|con\s+cho|het\s+ghe|het\s+cho|bao\s+nhieu\s+ghe|may\s+ghe|so\s+do\s+ghe|vi\s+tri\s+ghe|chon\s+ghe|con\s+\d+\s+ghe|(?:the\s+con|vay\s+con|con)\s+(?:ghe|cho(?:\s+ngoi)?|hai\s+ghe\s+do|2\s+ghe\s+do)|ghe\s+(?:thi\s+sao|the\s+nao|con\s+khong)|(?:are\s+)?(?:those\s+|the\s+)?seats?\s+(?:still\s+)?(?:available|free)|how\s+many\s+seats?|seats?\s+(?:are\s+)?available|available\s+seats?|empty\s+seats?|seat\s+map|what\s+about\s+seats?)\b/i.test(
       noTone
     )
   ) {
@@ -1321,12 +1834,13 @@ export const classifyIntent = (message = '', entities = {}) => {
     return INTENTS.CONCESSION_COMBO;
   }
 
-  // 6. Hỏi giá vé / tính tiền N vé
+  // 6. Hỏi giá vé / giá ghế / tính tiền N vé / "How much?"
   const asksAboutPrice =
-    /\b(gia\s+ve|ve\s+bao\s+nhieu|bao\s+nhieu\s+tien|may\s+tien|bang\s+gia|tinh\s+tien|het\s+bao\s+nhieu|ticket\s+prices?|how\s+much\s+(is|are|for)\s+.*tickets?)\b/i.test(
+    /\b(gia\s+(?:ve|ghe|cho(?:\s+ngoi)?)|(?:ve|ghe|cho(?:\s+ngoi)?)\s+bao\s+nhieu|bao\s+nhieu\s+tien|may\s+tien|bang\s+gia|tinh\s+tien|het\s+bao\s+nhieu|gia\s+sao|(?:ghe|cho)\s+(?:vip|thuong|sweetbox|doi|standard|couple)\b.*\b(?:bao\s+nhieu|gia)|(?:ticket|seat)\s+prices?|how\s+much(?:\s+(?:is|are|for|will\s+it\s+be|does\s+it\s+cost))?)\b/i.test(
       noTone
     ) ||
-    (entities.ticketQuantity !== null && /\b(bao\s+nhieu|tien|gia|how\s+much|price|cost)\b/i.test(noTone));
+    /^(?:bao\s+nhieu(?:\s+tien)?|gia\s+nhieu|how\s+much)[!.,?\s]*$/i.test(noTone) ||
+    ((entities.ticketQuantity !== null || entities.seatType !== null) && /\b(bao\s+nhieu|tien|gia|how\s+much|price|cost)\b/i.test(noTone));
 
   if (
     asksAboutPrice &&
@@ -1365,12 +1879,15 @@ export const classifyIntent = (message = '', entities = {}) => {
     return INTENTS.MOVIE_DETAIL;
   }
 
-  // 11. Tư vấn / Gợi ý phim CHUNG (theo độ tuổi, trẻ em, thể loại, đối tượng gia đình/bạn bè/người yêu, nên xem phim gì)
+  // 11. Tư vấn / Gợi ý phim CHUNG (theo độ tuổi, trẻ em, thể loại, thời lượng, đối tượng gia đình/bạn bè/người yêu, nên xem phim gì)
   if (
     !entities.matchedMovie &&
     (entities.viewerAge !== null ||
       entities.genres.length > 0 ||
       entities.audienceGroup !== null ||
+      entities.maxDuration !== null ||
+      entities.minDuration !== null ||
+      entities.durationSort !== null ||
       /\b(goi\s+y|tu\s+van|nen\s+xem\s+phim\s+(gi|nao)|co\s+phim\s+(gi|nao)\s+hay|phim\s+nao\s+hay|top\s+phim|phim\s+hot|phim\s+dang\s+xem|phim\s+cho\s+tre|phim\s+gia\s+dinh|phim\s+phu\s+hop|what\s+movies?\s+should\s+i\s+watch|recommend\s+a\s+movie|any\s+good\s+movies?|good\s+movies?\s+to\s+watch|best\s+movies?)\b/i.test(
         noTone
       ))
@@ -1384,18 +1901,22 @@ export const classifyIntent = (message = '', entities = {}) => {
     !entities.matchedMovie &&
     !entities.unmatchedMovieTitle &&
     !entities.format &&
-    !entities.timeFilter
+    !entities.timeFilter &&
+    !entities.slotExtremum
   ) {
     return INTENTS.MOVIE_SEARCH;
   }
 
-  // 13. Tìm kiếm suất chiếu / lịch chiếu (VI & EN)
+  // 13. Tìm kiếm suất chiếu / lịch chiếu (bao gồm tham chiếu "phim thứ hai chiếu lúc mấy giờ?", "suất thứ ba", "suất muộn nhất", "suất sớm nhất")
   if (
     entities.matchedMovie ||
     entities.unmatchedMovieTitle ||
+    entities.ordinalMovieIndex !== null ||
+    entities.ordinalShowtimeIndex !== null ||
+    entities.slotExtremum ||
     entities.format ||
     entities.timeFilter ||
-    /\b(suat\s+chieu|lich\s+chieu|may\s+gio\s+chieu|chieu\s+luc\s+nao|co\s+suat\s+nao|con\s+suat|con\s+chieu|may\s+gio|showtimes?|schedule|what\s+time\s+is\s+.*showing)\b/i.test(
+    /\b(suat\s+chieu|lich\s+chieu|may\s+gio\s+chieu|chieu\s+luc\s+nao|chieu\s+(?:luc\s+)?may\s+gio|co\s+suat\s+nao|con\s+suat|con\s+chieu|may\s+gio|showtimes?|schedule|what\s+time\s+is\s+.*showing)\b/i.test(
       noTone
     )
   ) {
@@ -1404,10 +1925,13 @@ export const classifyIntent = (message = '', entities = {}) => {
       !entities.matchedMovie &&
       !entities.unmatchedMovieTitle &&
       !entities.format &&
-      (!entities.timeFilter || /\b(what\s+movies?\s+are\s+showing|which\s+movies?\s+are\s+showing)\b/i.test(noTone)) &&
-      /\b(co\s+phim\s+gi|chieu\s+phim\s+gi|nhung\s+phim\s+nao|phim\s+nao\s+dang\s+chieu|what\s+movies?\s+are\s+showing|which\s+movies?\s+are\s+showing)\b/i.test(
+      (!entities.timeFilter ||
+        entities.timeFilter.type === 'PERIOD' ||
+        /\b(what\s+movies?\s+are\s+showing|which\s+movies?\s+are\s+showing)\b/i.test(noTone)) &&
+      /\b(co\s+(?:nhung\s+|cac\s+)?(?:bo\s+)?phim\s+(?:gi|nao)|chieu\s+(?:nhung\s+|cac\s+)?(?:bo\s+)?phim\s+(?:gi|nao)|nhung\s+(?:bo\s+)?phim\s+nao|phim\s+nao\s+dang\s+chieu|(?:what|which)\s+(?:movies?|films?)\s+(?:are\s+showing|can\s+i\s+watch))\b/i.test(
         noTone
-      )
+      ) &&
+      !/\b(may\s+gio|suat\s+chieu|lich\s+chieu|what\s+time|showtimes?)\b/i.test(noTone)
     ) {
       return INTENTS.MOVIE_SEARCH;
     }
@@ -1444,7 +1968,8 @@ export const resolveMultiTurnContext = (
   safeHistory = [],
   availableMovies = [],
   nowDate = new Date(),
-  sessionContext = null
+  sessionContext = null,
+  verifiedPageContext = null
 ) => {
   const resolved = {
     ...currentEntities,
@@ -1452,6 +1977,7 @@ export const resolveMultiTurnContext = (
     contextShowtimeId: null,
     contextTime: null,
     contextRoom: null,
+    resolvedFromPageContext: null,
   };
 
   if (currentIntent === INTENTS.OUT_OF_SCOPE || currentIntent === INTENTS.GENERAL_CHAT) {
@@ -1461,20 +1987,30 @@ export const resolveMultiTurnContext = (
   const noTone = normalizeGenZVietnamese(currentMessage || '');
   const hasHistory = Array.isArray(safeHistory) && safeHistory.length > 0;
   const hasSession = sessionContext && typeof sessionContext === 'object';
+  const hasPageContext = Boolean(
+    verifiedPageContext &&
+      typeof verifiedPageContext === 'object' &&
+      verifiedPageContext.page &&
+      verifiedPageContext.page !== 'other'
+  );
 
   // Giữ ngôn ngữ hội thoại khi tin nhắn quá ngắn không rõ ngôn ngữ (VD: "19:30", "E5, E6")
   if (
     sessionContext?.activeLanguage &&
-    /^(?:\d{1,2}[:h]\d{2}|[a-h]\d{1,2}(?:\s*,\s*[a-h]\d{1,2})*)$/i.test(currentMessage.trim())
+    /^(?:\d{1,2}[:h]\d{2}|[a-h]\d{1,2}(?:\s*,\s*[a-h]\d{1,2})*|\d{1,2})$/i.test(currentMessage.trim())
   ) {
     resolved.language = sessionContext.activeLanguage;
   }
 
-  if (!hasHistory && !hasSession) {
+  if (!hasHistory && !hasSession && !hasPageContext) {
+    if (resolved.seatAdviceMode === 'AMBIGUOUS_PLACE_OR_SEAT') {
+      resolved.seatAdviceMode = 'CLARIFY_SEAT_ADVICE';
+    }
     return { intent: currentIntent, entities: resolved };
   }
 
-  // 1. Giải quyết tham chiếu phim theo số thứ tự ("phim thứ 2 nội dung sao?")
+  // 1. Giải quyết tham chiếu phim theo số thứ tự ("phim thứ hai chiếu lúc mấy giờ?", "cái đầu tiên", "thứ ba")
+  let resolvedFromMovieList = false;
   if (!resolved.matchedMovie && resolved.ordinalMovieIndex !== null) {
     let candidateMovieIds = Array.isArray(sessionContext?.lastMovieIds)
       ? sessionContext.lastMovieIds.map(String)
@@ -1501,7 +2037,19 @@ export const resolveMultiTurnContext = (
         resolved.matchedMovie = foundMovie;
         resolved.movieTitle = foundMovie.title;
         resolved.inheritedFromContext = true;
+        resolvedFromMovieList = true;
       }
+    }
+  }
+
+  // Khi khách chọn phim thứ N từ danh sách phim của lượt trước ("Tối nay có phim gì?" -> "Phim thứ hai chiếu lúc mấy giờ?"),
+  // giữ nguyên bộ lọc ngày/buổi của danh sách đó nếu khách chưa chỉ định ngày mới!
+  if (resolvedFromMovieList && hasSession) {
+    if (!resolved.dateFilter && sessionContext.lastListDateFilter?.dateKey) {
+      resolved.dateFilter = sessionContext.lastListDateFilter;
+    }
+    if (!resolved.timeFilter && sessionContext.lastListTimeFilter && typeof sessionContext.lastListTimeFilter === 'object') {
+      resolved.timeFilter = sessionContext.lastListTimeFilter;
     }
   }
 
@@ -1510,6 +2058,88 @@ export const resolveMultiTurnContext = (
   // -> TUYỆT ĐỐI KHÔNG kế thừa bộ phim hay suất chiếu đơn lẻ từ lịch sử trước đó!
   if (resolved.isGeneralScopeQuery) {
     return { intent: currentIntent, entities: resolved };
+  }
+
+  // 2b. Ưu tiên phân giải theo ngữ cảnh trang hiện tại (pageContext đã xác thực DB) TRƯỚC trí nhớ hội thoại
+  // khi người dùng dùng đại từ chỉ định ("phim này", "suất này", "vé này", "this movie") hoặc câu hỏi khuyết chủ ngữ trên trang đó.
+  const hasProximalPagePronoun =
+    /\b(phim\s+nay|bo\s+phim\s+nay|suat\s+(?:chieu\s+)?nay|phong\s+(?:chieu\s+)?nay|ve\s+nay|don\s+(?:dat\s+ve\s+)?nay|this\s+(?:movie|film|showtime|screening|room|ticket|booking|order))\b/i.test(
+      noTone
+    );
+
+  if (hasPageContext) {
+    if (verifiedPageContext.page === 'my-bookings') {
+      if (resolved.ticketChangeType) {
+        resolved.ticketChangeType = 'CHECK_TICKET_ELIGIBILITY';
+        resolved.resolvedFromPageContext = 'my-bookings';
+      } else if (
+        /\b(ve\s+nay|don\s+(?:dat\s+ve\s+)?nay|this\s+(?:ticket|booking|order))\b/i.test(noTone)
+      ) {
+        resolved.bookingLookupMode = resolved.bookingLookupMode || 'NEAREST_UPCOMING';
+        resolved.resolvedFromPageContext = 'my-bookings';
+        currentIntent = INTENTS.BOOKING_LOOKUP;
+      }
+    } else if (
+      verifiedPageContext.page === 'seat-selection' &&
+      verifiedPageContext.movie &&
+      verifiedPageContext.showtime &&
+      !resolved.matchedMovie &&
+      !resolved.unmatchedMovieTitle &&
+      resolved.ordinalMovieIndex === null &&
+      resolved.ordinalShowtimeIndex === null
+    ) {
+      const seatPageApplicable =
+        hasProximalPagePronoun ||
+        Boolean(resolved.seatAdviceMode) ||
+        [
+          INTENTS.SEAT_AVAILABILITY,
+          INTENTS.TICKET_PRICE,
+          INTENTS.SHOWTIME_SEARCH,
+          INTENTS.BOOKING_GUIDE,
+          INTENTS.MOVIE_DETAIL,
+          INTENTS.ROOM_INFO,
+        ].includes(currentIntent);
+
+      if (seatPageApplicable) {
+        resolved.matchedMovie = verifiedPageContext.movie;
+        resolved.movieTitle = verifiedPageContext.movie.title;
+        resolved.contextShowtimeId = String(verifiedPageContext.showtime.showtimeId);
+        resolved.contextTime = verifiedPageContext.showtime.time || null;
+        resolved.contextRoom = verifiedPageContext.showtime.roomName || null;
+        resolved.inheritedFromContext = true;
+        resolved.resolvedFromPageContext = 'seat-selection';
+        if (resolved.seatAdviceMode === 'AMBIGUOUS_PLACE_OR_SEAT') {
+          resolved.seatAdviceMode = 'SEAT_ADVICE';
+        }
+      }
+    } else if (
+      verifiedPageContext.page === 'movie-detail' &&
+      verifiedPageContext.movie &&
+      !resolved.matchedMovie &&
+      !resolved.unmatchedMovieTitle &&
+      resolved.ordinalMovieIndex === null
+    ) {
+      const moviePageApplicable =
+        hasProximalPagePronoun ||
+        Boolean(resolved.movieDetailAspect) ||
+        Boolean(resolved.asksSalesLeadPolicy) ||
+        [
+          INTENTS.SHOWTIME_SEARCH,
+          INTENTS.SHOWTIME_3D,
+          INTENTS.MOVIE_DETAIL,
+          INTENTS.TICKET_PRICE,
+          INTENTS.SEAT_AVAILABILITY,
+          INTENTS.BOOKING_GUIDE,
+        ].includes(currentIntent) ||
+        (currentIntent === INTENTS.UNKNOWN && Boolean(resolved.hasExplicitAnaphora));
+
+      if (moviePageApplicable && (hasProximalPagePronoun || !sessionContext?.activeMovieId)) {
+        resolved.matchedMovie = verifiedPageContext.movie;
+        resolved.movieTitle = verifiedPageContext.movie.title;
+        resolved.inheritedFromContext = true;
+        resolved.resolvedFromPageContext = 'movie-detail';
+      }
+    }
   }
 
   // 3. Lấy ngữ cảnh từ sessionContext (ưu tiên cao nhất) rồi bổ sung an toàn từ safeHistory
@@ -1526,8 +2156,11 @@ export const resolveMultiTurnContext = (
     if (sessionContext.activeMovieId) {
       histMovie =
         availableMovies.find((m) => String(m._id) === String(sessionContext.activeMovieId)) || null;
+    } else if (sessionContext.bookingFlow?.active && sessionContext.bookingFlow.movieId) {
+      histMovie =
+        availableMovies.find((m) => String(m._id) === String(sessionContext.bookingFlow.movieId)) || null;
     }
-    if (sessionContext.activeDateFilter && sessionContext.activeDateFilter.dateKey) {
+    if (sessionContext.activeDateFilter && (sessionContext.activeDateFilter.dateKey || sessionContext.activeDateFilter.startDateKey)) {
       histDateFilter = sessionContext.activeDateFilter;
     }
     if (sessionContext.activeTimeFilter && typeof sessionContext.activeTimeFilter === 'object') {
@@ -1538,6 +2171,8 @@ export const resolveMultiTurnContext = (
     }
     if (sessionContext.activeShowtimeId) {
       histShowtimeId = String(sessionContext.activeShowtimeId);
+    } else if (sessionContext.bookingFlow?.active && sessionContext.bookingFlow.showtimeId) {
+      histShowtimeId = String(sessionContext.bookingFlow.showtimeId);
     }
     if (sessionContext.activeCinema) {
       histCinemaLocation = String(sessionContext.activeCinema);
@@ -1696,8 +2331,49 @@ export const resolveMultiTurnContext = (
     resolved.inheritedFromContext = true;
   }
 
-  // Chỉ giữ contextShowtimeId khi cùng bộ phim (hoặc khách xin link/ghế của suất vừa trao đổi)
+  // Giải quyết tham chiếu suất chiếu theo số thứ tự ("Suất thứ ba", "Suất đầu tiên")
+  if (resolved.ordinalShowtimeIndex !== null) {
+    const targetMovieObj = resolved.matchedMovie || histMovie || null;
+    let candidateShowtimeIds = Array.isArray(sessionContext?.lastShowtimeIds)
+      ? sessionContext.lastShowtimeIds.map(String)
+      : [];
+
+    if (candidateShowtimeIds.length === 0 && targetMovieObj && Array.isArray(targetMovieObj.showtimes)) {
+      const activeDf = resolved.dateFilter || histDateFilter || null;
+      const slots = activeDf?.dateKey
+        ? targetMovieObj.showtimes.filter((s) => s.dateKey === activeDf.dateKey)
+        : targetMovieObj.showtimes;
+      candidateShowtimeIds = slots.map((s) => String(s.showtimeId || s._id || '')).filter(Boolean);
+    }
+
+    if (candidateShowtimeIds.length > 0) {
+      const stIdx =
+        resolved.ordinalShowtimeIndex === -1
+          ? candidateShowtimeIds.length - 1
+          : resolved.ordinalShowtimeIndex;
+      const pickedStId = candidateShowtimeIds[stIdx];
+      if (pickedStId) {
+        resolved.contextShowtimeId = pickedStId;
+        resolved.selectedByOrdinalShowtime = true;
+        resolved.inheritedFromContext = true;
+        if (!resolved.matchedMovie && targetMovieObj) {
+          resolved.matchedMovie = targetMovieObj;
+          resolved.movieTitle = targetMovieObj.title;
+        }
+        const matchedSlotObj = (resolved.matchedMovie?.showtimes || []).find(
+          (s) => String(s.showtimeId) === String(pickedStId)
+        );
+        if (matchedSlotObj) {
+          resolved.contextTime = matchedSlotObj.time;
+          resolved.contextRoom = matchedSlotObj.roomName;
+        }
+      }
+    }
+  }
+
+  // Chỉ giữ contextShowtimeId từ lượt trước khi cùng bộ phim (hoặc khách chưa chọn suất thứ N mới)
   if (
+    !resolved.contextShowtimeId &&
     histShowtimeId &&
     (!resolved.matchedMovie ||
       !histMovie ||
@@ -1706,6 +2382,57 @@ export const resolveMultiTurnContext = (
     resolved.contextShowtimeId = histShowtimeId;
     resolved.contextTime = histExactTime;
     resolved.contextRoom = histRoom;
+  }
+
+  // Kế thừa số lượng vé / hạng ghế vừa tư vấn khi hỏi nối tiếp ("How much?", "Can I book those?")
+  if (
+    currentIntent === INTENTS.TICKET_PRICE &&
+    !resolved.ticketQuantity &&
+    hasSession &&
+    Number(sessionContext.lastTicketQuantity) > 0
+  ) {
+    resolved.ticketQuantity = Number(sessionContext.lastTicketQuantity);
+    resolved.inheritedFromContext = true;
+  }
+  if (
+    currentIntent === INTENTS.TICKET_PRICE &&
+    !resolved.seatType &&
+    hasSession &&
+    sessionContext.lastSuggestedSeatType
+  ) {
+    resolved.seatType = sessionContext.lastSuggestedSeatType;
+  }
+  if (
+    currentIntent === INTENTS.BOOKING_GUIDE &&
+    resolved.wantsFollowUpBooking &&
+    hasSession &&
+    Array.isArray(sessionContext.lastSuggestedSeats) &&
+    sessionContext.lastSuggestedSeats.length > 0
+  ) {
+    resolved.suggestedSeatsFromContext = sessionContext.lastSuggestedSeats;
+    if (!resolved.ticketQuantity) {
+      resolved.ticketQuantity = sessionContext.lastSuggestedSeats.length;
+    }
+  }
+
+  // Xử lý câu "Có chỗ nào đẹp để xem không?" dựa trên ngữ cảnh hội thoại (Mục IV.1):
+  // - Đã có ngữ cảnh phim / suất chiếu / danh sách phim / chọn ghế -> tư vấn vị trí ghế đẹp thực tế.
+  // - Chưa có ngữ cảnh -> đánh dấu CLARIFY_SEAT_ADVICE để hỏi làm rõ.
+  if (resolved.seatAdviceMode === 'AMBIGUOUS_PLACE_OR_SEAT') {
+    const hasViewingContext = Boolean(
+      resolved.matchedMovie ||
+        resolved.contextShowtimeId ||
+        histMovie ||
+        histShowtimeId ||
+        sessionContext?.bookingFlow?.active ||
+        (Array.isArray(sessionContext?.lastMovieIds) && sessionContext.lastMovieIds.length > 0) ||
+        safeHistory.some((h) =>
+          /\b(phim|suat|chieu|ghe|ve|imax|dolby|gold\s*class|seat|movie|showtime)\b/i.test(
+            removeVietnameseTones(h.text || '')
+          )
+        )
+    );
+    resolved.seatAdviceMode = hasViewingContext ? 'SEAT_ADVICE' : 'CLARIFY_SEAT_ADVICE';
   }
 
   let finalIntent = currentIntent;
@@ -1721,4 +2448,104 @@ export const resolveMultiTurnContext = (
     intent: finalIntent,
     entities: resolved,
   };
+};
+
+/**
+ * Phát hiện các ý định phụ trong câu hỏi nhiều ý (Multi-intent), ví dụ:
+ * - "Phim Dune tối nay chiếu mấy giờ và giá vé bao nhiêu?"
+ * - "Rạp ở đâu và có combo gì cho 2 người?"
+ * - "Giá vé IMAX bao nhiêu và hôm nay có ưu đãi gì không?"
+ * - "Phim Mai nội dung sao và tối nay chiếu mấy giờ?"
+ */
+export const detectSecondaryIntents = (message = '', primaryIntent = INTENTS.UNKNOWN, entities = {}) => {
+  if (
+    [
+      INTENTS.OUT_OF_SCOPE,
+      INTENTS.GENERAL_CHAT,
+      INTENTS.BOOKING_LOOKUP,
+      INTENTS.UNKNOWN,
+    ].includes(primaryIntent)
+  ) {
+    return [];
+  }
+
+  const noTone = normalizeGenZVietnamese(message);
+  // Chỉ xét câu có dấu hiệu ghép nhiều ý (và, với, cùng, cũng như, dấu phẩy, nhiều dấu hỏi, and, also, plus)
+  const hasMultiClauseCue =
+    /[?,;]|\b(va|voi|cung\s+nhu|dong\s+thoi|them\s+nua|con|and|also|plus|as\s+well)\b/i.test(noTone);
+  if (!hasMultiClauseCue) return [];
+
+  const secondary = [];
+  const addIfNew = (candidate) => {
+    if (candidate !== primaryIntent && !secondary.includes(candidate)) {
+      secondary.push(candidate);
+    }
+  };
+
+  // 1. Hỏi thêm suất chiếu / lịch chiếu khi intent chính là MOVIE_DETAIL / TICKET_PRICE / SEAT_AVAILABILITY
+  if (
+    [INTENTS.MOVIE_DETAIL, INTENTS.TICKET_PRICE].includes(primaryIntent) &&
+    /\b(may\s+gio\s+chieu|chieu\s+(?:luc\s+)?may\s+gio|nhung\s+suat\s+(?:chieu\s+)?nao|co\s+(?:nhung\s+)?suat\s+nao|lich\s+chieu|what\s+showtimes?|what\s+time\s+is\s+.*showing)\b/i.test(
+      noTone
+    )
+  ) {
+    addIfNew(INTENTS.SHOWTIME_SEARCH);
+  }
+
+  // 2. Hỏi thêm giá vé khi intent chính là SHOWTIME_SEARCH / MOVIE_SEARCH / MOVIE_DETAIL / SEAT_AVAILABILITY
+  if (
+    [INTENTS.SHOWTIME_SEARCH, INTENTS.MOVIE_SEARCH, INTENTS.MOVIE_DETAIL, INTENTS.SEAT_AVAILABILITY].includes(
+      primaryIntent
+    ) &&
+    /\b(gia\s+ve|ve\s+bao\s+nhieu|bao\s+nhieu\s+tien|bang\s+gia|ticket\s+prices?|how\s+much\s+(?:is|are|for)\s+(?:a\s+|the\s+)?tickets?)\b/i.test(
+      noTone
+    )
+  ) {
+    addIfNew(INTENTS.TICKET_PRICE);
+  }
+
+  // 3. Hỏi thêm ghế trống khi intent chính là MOVIE_SEARCH / SHOWTIME_SEARCH / TICKET_PRICE
+  if (
+    [INTENTS.MOVIE_SEARCH, INTENTS.SHOWTIME_SEARCH, INTENTS.TICKET_PRICE].includes(primaryIntent) &&
+    (/\b(con\s+ghe(?:\s+trong)?|ghe\s+trong|bao\s+nhieu\s+ghe|available\s+seats?|how\s+many\s+seats?)\b/i.test(
+      noTone
+    ) ||
+      entities.requireContiguousSeats)
+  ) {
+    addIfNew(INTENTS.SEAT_AVAILABILITY);
+  }
+
+  // 4. Hỏi thêm khuyến mãi / voucher
+  if (
+    primaryIntent !== INTENTS.PROMOTION_VOUCHER &&
+    /\b(uu\s+dai|khuyen\s+mai|voucher|ma\s+giam\s+gia|promotions?|promo\s+codes?|discounts?)\b/i.test(noTone)
+  ) {
+    addIfNew(INTENTS.PROMOTION_VOUCHER);
+  }
+
+  // 5. Hỏi thêm combo bắp nước
+  if (
+    primaryIntent !== INTENTS.CONCESSION_COMBO &&
+    /\b(bap\s+nuoc|bap\s+rang|combo|popcorn|drinks?)\b/i.test(noTone)
+  ) {
+    addIfNew(INTENTS.CONCESSION_COMBO);
+  }
+
+  // 6. Hỏi thêm địa chỉ / giờ mở cửa rạp
+  if (
+    primaryIntent !== INTENTS.CINEMA_LOCATION &&
+    (entities.cinemaSubQueries?.length > 0 ||
+      /\b(dia\s+chi\s+rap|rap\s+o\s+dau|mo\s+cua\s+(?:luc|den)\s+may\s+gio|opening\s+hours?|where\s+is\s+the\s+(?:cinema|theater))\b/i.test(
+        noTone
+      ))
+  ) {
+    addIfNew(INTENTS.CINEMA_LOCATION);
+  }
+
+  // 7. Hỏi thêm phòng chiếu
+  if (primaryIntent !== INTENTS.ROOM_INFO && entities.roomSubQuery) {
+    addIfNew(INTENTS.ROOM_INFO);
+  }
+
+  return secondary.slice(0, 2);
 };

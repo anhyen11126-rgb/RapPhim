@@ -3,6 +3,11 @@ import mongoose from 'mongoose';
 import Booking from '../../models/Booking.js';
 import User from '../../models/User.js';
 import AdminUser from '../../models/AdminUser.js';
+import {
+  DEFAULT_BOOKING_POLICY,
+  canChangeTicket,
+  ticketChangeDeadline,
+} from '../bookingPolicy.js';
 import { getVNDateParts, getRelativeDayLabel } from './timezoneUtils.js';
 import { formatVND } from './pricingService.js';
 
@@ -253,6 +258,8 @@ export const lookupUserBookings = async ({
       paymentMethod: b.paymentMethod || '',
       isCheckedIn: Boolean(b.isCheckedIn),
       isPastShowtime,
+      startTimeIso: startObj && !Number.isNaN(startObj.getTime()) ? startObj.toISOString() : null,
+      policySnapshot: b.policySnapshot ? { ...b.policySnapshot } : null,
       bucket,
       createdAt: b.createdAt || null,
     };
@@ -341,6 +348,22 @@ export const buildBookingLookupReply = ({
       quickReplies: [],
       recommendedMovie: '',
     };
+  }
+
+  // 8.1b. Khi ở trang Vé của tôi hỏi "vé này" (NEAREST_UPCOMING)
+  if (lookupResult.mode === 'NEAREST_UPCOMING' && !bookingCode && Array.isArray(lookupResult.bookings) && lookupResult.bookings.length > 0) {
+    const picked = pickNearestUpcomingBooking(lookupResult.bookings);
+    if (picked) {
+      return {
+        reply: isEn
+          ? `🎟️ **Your upcoming ticket (${authUser?.name || 'Account'}):**\n\n${formatSingleTicketBlock(picked, 'en')}\n\n👉 [View My Tickets & QR Code ➔](/my-tickets)`
+          : `🎟️ **Vé sắp chiếu gần nhất của ${authUser?.name || 'bạn'}:**\n\n${formatSingleTicketBlock(picked, 'vi')}\n\n👉 [Mở Vé của tôi & Mã QR ➔](/my-tickets)`,
+        movieCard: null,
+        movieCards: [],
+        quickReplies: [],
+        recommendedMovie: '',
+      };
+    }
   }
 
   // 8.1. Kiểm tra vé vừa đặt (chỉ hiển thị đơn mới nhất, không đổ toàn bộ lịch sử cũ)
@@ -437,6 +460,225 @@ export const buildBookingLookupReply = ({
 
   return {
     reply: `${header}\n\n${sections.join('\n\n')}\n\n${footer}`,
+    movieCard: null,
+    movieCards: [],
+    quickReplies: [],
+    recommendedMovie: '',
+  };
+};
+export const pickNearestUpcomingBooking = (bookings = [], nowDate = new Date()) => {
+  if (!Array.isArray(bookings) || bookings.length === 0) return null;
+  const nowMs = nowDate.getTime();
+  const upcomingActive = bookings
+    .filter((b) => {
+      if (b.status !== 'PAID' || b.isCheckedIn) return false;
+      if (!b.startTimeIso) return !b.isPastShowtime;
+      const stMs = new Date(b.startTimeIso).getTime();
+      return !Number.isNaN(stMs) && stMs > nowMs;
+    })
+    .sort((a, b) => new Date(a.startTimeIso || 0) - new Date(b.startTimeIso || 0));
+
+  return upcomingActive[0] || bookings[0] || null;
+};
+
+const formatRemainingDuration = (ms, isEn = false) => {
+  const totalMinutes = Math.max(0, Math.floor(ms / 60000));
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return isEn
+    ? `**${hours} hours ${minutes} minutes**`
+    : `**${hours} giờ ${minutes} phút**`;
+};
+
+const formatDeadlineVN = (deadlineDate) => {
+  const parts = getVNDateParts(deadlineDate);
+  return parts ? `${parts.timeStr} (${parts.displayDate})` : deadlineDate.toISOString();
+};
+
+/**
+ * Kiểm tra điều kiện Đổi / Hủy thực tế của một đơn vé thuộc đúng authUser dựa trên policySnapshot lưu trên đơn
+ * (fallback DEFAULT_BOOKING_POLICY 24h cho đơn cũ thiếu snapshot).
+ */
+export const buildTicketEligibilityReply = ({
+  lookupResult,
+  bookingCode = null,
+  action = 'BOTH',
+  nowDate = new Date(),
+  defaultPolicy = DEFAULT_BOOKING_POLICY,
+  primaryCinema = {},
+  language = 'vi',
+  authUser = null,
+}) => {
+  const isEn = language === 'en';
+  const cinemaHotline = primaryCinema?.hotline || '1900 8899';
+  const sysCancelHours = Number.isFinite(Number(defaultPolicy?.cancelCutoffHours))
+    ? Number(defaultPolicy.cancelCutoffHours)
+    : DEFAULT_BOOKING_POLICY.cancelCutoffHours;
+  const sysExchangeHours = Number.isFinite(Number(defaultPolicy?.exchangeCutoffHours))
+    ? Number(defaultPolicy.exchangeCutoffHours)
+    : DEFAULT_BOOKING_POLICY.exchangeCutoffHours;
+
+  if (lookupResult.forbiddenOtherUser) {
+    return {
+      reply: isEn
+        ? "Sorry, I cannot provide or check another person's booking information for security reasons. You can only check tickets belonging to your own account."
+        : 'Xin lỗi, mình không thể cung cấp hay kiểm tra thông tin đặt vé của người khác vì lý do bảo mật. Bạn chỉ có thể kiểm tra những vé thuộc tài khoản của mình.',
+      movieCard: null,
+      movieCards: [],
+      quickReplies: [],
+      recommendedMovie: '',
+    };
+  }
+
+  if (lookupResult.requiresAuth) {
+    return {
+      reply: isEn
+        ? `🔐 Please **sign in to your account** so I can check the exact exchange/cancellation deadline on your ticket.\n• Current general policy: cancel online at least **${sysCancelHours} hours** and exchange at least **${sysExchangeHours} hours** before showtime.\n\n👉 [Sign in ➔](/auth)`
+        : `🔐 Bạn vui lòng **đăng nhập tài khoản** để mình đối chiếu chính xác hạn đổi/hủy lưu trên vé của bạn nhé!\n• Chính sách chung hiện tại: hủy trực tuyến trước giờ chiếu tối thiểu **${sysCancelHours} giờ** và đổi suất trước tối thiểu **${sysExchangeHours} giờ**.\n\n👉 [Đăng nhập ngay ➔](/auth)`,
+      movieCard: null,
+      movieCards: [],
+      quickReplies: [],
+      recommendedMovie: '',
+    };
+  }
+
+  if (lookupResult.dbUnavailable) {
+    return {
+      reply: isEn
+        ? 'I cannot load booking information from the system right now. Please try again in a few minutes!'
+        : 'Hiện tại mình chưa thể tải được thông tin đơn vé từ hệ thống. Bạn vui lòng thử lại sau ít phút nhé!',
+      movieCard: null,
+      movieCards: [],
+      quickReplies: [],
+      recommendedMovie: '',
+    };
+  }
+
+  if (lookupResult.notFoundForUser) {
+    return {
+      reply: isEn
+        ? `I could not find booking code **${bookingCode}** under your account (**${authUser?.name || 'yours'}**). For security reasons, I can only check tickets owned by your account.`
+        : `Mình không tìm thấy đơn đặt vé có mã **${bookingCode}** thuộc tài khoản **${authUser?.name || 'của bạn'}**. Vì lý do bảo mật, bạn chỉ có thể kiểm tra vé thuộc chính tài khoản của mình.`,
+      movieCard: null,
+      movieCards: [],
+      quickReplies: [],
+      recommendedMovie: '',
+    };
+  }
+
+  const target = bookingCode
+    ? lookupResult.bookings?.[0] || null
+    : pickNearestUpcomingBooking(lookupResult.bookings || [], nowDate);
+
+  if (!target) {
+    return {
+      reply: isEn
+        ? `I could not find any ticket bookings under your account at the moment.\n• Current policy: cancel at least **${sysCancelHours} hours** and exchange at least **${sysExchangeHours} hours** before showtime.`
+        : `Hiện tại mình chưa tìm thấy đơn đặt vé nào trong tài khoản của bạn.\n• Chính sách hiện hành: hủy trước giờ chiếu tối thiểu **${sysCancelHours} giờ** và đổi suất trước tối thiểu **${sysExchangeHours} giờ**.`,
+      movieCard: null,
+      movieCards: [],
+      quickReplies: [],
+      recommendedMovie: '',
+    };
+  }
+
+  const snapshot = target.policySnapshot || {};
+  const cancelCutoffHours = Number.isFinite(Number(snapshot.cancelCutoffHours))
+    ? Number(snapshot.cancelCutoffHours)
+    : DEFAULT_BOOKING_POLICY.cancelCutoffHours;
+  const exchangeCutoffHours = Number.isFinite(Number(snapshot.exchangeCutoffHours))
+    ? Number(snapshot.exchangeCutoffHours)
+    : DEFAULT_BOOKING_POLICY.exchangeCutoffHours;
+
+  const headerVi = `🎟️ **Kiểm tra điều kiện vé \`${target.bookingCode}\` — ${target.movieTitle} (${target.time || '--:--'} ${target.date || ''}, ${target.roomName}):**`;
+  const headerEn = `🎟️ **Eligibility Check for \`${target.bookingCode}\` — ${target.movieTitle} (${target.time || '--:--'} ${target.date || ''}, ${target.roomName}):**`;
+
+  if (target.status !== 'PAID') {
+    return {
+      reply: isEn
+        ? `${headerEn}\n• Ticket status is **${target.statusLabelEn}**, so online exchange/cancellation is not applicable.\n\n👉 [Open My Tickets ➔](/my-tickets)`
+        : `${headerVi}\n• Đơn vé hiện ở trạng thái **${target.statusLabelVi}** nên không áp dụng đổi suất hoặc hủy trực tuyến.\n\n👉 [Mở Vé của tôi ➔](/my-tickets)`,
+      movieCard: null,
+      movieCards: [],
+      quickReplies: [],
+      recommendedMovie: '',
+    };
+  }
+
+  if (target.isCheckedIn) {
+    return {
+      reply: isEn
+        ? `${headerEn}\n• ❌ This ticket has already been **checked in**, so it can no longer be exchanged or cancelled.`
+        : `${headerVi}\n• ❌ Vé đã được **soát vé (check-in)** nên không còn hỗ trợ đổi suất hoặc hủy vé.`,
+      movieCard: null,
+      movieCards: [],
+      quickReplies: [],
+      recommendedMovie: '',
+    };
+  }
+
+  if (!target.startTimeIso || target.isPastShowtime) {
+    return {
+      reply: isEn
+        ? `${headerEn}\n• ❌ This showtime has already started or passed, so it is no longer eligible for exchange or cancellation.`
+        : `${headerVi}\n• ❌ Suất chiếu của vé này đã bắt đầu hoặc đã qua nên không còn đủ điều kiện đổi suất hay hủy vé.`,
+      movieCard: null,
+      movieCards: [],
+      quickReplies: [],
+      recommendedMovie: '',
+    };
+  }
+
+  const startObj = new Date(target.startTimeIso);
+  const canEx = canChangeTicket(startObj, nowDate, exchangeCutoffHours);
+  const exDeadline = ticketChangeDeadline(startObj, exchangeCutoffHours);
+  const exLeftMs = exDeadline.getTime() - nowDate.getTime();
+
+  const canCan = canChangeTicket(startObj, nowDate, cancelCutoffHours);
+  const canDeadline = ticketChangeDeadline(startObj, cancelCutoffHours);
+  const canLeftMs = canDeadline.getTime() - nowDate.getTime();
+
+  const untilShowMs = startObj.getTime() - nowDate.getTime();
+  const lines = [];
+
+  if (action !== 'CANCEL') {
+    if (canEx) {
+      lines.push(
+        isEn
+          ? `• ✅ **Showtime Exchange: ELIGIBLE** — policy on this ticket requires at least **${exchangeCutoffHours} hours** before showtime (deadline: **${formatDeadlineVN(exDeadline)}**, remaining ${formatRemainingDuration(exLeftMs, true)}).`
+          : `• ✅ **Đổi suất chiếu: ĐỦ ĐIỀU KIỆN** — chính sách lưu trên đơn yêu cầu trước giờ chiếu tối thiểu **${exchangeCutoffHours} giờ** (hạn chót: **${formatDeadlineVN(exDeadline)}**, còn ${formatRemainingDuration(exLeftMs, false)}).`
+      );
+    } else {
+      lines.push(
+        isEn
+          ? `• ❌ **Online Exchange: PAST DEADLINE** — policy on this ticket requires at least **${exchangeCutoffHours} hours** before showtime (deadline was **${formatDeadlineVN(exDeadline)}**; showtime starts in ${formatRemainingDuration(untilShowMs, true)}). You may contact Hotline **${cinemaHotline}** for counter support up to 60 minutes prior.`
+          : `• ❌ **Đổi suất trực tuyến: ĐÃ QUÁ HẠN** — chính sách lưu trên đơn yêu cầu trước giờ chiếu tối thiểu **${exchangeCutoffHours} giờ** (hạn chót lúc **${formatDeadlineVN(exDeadline)}**, suất chiếu chỉ còn ${formatRemainingDuration(untilShowMs, false)}). Bạn có thể liên hệ Hotline **${cinemaHotline}** để kiểm tra hỗ trợ tại quầy trước giờ chiếu 60 phút.`
+      );
+    }
+  }
+
+  if (action !== 'EXCHANGE') {
+    if (canCan) {
+      lines.push(
+        isEn
+          ? `• ✅ **Online Cancellation: ELIGIBLE** — policy on this ticket requires at least **${cancelCutoffHours} hours** before showtime (deadline: **${formatDeadlineVN(canDeadline)}**, remaining ${formatRemainingDuration(canLeftMs, true)}).`
+          : `• ✅ **Hủy vé trực tuyến: ĐỦ ĐIỀU KIỆN** — chính sách lưu trên đơn yêu cầu trước giờ chiếu tối thiểu **${cancelCutoffHours} giờ** (hạn chót: **${formatDeadlineVN(canDeadline)}**, còn ${formatRemainingDuration(canLeftMs, false)}).`
+      );
+    } else {
+      lines.push(
+        isEn
+          ? `• ❌ **Online Cancellation: PAST DEADLINE** — policy on this ticket requires at least **${cancelCutoffHours} hours** before showtime (deadline was **${formatDeadlineVN(canDeadline)}**; showtime starts in ${formatRemainingDuration(untilShowMs, true)}).`
+          : `• ❌ **Hủy vé trực tuyến: ĐÃ QUÁ HẠN** — chính sách lưu trên đơn yêu cầu trước giờ chiếu tối thiểu **${cancelCutoffHours} giờ** (hạn chót lúc **${formatDeadlineVN(canDeadline)}**, suất chiếu chỉ còn ${formatRemainingDuration(untilShowMs, false)}).`
+      );
+    }
+  }
+
+  const footer = isEn
+    ? `\n\n👉 [Open My Tickets to perform action ➔](/my-tickets)\n*(No changes have been made to your booking yet.)*`
+    : `\n\n👉 [Mở trang Vé của tôi để thực hiện ➔](/my-tickets)\n*(Hệ thống chưa tự động thay đổi đơn vé của bạn.)*`;
+
+  return {
+    reply: `${isEn ? headerEn : headerVi}\n${lines.join('\n')}${footer}`,
     movieCard: null,
     movieCards: [],
     quickReplies: [],
