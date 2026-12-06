@@ -26,7 +26,7 @@ export const handleAdminAiCopilot = async (req, res) => {
       });
     }
 
-    const { message = '', days = 7 } = req.body || {};
+    const { message = '', days = 7, history = [], sessionContext = null } = req.body || {};
     if (typeof message !== 'string') {
       return res.status(400).json({
         success: false,
@@ -37,6 +37,8 @@ export const handleAdminAiCopilot = async (req, res) => {
     const result = await generateAdminCopilotResponse({
       message,
       days,
+      history: Array.isArray(history) ? history : [],
+      sessionContext: sessionContext && typeof sessionContext === 'object' ? sessionContext : null,
     });
 
     return res.json(result);

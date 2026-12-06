@@ -8,6 +8,18 @@ import { removeVietnameseTones, detectMessageLanguage } from './intentService.js
 import { countSeatsFromString } from '../../utils/statisticsUtils.js';
 import { roomUnavailable } from '../roomMaintenance.js';
 import { computeShowtimeLifecycle } from '../showtimeLifecycleService.js';
+import {
+  LOW_TRAFFIC_REFERENCE_THRESHOLD_PCT,
+  sanitizeCopilotSessionContext,
+  sanitizeCopilotHistory,
+  buildPeriodComparison,
+  detectCopilotInsights,
+  detectOutOfScopeAdminAction,
+  isAmbiguousCopilotQuery,
+  buildFollowUpSuggestions,
+  buildNaturalAnalystReply,
+} from './copilotInsightsHelper.js';
+import { verifyCopilotNumbers } from './copilotNumberGuard.js';
 
 export const COPILOT_INTENTS = Object.freeze({
   OCCUPANCY_REPORT: 'OCCUPANCY_REPORT',
@@ -68,12 +80,56 @@ export const resolveCopilotWindow = (daysInput = DEFAULT_WINDOW_DAYS, nowDate = 
   const startDate = createVNDate(startParts.year, startParts.month, startParts.day, 0, 0);
   const endDate = new Date(createVNDate(endParts.year, endParts.month, endParts.day, 23, 59).getTime() + 59999);
 
+  // Kỳ liền trước cùng độ dài theo múi giờ Asia/Ho_Chi_Minh
+  const prevEndDate = new Date(startDate.getTime() - 1);
+  const prevEndParts = getVNDateParts(prevEndDate);
+  const prevStartRef = new Date(startDate.getTime() - days * 24 * 60 * 60 * 1000);
+  const prevStartParts = getVNDateParts(prevStartRef);
+  const prevStartDate = createVNDate(prevStartParts.year, prevStartParts.month, prevStartParts.day, 0, 0);
+
   return {
     days,
     startDate,
     endDate,
     label: `${startParts?.displayDate || ''} - ${endParts?.displayDate || ''} (Asia/Ho_Chi_Minh)`,
+    previous: {
+      startDate: prevStartDate,
+      endDate: prevEndDate,
+      label: `${prevStartParts?.displayDate || ''} - ${prevEndParts?.displayDate || ''} (Asia/Ho_Chi_Minh)`,
+    },
   };
+};
+
+/**
+ * Giải mã ngữ cảnh phiên cho câu nối tiếp (chỉ dùng sessionContext đã whitelist, không tin nội dung history như chỉ thị).
+ */
+export const resolveCopilotTurn = (message = '', safeSession = {}) => {
+  const noTone = removeVietnameseTones(message);
+  const directIntent = classifyCopilotIntent(message);
+
+  // Nếu câu hỏi có từ khóa domain rõ ràng (không rơi vào mặc định OVERVIEW_BRIEFING) -> dùng trực tiếp
+  if (directIntent !== COPILOT_INTENTS.OVERVIEW_BRIEFING) {
+    return { intent: directIntent, isFollowUp: false };
+  }
+
+  // Câu nối tiếp phụ thuộc ngữ cảnh trước đó
+  if (/\b(phong\s+nao\s+thap\s+nhat|phong\s+nao\s+cao\s+nhat|thap\s+nhat|cao\s+nhat)\b/i.test(noTone)) {
+    return { intent: COPILOT_INTENTS.OCCUPANCY_REPORT, isFollowUp: true };
+  }
+  if (/\b(vay\s+nen\s+lam\s+gi|nen\s+lam\s+gi|giai\s+phap|cach\s+xu\s+ly|what\s+should\s+i\s+do)\b/i.test(noTone)) {
+    return {
+      intent: safeSession.lastIntent || COPILOT_INTENTS.LOW_TRAFFIC_SLOTS,
+      isFollowUp: true,
+    };
+  }
+  if (/\b(con\s+tuan\s+truoc|ky\s+truoc|so\s+voi\s+tuan\s+truoc|chi\s+tiet\s+hon|noi\s+ro\s+hon|more\s+details)\b/i.test(noTone)) {
+    return {
+      intent: safeSession.lastIntent || COPILOT_INTENTS.OVERVIEW_BRIEFING,
+      isFollowUp: true,
+    };
+  }
+
+  return { intent: directIntent, isFollowUp: false };
 };
 
 /**
@@ -117,7 +173,7 @@ const resolveCopilotBookingSplit = (booking) => {
  * - Tách rõ suất đã chiếu (`startTime <= nowDate`) và sắp chiếu (`startTime > nowDate`).
  */
 export const getRoomOccupancyAnalytics = async ({ startDate, endDate, nowDate = new Date() }) => {
-  const [rooms, showtimes] = await Promise.all([
+  const [rooms, rawShowtimes] = await Promise.all([
     Room.find({}).select('_id name roomType totalSeats status maintenance').lean(),
     Showtime.find({
       startTime: { $gte: startDate, $lte: endDate },
@@ -125,10 +181,13 @@ export const getRoomOccupancyAnalytics = async ({ startDate, endDate, nowDate = 
       lifecycleStatus: { $ne: 'CANCELLED' },
     })
       .sort({ startTime: -1 })
-      .limit(MAX_SHOWTIMES_SCAN)
+      .limit(MAX_SHOWTIMES_SCAN + 1)
       .select('_id roomId roomName startTime endTime cleaningMinutes cleaningEndTime')
       .lean(),
   ]);
+
+  const truncated = rawShowtimes.length > MAX_SHOWTIMES_SCAN;
+  const showtimes = truncated ? rawShowtimes.slice(0, MAX_SHOWTIMES_SCAN) : rawShowtimes;
 
   const roomMap = new Map(rooms.map((r) => [String(r._id), r]));
   const showtimeIds = showtimes.map((s) => s._id);
@@ -252,6 +311,7 @@ export const getRoomOccupancyAnalytics = async ({ startDate, endDate, nowDate = 
   return {
     totalRoomsInDb: rooms.length,
     totalShowtimes: activeShowtimesCount,
+    truncated,
     totalSellableSeats,
     totalBookedSeats,
     overallOccupancyRate: safePct(totalBookedSeats, totalSellableSeats),
@@ -277,15 +337,18 @@ export const getRoomOccupancyAnalytics = async ({ startDate, endDate, nowDate = 
  * 2. Đọc & đối chiếu doanh thu 7 ngày qua + hiệu quả bán combo (tách rạch ròi VERIFIED và SIMULATED).
  */
 export const getRevenueAndComboAnalytics = async ({ startDate, endDate }) => {
-  const bookings = await Booking.find({
+  const rawBookings = await Booking.find({
     status: 'PAID',
     paymentStatus: { $in: ['VERIFIED', 'SIMULATED'] },
     createdAt: { $gte: startDate, $lte: endDate },
   })
     .sort({ createdAt: -1 })
-    .limit(MAX_BOOKINGS_SCAN)
+    .limit(MAX_BOOKINGS_SCAN + 1)
     .select('totalAmount paymentStatus seats concessions priceSnapshot createdAt')
     .lean();
+
+  const truncated = rawBookings.length > MAX_BOOKINGS_SCAN;
+  const bookings = truncated ? rawBookings.slice(0, MAX_BOOKINGS_SCAN) : rawBookings;
 
   let verifiedRevenue = 0;
   let simulatedRevenue = 0;
@@ -333,6 +396,7 @@ export const getRevenueAndComboAnalytics = async ({ startDate, endDate }) => {
 
   return {
     totalOrders,
+    truncated,
     verifiedOrders,
     simulatedOrders,
     verifiedRevenue,
@@ -431,15 +495,20 @@ export const generateAdminCopilotResponse = async ({
   message = '',
   days = DEFAULT_WINDOW_DAYS,
   nowDate = new Date(),
+  history = [],
+  sessionContext = null,
   customGeminiCaller = null,
 } = {}) => {
   const cleanMessage = String(message || '').trim().slice(0, 500);
   const language = detectMessageLanguage(cleanMessage || 'tổng quan', 'vi');
   const isEn = language === 'en';
-  const intent = classifyCopilotIntent(cleanMessage);
+  const safeSession = sanitizeCopilotSessionContext(sessionContext);
+  const safeHistory = sanitizeCopilotHistory(history);
+  const { intent } = resolveCopilotTurn(cleanMessage, safeSession);
   const windowInfo = resolveCopilotWindow(days, nowDate);
 
-  const [occupancy, revenue] = await Promise.all([
+  // Truy vấn song song kỳ hiện tại + kỳ liền trước cùng độ dài (giữ trần MAX_*_SCAN, 100% chỉ đọc)
+  const [occupancy, revenue, prevOccupancy, prevRevenue] = await Promise.all([
     getRoomOccupancyAnalytics({
       startDate: windowInfo.startDate,
       endDate: windowInfo.endDate,
@@ -449,9 +518,36 @@ export const generateAdminCopilotResponse = async ({
       startDate: windowInfo.startDate,
       endDate: windowInfo.endDate,
     }),
+    getRoomOccupancyAnalytics({
+      startDate: windowInfo.previous.startDate,
+      endDate: windowInfo.previous.endDate,
+      nowDate,
+    }),
+    getRevenueAndComboAnalytics({
+      startDate: windowInfo.previous.startDate,
+      endDate: windowInfo.previous.endDate,
+    }),
   ]);
 
+  const truncated = Boolean(
+    occupancy.truncated || revenue.truncated || prevOccupancy.truncated || prevRevenue.truncated
+  );
   const lowTraffic = buildLowTrafficActionPreviews(occupancy, isEn);
+  const comparison = buildPeriodComparison({
+    currentRevenue: revenue,
+    previousRevenue: prevRevenue,
+    currentOccupancy: occupancy,
+    previousOccupancy: prevOccupancy,
+    previousWindowLabel: windowInfo.previous.label,
+    truncated,
+  });
+  const insights = detectCopilotInsights({
+    occupancy,
+    revenue,
+    isSmallSample: lowTraffic.isSmallSample,
+    language,
+  });
+  const followUpSuggestions = buildFollowUpSuggestions({ intent, insights, language });
 
   const kpiCards = [
     {
@@ -492,88 +588,68 @@ export const generateAdminCopilotResponse = async ({
     },
   ];
 
-  // Nhận xét tự nhiên như chuyên viên phân tích thống kê báo cáo trực tiếp cho Quản lý (chạy tốt khi không có GEMINI_API_KEY)
-  const smallSampleNote = lowTraffic.isSmallSample
-    ? isEn
-      ? `\n\n*Note: Small sample size (${occupancy.totalShowtimes} showtimes) — I recommend monitoring a bit longer before making major changes.*`
-      : `\n\n*Lưu ý: Hiện mẫu dữ liệu còn nhỏ (${occupancy.totalShowtimes} suất chiếu), Quản lý nên theo dõi thêm trước khi điều chỉnh mạnh.*`
-    : '';
-
-  const topRoom = occupancy.byRoom[0] || null;
-  const topRoomType = occupancy.byRoomType[0] || null;
-  const lowestBucket = lowTraffic.lowBuckets[0] || null;
-  const topCombo = revenue.topCombos[0] || null;
-
+  // Kiểm tra yêu cầu ngoài quyền (chỉ đọc) hoặc câu hỏi quá mơ hồ trước khi dựng câu trả lời phân tích
+  const outOfScope = detectOutOfScopeAdminAction(cleanMessage, language);
+  let replySource = 'RULE_BASED';
+  let needsClarification = false;
   let summaryText = '';
-  if (intent === COPILOT_INTENTS.REVENUE_7D) {
-    summaryText = isEn
-      ? `Hi Manager, here is the revenue reconciliation for **${windowInfo.label}**:\n• **Verified Revenue (VERIFIED):** **${formatVND(revenue.verifiedRevenue)}** across **${revenue.verifiedOrders}** orders.\n• **Simulated Revenue (SIMULATED):** **${formatVND(revenue.simulatedRevenue)}** across **${revenue.simulatedOrders}** orders.\n• **Combo breakdown:** **${formatVND(revenue.verifiedComboRevenue)}** verified + **${formatVND(revenue.simulatedComboRevenue)}** simulated (**${revenue.comboAttachRate}%** attach rate).${smallSampleNote}`
-      : `Dạ chào Quản lý, em gửi báo cáo đối chiếu doanh thu giai đoạn **${windowInfo.label}**:\n• **Doanh thu thực (VERIFIED):** **${formatVND(revenue.verifiedRevenue)}** (**${revenue.verifiedOrders}** đơn đã xác minh).\n• **Doanh thu mô phỏng (SIMULATED):** **${formatVND(revenue.simulatedRevenue)}** (**${revenue.simulatedOrders}** đơn mô phỏng).\n• **Tỷ trọng Combo:** **${formatVND(revenue.verifiedComboRevenue)}** thực + **${formatVND(revenue.simulatedComboRevenue)}** mô phỏng (**${revenue.comboAttachRate}%** đơn có kèm combo).${smallSampleNote}`;
-  } else if (intent === COPILOT_INTENTS.OCCUPANCY_REPORT) {
-    const leadRoomLineVi = topRoom
-      ? `\n• **Phòng dẫn đầu:** **${topRoom.roomName}** đạt **${topRoom.occupancyRate}%** (${topRoom.bookedSeats}/${topRoom.sellableSeats} ghế).`
-      : '';
-    const leadTypeLineVi = topRoomType
-      ? `\n• **Dòng phòng tốt nhất:** **${topRoomType.roomType}** đạt **${topRoomType.occupancyRate}%** (${topRoomType.showtimesCount} suất).`
-      : '';
-    summaryText = isEn
-      ? `Hi Manager, overall seat occupancy (BOOKED only) for **${windowInfo.label}** is **${occupancy.overallOccupancyRate}%** across **${occupancy.totalShowtimes}** active showtimes (${occupancy.totalRoomsInDb} rooms in DB).\n• **Screened:** **${occupancy.screened.occupancyRate}%** | **Upcoming:** **${occupancy.upcoming.occupancyRate}%**.${smallSampleNote}`
-      : `Dạ chào Quản lý, tỷ lệ lấp đầy ghế (chỉ tính ghế BOOKED) trong **${windowInfo.label}** đang đạt **${occupancy.overallOccupancyRate}%** trên **${occupancy.totalShowtimes}** suất chiếu (${occupancy.totalRoomsInDb} phòng trong DB).\n• **Suất đã chiếu:** **${occupancy.screened.occupancyRate}%** | **Suất sắp chiếu:** **${occupancy.upcoming.occupancyRate}%**.${leadTypeLineVi}${leadRoomLineVi}${smallSampleNote}`;
-  } else if (intent === COPILOT_INTENTS.COMBO_PERFORMANCE) {
-    const topComboLineVi = topCombo
-      ? `\n• **Combo bán chạy nhất:** **${topCombo.name}** (${topCombo.quantity} phần — **${formatVND(topCombo.totalRevenue)}**).`
-      : '';
-    summaryText = isEn
-      ? `Hi Manager, combo performance for **${windowInfo.label}**:\n• **Total Combo Revenue:** **${formatVND(revenue.totalComboRevenue)}** (**${formatVND(revenue.verifiedComboRevenue)}** verified | **${formatVND(revenue.simulatedComboRevenue)}** simulated).\n• **Attach rate:** **${revenue.comboAttachRate}%** of paid orders included a combo.${smallSampleNote}`
-      : `Dạ chào Quản lý, em tổng hợp hiệu quả bán bắp nước giai đoạn **${windowInfo.label}**:\n• **Tổng doanh thu Combo:** **${formatVND(revenue.totalComboRevenue)}** (Thực: **${formatVND(revenue.verifiedComboRevenue)}** | Mô phỏng: **${formatVND(revenue.simulatedComboRevenue)}**).\n• **Tỷ lệ mua kèm:** **${revenue.comboAttachRate}%** trên tổng **${revenue.totalOrders}** đơn hợp lệ.${topComboLineVi}${smallSampleNote}`;
-  } else if (intent === COPILOT_INTENTS.LOW_TRAFFIC_SLOTS) {
-    const activeBuckets = (occupancy.byTimeBucket || []).filter((b) => b.showtimes > 0);
-    const peakBucket =
-      activeBuckets.length > 0
-        ? [...activeBuckets].sort((a, b) => b.occupancyRate - a.occupancyRate)[0]
-        : null;
-    const peakLineVi = peakBucket
-      ? `\n• **Khung giờ hút khách nhất (dễ cháy vé):** **${peakBucket.bucket}** đạt **${peakBucket.occupancyRate}%** (${peakBucket.showtimes} suất) — nên ưu tiên xếp phim hot hoặc phòng lớn vào khung này.`
-      : '';
-    const lowestLineVi = lowestBucket
-      ? `\n• **Khung giờ vắng nhất:** **${lowestBucket.bucket}** chỉ đạt **${lowestBucket.occupancyRate}%** (${lowestBucket.showtimes} suất) — nên cân nhắc dời 1–2 suất sang khung **${peakBucket?.bucket || '20:00-24:00'}** hoặc đẩy ưu đãi combo.`
-      : `\n• Hiện chưa có khung giờ nào dưới ngưỡng 35% trong cửa sổ này.`;
-    const previewNoteVi =
-      lowTraffic.actionPreviews.length > 0
-        ? `\nEm đã gắn sẵn **${lowTraffic.actionPreviews.length}** đề xuất xem trước ở cột đồ thị bên phải để Quản lý đối chiếu.`
-        : '';
 
-    const peakLineEn = peakBucket
-      ? `\n• **Top peak slot:** **${peakBucket.bucket}** at **${peakBucket.occupancyRate}%** (${peakBucket.showtimes} showtimes) — ideal for blockbuster titles and large-format rooms.`
-      : '';
-    const lowestLineEn = lowestBucket
-      ? `\n• **Slowest off-peak slot:** **${lowestBucket.bucket}** at **${lowestBucket.occupancyRate}%** (${lowestBucket.showtimes} showtimes) — consider shifting 1–2 slots to **${peakBucket?.bucket || '20:00-24:00'}** or bundling combo promos.`
-      : '\n• No off-peak slots below 35% were detected.';
-
+  if (outOfScope) {
+    summaryText = outOfScope.reply;
+    replySource = 'OUT_OF_SCOPE_READONLY';
+  } else if (cleanMessage && isAmbiguousCopilotQuery(cleanMessage, safeSession)) {
+    needsClarification = true;
+    replySource = 'CLARIFICATION';
     summaryText = isEn
-      ? `Hi Manager, I analyzed all 4 Vietnam time buckets for **${windowInfo.label}**:${peakLineEn}${lowestLineEn}${smallSampleNote}`
-      : `Dạ chào Quản lý, em đã phân tích 4 khung giờ chiếu giai đoạn **${windowInfo.label}**:${peakLineVi}${lowestLineVi}${previewNoteVi}${smallSampleNote}`;
+      ? 'Hi Manager, could you clarify which metric you want me to analyze: **revenue (VERIFIED/SIMULATED)**, **room occupancy**, **time slots**, or **combos**?'
+      : 'Dạ Quản lý, Quản lý muốn em xem cụ thể mục nào ạ: **doanh thu (VERIFIED/SIMULATED)**, **tỷ lệ lấp đầy phòng**, **khung giờ chiếu** hay **hiệu quả combo**?';
   } else {
-    summaryText = isEn
-      ? `Hi Manager, here is your operational briefing for **${windowInfo.label}**:\n• **Revenue:** **${formatVND(revenue.verifiedRevenue)}** verified (${revenue.verifiedOrders} orders) | **${formatVND(revenue.simulatedRevenue)}** simulated (${revenue.simulatedOrders} orders).\n• **Occupancy:** **${occupancy.overallOccupancyRate}%** across **${occupancy.totalShowtimes}** showtimes (screened **${occupancy.screened.occupancyRate}%**, upcoming **${occupancy.upcoming.occupancyRate}%**).\n• **Combo:** **${formatVND(revenue.totalComboRevenue)}** (**${revenue.comboAttachRate}%** attach rate). Ask me about any metric to drill down!${smallSampleNote}`
-      : `Dạ chào Quản lý, em gửi nhanh bức tranh vận hành rạp giai đoạn **${windowInfo.label}**:\n• **Doanh thu:** Thực (VERIFIED) **${formatVND(revenue.verifiedRevenue)}** (${revenue.verifiedOrders} đơn) | Mô phỏng (SIMULATED) **${formatVND(revenue.simulatedRevenue)}** (${revenue.simulatedOrders} đơn).\n• **Lấp đầy phòng:** **${occupancy.overallOccupancyRate}%** trên **${occupancy.totalShowtimes}** suất (đã chiếu **${occupancy.screened.occupancyRate}%**, sắp chiếu **${occupancy.upcoming.occupancyRate}%**).\n• **Combo bắp nước:** **${formatVND(revenue.totalComboRevenue)}** (**${revenue.comboAttachRate}%** đơn kèm combo).\nQuản lý muốn em phân tích sâu mục nào (khung giờ vắng, phòng chiếu hay combo) cứ nhắn em nhé!${smallSampleNote}`;
-  }
+    summaryText = buildNaturalAnalystReply({
+      intent,
+      windowInfo,
+      occupancy,
+      revenue,
+      comparison,
+      insights,
+      lowTraffic,
+      language,
+    });
 
-  const geminiPrompt = buildCopilotGeminiPrompt({
-    intent,
-    windowLabel: windowInfo.label,
-    summaryData: { occupancy, revenue, lowTraffic },
-    language,
-  });
+    const geminiPrompt = buildCopilotGeminiPrompt({
+      intent,
+      windowLabel: windowInfo.label,
+      summaryData: { occupancy, revenue, lowTraffic, comparison, insights, historyCount: safeHistory.length },
+      language,
+    });
 
-  if (typeof customGeminiCaller === 'function') {
-    try {
-      const llmNote = await customGeminiCaller(geminiPrompt);
-      if (llmNote && typeof llmNote === 'string' && llmNote.trim()) {
-        summaryText = `${summaryText}\n\n💡 ${llmNote.trim().slice(0, 800)}`;
+    // Không nối Gemini SDK thật đợt này — chỉ hỗ trợ customGeminiCaller (test/mock) đi qua number-guard
+    if (typeof customGeminiCaller === 'function') {
+      try {
+        const llmNote = await customGeminiCaller(geminiPrompt);
+        if (llmNote && typeof llmNote === 'string' && llmNote.trim()) {
+          const guardCheck = verifyCopilotNumbers(
+            llmNote,
+            {
+              days: windowInfo.days,
+              lowTrafficThresholdPct: LOW_TRAFFIC_REFERENCE_THRESHOLD_PCT,
+              occupancy,
+              revenue,
+              comparison,
+              insights,
+              actionPreviewsCount: lowTraffic.actionPreviews.length,
+            },
+            { windowLabel: windowInfo.label, days: windowInfo.days }
+          );
+          if (guardCheck.valid) {
+            summaryText = `${summaryText}\n\n💡 ${llmNote.trim().slice(0, 800)}`;
+            replySource = 'GEMINI_VERIFIED';
+          } else {
+            replySource = 'GEMINI_GUARD_FALLBACK';
+          }
+        }
+      } catch {
+        replySource = 'RULE_BASED';
       }
-    } catch {
-      // fallback giữ nguyên summaryText rule-based
     }
   }
 
@@ -588,6 +664,8 @@ export const generateAdminCopilotResponse = async ({
       endDate: windowInfo.endDate.toISOString(),
     },
     reply: summaryText,
+    replySource,
+    needsClarification,
     kpiCards,
     occupancy: {
       totalRoomsInDb: occupancy.totalRoomsInDb,
@@ -600,7 +678,14 @@ export const generateAdminCopilotResponse = async ({
       byTimeBucket: occupancy.byTimeBucket,
     },
     revenue,
+    comparison,
+    insights,
+    followUpSuggestions,
     isSmallSample: lowTraffic.isSmallSample,
     actionPreviews: lowTraffic.actionPreviews,
+    sessionContext: {
+      lastIntent: needsClarification || outOfScope ? safeSession.lastIntent : intent,
+      lastWindowDays: [7, 14, 30].includes(windowInfo.days) ? windowInfo.days : safeSession.lastWindowDays,
+    },
   };
 };
