@@ -47,9 +47,27 @@ const renderSafeCopilotText = (text = '') => {
   });
 };
 
+const FRIENDLY_SOURCE_LABELS = Object.freeze({
+  RULE_BASED: 'Số liệu hệ thống',
+  GEMINI_VERIFIED: 'Số liệu hệ thống • AI diễn giải',
+  GEMINI_GUARD_FALLBACK: 'Số liệu hệ thống',
+  CLARIFICATION: 'Làm rõ yêu cầu',
+  OUT_OF_SCOPE_READONLY: 'Chế độ chỉ đọc',
+});
+
+const getFriendlySourceLabel = (replySource) =>
+  FRIENDLY_SOURCE_LABELS[replySource] || 'Số liệu hệ thống';
+
+const INSIGHT_SEVERITY_STYLE = Object.freeze({
+  high: 'border-rose-500/40 bg-rose-500/10 text-rose-200',
+  medium: 'border-amber-500/40 bg-amber-500/10 text-amber-200',
+  info: 'border-cyan-500/35 bg-cyan-500/10 text-cyan-200',
+});
+
 const createGreetingMessage = () => ({
   id: `welcome-${Date.now()}`,
   role: 'bot',
+  isWelcome: true,
   text: 'Xin chào Quản lý! Mình là **Trợ lý AVEN**. Quản lý cần mình phân tích **doanh thu (VERIFIED / SIMULATED)**, **tỷ lệ lấp đầy phòng chiếu**, **khung giờ cháy vé / vắng khách** hay **hiệu quả combo** cứ nhắn mình nhé!',
   time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
 });
@@ -64,20 +82,37 @@ const AdminAiCopilotPanel = () => {
   const [report, setReport] = useState(null);
   const [messages, setMessages] = useState(() => [createGreetingMessage()]);
   const [activeIntent, setActiveIntent] = useState('OVERVIEW_BRIEFING');
+  const sessionContextRef = useRef(null);
+  const messagesRef = useRef(messages);
   const chatEndRef = useRef(null);
   const isFirstLoadRef = useRef(true);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
 
   const runCopilot = useCallback(async (promptText, windowDays, { appendUserMsg = true, appendBotMsg = true, systemNotice = '' } = {}) => {
     const cleanPrompt = String(promptText || '').trim() || `Tổng quan vận hành ${windowDays} ngày qua`;
     const nowTime = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
 
+    // Chuẩn bị tối đa 6 lượt hội thoại gần nhất (không tính lời chào hay thông báo hệ thống)
+    const historyPayload = (messagesRef.current || [])
+      .filter((m) => (m.role === 'user' || m.role === 'bot') && !m.isWelcome)
+      .slice(-6)
+      .map((m) => ({
+        role: m.role,
+        text: String(m.text || '').slice(0, 300),
+      }));
+
     if (systemNotice || appendUserMsg) {
       setMessages((prev) => {
-        const next = [...prev];
+        // Thông báo đổi cửa sổ chỉ giữ đúng 1 dòng gần nhất (thay thế dòng cũ)
+        const next = systemNotice ? prev.filter((m) => !m.isWindowNotice) : [...prev];
         if (systemNotice) {
           next.push({
-            id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            id: `sys-window-${Date.now()}`,
             role: 'system',
+            isWindowNotice: true,
             text: systemNotice,
             time: nowTime,
           });
@@ -97,13 +132,22 @@ const AdminAiCopilotPanel = () => {
     setLoading(true);
     setError('');
     try {
-      const res = await api.post('/ai/admin/copilot', {
-        message: cleanPrompt,
-        days: windowDays,
-      });
+      const res = await api.post(
+        '/ai/admin/copilot',
+        {
+          message: cleanPrompt,
+          days: windowDays,
+          history: historyPayload,
+          sessionContext: sessionContextRef.current,
+        },
+        { timeout: 20000 }
+      );
       if (res.data?.success) {
         setReport(res.data);
         setActiveIntent(res.data.intent || 'OVERVIEW_BRIEFING');
+        if (res.data.sessionContext && typeof res.data.sessionContext === 'object') {
+          sessionContextRef.current = res.data.sessionContext;
+        }
         if (appendBotMsg) {
           setMessages((prev) => [
             ...prev,
@@ -111,6 +155,11 @@ const AdminAiCopilotPanel = () => {
               id: `b-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
               role: 'bot',
               text: res.data.reply || '',
+              sourceLabel: getFriendlySourceLabel(res.data.replySource),
+              windowLabel: res.data.window?.label || `${windowDays} ngày`,
+              followUpSuggestions: Array.isArray(res.data.followUpSuggestions)
+                ? res.data.followUpSuggestions.slice(0, 3)
+                : [],
               time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
             },
           ]);
@@ -120,8 +169,10 @@ const AdminAiCopilotPanel = () => {
       }
     } catch (err) {
       setError(
-        err.response?.data?.message ||
-          'Không thể kết nối AI Copilot. Vui lòng kiểm tra quyền Admin hoặc thử lại.'
+        err.code === 'ECONNABORTED'
+          ? 'Yêu cầu tổng hợp số liệu quá thời gian chờ. Quản lý vui lòng thử lại ạ.'
+          : err.response?.data?.message ||
+              'Không thể kết nối AI Copilot. Vui lòng kiểm tra quyền Admin hoặc thử lại.'
       );
     } finally {
       setLoading(false);
@@ -153,6 +204,7 @@ const AdminAiCopilotPanel = () => {
     if (loading) return;
     setQuery('');
     setError('');
+    sessionContextRef.current = null;
     setActiveIntent('OVERVIEW_BRIEFING');
     setMessages([createGreetingMessage()]);
     runCopilot(`Tổng quan vận hành ${days} ngày qua`, days, {
@@ -245,40 +297,75 @@ const AdminAiCopilotPanel = () => {
 
         {/* Luồng tin nhắn */}
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          {messages.map((msg) => {
-            if (msg.role === 'system') {
+          {(() => {
+            const lastBotIdx = messages.reduce((acc, m, idx) => (m.role === 'bot' ? idx : acc), -1);
+            return messages.map((msg, idx) => {
+              if (msg.role === 'system') {
+                return (
+                  <div key={msg.id} className="text-center">
+                    <span className="inline-block px-3 py-1 rounded-full bg-slate-800/80 border border-slate-700 text-xs text-slate-300 font-semibold">
+                      {msg.text}
+                    </span>
+                  </div>
+                );
+              }
+
+              const isUser = msg.role === 'user';
+              const isLatestBot = !isUser && idx === lastBotIdx;
+              const followUps = isLatestBot && Array.isArray(msg.followUpSuggestions) ? msg.followUpSuggestions : [];
+
               return (
-                <div key={msg.id} className="text-center">
-                  <span className="inline-block px-3 py-1 rounded-full bg-slate-800/80 border border-slate-700 text-xs text-slate-300 font-semibold">
-                    {msg.text}
-                  </span>
+                <div key={msg.id} className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}>
+                  <div
+                    className={`max-w-[94%] rounded-2xl px-4 py-3 text-sm leading-relaxed break-words ${
+                      isUser
+                        ? 'bg-red-600 text-white rounded-tr-xs font-semibold shadow-md'
+                        : 'bg-slate-950 border border-slate-800 text-slate-100 rounded-tl-xs shadow-sm'
+                    }`}
+                  >
+                    {isUser ? msg.text : renderSafeCopilotText(msg.text)}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 mt-1.5 px-1 text-[11px] text-slate-400">
+                    <span>{msg.time}</span>
+                    {!isUser && msg.sourceLabel && (
+                      <span className="px-2 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 font-semibold">
+                        {msg.sourceLabel}
+                      </span>
+                    )}
+                    {!isUser && msg.windowLabel && (
+                      <span className="text-slate-500 break-all">• {msg.windowLabel}</span>
+                    )}
+                  </div>
+
+                  {followUps.length > 0 && !loading && (
+                    <div className="flex flex-wrap gap-1.5 mt-2 max-w-[96%]">
+                      {followUps.map((chip) => (
+                        <button
+                          key={chip.label}
+                          type="button"
+                          disabled={loading}
+                          onClick={() => runCopilot(chip.query, days, { appendUserMsg: true })}
+                          className="px-2.5 py-1 rounded-full bg-slate-800/90 hover:bg-slate-700 border border-slate-700 hover:border-cyan-400/50 text-xs text-slate-200 font-semibold cursor-pointer transition-colors disabled:opacity-50"
+                        >
+                          {chip.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               );
-            }
-
-            const isUser = msg.role === 'user';
-            return (
-              <div key={msg.id} className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}>
-                <div
-                  className={`max-w-[94%] rounded-2xl px-4 py-3 text-sm leading-relaxed break-words ${
-                    isUser
-                      ? 'bg-red-600 text-white rounded-tr-xs font-semibold shadow-md'
-                      : 'bg-slate-950 border border-slate-800 text-slate-100 rounded-tl-xs shadow-sm'
-                  }`}
-                >
-                  {isUser ? msg.text : renderSafeCopilotText(msg.text)}
-                </div>
-                <div className="flex flex-wrap items-center gap-2 mt-1.5 px-1 text-[11px] text-slate-400">
-                  <span>{msg.time}</span>
-                </div>
-              </div>
-            );
-          })}
+            });
+          })()}
 
           {loading && (
             <div className="flex items-start">
-              <div className="px-4 py-2.5 rounded-2xl bg-slate-950 border border-slate-800 text-sm text-slate-300">
-                Đang tổng hợp số liệu báo cáo cho Quản lý...
+              <div className="px-4 py-2.5 rounded-2xl bg-slate-950 border border-slate-800 text-sm text-slate-300 flex items-center gap-2">
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-bounce" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-bounce [animation-delay:0.15s]" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-bounce [animation-delay:0.3s]" />
+                </span>
+                <span>Trợ lý AVEN đang gõ...</span>
               </div>
             </div>
           )}
@@ -320,6 +407,47 @@ const AdminAiCopilotPanel = () => {
           </div>
         ) : report ? (
           <>
+            {/* Cảnh báo giới hạn dữ liệu (truncated / mẫu nhỏ) & Điểm đáng chú ý gọn */}
+            {(report.comparison?.truncated || report.isSmallSample) && (
+              <div className="flex flex-wrap items-center gap-2 px-3.5 py-2.5 rounded-xl bg-amber-500/10 border border-amber-400/35 text-xs text-amber-200">
+                {report.comparison?.truncated && (
+                  <span>⚠ Dữ liệu chạm giới hạn quét tối đa — tạm ẩn so sánh kỳ trước để tránh sai lệch.</span>
+                )}
+                {report.isSmallSample && (
+                  <span>⚠ Mẫu dữ liệu nhỏ ({report.occupancy?.totalShowtimes || 0} suất) — nhận định chỉ mang tính tham khảo.</span>
+                )}
+              </div>
+            )}
+
+            {Array.isArray(report.insights) && report.insights.length > 0 && (
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-extrabold text-white">Điểm đáng chú ý</h3>
+                  <span className="text-[11px] text-slate-400 font-semibold">Phát hiện tự động từ số liệu thật</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {report.insights.slice(0, 4).map((item) => (
+                    <div
+                      key={item.id}
+                      className={`rounded-xl border p-3 space-y-1 min-w-0 ${
+                        INSIGHT_SEVERITY_STYLE[item.severity] || INSIGHT_SEVERITY_STYLE.info
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold break-words">{item.title}</span>
+                        {item.confidence === 'LOW_SAMPLE' && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 text-[10px] font-bold shrink-0">
+                            Mẫu nhỏ
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-200 leading-relaxed break-words">{item.evidence}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* 4 KPI Cards chữ lớn dễ nhìn */}
             <div
               className={`grid grid-cols-1 sm:grid-cols-2 gap-3.5 p-1 rounded-2xl ${
