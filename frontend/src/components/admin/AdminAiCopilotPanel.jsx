@@ -47,41 +47,52 @@ const renderSafeCopilotText = (text = '') => {
   });
 };
 
+const createGreetingMessage = () => ({
+  id: `welcome-${Date.now()}`,
+  role: 'bot',
+  text: 'Xin chào Quản lý! Mình là **Trợ lý AVEN**. Quản lý cần mình phân tích **doanh thu (VERIFIED / SIMULATED)**, **tỷ lệ lấp đầy phòng chiếu**, **khung giờ cháy vé / vắng khách** hay **hiệu quả combo** cứ nhắn mình nhé!',
+  time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
+});
+
+const formatCompactVnd = (amount = 0) => `${Math.round(Number(amount) || 0).toLocaleString('vi-VN')}đ`;
+
 const AdminAiCopilotPanel = () => {
   const [query, setQuery] = useState('');
   const [days, setDays] = useState(7);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [report, setReport] = useState(null);
-  const [messages, setMessages] = useState([]);
+  const [messages, setMessages] = useState(() => [createGreetingMessage()]);
   const [activeIntent, setActiveIntent] = useState('OVERVIEW_BRIEFING');
   const chatEndRef = useRef(null);
   const isFirstLoadRef = useRef(true);
 
-  const runCopilot = useCallback(async (promptText, windowDays, { appendUserMsg = true, systemNotice = '' } = {}) => {
+  const runCopilot = useCallback(async (promptText, windowDays, { appendUserMsg = true, appendBotMsg = true, systemNotice = '' } = {}) => {
     const cleanPrompt = String(promptText || '').trim() || `Tổng quan vận hành ${windowDays} ngày qua`;
     const nowTime = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
 
-    setMessages((prev) => {
-      const next = [...prev];
-      if (systemNotice) {
-        next.push({
-          id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          role: 'system',
-          text: systemNotice,
-          time: nowTime,
-        });
-      }
-      if (appendUserMsg) {
-        next.push({
-          id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          role: 'user',
-          text: cleanPrompt,
-          time: nowTime,
-        });
-      }
-      return next;
-    });
+    if (systemNotice || appendUserMsg) {
+      setMessages((prev) => {
+        const next = [...prev];
+        if (systemNotice) {
+          next.push({
+            id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            role: 'system',
+            text: systemNotice,
+            time: nowTime,
+          });
+        }
+        if (appendUserMsg) {
+          next.push({
+            id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            role: 'user',
+            text: cleanPrompt,
+            time: nowTime,
+          });
+        }
+        return next;
+      });
+    }
 
     setLoading(true);
     setError('');
@@ -93,18 +104,17 @@ const AdminAiCopilotPanel = () => {
       if (res.data?.success) {
         setReport(res.data);
         setActiveIntent(res.data.intent || 'OVERVIEW_BRIEFING');
-        const hasGeminiNote = typeof res.data.reply === 'string' && res.data.reply.includes('💡');
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `b-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            role: 'bot',
-            text: res.data.reply || '',
-            sourceLabel: hasGeminiNote ? 'Backend Analytics + Gemini' : 'Backend Analytics',
-            windowLabel: res.data.window?.label || `${windowDays} ngày`,
-            time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
-          },
-        ]);
+        if (appendBotMsg) {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `b-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              role: 'bot',
+              text: res.data.reply || '',
+              time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
+            },
+          ]);
+        }
       } else {
         setError(res.data?.message || 'Không thể tải dữ liệu AI Copilot.');
       }
@@ -121,7 +131,7 @@ const AdminAiCopilotPanel = () => {
   useEffect(() => {
     if (isFirstLoadRef.current) {
       isFirstLoadRef.current = false;
-      runCopilot('Tổng quan vận hành 7 ngày qua', 7, { appendUserMsg: false });
+      runCopilot('Tổng quan vận hành 7 ngày qua', 7, { appendUserMsg: false, appendBotMsg: false });
     }
   }, [runCopilot]);
 
@@ -134,7 +144,20 @@ const AdminAiCopilotPanel = () => {
     setDays(nextDays);
     runCopilot(`Tổng quan vận hành ${nextDays} ngày qua`, nextDays, {
       appendUserMsg: false,
+      appendBotMsg: false,
       systemNotice: `Đã chuyển cửa sổ thống kê sang ${nextDays} ngày gần nhất.`,
+    });
+  };
+
+  const handleResetChat = () => {
+    if (loading) return;
+    setQuery('');
+    setError('');
+    setActiveIntent('OVERVIEW_BRIEFING');
+    setMessages([createGreetingMessage()]);
+    runCopilot(`Tổng quan vận hành ${days} ngày qua`, days, {
+      appendUserMsg: false,
+      appendBotMsg: false,
     });
   };
 
@@ -148,6 +171,21 @@ const AdminAiCopilotPanel = () => {
 
   const timeBuckets = Array.isArray(report?.occupancy?.byTimeBucket) ? report.occupancy.byTimeBucket : [];
   const maxBucketRate = Math.max(25, ...timeBuckets.map((b) => Number(b.occupancyRate) || 0));
+  const peakBucketObj =
+    timeBuckets
+      .filter((b) => b.showtimes > 0 && Number(b.occupancyRate) > 0)
+      .sort((a, b) => b.occupancyRate - a.occupancyRate)[0] || null;
+
+  const rev = report?.revenue || {};
+  const totalGrossRev = (Number(rev.verifiedRevenue) || 0) + (Number(rev.simulatedRevenue) || 0);
+  const verifiedPct = totalGrossRev > 0 ? Math.round(((Number(rev.verifiedRevenue) || 0) / totalGrossRev) * 100) : 0;
+  const simulatedPct = totalGrossRev > 0 ? 100 - verifiedPct : 0;
+  const totalComboRev = Number(rev.totalComboRevenue) || 0;
+  const totalTicketRev = Math.max(0, totalGrossRev - totalComboRev);
+  const ticketPct = totalGrossRev > 0 ? Math.round((totalTicketRev / totalGrossRev) * 100) : 0;
+  const comboPct = totalGrossRev > 0 ? 100 - ticketPct : 0;
+  const topCombos = Array.isArray(rev.topCombos) ? rev.topCombos : [];
+  const maxComboRev = Math.max(1, ...topCombos.map((c) => Number(c.totalRevenue) || 0));
 
   const highlightClass = (intents) =>
     intents.includes(activeIntent)
@@ -155,18 +193,21 @@ const AdminAiCopilotPanel = () => {
       : 'border-slate-800 transition-all';
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-      {/* KHUNG TRÁI: TRỢ LÝ THỐNG KÊ HỘI THOẠI (5 CỘT — RỘNG RÃI, CHỮ TO DỄ ĐỌC) */}
-      <div className="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-2xl shadow-xl flex flex-col h-[640px] lg:h-[760px] overflow-hidden">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1 min-h-0 lg:h-full lg:overflow-hidden">
+      {/* KHUNG TRÁI: TRỢ LÝ THỐNG KÊ HỘI THOẠI (5 CỘT — CỐ ĐỊNH NHƯ MESSENGER, CHỈ CUỘN TIN NHẮN BÊN TRONG) */}
+      <div className="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-2xl shadow-xl flex flex-col h-[620px] lg:h-full min-h-0 overflow-hidden">
         {/* Header gọn của khung chat */}
         <div className="px-4 py-3.5 border-b border-slate-800 flex items-center justify-between gap-2 bg-slate-950/70">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 flex items-center justify-center text-sm font-black shrink-0">
-              AI
-            </div>
+            <img
+              src="/aven-avatar.jpg"
+              alt="AVEN AI Copilot"
+              draggable={false}
+              className="w-8 h-8 rounded-xl object-cover border border-cyan-400/50 shadow-sm shrink-0"
+            />
             <div className="min-w-0">
-              <div className="text-sm font-extrabold text-white truncate">Chuyên viên Thống kê AI</div>
-              <div className="text-[11px] text-cyan-300 font-semibold">Read-only • Chỉ đọc & đề xuất</div>
+              <div className="text-sm font-extrabold text-white truncate">Trợ lý AVEN</div>
+              <div className="text-[11px] text-cyan-300 font-semibold">Admin Copilot • Chỉ đọc & đề xuất</div>
             </div>
           </div>
 
@@ -186,6 +227,19 @@ const AdminAiCopilotPanel = () => {
                 {d}N
               </button>
             ))}
+            <button
+              type="button"
+              disabled={loading}
+              onClick={handleResetChat}
+              title="Làm mới cuộc trò chuyện"
+              aria-label="Làm mới cuộc trò chuyện"
+              className="ml-1 p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700/80 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 2v6h-6" />
+                <path d="M21 13a9 9 0 1 1-3-7.7L21 8" />
+              </svg>
+            </button>
           </div>
         </div>
 
@@ -216,14 +270,6 @@ const AdminAiCopilotPanel = () => {
                 </div>
                 <div className="flex flex-wrap items-center gap-2 mt-1.5 px-1 text-[11px] text-slate-400">
                   <span>{msg.time}</span>
-                  {!isUser && msg.sourceLabel && (
-                    <span className="px-2 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 font-semibold">
-                      {msg.sourceLabel}
-                    </span>
-                  )}
-                  {!isUser && msg.windowLabel && (
-                    <span className="text-slate-500">• {msg.windowLabel}</span>
-                  )}
                 </div>
               </div>
             );
@@ -245,28 +291,14 @@ const AdminAiCopilotPanel = () => {
           </div>
         )}
 
-        {/* Chip hỏi nhanh + Ô nhập */}
-        <div className="p-3.5 border-t border-slate-800 bg-slate-950/70 space-y-3">
-          <div className="flex flex-wrap gap-1.5">
-            {QUICK_PROMPTS.map((chip) => (
-              <button
-                key={chip.label}
-                type="button"
-                disabled={loading}
-                onClick={() => runCopilot(chip.query, days, { appendUserMsg: true })}
-                className="px-3 py-1.5 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-200 font-semibold cursor-pointer transition-colors disabled:opacity-50"
-              >
-                {chip.label}
-              </button>
-            ))}
-          </div>
-
+        {/* Ô nhập */}
+        <div className="p-3.5 border-t border-slate-800 bg-slate-950/70">
           <form onSubmit={handleSubmit} className="flex gap-2">
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Nhắn cho chuyên viên AI (VD: Khung giờ nào vắng nhất?)"
+              placeholder="Nhắn cho Trợ lý AVEN (VD: Đề xuất khung giờ cháy vé?)"
               className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-cyan-400"
             />
             <button
@@ -280,8 +312,8 @@ const AdminAiCopilotPanel = () => {
         </div>
       </div>
 
-      {/* KHUNG PHẢI: KPI + BIỂU ĐỒ LỚN + ACTION PREVIEW (7 CỘT) */}
-      <div className="lg:col-span-7 space-y-5 min-w-0">
+      {/* KHUNG PHẢI: KPI + BIỂU ĐỒ LỚN + ACTION PREVIEW (7 CỘT — CUỘN ĐỘC LẬP NHƯ MESSENGER) */}
+      <div className="lg:col-span-7 space-y-4 min-w-0 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-1.5 pb-1">
         {!report && loading ? (
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-12 text-center text-sm text-slate-300">
             Đang tải bảng điều khiển số liệu...
@@ -326,41 +358,178 @@ const AdminAiCopilotPanel = () => {
                   </h3>
                   <p className="text-xs text-slate-400 mt-0.5">{report.window?.label}</p>
                 </div>
-                {report.isSmallSample && (
-                  <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-300 font-bold text-xs">
-                    ⚠ Mẫu dữ liệu nhỏ ({report.occupancy?.totalShowtimes || 0} suất)
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  <span className="inline-flex items-center gap-1 text-slate-300">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-emerald-400" />
+                    ≥ 35% ổn định
                   </span>
-                )}
+                  <span className="inline-flex items-center gap-1 text-slate-300">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-amber-400" />
+                    &lt; 35% vắng khách
+                  </span>
+                  {report.isSmallSample && (
+                    <span className="px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-300 font-bold">
+                      ⚠ Mẫu nhỏ ({report.occupancy?.totalShowtimes || 0} suất)
+                    </span>
+                  )}
+                </div>
               </div>
 
-              <div className="grid grid-cols-4 gap-3 sm:gap-5 items-end h-48 pt-4 px-2">
+              <div className="grid grid-cols-4 gap-3 sm:gap-5 items-end h-52 pt-4 px-2">
                 {timeBuckets.map((b) => {
                   const rate = Number.isFinite(Number(b.occupancyRate)) ? Number(b.occupancyRate) : 0;
                   const barHeightPct = maxBucketRate > 0 ? Math.max(6, Math.round((rate / maxBucketRate) * 100)) : 6;
                   const isLow = b.showtimes > 0 && rate < 35;
+                  const isPeak = Boolean(peakBucketObj && peakBucketObj.bucket === b.bucket);
 
                   return (
-                    <div key={b.bucket} className="flex flex-col items-center h-full justify-end gap-2">
-                      <span className={`text-sm font-black ${isLow ? 'text-amber-300' : 'text-cyan-300'}`}>
+                    <div
+                      key={b.bucket}
+                      title={`${b.bucket}: ${rate}% (${b.bookedSeats || 0}/${b.sellableSeats || 0} ghế • ${b.showtimes} suất)`}
+                      className="flex flex-col items-center h-full justify-end gap-1.5"
+                    >
+                      {isPeak ? (
+                        <span className="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/40 text-[10px] font-bold text-cyan-300">
+                          Cao điểm
+                        </span>
+                      ) : (
+                        <span className="h-[18px]" />
+                      )}
+                      <span className={`text-sm font-black ${isPeak ? 'text-cyan-300' : isLow ? 'text-amber-300' : 'text-emerald-300'}`}>
                         {b.showtimes > 0 ? `${rate}%` : '0%'}
                       </span>
-                      <div className="w-full max-w-[64px] h-32 bg-slate-800/80 rounded-t-xl flex items-end overflow-hidden border border-slate-700/70">
+                      <div className={`w-full max-w-[64px] h-28 bg-slate-800/80 rounded-t-xl flex items-end overflow-hidden border ${isPeak ? 'border-cyan-400/60 shadow-[0_0_12px_rgba(34,211,238,0.18)]' : 'border-slate-700/70'}`}>
                         <div
                           className={`w-full rounded-t-lg transition-all duration-300 ${
-                            isLow
-                              ? 'bg-gradient-to-t from-amber-600 to-amber-400'
-                              : 'bg-gradient-to-t from-cyan-600 to-emerald-400'
+                            isPeak
+                              ? 'bg-gradient-to-t from-cyan-600 via-cyan-400 to-emerald-300'
+                              : isLow
+                                ? 'bg-gradient-to-t from-amber-600 to-amber-400'
+                                : 'bg-gradient-to-t from-cyan-600 to-emerald-400'
                           }`}
                           style={{ height: `${barHeightPct}%` }}
                         />
                       </div>
                       <div className="text-center leading-snug">
                         <div className="text-xs font-bold text-slate-100">{b.bucket}</div>
-                        <div className="text-[11px] text-slate-400">{b.showtimes} suất</div>
+                        <div className="text-[11px] text-slate-400">
+                          {b.showtimes} suất • {b.bookedSeats || 0} ghế
+                        </div>
                       </div>
                     </div>
                   );
                 })}
+              </div>
+            </div>
+
+            {/* Biểu đồ Cơ cấu Doanh thu (Vé vs Combo & VERIFIED vs SIMULATED) + Top Combo bán chạy */}
+            <div
+              className={`grid grid-cols-1 md:grid-cols-2 gap-5 bg-slate-900 border rounded-2xl p-5 ${highlightClass([
+                'REVENUE_7D',
+                'COMBO_PERFORMANCE',
+              ])}`}
+            >
+              <div className="space-y-4">
+                <h3 className="text-sm font-extrabold text-white">Cơ cấu doanh thu ({days} ngày)</h3>
+                {totalGrossRev <= 0 ? (
+                  <p className="text-xs text-slate-400">Chưa phát sinh doanh thu trong giai đoạn này.</p>
+                ) : (
+                  <div className="space-y-3.5">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-slate-200">Vé vs. Combo bắp nước</span>
+                        <span className="text-slate-400">{ticketPct}% / {comboPct}%</span>
+                      </div>
+                      <div className="w-full h-3 rounded-full bg-slate-800 overflow-hidden flex">
+                        <div
+                          className="h-full bg-gradient-to-r from-cyan-500 to-blue-500"
+                          style={{ width: `${ticketPct}%` }}
+                          title={`Doanh thu vé: ${formatCompactVnd(totalTicketRev)}`}
+                        />
+                        <div
+                          className="h-full bg-gradient-to-r from-purple-500 to-fuchsia-400"
+                          style={{ width: `${comboPct}%` }}
+                          title={`Doanh thu combo: ${formatCompactVnd(totalComboRev)}`}
+                        />
+                      </div>
+                      <div className="flex flex-wrap justify-between gap-2 text-[11px] text-slate-300">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-2 h-2 rounded-full bg-cyan-400" />
+                          Vé: <strong>{formatCompactVnd(totalTicketRev)}</strong>
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-2 h-2 rounded-full bg-purple-400" />
+                          Combo: <strong>{formatCompactVnd(totalComboRev)}</strong>
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 pt-2 border-t border-slate-800/80">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-slate-200">Thực (VERIFIED) vs. Mô phỏng (SIMULATED)</span>
+                        <span className="text-slate-400">{verifiedPct}% / {simulatedPct}%</span>
+                      </div>
+                      <div className="w-full h-3 rounded-full bg-slate-800 overflow-hidden flex">
+                        <div
+                          className="h-full bg-gradient-to-r from-emerald-500 to-teal-400"
+                          style={{ width: `${verifiedPct}%` }}
+                          title={`VERIFIED: ${formatCompactVnd(rev.verifiedRevenue)}`}
+                        />
+                        <div
+                          className="h-full bg-gradient-to-r from-amber-500 to-orange-400"
+                          style={{ width: `${simulatedPct}%` }}
+                          title={`SIMULATED: ${formatCompactVnd(rev.simulatedRevenue)}`}
+                        />
+                      </div>
+                      <div className="flex flex-wrap justify-between gap-2 text-[11px] text-slate-300">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                          Thực: <strong>{formatCompactVnd(rev.verifiedRevenue)}</strong>
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-2 h-2 rounded-full bg-amber-400" />
+                          Mô phỏng: <strong>{formatCompactVnd(rev.simulatedRevenue)}</strong>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-extrabold text-white">Top Combo bán chạy</h3>
+                  <span className="text-[11px] font-bold text-purple-300">
+                    {rev.comboAttachRate || 0}% đơn kèm combo
+                  </span>
+                </div>
+                {topCombos.length === 0 ? (
+                  <p className="text-xs text-slate-400">Chưa có giao dịch combo trong giai đoạn này.</p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {topCombos.slice(0, 5).map((combo, idx) => {
+                      const pct = Math.max(8, Math.round(((Number(combo.totalRevenue) || 0) / maxComboRev) * 100));
+                      return (
+                        <div key={`${combo.name}-${idx}`} className="space-y-1">
+                          <div className="flex items-center justify-between text-xs gap-2">
+                            <span className="text-slate-100 font-semibold truncate">
+                              {combo.name} <span className="text-slate-400">({combo.quantity} phần)</span>
+                            </span>
+                            <span className="text-purple-300 font-extrabold shrink-0">
+                              {formatCompactVnd(combo.totalRevenue)}
+                            </span>
+                          </div>
+                          <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-gradient-to-r from-purple-500 to-pink-400"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
 

@@ -48,8 +48,10 @@ const createEphemeralNonce = () => {
   return `ephem_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 14)}`;
 };
 
+const AVEN_AVATAR_URL = '/aven-avatar.jpg';
+
 const DEFAULT_WELCOME_TEMPLATE =
-  "Xin chào **{name}**! Mình là trợ lý tư vấn của D'AVENOR Thanh Khê Plaza. Bạn cần mình hỗ trợ tư vấn phim, xem lịch chiếu, kiểm tra ghế trống, đặt vé hay giải đáp chính sách rạp ạ?";
+  "Xin chào **{name}**! Mình là **AVEN**, trợ lý AI của D'AVENOR Thanh Khê Plaza. Bạn cần mình hỗ trợ tư vấn phim, xem lịch chiếu, kiểm tra ghế trống, đặt vé hay giải đáp chính sách rạp ạ?";
 
 const formatWelcomeMessage = (template, user) => {
   const displayName = user?.name ? user.name.trim() : 'bạn';
@@ -1491,7 +1493,7 @@ const ChatWidget = () => {
           >
             <div className="max-w-0 opacity-0 overflow-hidden whitespace-nowrap group-hover:max-w-[185px] group-hover:opacity-100 group-hover:mr-2.5 text-right transition-all duration-300 ease-out">
               <span className="text-xs font-black text-[#F8F7FF] tracking-wide block">
-                D&apos;AVENOR Concierge
+                AVEN • D&apos;AVENOR AI
               </span>
               <span className="text-[10px] text-[#42DFFF] font-semibold block leading-tight">
                 {isLoggedIn && unreadCount > 0
@@ -1500,10 +1502,13 @@ const ChatWidget = () => {
               </span>
             </div>
 
-            <div className="relative w-9 h-9 shrink-0 rounded-full bg-gradient-to-r from-[#42DFFF] to-[#A855F7] text-[#0B1026] flex items-center justify-center text-sm font-bold shadow-md group-hover:scale-105 transition-transform duration-300">
-              <svg className="w-4 h-4 text-white" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h1a7 7 0 0 1 7 7h1a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-1v1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-1H2a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1h1a7 7 0 0 1 7-7h1V5.73c-.6-.34-1-.99-1-1.73a2 2 0 0 1 2-2M7.5 13A2.5 2.5 0 0 0 5 15.5 2.5 2.5 0 0 0 7.5 18a2.5 2.5 0 0 0 2.5-2.5A2.5 2.5 0 0 0 7.5 13m9 0a2.5 2.5 0 0 0-2.5 2.5 2.5 2.5 0 0 0 2.5 2.5 2.5 2.5 0 0 0 2.5-2.5z" />
-              </svg>
+            <div className="relative w-9 h-9 shrink-0 rounded-full bg-[#0B1026] ring-2 ring-[#42DFFF]/70 shadow-[0_0_12px_rgba(66,223,255,0.45)] flex items-center justify-center group-hover:scale-105 transition-transform duration-300">
+              <img
+                src={AVEN_AVATAR_URL}
+                alt="AVEN AI"
+                draggable={false}
+                className="w-full h-full rounded-full object-cover"
+              />
               <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-[#11152F] animate-pulse" />
             </div>
 
@@ -1575,9 +1580,12 @@ const ChatWidget = () => {
                     <path d="M9.5 12l2 2 3.5-3.5" />
                   </svg>
                 ) : (
-                  <svg className="w-5 h-5 text-[#42DFFF]" viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h1a7 7 0 0 1 7 7h1a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-1v1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-1H2a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1h1a7 7 0 0 1 7-7h1V5.73c-.6-.34-1-.99-1-1.73a2 2 0 0 1 2-2M7.5 13A2.5 2.5 0 0 0 5 15.5 2.5 2.5 0 0 0 7.5 18a2.5 2.5 0 0 0 2.5-2.5A2.5 2.5 0 0 0 7.5 13m9 0a2.5 2.5 0 0 0-2.5 2.5 2.5 2.5 0 0 0 2.5 2.5 2.5 2.5 0 0 0 2.5-2.5z" />
-                  </svg>
+                  <img
+                    src={AVEN_AVATAR_URL}
+                    alt="AVEN AI"
+                    draggable={false}
+                    className="w-full h-full rounded-2xl object-cover"
+                  />
                 )}
                 <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-[#11152F]" />
               </div>
@@ -1621,17 +1629,20 @@ const ChatWidget = () => {
                 </button>
               )}
 
-              {/* Ở khung CSKH: thêm icon AI (để quay lại Trợ lý AI) ngay cạnh nút Reset & Thu phóng */}
+              {/* Ở khung CSKH: thêm icon AI AVEN (để quay lại Trợ lý AI) ngay cạnh nút Reset & Thu phóng */}
               {chatMode === 'STAFF' && (
                 <button
                   type="button"
                   onClick={() => setChatMode('AI')}
-                  className="p-1.5 hover:bg-[#20204B] rounded-lg text-[#42DFFF] hover:text-white border border-transparent hover:border-[#42DFFF]/40 transition-colors cursor-pointer"
-                  title="Quay lại Trợ lý AI"
+                  className="p-1 hover:bg-[#20204B] rounded-lg border border-transparent hover:border-[#42DFFF]/40 transition-colors cursor-pointer"
+                  title="Quay lại Trợ lý AI AVEN"
                 >
-                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h1a7 7 0 0 1 7 7h1a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-1v1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-1H2a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1h1a7 7 0 0 1 7-7h1V5.73c-.6-.34-1-.99-1-1.73a2 2 0 0 1 2-2M7.5 13A2.5 2.5 0 0 0 5 15.5 2.5 2.5 0 0 0 7.5 18a2.5 2.5 0 0 0 2.5-2.5A2.5 2.5 0 0 0 7.5 13m9 0a2.5 2.5 0 0 0-2.5 2.5 2.5 2.5 0 0 0 2.5 2.5 2.5 2.5 0 0 0 2.5-2.5z" />
-                  </svg>
+                  <img
+                    src={AVEN_AVATAR_URL}
+                    alt="AVEN AI"
+                    draggable={false}
+                    className="w-5 h-5 rounded-full object-cover ring-1 ring-[#42DFFF]/60"
+                  />
                 </button>
               )}
 
@@ -1855,10 +1866,13 @@ const ChatWidget = () => {
                         }`}
                       >
                         {msg.sender === 'bot' && (
-                          <div className="w-7 h-7 rounded-xl bg-[#20204B] border border-[#AA9BFF]/40 text-[#42DFFF] flex items-center justify-center text-xs shrink-0 shadow-sm mt-0.5">
-                            <svg className="w-4 h-4 text-[#42DFFF]" viewBox="0 0 24 24" fill="currentColor">
-                              <path d="M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h1a7 7 0 0 1 7 7h1a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-1v1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-1H2a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1h1a7 7 0 0 1 7-7h1V5.73c-.6-.34-1-.99-1-1.73a2 2 0 0 1 2-2M7.5 13A2.5 2.5 0 0 0 5 15.5 2.5 2.5 0 0 0 7.5 18a2.5 2.5 0 0 0 2.5-2.5A2.5 2.5 0 0 0 7.5 13m9 0a2.5 2.5 0 0 0-2.5 2.5 2.5 2.5 0 0 0 2.5 2.5 2.5 2.5 0 0 0 2.5-2.5z" />
-                            </svg>
+                          <div className="w-7 h-7 rounded-xl overflow-hidden bg-[#0B1026] border border-[#AA9BFF]/45 flex items-center justify-center shrink-0 shadow-sm mt-0.5">
+                            <img
+                              src={AVEN_AVATAR_URL}
+                              alt="AVEN"
+                              draggable={false}
+                              className="w-full h-full object-cover"
+                            />
                           </div>
                         )}
 
@@ -2074,15 +2088,20 @@ const ChatWidget = () => {
 
                     {loadingAi && (
                       <div className="flex items-start gap-2.5">
-                        <div className="w-7 h-7 rounded-xl bg-[#20204B] border border-[#42DFFF]/40 text-[#42DFFF] flex items-center justify-center text-xs shrink-0">
-                          🤖
+                        <div className="w-7 h-7 rounded-xl overflow-hidden bg-[#0B1026] border border-[#42DFFF]/50 flex items-center justify-center shrink-0 shadow-sm">
+                          <img
+                            src={AVEN_AVATAR_URL}
+                            alt="AVEN"
+                            draggable={false}
+                            className="w-full h-full object-cover"
+                          />
                         </div>
                         <div className="bg-[#11152F] border border-[#AA9BFF]/25 rounded-2xl rounded-tl-xs px-4 py-3 text-[#BEC5E5] text-xs flex items-center space-x-2">
                           <span className="w-2 h-2 rounded-full bg-[#42DFFF] animate-bounce" />
                           <span className="w-2 h-2 rounded-full bg-[#A855F7] animate-bounce [animation-delay:0.2s]" />
                           <span className="w-2 h-2 rounded-full bg-[#F4A5FF] animate-bounce [animation-delay:0.4s]" />
                           <span className="text-[11px] font-medium pl-1">
-                            AI đang tra cứu dữ liệu thời gian thực...
+                            AVEN đang tra cứu dữ liệu thời gian thực...
                           </span>
                         </div>
                       </div>
@@ -2094,20 +2113,6 @@ const ChatWidget = () => {
 
               {/* Ô NHẬP TIN NHẮN CHUNG (Tự chuyển xử lý theo chế độ AI hoặc CSKH) */}
               <div className="p-3 bg-[#11152F] border-t border-[#AA9BFF]/20 shrink-0">
-                {chatMode === 'AI' && !loadingAi && activeQuickReplies.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 mb-2">
-                    {activeQuickReplies.slice(0, 4).map((chip, idx) => (
-                      <button
-                        key={`${chip.label}-${idx}`}
-                        type="button"
-                        onClick={() => handleSendAi(null, chip.query)}
-                        className="text-[11px] px-2.5 py-1 rounded-full bg-[#0B1026] hover:bg-[#20204B] text-[#C5B8FF] hover:text-[#83F5FF] border border-[#AA9BFF]/30 hover:border-[#42DFFF]/50 transition-colors cursor-pointer"
-                      >
-                        {chip.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
                 <form
                   onSubmit={chatMode === 'STAFF' ? handleSendCskhMessage : handleSendAi}
                   className={`bg-[#0B1026] border rounded-2xl flex items-center px-3 py-1.5 transition-all ${
