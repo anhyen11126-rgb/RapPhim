@@ -1,5 +1,6 @@
 .statistics-filter-grid {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem;
+  width: 100%; min-width: 0;
 }
 .statistics-filter-field {
   display: flex; flex-direction: column; gap: .32rem; min-width: 0;
@@ -7,13 +8,15 @@
 }
 .statistics-filter-movie { grid-column: 1 / -1; }
 .statistics-filter-control,
-.statistics-filter-field .showtime-picker-trigger {
+.statistics-filter-field > .showtime-picker-trigger {
   display: flex; align-items: center; justify-content: space-between; gap: .45rem;
-  height: 2.5rem; width: 100%; min-width: 0; max-width: none;
+  box-sizing: border-box; height: 2.5rem; width: 100%; min-width: 0; max-width: 100%;
   border: 1px solid #354660; border-radius: .65rem; padding: 0 .65rem;
   background: var(--bg-surface); color: #eff6ff; text-align: left; font-size: .8rem; font-weight: 650;
 }
-.statistics-filter-control :is(span), .statistics-filter-control {
+.statistics-filter-control,
+.statistics-filter-control > span {
+  min-width: 0;
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
 .statistics-filter-control > svg { flex: none; }
@@ -21,21 +24,18 @@
 .statistics-filter-field :is(button, select) { cursor: pointer; }
 .statistics-filter-control option { background: var(--bg-secondary); color: #eff6ff; }
 
-@media (min-width: 44rem) {
-  .statistics-filter-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .statistics-filter-field { grid-column: span 2; }
-  .statistics-filter-field:nth-child(n + 4) { grid-column: span 3; }
-}
-@media (min-width: 64rem) {
+@media (min-width: 48rem) {
   .statistics-filter-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-  .statistics-filter-field, .statistics-filter-field:nth-child(n + 4) { grid-column: auto; }
+  .statistics-filter-movie { grid-column: auto; }
 }
 
 .showtime-picker-trigger {
   display: inline-flex; align-items: center; gap: .4rem; min-width: 0;
   max-width: min(19rem, 62vw); color: #ecf8ff; height: 100%; cursor: pointer;
 }
-.showtime-picker-trigger span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.showtime-picker-trigger > span {
+  flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .showtime-picker-trigger svg { flex: none; color: #9adbed; }
 .showtime-picker-trigger:focus-visible,
 .showtime-picker-dialog :is(button, input, select, [tabindex]):focus-visible {
