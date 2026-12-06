@@ -15,6 +15,10 @@ const parameters = [
   ['paymentRate','Phí thanh toán (%)',100], ['taxRate','Thuế mô hình (%)',100],
   ['forecastFill','Lấp đầy dự báo (%)',100],
 ];
+const roomCostLabels = [
+  ['utilities','Điện nước và điều hòa'], ['staff','Nhân sự'], ['marketing','Marketing'],
+  ['maintenance','Bảo trì'], ['depreciation','Khấu hao'], ['overhead','Chi phí chung'],
+];
 function storedModel(){
   try{return JSON.parse(localStorage.getItem(localKey));}catch{return null;}
 }
@@ -40,20 +44,20 @@ export default function FilmBusinessTab({ filters, revision }) {
   const [source,setSource]=useState('SIMULATED');
   const [view,setView]=useState('films');
   const [shown,setShown]=useState(50);
-  const { timeRange, month, quarter, year, customStart, customEnd, movieId, roomId, roomType, showtimeId }=filters;
+  const { timeRange, month, quarter, year, customStart, customEnd, movieId, roomId, roomType }=filters;
 
   useEffect(()=>{
     if(!model) return;
     const controller=new AbortController();
     setLoading(true);setResult(null);setError('');
     api.post('/admin/statistics/film-business/preview',{
-      model,filters:{wholeModel,timeRange,month,quarter,year,customStart,customEnd,movieId,roomId,roomType,showtimeId},
+      model,filters:{wholeModel,timeRange,month,quarter,year,customStart,customEnd,movieId,roomId,roomType},
     },{signal:controller.signal})
       .then(({data})=>{if(!controller.signal.aborted)setResult(data.data);})
       .catch(err=>{if(!controller.signal.aborted)setError(err.response?.data?.message || 'Không tải được mô hình tài chính.');})
       .finally(()=>{if(!controller.signal.aborted)setLoading(false);});
     return ()=>controller.abort();
-  },[model,wholeModel,timeRange,month,quarter,year,customStart,customEnd,movieId,roomId,roomType,showtimeId,revision]);
+  },[model,wholeModel,timeRange,month,quarter,year,customStart,customEnd,movieId,roomId,roomType,revision]);
 
   function replaceModel(next){
     setModel(next);
@@ -125,6 +129,12 @@ export default function FilmBusinessTab({ filters, revision }) {
         ].map(([label,value])=><div className={panel} key={label}><p className="text-xs text-slate-300">{label}</p>
           <p className="mt-1 text-lg font-semibold text-white">{currency(value)}</p></div>)}
       </div>
+      {report.budgetBreakdown && <details className={panel}>
+        <summary className="cursor-pointer text-sm font-semibold">Cơ cấu ngân sách vận hành và khấu hao</summary>
+        <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-3">
+          {roomCostLabels.map(([key,label])=><div key={key}><dt>{label}</dt><dd>{currency(report.budgetBreakdown[key])}</dd></div>)}
+        </dl>
+      </details>}
       <div className={panel+' space-y-2 text-sm'}>
         <p>Hòa vốn toàn phạm vi · <strong>{number(report.breakEven)} vé</strong> · Lấp đầy theo lịch hiện có {percent(report.scheduledBreakEvenFill)} · Theo kế hoạch {percent(report.breakEvenFill)}</p>
         <p>Công suất lịch DB {number(report.capacity)} ghế · Kế hoạch bổ sung {number(report.plannedCapacity)} ghế</p>
@@ -144,12 +154,12 @@ export default function FilmBusinessTab({ filters, revision }) {
             {[['films','Hiệu quả từng phim'],['slot','Suất chiếu'],['day','Ngày'],['room','Phòng'],['movie','Phim'],['month','Tháng']].map(([key,label])=><option key={key} value={key}>{label}</option>)}
           </select></label>
         </div>
-        {view==='films' ? <Table columns={['Kỳ / phim','Suất / xong / hủy','Ghế lịch / kế hoạch','Vé đã chiếu','Đã chiếu thuần','Bán trước thuần','Đã hoàn','Chi trực tiếp ghi nhận','Bản quyền dự toán','Chi phí phòng dự toán','Tổng chi phí cố định','Vé hòa vốn','Hòa vốn theo lịch / kế hoạch','Doanh thu dự báo cuối kỳ','Lời/lỗ dự báo','Biên dự báo']}>
+        {view==='films' ? <Table columns={['Kỳ / phim','Suất / xong / hủy','Ghế lịch / kế hoạch','Vé đã chiếu','Đã chiếu thuần','Bán trước thuần','Đã hoàn','Chi trực tiếp ghi nhận','Bản quyền dự toán','Chi phí phòng dự toán',...roomCostLabels.map(([,label])=>label),'Tổng chi phí cố định','Vé hòa vốn','Hòa vốn theo lịch / kế hoạch','Doanh thu dự báo cuối kỳ','Lời/lỗ dự báo','Biên dự báo']}>
           {result.rows.map(r=><tr key={r.movieId} className="border-t border-slate-800"><Cells values={[
             r.month+' · '+r.title,r.slots+' / '+r.completed+' / '+r.cancelled,number(r.capacity)+' / '+number(r.plannedCapacity),
             number(r.revenue[source].tickets),currency(r.revenue[source].completed),currency(r.revenue[source].advance),
             currency(r.revenue[source].refunded),currency(r.expenses),currency(r.license),currency(r.roomCost+r.plannedRoomCost),
-            currency(r.fixed),number(r.model.breakEven),percent(r.scheduledBreakEvenFill)+' / '+percent(r.model.breakEvenFill),currency(r.forecast.bySource[source].revenue),currency(r.forecast.bySource[source].profit),percent(r.forecast.bySource[source].margin),
+            ...roomCostLabels.map(([key])=>currency(r.roomBreakdown?.[key])),currency(r.fixed),number(r.model.breakEven),percent(r.scheduledBreakEvenFill)+' / '+percent(r.model.breakEvenFill),currency(r.forecast.bySource[source].revenue),currency(r.forecast.bySource[source].profit),percent(r.forecast.bySource[source].margin),
           ]}/></tr>)}
         </Table> : view==='slot' ? <Table columns={['Giờ chiếu','Phim','Phòng','Trạng thái','Phút vận hành','Ghế','Chi phí phòng','Đã chiếu thuần']}>
           {result.details.slice(0,shown).map(slot=><tr key={slot.showtimeId} className="border-t border-slate-800"><Cells values={[

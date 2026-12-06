@@ -137,7 +137,7 @@ function startingDay(options) {
   return options.find(slot => slot.day >= today)?.day || options.at(-1)?.day || '';
 }
 
-export default function ShowtimePicker({ filters, onChange, onOpen, showtimes, movies, rooms }) {
+export default function ShowtimePicker({ filters, onChange, showtimes, movies, rooms }) {
   const id = useId();
   const dialog = useRef(null);
   const trigger = useRef(null);
@@ -200,7 +200,6 @@ export default function ShowtimePicker({ filters, onChange, onOpen, showtimes, m
     setHour('');
   };
   const openPicker = () => {
-    onOpen();
     const initialDay = current?.day || startingDay(appliedOptions);
     setDraftMovie(filters.movieId || 'ALL');
     setDraftId(current?.id || 'ALL');

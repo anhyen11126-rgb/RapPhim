@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import SidebarAdmin from '../../../components/admin/SidebarAdmin';
 import TopbarAdmin from '../../../components/admin/TopbarAdmin';
 import StatisticsHeader from './components/StatisticsHeader';
 import StatisticsFilter from './components/StatisticsFilter';
+import ShowtimePicker from './components/ShowtimePicker';
 import OverviewTab from './tabs/OverviewTab';
 import RevenueTab from './tabs/RevenueTab';
 import FilmBusinessTab from './tabs/FilmBusinessTab';
@@ -34,17 +35,18 @@ const showtimesForFilters = (catalog, filters) => {
     && (filters.movieId === 'ALL' || slot.movieId === filters.movieId));
 };
 
+const periodKeyFor = ({ timeRange, month, quarter, year, customStart, customEnd }) =>
+  JSON.stringify([timeRange, month, quarter, year, customStart, customEnd]);
+const efficiencyScopeFor = ({ movieId, roomId, roomType }, periodKey) =>
+  JSON.stringify([periodKey, movieId, roomId, roomType]);
+
 function normalizeFilters(filters, catalog) {
   const movieId = catalog.movies.some(movie => movie.id === filters.movieId) ? filters.movieId : 'ALL';
   const rooms = roomsForMovie(catalog, movieId);
   const roomId = rooms.some(room => room.id === filters.roomId) ? filters.roomId : 'ALL';
   const roomType = rooms.some(room => room.roomType === filters.roomType) ? filters.roomType : 'ALL';
-  const scope = { ...filters, movieId, roomId, roomType };
-  const showtimeId = showtimesForFilters(catalog, scope).some(slot => slot.id === filters.showtimeId)
-    ? filters.showtimeId : 'ALL';
-  if (movieId === filters.movieId && roomId === filters.roomId && roomType === filters.roomType
-    && showtimeId === filters.showtimeId) return filters;
-  return { ...scope, showtimeId, page: 1 };
+  if (movieId === filters.movieId && roomId === filters.roomId && roomType === filters.roomType) return filters;
+  return { ...filters, movieId, roomId, roomType, page: 1 };
 }
 
 const StatisticsPage = () => {
@@ -52,6 +54,7 @@ const StatisticsPage = () => {
   // Tab hiện tại
   const [activeTab, setActiveTab] = useState('overview');
   const [efficiency, setEfficiency] = useState('movies');
+  const [efficiencySelection, setEfficiencySelection] = useState(null);
   const activeReport = activeTab === 'efficiency' ? efficiency : activeTab;
 
   const [filters, setFilters] = useState(() => {
@@ -72,7 +75,6 @@ const StatisticsPage = () => {
       movieId: 'ALL',
       roomId: 'ALL',
       roomType: 'ALL',
-      showtimeId: 'ALL',
       sortBy: 'ticketsSold',
       sortOrder: 'desc',
       status: 'ALL',
@@ -91,17 +93,30 @@ const StatisticsPage = () => {
   const [catalogError, setCatalogError] = useState('');
   const [catalogRevision, setCatalogRevision] = useState(0);
   const { timeRange, month, quarter, year, customStart, customEnd } = filters;
-  const periodKey = JSON.stringify([timeRange, month, quarter, year, customStart, customEnd]);
+  const periodKey = periodKeyFor(filters);
   const [loadedPeriod, setLoadedPeriod] = useState('');
   const catalogReady = loadedPeriod === periodKey;
   const moviesList = catalogReady ? catalog.movies : catalog.movies.filter(movie => movie.id === filters.movieId);
   const roomsList = catalogReady ? roomsForMovie(catalog, filters.movieId) : [];
-  const showtimeOptions = catalogReady ? showtimesForFilters(catalog, filters) : [];
+  const scopeKey = efficiencyScopeFor(filters, periodKey);
+  const selection = efficiencySelection?.scopeKey === scopeKey ? efficiencySelection : null;
+  const efficiencyFilters = useMemo(() => {
+    if (!selection || !catalogReady) return filters;
+    const candidate = { ...filters, movieId: selection.movieId };
+    const options = showtimesForFilters(catalog, candidate);
+    if (selection.showtimeId !== 'ALL') {
+      return options.some(slot => slot.id === selection.showtimeId)
+        ? { ...candidate, showtimeId: selection.showtimeId } : filters;
+    }
+    return selection.movieId === 'ALL' || options.length ? candidate : filters;
+  }, [selection, catalogReady, catalog, filters]);
+  const reportFilters = activeTab === 'efficiency' ? efficiencyFilters : filters;
+  const showtimeOptions = activeTab === 'efficiency' && catalogReady ? showtimesForFilters(catalog, efficiencyFilters) : [];
 
   const requestControllerRef = useRef(null);
   const requestSeqRef = useRef(0);
 
-  const requestKey = JSON.stringify([activeReport, filters]);
+  const requestKey = JSON.stringify([activeReport, reportFilters]);
   const [settledKey, setSettledKey] = useState('');
   const [loadError, setLoadError] = useState('');
   const [retryConnection, setRetryConnection] = useState(false);
@@ -161,7 +176,7 @@ const StatisticsPage = () => {
           showtimes: [statisticsApi.getShowtimes, setShowtimesData],
         };
         const [loadReport, setReport] = reports[activeReport];
-        const response = await loadReport(filters, controller.signal);
+        const response = await loadReport(reportFilters, controller.signal);
         if (controller.signal.aborted || mySeq !== requestSeqRef.current) return;
         if (!response.data?.data) throw new Error('Thiếu dữ liệu báo cáo');
         const report = response.data.data;
@@ -204,7 +219,7 @@ const StatisticsPage = () => {
         }
       }
     },
-    [activeReport, catalogReady, filters, navigate, requestKey]
+    [activeReport, catalogReady, reportFilters, navigate, requestKey]
   );
 
   const refreshReports = useCallback(() => {
@@ -254,7 +269,9 @@ const StatisticsPage = () => {
     if (!catalogReady) return;
     try {
       setIsExporting(true);
-      const res = await statisticsApi.exportReport(exportType, filters);
+      const exportFilters = activeTab === 'efficiency' && ['movies', 'showtimes'].includes(exportType)
+        ? efficiencyFilters : filters;
+      const res = await statisticsApi.exportReport(exportType, exportFilters);
       const blob = new Blob([res.data], { type: 'text/csv;charset=utf-8;' });
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -302,7 +319,7 @@ const StatisticsPage = () => {
             onRefresh={refreshReports}
             onExport={handleExportReport}
             isRefreshing={isRefreshing}
-            isExporting={isExporting || !catalogReady || visibleLoading}
+            isExporting={isExporting || !catalogReady || (activeTab !== 'film-business' && visibleLoading)}
             activeTab={activeTab}
           />
 
@@ -320,19 +337,22 @@ const StatisticsPage = () => {
           <StatisticsFilter
             filters={filters}
             onChange={(newFilters) => {
+              const nextPeriod = periodKeyFor(newFilters);
+              if (efficiencyScopeFor(newFilters, nextPeriod) !== scopeKey) {
+                setEfficiencySelection(null);
+              }
               setSelectedMovieId(null);
               setSelectedShowtimeId(null);
-              setFilters(JSON.stringify([newFilters.timeRange, newFilters.month, newFilters.quarter, newFilters.year, newFilters.customStart, newFilters.customEnd]) === periodKey && catalogReady
+              setFilters(nextPeriod === periodKey && catalogReady
                 ? normalizeFilters(newFilters, catalog) : newFilters);
             }}
             movies={moviesList}
             rooms={roomsList}
-            showtimes={showtimeOptions}
             catalogError={catalogError}
             allowQuarter={activeTab !== 'efficiency'}
           />
 
-          {/* 3. Dãy 3 Tabs điều hướng chính: Tổng hợp, Doanh thu & Chi phí, Hiệu suất */}
+          {/* Điều hướng báo cáo */}
           <div className="flex items-center gap-2 border-b border-[var(--border-default)] pb-3 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-800">
             {TABS.map((tab) => {
               const isActive = activeTab === tab.id;
@@ -413,7 +433,7 @@ const StatisticsPage = () => {
             )}
 
             {activeTab === 'efficiency' && (
-              <div className="mb-4 flex flex-wrap gap-2">
+              <div className="mb-4 flex flex-wrap items-end gap-2">
                 {[
                   ['movies', 'Hiệu suất Phim & Lợi nhuận'],
                   ['showtimes', 'Chi tiết Suất chiếu & Ghế'],
@@ -431,6 +451,17 @@ const StatisticsPage = () => {
                     {label}
                   </button>
                 ))}
+                <div className="statistics-filter-field w-full sm:w-64">
+                  <span>Suất chiếu</span>
+                  <ShowtimePicker filters={efficiencyFilters} showtimes={showtimeOptions} movies={moviesList}
+                    rooms={catalogReady ? catalog.rooms : []}
+                    onChange={(movieId, showtimeId) => {
+                      setSelectedMovieId(null);
+                      setSelectedShowtimeId(null);
+                      setEfficiencySelection({ scopeKey, movieId, showtimeId });
+                      setFilters(current => ({ ...current, page: 1, search: '' }));
+                    }} />
+                </div>
               </div>
             )}
 
@@ -471,7 +502,7 @@ const StatisticsPage = () => {
       {selectedMovieId && (
         <MovieDetailDrawer
           movieId={selectedMovieId}
-          filters={filters}
+          filters={reportFilters}
           onClose={() => setSelectedMovieId(null)}
           onSelectShowtime={(stId) => setSelectedShowtimeId(stId)}
         />

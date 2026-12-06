@@ -1,5 +1,4 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import ShowtimePicker from './ShowtimePicker';
 
 const timeOptions = [
   ['today', 'Hôm nay'], ['yesterday', 'Hôm qua'], ['this_week', 'Tuần này'],
@@ -10,7 +9,7 @@ const ROOM_TYPES = ['IMAX Laser', 'Dolby Atmos', 'Gold Class'];
 const yearStep = 'grid h-10 w-9 shrink-0 place-items-center rounded-lg text-2xl text-slate-200 hover:bg-slate-700/50 focus-visible:outline focus-visible:outline-cyan-400';
 const control = 'min-w-0 rounded-lg bg-[var(--bg-surface)] px-2.5 py-1.5 border border-slate-700 text-white focus:border-cyan-400';
 
-const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], showtimes = [], catalogError, allowQuarter = false }) => {
+const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], catalogError, allowQuarter = false }) => {
   const [picker, setPicker] = useState(null);
   const [customMode, setCustomMode] = useState('custom');
   const [localStart, setLocalStart] = useState(filters.customStart || '');
@@ -76,11 +75,20 @@ const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], showtime
     <div ref={toolbarRef} className="relative min-w-0 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-2.5 py-2">
 
       <div className="statistics-filter-grid">
-        <div className="statistics-filter-field">
+        <label className="statistics-filter-field">
           <span>Kỳ báo cáo</span>
+          <select aria-label="Kỳ báo cáo" value={visibleMode}
+            onChange={event => handleTimeRangeChange(event.target.value)} className="statistics-filter-control">
+            {timeOptions.filter(opt => opt.value !== 'by_quarter' || allowQuarter).map(opt => (
+              <option key={opt.value} value={opt.value} className="bg-[var(--bg-secondary)] text-white">{opt.label}</option>
+            ))}
+          </select>
+        </label>
+        <div className="statistics-filter-field">
+          <span>Thời gian</span>
           {periodLabel ? (
             <button ref={triggerRef} type="button" className="statistics-filter-control"
-              aria-expanded={Boolean(picker)} aria-controls={picker ? pickerId : undefined}
+              aria-label={`Thời gian: ${periodLabel}`} aria-expanded={Boolean(picker)} aria-controls={picker ? pickerId : undefined}
               onClick={() => picker ? setPicker(null) : openPicker(appliedMode)}>
               <span>{periodLabel}</span>
               <svg aria-hidden="true" className="h-3 w-3 shrink-0 text-slate-400" viewBox="0 0 16 16" fill="none">
@@ -92,15 +100,6 @@ const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], showtime
           )}
         </div>
         <label className="statistics-filter-field">
-          <span>Thời gian</span>
-          <select aria-label="Lọc theo thời gian" value={visibleMode}
-            onChange={event => handleTimeRangeChange(event.target.value)} className="statistics-filter-control">
-            {timeOptions.filter(opt => opt.value !== 'by_quarter' || allowQuarter).map(opt => (
-              <option key={opt.value} value={opt.value} className="bg-[var(--bg-secondary)] text-white">{opt.label}</option>
-            ))}
-          </select>
-        </label>
-        <label className="statistics-filter-field statistics-filter-movie">
           <span>Phim</span>
           <select aria-label="Lọc theo phim" title={selectedMovie?.title || undefined} value={filters.movieId || 'ALL'}
             onChange={event => onChange({ ...filters, movieId: event.target.value, search: '', page: 1 })}
@@ -140,13 +139,6 @@ const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], showtime
             })}
           </select>
         </label>
-        <div className="statistics-filter-field">
-          <span>Suất chiếu</span>
-          <ShowtimePicker filters={filters} showtimes={showtimes} movies={movies} rooms={rooms} onOpen={() => setPicker(null)}
-            onChange={(movieId, showtimeId) => onChange({
-              ...filters, movieId, showtimeId, page: 1, ...(movieId !== filters.movieId && { search: '' }),
-            })} />
-        </div>
       </div>
 
       {catalogError && <p role="status" className="text-xs text-amber-300">{catalogError}</p>}

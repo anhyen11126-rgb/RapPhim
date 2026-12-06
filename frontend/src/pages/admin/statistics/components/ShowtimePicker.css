@@ -6,7 +6,6 @@
   display: flex; flex-direction: column; gap: .32rem; min-width: 0;
   color: #adbed7; font-size: .75rem; font-weight: 650;
 }
-.statistics-filter-movie { grid-column: 1 / -1; }
 .statistics-filter-control,
 .statistics-filter-field > .showtime-picker-trigger {
   display: flex; align-items: center; justify-content: space-between; gap: .45rem;
@@ -25,8 +24,7 @@
 .statistics-filter-control option { background: var(--bg-secondary); color: #eff6ff; }
 
 @media (min-width: 48rem) {
-  .statistics-filter-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-  .statistics-filter-movie { grid-column: auto; }
+  .statistics-filter-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
 .showtime-picker-trigger {

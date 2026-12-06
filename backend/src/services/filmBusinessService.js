@@ -10,6 +10,12 @@ import { countSeatsFromString, getVietnamParts, parseDateFilter } from '../utils
 
 const levels = [0, 10, 25, 50, 75, 90, 100];
 const sources = ['VERIFIED', 'SIMULATED'];
+const costCategories = ['utilities', 'staff', 'marketing', 'maintenance', 'depreciation', 'overhead'];
+const roomCosts = () => Object.fromEntries(costCategories.map(category => [category, 0]));
+const addRoomCosts = (target, rate, fraction) => {
+  if (!rate?.breakdown) return;
+  for (const category of costCategories) target[category] += rate.breakdown[category] * fraction;
+};
 const money = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1e12;
 const oid = value => typeof value === 'string' && /^[a-f\d]{24}$/.test(value);
 const monthPattern = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -45,7 +51,8 @@ export function validateFilmBusinessModel(model) {
     const id=key(item?.month,item?.roomId);
     if (!months.has(item?.month) || !oid(item.roomId) || roomKeys.has(id)
       || !money(item.budget) || !Number.isInteger(item.standardMinutes) || item.standardMinutes <= 0 || item.standardMinutes > 44640
-      || !Object.values(item.breakdown || {}).every(money)) fail();
+      || (item.breakdown != null && (!costCategories.every(category => money(item.breakdown[category]))
+        || Math.abs(costCategories.reduce((sum, category) => sum + item.breakdown[category], 0) - item.budget) > 1))) fail();
     roomKeys.add(id);
   }
   if ([...months].some(m=>!roomMonths.some(r=>r.month===m))
@@ -165,7 +172,7 @@ export async function getFilmBusinessReport(body) {
   }
   const rows=model.films.filter(f=>scoped(f.movieId,filters.movieId)&&monthsStart(f.month)<to&&nextMonth(f.month)>from)
     .map(f=>({...f,title:byMovie.get(f.movieId).title,slots:0,completed:0,cancelled:0,capacity:0,futureCapacity:0,futureSold:0,
-      roomCost:0,plannedRoomCost:0,plannedCapacity:0,planSlots:0,expenses:null,revenue:{VERIFIED:blank(),SIMULATED:blank()}}));
+      roomCost:0,plannedRoomCost:0,roomBreakdown:roomCosts(),plannedCapacity:0,planSlots:0,expenses:null,revenue:{VERIFIED:blank(),SIMULATED:blank()}}));
   const filmRows=new Map(rows.map(row=>[row.movieId,row]));
   const details=[];
   let missingSeats=0,missingRates=0;
@@ -181,7 +188,9 @@ export async function getFilmBusinessReport(body) {
     const minutes=isCancelled?0:(+life.cleaningEndTime-+life.startTime)/60000;
     const rate=roomBudget.get(key(when.slice(0,7),slot.roomId));
     if(minutes&&!rate)missingRates++;
-    const roomCost=rate?minutes*rate.budget/rate.standardMinutes:0;
+    const fraction=rate?minutes/rate.standardMinutes:0;
+    const roomCost=rate?fraction*rate.budget:0;
+    addRoomCosts(movie.roomBreakdown,rate,fraction);
     const carry=life.lifecycleStatus==='UPCOMING'&&!slot.isLocked;
     movie.slots++;movie.completed+=Number(life.lifecycleStatus==='COMPLETED');movie.cancelled+=Number(isCancelled);
     movie.capacity+=isCancelled?0:capacity;movie.roomCost+=roomCost;
@@ -199,12 +208,13 @@ export async function getFilmBusinessReport(body) {
     film.planSlots+=plan.count;
     film.plannedCapacity+=plan.count*(room.totalSeats||0);
     film.plannedRoomCost+=plan.count*plan.minutes*rate.budget/rate.standardMinutes;
+    addRoomCosts(film.roomBreakdown,rate,plan.count*plan.minutes/rate.standardMinutes);
     const index=key(plan.month,plan.roomId);
     used.set(index,(used.get(index)||0)+plan.count*plan.minutes);
   }
   const durationShare=month=>Math.max(0,Math.min(to,nextMonth(month))-Math.max(from,monthsStart(month)))/(nextMonth(month)-monthsStart(month));
   const wholeRoom=!scopeSelected;
-  const idleByMonth=new Map();
+  const idleByMonth=new Map(), budgetBreakdown=roomCosts();
   let roomBudgetTotal=0, overCapacity=0;
   for(const rate of model.roomMonths){
     if(!roomMatch(byRoom.get(rate.roomId)))continue;
@@ -215,6 +225,7 @@ export async function getFilmBusinessReport(body) {
     if(consumed>standard)overCapacity++;
     if(wholeRoom){
       roomBudgetTotal+=rate.budget*fraction;
+      addRoomCosts(budgetBreakdown,rate,fraction);
       const unused=Math.max(0,standard-consumed)*rate.budget/rate.standardMinutes;
       idleByMonth.set(rate.month,(idleByMonth.get(rate.month)||0)+unused);
     }
@@ -248,6 +259,8 @@ export async function getFilmBusinessReport(body) {
   const fixed=total(rows,'fixed')+idle;
   const capacity=total(rows,'capacity'),planned=total(rows,'plannedCapacity');
   const completePlan=rows.length>0&&rows.every(r=>r.capacity+r.plannedCapacity>0)&&!missingSeats&&!missingRates;
+  const completeBreakdown=model.roomMonths.every(rate=>rate.breakdown)&&!missingRates;
+  if(!completeBreakdown)rows.forEach(row=>{row.roomBreakdown=null;});
   const reserve=wholeRoom?model.reserves.reduce((sum,r)=>sum+r.amount*durationShare(r.month),0):null;
   const revenue={VERIFIED:blank(),SIMULATED:blank()};
   rows.forEach(row=>sumRevenue(revenue,row.revenue));
@@ -267,6 +280,7 @@ export async function getFilmBusinessReport(body) {
   });
   return { version:model.version,asOf:now,rows,details,monthly,rooms:rooms.map(r=>({id:String(r._id),name:r.name})),
     summary:{fixed,allocationVariance:wholeRoom?fixed-total(rows,'license')-roomBudgetTotal:null,capacity,plannedCapacity:planned,completePlan,reserve,idle,roomBudgetTotal,revenue,
+      budgetBreakdown:wholeRoom&&completeBreakdown?budgetBreakdown:null,
       recordedExpense:recognizedExpense,unallocatedRecorded:recognizedExpense==null?null:recognizedExpense-allocatedRecorded,
       forecastRevenue:total(rows.map(r=>r.forecast),'projectedRevenue'),forecastVariable:total(rows.map(r=>r.forecast),'variable'),
       ...modelTotals, scheduledBreakEvenFill:capacity&&modelTotals.breakEven!=null?modelTotals.breakEven/capacity:null,

@@ -51,7 +51,8 @@ test('report reconciles idle and booked cost without mixing payment sources or r
   const model = {
     version: 'test', cinemaId: String(cinemaId), assumptions,
     films: [{ movieId: String(movieId), month: '2020-01', license: 100000 }],
-    roomMonths: [{ roomId: String(roomId), month: '2020-01', budget: 120000, standardMinutes: 1200 }],
+    roomMonths: [{ roomId: String(roomId), month: '2020-01', budget: 120000, standardMinutes: 1200,
+      breakdown: { utilities: 10000, staff: 30000, marketing: 5000, maintenance: 10000, depreciation: 60000, overhead: 5000 } }],
     reserves: [{ month: '2020-01', amount: 30000 }],
     plannedSlots: [{ movieId: String(movieId), roomId: String(roomId), month: '2020-01', count: 1, minutes: 120 }],
   };
@@ -61,6 +62,8 @@ test('report reconciles idle and booked cost without mixing payment sources or r
   assert.equal(film.cancelled, 1);
   assert.equal(film.roomCost, 12000);
   assert.equal(film.plannedRoomCost, 12000);
+  assert.equal(film.roomBreakdown.depreciation, 12000);
+  assert.equal(report.summary.budgetBreakdown.depreciation, 60000);
   assert.equal(report.summary.idle, 96000);
   assert.equal(report.summary.fixed, 220000);
   assert.equal(report.summary.reserve, 30000);
@@ -77,4 +80,8 @@ test('report reconciles idle and booked cost without mixing payment sources or r
   assert.equal(scoped.details.length, 1);
   assert.equal(scoped.summary.fixed, 12000);
   assert.equal(scoped.summary.reserve, null);
+  const incorrect = structuredClone(model);
+  incorrect.roomMonths[0].breakdown.overhead++;
+  incorrect.roomMonths[0].breakdown.staff++;
+  await assert.rejects(getFilmBusinessReport({ model: incorrect }), { status: 400 });
 });
