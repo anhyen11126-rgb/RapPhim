@@ -41,7 +41,7 @@ export const classifyCopilotIntent = (message = '') => {
   if (/\b(combo|bap\s+nuoc|concession|do\s+an|thuc\s+uong)\b/i.test(noTone)) {
     return COPILOT_INTENTS.COMBO_PERFORMANCE;
   }
-  if (/\b(vang\s+khach|khung\s+gio\s+vang|it\s+khach|low\s+traffic|off[\s-]*peak|de\s+xuat\s+lich|dieu\s+chinh\s+lich|action\s+preview)\b/i.test(noTone)) {
+  if (/\b(vang\s+khach|khung\s+gio|gio\s+vang|cao\s+diem|chay\s+ve|dong\s+khach|it\s+khach|low\s+traffic|off[\s-]*peak|peak|time\s+slot|de\s+xuat|goi\s+y\s+lich|dieu\s+chinh\s+lich|action\s+preview)\b/i.test(noTone)) {
     return COPILOT_INTENTS.LOW_TRAFFIC_SLOTS;
   }
   if (/\b(lap\s+day|occupancy|ty\s+le\s+ghe|phong\s+chieu|dong\s+phong|imax|dolby|gold\s+class)\b/i.test(noTone)) {
@@ -513,12 +513,32 @@ export const generateAdminCopilotResponse = async ({
       ? `Hi Manager, combo performance for **${windowInfo.label}**:\n• **Total Combo Revenue:** **${formatVND(revenue.totalComboRevenue)}** (**${formatVND(revenue.verifiedComboRevenue)}** verified | **${formatVND(revenue.simulatedComboRevenue)}** simulated).\n• **Attach rate:** **${revenue.comboAttachRate}%** of paid orders included a combo.${smallSampleNote}`
       : `Dạ chào Quản lý, em tổng hợp hiệu quả bán bắp nước giai đoạn **${windowInfo.label}**:\n• **Tổng doanh thu Combo:** **${formatVND(revenue.totalComboRevenue)}** (Thực: **${formatVND(revenue.verifiedComboRevenue)}** | Mô phỏng: **${formatVND(revenue.simulatedComboRevenue)}**).\n• **Tỷ lệ mua kèm:** **${revenue.comboAttachRate}%** trên tổng **${revenue.totalOrders}** đơn hợp lệ.${topComboLineVi}${smallSampleNote}`;
   } else if (intent === COPILOT_INTENTS.LOW_TRAFFIC_SLOTS) {
+    const activeBuckets = (occupancy.byTimeBucket || []).filter((b) => b.showtimes > 0);
+    const peakBucket =
+      activeBuckets.length > 0
+        ? [...activeBuckets].sort((a, b) => b.occupancyRate - a.occupancyRate)[0]
+        : null;
+    const peakLineVi = peakBucket
+      ? `\n• **Khung giờ hút khách nhất (dễ cháy vé):** **${peakBucket.bucket}** đạt **${peakBucket.occupancyRate}%** (${peakBucket.showtimes} suất) — nên ưu tiên xếp phim hot hoặc phòng lớn vào khung này.`
+      : '';
     const lowestLineVi = lowestBucket
-      ? `Khung giờ vắng nhất hiện tại là **${lowestBucket.bucket}** với tỷ lệ lấp đầy chỉ **${lowestBucket.occupancyRate}%** (${lowestBucket.showtimes} suất). Em đã chuẩn bị sẵn **${lowTraffic.actionPreviews.length}** đề xuất xem trước ở khung bên phải để Quản lý cân nhắc.`
-      : `Hiện chưa phát hiện khung giờ nào dưới ngưỡng 35% trong cửa sổ này.`;
+      ? `\n• **Khung giờ vắng nhất:** **${lowestBucket.bucket}** chỉ đạt **${lowestBucket.occupancyRate}%** (${lowestBucket.showtimes} suất) — nên cân nhắc dời 1–2 suất sang khung **${peakBucket?.bucket || '20:00-24:00'}** hoặc đẩy ưu đãi combo.`
+      : `\n• Hiện chưa có khung giờ nào dưới ngưỡng 35% trong cửa sổ này.`;
+    const previewNoteVi =
+      lowTraffic.actionPreviews.length > 0
+        ? `\nEm đã gắn sẵn **${lowTraffic.actionPreviews.length}** đề xuất xem trước ở cột đồ thị bên phải để Quản lý đối chiếu.`
+        : '';
+
+    const peakLineEn = peakBucket
+      ? `\n• **Top peak slot:** **${peakBucket.bucket}** at **${peakBucket.occupancyRate}%** (${peakBucket.showtimes} showtimes) — ideal for blockbuster titles and large-format rooms.`
+      : '';
+    const lowestLineEn = lowestBucket
+      ? `\n• **Slowest off-peak slot:** **${lowestBucket.bucket}** at **${lowestBucket.occupancyRate}%** (${lowestBucket.showtimes} showtimes) — consider shifting 1–2 slots to **${peakBucket?.bucket || '20:00-24:00'}** or bundling combo promos.`
+      : '\n• No off-peak slots below 35% were detected.';
+
     summaryText = isEn
-      ? `Hi Manager, I analyzed all 4 Vietnam time buckets for **${windowInfo.label}**. ${lowestBucket ? `The slowest slot is **${lowestBucket.bucket}** at **${lowestBucket.occupancyRate}%** (${lowestBucket.showtimes} showtimes). I placed **${lowTraffic.actionPreviews.length}** read-only Action Previews on the right panel.` : 'No off-peak slots below 35% were detected.'}${smallSampleNote}`
-      : `Dạ chào Quản lý, em đã rà soát 4 khung giờ chiếu trong **${windowInfo.label}**. ${lowestLineVi}${smallSampleNote}`;
+      ? `Hi Manager, I analyzed all 4 Vietnam time buckets for **${windowInfo.label}**:${peakLineEn}${lowestLineEn}${smallSampleNote}`
+      : `Dạ chào Quản lý, em đã phân tích 4 khung giờ chiếu giai đoạn **${windowInfo.label}**:${peakLineVi}${lowestLineVi}${previewNoteVi}${smallSampleNote}`;
   } else {
     summaryText = isEn
       ? `Hi Manager, here is your operational briefing for **${windowInfo.label}**:\n• **Revenue:** **${formatVND(revenue.verifiedRevenue)}** verified (${revenue.verifiedOrders} orders) | **${formatVND(revenue.simulatedRevenue)}** simulated (${revenue.simulatedOrders} orders).\n• **Occupancy:** **${occupancy.overallOccupancyRate}%** across **${occupancy.totalShowtimes}** showtimes (screened **${occupancy.screened.occupancyRate}%**, upcoming **${occupancy.upcoming.occupancyRate}%**).\n• **Combo:** **${formatVND(revenue.totalComboRevenue)}** (**${revenue.comboAttachRate}%** attach rate). Ask me about any metric to drill down!${smallSampleNote}`
