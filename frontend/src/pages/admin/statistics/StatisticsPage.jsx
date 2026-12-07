@@ -306,7 +306,6 @@ const StatisticsPage = () => {
   const visibleLoading = !catalogReady ? !catalogError : loading || !currentRequest;
   const visibleError = !catalogReady ? catalogError : currentRequest ? loadError : '';
   const currentSortValue = `${filters.sortBy || 'ticketsSold'}:${filters.sortOrder || 'desc'}`;
-  const setFinanceYear = year => setFilters(current=>({...current,year,timeRange:'this_year',page:1}));
 
   return (
     <div className="flex overflow-x-clip bg-[var(--bg-main)] min-h-screen text-slate-200 font-sans">
@@ -410,7 +409,7 @@ const StatisticsPage = () => {
           <div className="min-w-0 transition-all duration-300">
             {activeTab === 'overview' && (
               <div className="mb-6"><AnnualFinanceOverview filters={filters} revision={catalogRevision}
-                onYear={setFinanceYear} financeMode={financeMode}/></div>
+                financeMode={financeMode}/></div>
             )}
             {activeTab === 'overview' && (
               <OverviewTab
@@ -433,7 +432,6 @@ const StatisticsPage = () => {
                 error={visibleError}
                 onRetry={refreshReports}
                 filters={filters}
-                onFinanceYear={setFinanceYear}
                 financeMode={financeMode}
                 moviesList={moviesList}
                 roomsList={roomsList}

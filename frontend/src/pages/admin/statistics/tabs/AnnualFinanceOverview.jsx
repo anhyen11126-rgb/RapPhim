@@ -27,21 +27,6 @@ export function useAnnualFinance(filters,revision) {
   return result;
 }
 
-export function FinanceYear({ year,onChange }) {
-  const [draft,setDraft]=useState(String(year));
-  return <form className="flex flex-wrap items-end gap-2" onSubmit={event=>{
-    event.preventDefault();
-    const value=Number(draft);
-    if(Number.isInteger(value)&&value>=1&&value<=9999)onChange(value);
-  }}>
-    <label className="grid gap-1 text-xs">Năm kinh doanh
-      <input type="number" min="1" max="9999" required value={draft}
-        className={field+' w-28'} onChange={event=>setDraft(event.target.value)}/>
-    </label>
-    <button type="submit" className={field}>Xem năm</button>
-  </form>;
-}
-
 export function FinanceBasis({ basis,onChange }) {
   return <label className="grid gap-1 text-xs">Cơ sở tài chính
     <select className={field} value={basis} onChange={event=>onChange(event.target.value)}>
@@ -50,7 +35,7 @@ export function FinanceBasis({ basis,onChange }) {
   </label>;
 }
 
-export default function AnnualFinanceOverview({filters,revision,onYear,financeMode}) {
+export default function AnnualFinanceOverview({filters,revision,financeMode}) {
   const {data,error,loading}=useAnnualFinance(filters,revision);
   const [override,setOverride]=useState(null);
   const basis=override??(financeMode==='VERIFIED'?'actual':'simulated');
@@ -59,7 +44,6 @@ export default function AnnualFinanceOverview({filters,revision,onYear,financeMo
   return <section className="space-y-4 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4" aria-label="Kết quả kinh doanh năm">
     <div className="flex flex-wrap items-end justify-between gap-3">
       <h2 className="font-semibold text-white">Kết quả kinh doanh năm {filters.year}</h2>
-      <FinanceYear key={filters.year} year={filters.year} onChange={onYear}/>
       <FinanceBasis basis={basis} onChange={setOverride}/>
     </div>
     {loading&&<p role="status">Đang tải tổng kết năm…</p>}

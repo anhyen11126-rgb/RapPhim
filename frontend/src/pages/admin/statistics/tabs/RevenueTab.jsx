@@ -41,7 +41,6 @@ const RevenueTab = ({
   error,
   onRetry,
   filters,
-  onFinanceYear,
   financeMode,
   moviesList = [],
   roomsList = [],
@@ -671,7 +670,7 @@ const RevenueTab = ({
         )}
         {tableMode === 'movies' && movieBasis === 'model' && financeMode && (
           <FilmBusinessReport filters={filters} revision={refreshRevision} financeMode={financeMode}
-            searchTerm={searchTerm} onYear={onFinanceYear} />
+            searchTerm={searchTerm} />
         )}
         {tableMode === 'movies' && movieBasis === 'model' && !financeMode && (
           <p role="status" className="text-sm text-slate-400">Đang xác định nguồn doanh thu…</p>

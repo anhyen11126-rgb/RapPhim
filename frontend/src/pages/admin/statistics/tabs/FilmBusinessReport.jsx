@@ -1,14 +1,14 @@
 import { Fragment, useEffect, useState } from 'react';
 import api from '../../../../services/api';
 import FilmBusinessConfigEditor from './FilmBusinessConfigEditor';
-import { currency, percent, field, FinanceYear, FinanceBasis, useAnnualFinance, financeBasis, monthState } from './AnnualFinanceOverview';
+import { currency, percent, field, FinanceBasis, useAnnualFinance, financeBasis, monthState } from './AnnualFinanceOverview';
 
 const configEndpoint='/admin/statistics/film-business/config';
 const panel='rounded-2xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4';
 const count=value=>value==null?'—':new Intl.NumberFormat('vi-VN').format(value);
 const cell='p-3 whitespace-nowrap';
 
-export default function FilmBusinessReport({filters,revision,financeMode,searchTerm,onYear}) {
+export default function FilmBusinessReport({filters,revision,financeMode,searchTerm}) {
   const [month,setMonth]=useState('ALL');
   const [opened,setOpened]=useState(null);
   const [override,setOverride]=useState(null);
@@ -42,7 +42,7 @@ export default function FilmBusinessReport({filters,revision,financeMode,searchT
 
   return <section className="space-y-4" aria-label="Kết quả kinh doanh theo mô hình">
     <div className="flex flex-wrap items-end gap-3">
-      <FinanceYear key={filters.year} year={filters.year} onChange={onYear}/>
+      <p className="self-center text-sm font-semibold text-slate-200">Năm kinh doanh {filters.year}</p>
       <label className="grid gap-1 text-xs">Tháng khai thác
         <select value={month} className={field} onChange={event=>{setMonth(event.target.value);setOpened(null);}}>
           <option value="ALL">Tất cả</option>
