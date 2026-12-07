@@ -118,6 +118,12 @@ export default function FilmBusinessReport({filters,report,onRefresh}) {
     {(error||configError)&&<p role="alert" className="text-[#F87171]">{error||configError}</p>}
     {loading&&<p role="status">Đang tính báo cáo…</p>}
     {data&&<>
+      {simulated&&!data.operationStart&&<p role="status" className="text-sm text-[#FBBF24]">
+        Admin cần xác nhận ngày bắt đầu vận hành trong Quản lý chi phí để báo cáo tính đủ chi phí và lợi nhuận.
+      </p>}
+      {simulated&&data.operationStart&&!!data.incompleteCostMonths?.length&&<p role="status" className="text-sm text-[#FBBF24]">
+        Một số tháng còn thiếu ngày bắt đầu khấu hao hoặc chi tiết tách khấu hao khỏi ngân sách phòng.
+      </p>}
       <Result title={daily?'Kết quả kinh doanh ngày':yearly?'Kết quả kinh doanh năm':'Kết quả kinh doanh tháng'} values={summary}/>
       {daily&&<Result title="Lũy kế tháng đến ngày đã chọn" values={financeBasis(data.monthToDate,source)}/>}
       <CinemaCash cash={data.cash} section="operating" onRefresh={onRefresh} panel={panel}/>
@@ -150,6 +156,7 @@ export default function FilmBusinessReport({filters,report,onRefresh}) {
             ['Bản quyền lũy kế',summary?.license],['Vận hành và khấu hao phân bổ',summary?.allocated],
             ['Giá vốn và phí lũy kế',summary?.variable],['Dự phòng theo dõi riêng',selectedMonth?.reserve],
             ['Chi phí chung chưa phân bổ',summary?.common],
+            ['Chi phí chuẩn bị',summary?.preparation],
           ].map(([label,value])=><div key={label}><dt className="text-slate-400">{label}</dt><dd>{currency(value)}</dd></div>)}
         </dl>
         {!editing&&<button type="button" className={field} onClick={openEditor}>Chỉnh sửa cấu hình dự toán</button>}

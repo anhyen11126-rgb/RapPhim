@@ -53,7 +53,7 @@ test('report reconciles idle and booked cost without mixing payment sources or r
     insert('Expense', [{ cinemaId, movieId, date: new Date('2020-01-02'), amount: 8000 }]),
   ]);
   const model = {
-    version: 'test', cinemaId: String(cinemaId), assumptions,
+    version: 'test', cinemaId: String(cinemaId), assumptions,operationStart:'2020-01-01',depreciationStart:'2020-01-01',
     films: [{ movieId: String(movieId), month: '2020-01', license: 100000 }],
     roomMonths: [{ roomId: String(roomId), month: '2020-01', budget: 120000, standardMinutes: 1200,
       breakdown: { utilities: 10000, staff: 30000, marketing: 5000, maintenance: 10000, depreciation: 60000, overhead: 5000 } }],
@@ -242,6 +242,53 @@ test('report reconciles idle and booked cost without mixing payment sources or r
     assert(dayTwo.summary.model.SIMULATED.profit<0);
     assert.equal(inYear.summary.model.SIMULATED.lossMonths,0);
     assert.equal(inYear.monthly[1].model.SIMULATED.profit,null);
+  }finally{t.mock.timers.reset();}
+
+  const season={
+    ...model,operationStart:'2026-11-16',depreciationStart:'2026-11-11',
+    assumptions:{...assumptions,paymentRate:0},
+    films:[{movieId:String(movieId),month:'2026-11',license:3000},{movieId:String(movieId),month:'2026-12',license:3100}],
+    roomMonths:[['2026-11',18000,12000],['2026-12',18600,12400]].map(([month,staff,depreciation])=>({
+      roomId:String(roomId),month,budget:staff+depreciation,standardMinutes:3000,
+      breakdown:{staff,depreciation,utilities:0,marketing:0,maintenance:0,overhead:0},
+    })),
+    preparationCosts:[{date:'2026-11-05',amount:700,title:'Chuẩn bị'}],reserves:[],plannedSlots:[],
+  };
+  const beforeOpening=id();
+  await insert('Showtime',[{_id:beforeOpening,cinemaId,roomId,movieId,startTime:new Date('2026-11-05T01:00Z')}]);
+  await insert('Booking',[{bookingCode:'NOV-EARLY',showtimeId:beforeOpening,status:'PAID',paymentStatus:'SIMULATED',
+    totalAmount:150000,seats:'A1',priceSnapshot:{tickets}}]);
+  const previous=await getFilmBusinessRevision();
+  await saveFilmBusinessRevision({expectedRevision:previous._id,model:season},adminId);
+  const saved=await getFilmBusinessRevision();
+  assert.equal(saved.model.operationStart,season.operationStart);
+  assert.equal(saved.model.depreciationStart,season.depreciationStart);
+  assert.deepEqual(saved.model.preparationCosts,season.preparationCosts);
+  t.mock.timers.enable({apis:['Date'],now:new Date('2026-12-07T12:00:00+07:00')});
+  try {
+    const load=(filters,model=season)=>getFilmBusinessYearReport({year:2026,model,filters,respectPeriod:Boolean(filters)});
+    const [nov,dec,year,noDate,prepDay,depreciationDay,noAudience]=await Promise.all([
+      load({timeRange:'by_month',year:2026,month:11}),load({timeRange:'by_month',year:2026,month:12}),load(),
+      load({timeRange:'by_month',year:2026,month:11},{...season,operationStart:null}),
+      load({...day('2026-11-05'),year:2026}),load({...day('2026-11-12'),year:2026}),load({...day('2026-11-17'),year:2026}),
+    ]);
+    const basis=report=>report.summary.model.SIMULATED;
+    const near=(a,b)=>assert(Math.abs(a-b)<1e-7,`${a} != ${b}`);
+    near(basis(nov).cost,20700);
+    near(basis(dec).cost,7700);
+    near(basis(year).cost,28400);
+    near(basis(prepDay).cost,800);
+    near(basis(depreciationDay).cost,500);
+    near(basis(noAudience).cost,1100);
+    assert.equal(basis(noAudience).revenue,0);
+    near(basis(noAudience).profit,-1100);
+    assert.equal(basis(nov).revenue,150000);
+    assert.equal(basis(noDate).revenue,150000);
+    assert.equal(basis(noDate).cost,null);
+    assert.equal(basis(noDate).profit,null);
+    near(basis(noDate).fixed,11700);
+    near(nov.daily.reduce((sum,row)=>sum+row.model.SIMULATED.cost,0),basis(nov).cost);
+    near(dec.daily.filter(row=>row.status!=='FUTURE').reduce((sum,row)=>sum+row.model.SIMULATED.cost,0),basis(dec).cost);
   }finally{t.mock.timers.reset();}
 
   await insert('Booking', [{ bookingCode: 'LEGACY', showtimeId, status: 'PAID', paymentStatus: 'VERIFIED', seats: 'A3', totalAmount: 123000 }]);

@@ -91,6 +91,11 @@ export async function exportFilmBusiness(req,res){
     summary.getColumn(2).numFmt='#,##0.00;[Red](#,##0.00)';
     summary.getCell('B8').numFmt='0.00%';
     summary.getCell('B15').numFmt='0.00%';
+    summary.addRows([
+      ['Ngày bắt đầu vận hành',report.operationStart??'Chưa xác nhận'],
+      ['Ngày bắt đầu khấu hao',report.depreciationStart??'Chưa cấu hình'],
+      ['Chi phí chuẩn bị',values?.preparation],
+    ]);
     const films=book.addWorksheet('Từng phim');
     films.addRow(['Kỳ','Movie ID','Phim','Vé gộp','Combo gộp','Đã chiếu thuần','Bán trước thuần',
       'Bản quyền lũy kế','Vận hành phân bổ lũy kế','Khấu hao phân bổ lũy kế','Chi phí lũy kế','Lợi nhuận lũy kế','Tỷ suất',
