@@ -88,7 +88,7 @@ const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], catalogR
             )}
           </div>
         </div>
-        <StatisticsMoviePicker movies={movies} rooms={catalogRooms} value={filters.movieId}
+        <StatisticsMoviePicker movies={movies} rooms={catalogRooms} value={filters.movieId} showRoomNumbers={appliedMode === 'day'}
           onOpen={() => setPicker(null)}
           onChange={movieId => onChange({ ...filters, movieId, search: '', page: 1 })} />
         <label className="statistics-filter-field">
