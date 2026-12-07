@@ -1,7 +1,78 @@
-import { ChartNoAxesCombined, Receipt, Wallet } from 'lucide-react';
+import { ChartNoAxesCombined, Film, Receipt, Wallet } from 'lucide-react';
 import StatisticCard from '../components/StatisticCard';
-import { formatExactCurrency, formatNumber, formatPercent } from '../utils/statisticsFormatter';
-import { financeBasis, financeTone, GroupedFinanceChart } from './AnnualFinanceOverview';
+import { formatNumber, formatPercent } from '../utils/statisticsFormatter';
+import { currency, financeBasis, financeTone, GroupedFinanceChart, percent } from './AnnualFinanceOverview';
+
+const periodDate = value => value?.split('-').reverse().join('/');
+
+function RevenueRanking({ report, periodMovies, limit, loading }) {
+  const posters = new Map((periodMovies ?? []).map(movie => [movie.movieId, movie.poster]));
+  const futureMonths = new Set(report?.monthly?.filter(month => month.status === 'FUTURE').map(month => month.month));
+  const movies = new Map();
+  if (report?.source) {
+    for (const row of report.rows ?? []) {
+      if (futureMonths.has(row.month)) continue;
+      const sales = row.revenue[report.source];
+      const profit = report.source === 'SIMULATED' ? row.operatingResult.SIMULATED.profit : row.actual.profit;
+      const total = movies.get(row.movieId) ?? { id: row.movieId, title: row.title, revenue: 0, profit: 0, hasSales: false };
+      total.revenue += sales.completed;
+      total.profit = total.profit == null || profit == null ? null : total.profit + profit;
+      total.hasSales ||= sales.tickets > 0 || sales.completed !== 0;
+      movies.set(row.movieId, total);
+    }
+  }
+  const ranked = [...movies.values()].filter(movie => movie.hasSales)
+    .sort((a, b) => b.revenue - a.revenue || a.title.localeCompare(b.title, 'vi'));
+  const positiveRevenue = ranked.reduce((sum, movie) => sum + Math.max(0, movie.revenue), 0);
+
+  return (
+    <section className="min-w-0 space-y-3 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4"
+      aria-labelledby="overview-revenue-ranking">
+      <h2 id="overview-revenue-ranking" className="font-semibold text-white">Top {limit} phim theo doanh thu</h2>
+      {loading ? <p role="status" className="text-sm text-slate-400">Đang tải xếp hạng…</p>
+        : ranked.length === 0 ? <p className="text-sm text-slate-400">Chưa có doanh thu phim trong kỳ.</p>
+        : <div className="overflow-x-auto">
+          <table className="w-full min-w-[34rem] text-left text-sm">
+            <thead className="text-xs text-slate-400">
+              <tr>
+                <th scope="col" className="pb-2 pr-3">Hạng</th>
+                <th scope="col" className="pb-2 pr-3">Phim</th>
+                <th scope="col" className="pb-2 pr-3 text-right">Doanh thu</th>
+                <th scope="col" className="w-1/5 pb-2 pr-3" title="Tỷ trọng trên tổng doanh thu dương của các phim trong kỳ">Tỷ trọng</th>
+                <th scope="col" className="pb-2 text-right">Lợi nhuận</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ranked.slice(0, limit).map((movie, index) => {
+                const poster = posters.get(movie.id);
+                const share = positiveRevenue > 0 ? Math.max(0, movie.revenue) / positiveRevenue : null;
+                return <tr key={movie.id} className="border-t border-[var(--border-default)] tabular-nums">
+                  <td className="py-2 pr-3 font-semibold text-cyan-300">{index + 1}</td>
+                  <th scope="row" className="py-2 pr-3 font-medium text-white">
+                    <div className="flex items-center gap-2.5">
+                      <span className="grid h-10 w-7 shrink-0 place-items-center overflow-hidden rounded bg-slate-800">
+                        {poster ? <img src={poster} alt="" loading="lazy" className="h-full w-full object-cover"/>
+                          : <Film aria-hidden="true" className="h-4 w-4 text-slate-400"/>}
+                      </span>
+                      <span>{movie.title}</span>
+                    </div>
+                  </th>
+                  <td className="whitespace-nowrap pr-3 text-right">{currency(movie.revenue)}</td>
+                  <td className="pr-3">
+                    <div className="mb-1 text-xs text-slate-300">{percent(share)}</div>
+                    <div aria-hidden="true" className="h-1.5 rounded-full bg-slate-800">
+                      <div className="h-full rounded-full bg-cyan-400" style={{width: `${(share ?? 0) * 100}%`}}/>
+                    </div>
+                  </td>
+                  <td className={`whitespace-nowrap text-right ${financeTone(movie.profit)}`}>{currency(movie.profit)}</td>
+                </tr>;
+              })}
+            </tbody>
+          </table>
+        </div>}
+    </section>
+  );
+}
 
 function FinanceCard({ title, amount, missingLabel, detail, icon: Icon, accent, valueColor, loading }) {
   return (
@@ -17,7 +88,7 @@ function FinanceCard({ title, amount, missingLabel, detail, icon: Icon, accent, 
         <span className="h-9 w-3/4 animate-pulse rounded-lg bg-white/10" aria-hidden="true" />
       ) : (
         <p className={`break-words font-black leading-tight tracking-tight tabular-nums ${amount == null ? 'text-xl lg:text-2xl' : 'text-2xl lg:text-4xl'} ${valueColor}`}>
-          {amount == null ? missingLabel : formatExactCurrency(amount)}
+          {amount == null ? missingLabel : currency(amount)}
         </p>
       )}
       {!loading && detail && <p className="mt-auto text-xs leading-relaxed text-slate-400">{detail}</p>}
@@ -32,21 +103,32 @@ export default function OverviewTab({data,loading,error,onRetry,financeMode,peri
   const days=report?.daily;
   const currentMonth=filters.timeRange==='by_month'&&days?.length>0&&days[0].month===report.asOf?.slice(0,7);
   const series=yearly?report?.monthly:currentMonth?days.filter(item=>item.date<=report.asOf):days;
-  const planned=(report?.source??financeMode)==='SIMULATED';
+  const source=report?.source??financeMode;
+  const planned=source==='SIMULATED';
+  const period=report?.period;
+  const start=periodDate(period?.start);
+  const end=periodDate(period?.end);
   const occupancy=data?.occupancy;
   const ops=data?.kpis;
   const cards=[
-    ['Doanh thu lũy kế',summary?.revenue,planned?'SIMULATED':'VERIFIED',Wallet,'border-cyan-500/25 from-cyan-500/10','text-cyan-200'],
-    ['Chi phí lũy kế',summary?.cost??summary?.fixed,summary?.cost==null&&summary?.fixed!=null
-      ?'Chi phí cố định đã xác định':planned?'Chi phí dự toán lũy kế':'Chi phí thực tế',Receipt,'border-fuchsia-500/25 from-fuchsia-500/10','text-fuchsia-200'],
-    ['Lợi nhuận lũy kế',summary?.profit,'Đến ngày '+(report?.asOf??'—'),ChartNoAxesCombined,
+    ['Tổng doanh thu',summary?.revenue,null,Wallet,'border-cyan-500/25 from-cyan-500/10','text-cyan-200'],
+    ['Tổng chi phí',summary?.cost??summary?.fixed,summary?.cost==null&&summary?.fixed!=null
+      ?'Chi phí cố định đã xác định':source?planned?'Chi phí dự toán':'Chi phí thực tế':null,Receipt,'border-fuchsia-500/25 from-fuchsia-500/10','text-fuchsia-200'],
+    ['Lợi nhuận',summary?.profit,null,ChartNoAxesCombined,
       'border-violet-500/30 from-violet-500/10',financeTone(summary?.profit)],
   ];
   return <div className="space-y-5">
-    <section aria-label="KPI tài chính" className="grid gap-4 sm:grid-cols-3">
+    <section aria-label="KPI tài chính" className="space-y-3">
+      {start&&<p className="text-xs text-slate-300">
+        Kỳ báo cáo {start===end?start:`${start} – ${end}`}
+        {report.asOf&&period.end>report.asOf&&` · Số liệu đến ${periodDate(report.asOf)}`}
+        {source&&` · ${planned?'Doanh thu mô phỏng':'Doanh thu đã xác minh'}`}
+      </p>}
+      <div className="grid gap-4 sm:grid-cols-3">
       {cards.map(([title,amount,detail,icon,accent,valueColor])=><FinanceCard key={title} title={title} amount={amount}
         detail={detail} icon={icon} accent={accent+' via-[var(--bg-secondary)] to-[var(--bg-secondary)]'}
         valueColor={valueColor} loading={periodFinance.loading} missingLabel="Chưa đủ dữ liệu"/>)}
+      </div>
     </section>
     {periodFinance.error&&<p role="alert" className="text-[#F87171]">{periodFinance.error}</p>}
     <section className="space-y-3 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4">
@@ -55,6 +137,7 @@ export default function OverviewTab({data,loading,error,onRetry,financeMode,peri
         label={yearly?'Biểu đồ doanh thu, chi phí và lợi nhuận 12 tháng':'Biểu đồ doanh thu, chi phí và lợi nhuận theo ngày'}/>}
       {yearly&&summary&&<p className="text-xs text-slate-300">Tháng đã kết thúc · {summary.profitMonths} lời / {summary.lossMonths} lỗ / {summary.breakEvenMonths} hòa vốn</p>}
     </section>
+    <RevenueRanking report={report} periodMovies={data?.periodMovies} limit={yearly?5:3} loading={periodFinance.loading}/>
     <section aria-label="Chỉ số vận hành" className="space-y-3">
       <h2 className="font-semibold text-white">Chỉ số vận hành</h2>
       {error&&<p role="alert" className="text-[#F87171]">{error} <button type="button" onClick={onRetry} className="underline">Thử lại</button></p>}
