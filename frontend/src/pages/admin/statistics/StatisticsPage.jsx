@@ -6,14 +6,13 @@ import StatisticsHeader from './components/StatisticsHeader';
 import StatisticsFilter from './components/StatisticsFilter';
 import ShowtimePicker from './components/ShowtimePicker';
 import OverviewTab from './tabs/OverviewTab';
-import AnnualFinanceOverview from './tabs/AnnualFinanceOverview';
+import AnnualFinanceOverview, { useAnnualFinance } from './tabs/AnnualFinanceOverview';
 import RevenueTab from './tabs/RevenueTab';
 import MoviesTab from './tabs/MoviesTab';
 import ShowtimesTab from './tabs/ShowtimesTab';
 import MovieDetailDrawer from './drawers/MovieDetailDrawer';
 import ShowtimeDetailDrawer from './drawers/ShowtimeDetailDrawer';
 import statisticsApi from './services/statisticsApi';
-import { formatExactCurrency } from './utils/statisticsFormatter';
 
 const TABS = [
   { id: 'overview', label: 'Tổng hợp', icon: '📊' },
@@ -97,6 +96,7 @@ const StatisticsPage = () => {
   const [catalog, setCatalog] = useState({ movies: [], rooms: [], showtimes: [] });
   const [catalogError, setCatalogError] = useState('');
   const [catalogRevision, setCatalogRevision] = useState(0);
+  const periodFinance = useAnnualFinance(filters,catalogRevision,'period',activeTab!=='efficiency');
   const { timeRange, month, quarter, year, customStart, customEnd } = filters;
   const periodKey = periodKeyFor(filters);
   const [loadedPeriod, setLoadedPeriod] = useState('');
@@ -277,13 +277,14 @@ const StatisticsPage = () => {
       const exportFilters = activeTab === 'efficiency' && ['movies', 'showtimes'].includes(exportType)
         ? efficiencyFilters : filters;
       const res = await statisticsApi.exportReport(exportType, exportFilters);
-      const blob = new Blob([res.data], { type: 'text/csv;charset=utf-8;' });
+      const excel=exportType==='revenue';
+      const blob = new Blob([res.data], { type: excel?'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'text/csv;charset=utf-8;' });
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
       link.setAttribute(
         'download',
-        `Bao_Cao_${exportType.toUpperCase()}_${new Date().toISOString().slice(0, 10)}.csv`
+        `Bao_Cao_${exportType.toUpperCase()}_${new Date().toISOString().slice(0, 10)}.${excel?'xlsx':'csv'}`
       );
       document.body.appendChild(link);
       link.click();
@@ -302,7 +303,6 @@ const StatisticsPage = () => {
   };
 
   const currentRequest = settledKey === requestKey;
-  const finance = currentRequest && activeTab === 'revenue' ? revenueData?.finance : null;
   const visibleLoading = !catalogReady ? !catalogError : loading || !currentRequest;
   const visibleError = !catalogReady ? catalogError : currentRequest ? loadError : '';
   const currentSortValue = `${filters.sortBy || 'ticketsSold'}:${filters.sortOrder || 'desc'}`;
@@ -384,31 +384,10 @@ const StatisticsPage = () => {
             })}
           </div>
 
-          {finance && (
-            <div className="grid gap-3" aria-label="Đối chiếu tài chính">
-              {(finance.mode === 'SIMULATED'
-                ? [['Mô phỏng · SIMULATED', 'Chi phí dự kiến', finance.simulated]]
-                : [['Thực tế · VERIFIED', 'Chi phí thực tế', finance.actual]]).map(([source, costLabel, values]) => (
-                <section key={source} aria-label={source} className="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4">
-                  <h3 className="mb-2 text-sm font-bold text-white">{source}</h3>
-                  <dl className="grid grid-cols-3 gap-2 text-xs">
-                    <div><dt className="text-slate-400">Doanh thu</dt><dd>{formatExactCurrency(values.revenue)}</dd></div>
-                    <div><dt className="text-slate-400">{costLabel}</dt><dd>{values.cost == null ? 'Chưa ghi nhận' : formatExactCurrency(values.cost)}</dd></div>
-                    <div><dt className="text-slate-400">Lợi nhuận tạm tính</dt><dd>{values.profit == null ? 'Chưa xác định' : formatExactCurrency(values.profit)}</dd></div>
-                  </dl>
-                </section>
-              ))}
-              <p className="text-xs text-slate-400 sm:col-span-2">
-                Lợi nhuận tạm tính dựa trên chi phí của nguồn đang áp dụng trong kỳ. Chưa có chỉ số lợi nhuận ròng.
-              </p>
-            </div>
-          )}
-
           {/* 4. Nội dung chi tiết của Tab đang chọn */}
           <div className="min-w-0 transition-all duration-300">
             {activeTab === 'overview' && (
-              <div className="mb-6"><AnnualFinanceOverview filters={filters} revision={catalogRevision}
-                financeMode={financeMode}/></div>
+              <div className="mb-6"><AnnualFinanceOverview filters={filters} revision={catalogRevision}/></div>
             )}
             {activeTab === 'overview' && (
               <OverviewTab
@@ -420,6 +399,7 @@ const StatisticsPage = () => {
                 onSelectShowtime={(id) => setSelectedShowtimeId(id)}
                 onOpenExpenseManager={() => setActiveTab('revenue')}
                 financeMode={financeMode}
+                periodFinance={periodFinance}
               />
             )}
 
@@ -432,6 +412,11 @@ const StatisticsPage = () => {
                 onRetry={refreshReports}
                 filters={filters}
                 financeMode={financeMode}
+                periodFinance={periodFinance}
+                onFinanceRefresh={()=>setCatalogRevision(value=>value+1)}
+                onFinanceMonth={value=>setFilters(current=>value==='ALL'
+                  ? {...current,timeRange:'this_year',page:1}
+                  : {...current,timeRange:'by_month',month:Number(value.slice(5)),page:1})}
                 moviesList={moviesList}
                 roomsList={roomsList}
                 refreshRevision={catalogRevision}

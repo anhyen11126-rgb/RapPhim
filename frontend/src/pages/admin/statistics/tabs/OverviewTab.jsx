@@ -4,6 +4,7 @@ import StatisticCard from '../components/StatisticCard';
 import RevenueChart from '../components/RevenueChart';
 import OccupancyChart from '../components/OccupancyChart';
 import { formatExactCurrency, formatNumber, formatPercent } from '../utils/statisticsFormatter';
+import { financeBasis } from './AnnualFinanceOverview';
 
 const formatGrowthComparison = (comparison) => {
   const growth = comparison?.growth;
@@ -68,6 +69,7 @@ function FinanceCard({ title, amount, missingLabel, detail, icon: Icon, accent, 
 
 const OverviewTab = ({
   financeMode,
+  periodFinance,
   data,
   loading,
   error,
@@ -115,7 +117,8 @@ const OverviewTab = ({
     [slot.showtimesCount, slot.sellableSeats, slot.tickets, slot.bookings, slot.revenue].some(Boolean)
   );
   const upcomingShowtimes = data?.upcomingShowtimes || [];
-  const planned = financeMode === 'SIMULATED';
+  const periodSummary=financeBasis(periodFinance.data?.summary,periodFinance.data?.source);
+  const planned = (periodFinance.data?.source??financeMode) === 'SIMULATED';
   const expenseLabel = planned ? 'Chi phí dự kiến' : 'Chi phí thực tế';
 
   const physicalRoomsCount = cinemaCapacity.physicalRoomsCount ?? occupancy.roomCount ?? 0;
@@ -128,9 +131,9 @@ const OverviewTab = ({
   const revenueBadgeLabel =
     data?.revenueSourceBadge || 'Chưa phát sinh doanh thu';
 
-  const profitValueColor = !data?.profitKnown
+  const profitValueColor = periodSummary?.profit==null
     ? 'text-amber-300'
-    : kpis.profit?.status === 'LOSS'
+    : periodSummary.profit<0
       ? 'text-rose-400'
       : 'text-emerald-400';
 
@@ -146,35 +149,37 @@ const OverviewTab = ({
       <section aria-label="KPI tài chính" className="grid gap-4 sm:grid-cols-3">
         <FinanceCard
           title="Tổng doanh thu"
-          amount={kpis.netRevenue?.value}
+          amount={periodSummary?.revenue}
           missingLabel="Chưa có dữ liệu"
           detail={planned ? 'Doanh thu mô phỏng (SIMULATED)' : 'Doanh thu đã xác minh (VERIFIED)'}
           icon={Wallet}
           accent="border-cyan-500/25 from-cyan-500/[0.12] via-[var(--bg-secondary)] to-[var(--bg-secondary)]"
           valueColor="text-cyan-200"
-          loading={loading}
+          loading={periodFinance.loading}
         />
         <FinanceCard
-          title="Tổng chi phí"
-          amount={kpis.totalExpenses?.hasExpenseData ? kpis.totalExpenses.value : null}
+          title="Chi phí lũy kế"
+          amount={periodSummary?.cost??periodSummary?.fixed}
           missingLabel="Chưa ghi nhận"
-          detail={expenseLabel}
+          detail={periodSummary?.cost==null&&periodSummary?.fixed!=null?'Chi phí cố định lũy kế đã xác định'
+            :periodSummary?.target!=null?`Mục tiêu thu hồi cả kỳ: ${formatExactCurrency(periodSummary.target)}`:expenseLabel}
           icon={Receipt}
           accent="border-fuchsia-500/25 from-fuchsia-500/10 via-[var(--bg-secondary)] to-[var(--bg-secondary)]"
           valueColor="text-fuchsia-200"
-          loading={loading}
+          loading={periodFinance.loading}
         />
         <FinanceCard
-          title="Lợi nhuận tạm tính"
-          amount={kpis.profit?.value}
+          title="Lợi nhuận lũy kế"
+          amount={periodSummary?.profit}
           missingLabel="Chưa xác định"
           detail={planned ? 'Doanh thu mô phỏng trừ chi phí dự kiến' : 'Doanh thu đã xác minh trừ chi phí thực tế'}
           icon={ChartNoAxesCombined}
           accent="border-violet-500/30 from-violet-500/[0.14] via-[var(--bg-secondary)] to-[var(--bg-secondary)]"
           valueColor={profitValueColor}
-          loading={loading}
+          loading={periodFinance.loading}
         />
       </section>
+      {periodFinance.error&&<p role="alert" className="text-rose-300">{periodFinance.error}</p>}
 
       <section aria-labelledby="overview-operations" className="space-y-4">
         <h2 id="overview-operations" className="text-sm font-bold text-slate-200">Chỉ số vận hành</h2>
@@ -388,7 +393,7 @@ const OverviewTab = ({
           {kpis.netRevenue?.revenueSplitWarning && <p role="status" className="text-xs text-amber-300">
             Chưa phân loại {formatExactCurrency(kpis.netRevenue.unclassifiedRevenue)} do thiếu chi tiết giá giao dịch.
           </p>}
-          <RevenueChart data={data?.revenueChartData || []} loading={loading} showExpenseOverlay
+          <RevenueChart data={data?.revenueChartData || []} loading={loading}
             financeMode={financeMode} expenseLabel={expenseLabel} />
         </div>
 

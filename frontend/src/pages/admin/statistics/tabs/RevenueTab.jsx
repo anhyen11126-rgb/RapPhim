@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import StatisticCard from '../components/StatisticCard';
-import RevenueChart from '../components/RevenueChart';
 import FilmBusinessReport from './FilmBusinessReport';
+import { currency, financeBasis, GroupedFinanceChart, monthState, percent } from './AnnualFinanceOverview';
 import { cinemaDate } from '../../../../utils/cinemaCalendar';
 import statisticsApi from '../services/statisticsApi';
 import { formatCurrency, formatNumber, formatPercent } from '../utils/statisticsFormatter';
@@ -45,12 +45,15 @@ const RevenueTab = ({
   moviesList = [],
   roomsList = [],
   refreshRevision,
-  onSelectMovie,
+  periodFinance,
+  onFinanceMonth,
+  onFinanceRefresh,
   onExpenseMutated,
 }) => {
   const [tableMode, setTableMode] = useState('movies'); // 'movies' | 'expenses' | 'monthly' | 'daily'
-  const [movieBasis, setMovieBasis] = useState('model');
-  const planned = financeMode === 'SIMULATED';
+  const report=periodFinance.data;
+  const periodSummary=financeBasis(report?.summary,report?.source);
+  const planned = (report?.source??financeMode) === 'SIMULATED';
   const basis = planned ? 'PLANNED' : 'ACTUAL';
   const expenseLabel = planned ? 'Chi phí dự kiến' : 'Chi phí thực tế';
   const [searchTerm, setSearchTerm] = useState('');
@@ -78,11 +81,16 @@ const RevenueTab = ({
   const [expenseFeedback, setExpenseFeedback] = useState('');
 
   const metrics = data?.metrics || {};
-  const monthlyBreakdown = data?.monthlyBreakdown || [];
-  const expensesByCategory = data?.expensesByCategory || [];
+  const monthlyBreakdown = (report?.monthly??[]).filter(item=>item.hasData);
+  const plannedCategories=[
+    ['license','Bản quyền',periodSummary?.license],['allocated','Vận hành và khấu hao phân bổ',periodSummary?.allocated],
+    ['common','Chi phí chung chưa phân bổ',periodSummary?.common],['variable','Giá vốn và phí ước tính',periodSummary?.variable],
+  ].filter(([, ,amount])=>amount!=null).map(([type,label,amount])=>({type,label,
+    percent:Math.round((periodSummary.cost??periodSummary.fixed)>0?amount/(periodSummary.cost??periodSummary.fixed)*100:0),
+    formattedAmount:currency(amount)}));
+  const expensesByCategory = planned?plannedCategories:(data?.expensesByCategory || []);
   const paymentMethods = data?.paymentMethods || [];
   const rows = data?.revenueTableRows || [];
-  const movieRows = data?.movieRevenueRows || [];
 
   // Tải danh sách chi phí thực tế theo bộ lọc kỳ hiện tại
   const fetchExpensesData = useCallback(async () => {
@@ -206,18 +214,13 @@ const RevenueTab = ({
   // Lọc tìm kiếm dữ liệu bảng
   const filteredMonthly = useMemo(() => {
     if (!searchTerm.trim()) return monthlyBreakdown;
-    return monthlyBreakdown.filter((m) => m.monthLabel.toLowerCase().includes(searchTerm.toLowerCase().trim()));
+    return monthlyBreakdown.filter(item=>item.month.includes(searchTerm.trim()));
   }, [monthlyBreakdown, searchTerm]);
 
   const filteredRows = useMemo(() => {
     if (!searchTerm.trim()) return rows;
     return rows.filter((r) => r.date.toLowerCase().includes(searchTerm.toLowerCase().trim()));
   }, [rows, searchTerm]);
-
-  const filteredMovieRows = useMemo(() => {
-    if (!searchTerm.trim()) return movieRows;
-    return movieRows.filter((m) => m.title.toLowerCase().includes(searchTerm.toLowerCase().trim()));
-  }, [movieRows, searchTerm]);
 
   const filteredExpenses = useMemo(() => {
     if (!searchTerm.trim()) return expensesList;
@@ -234,7 +237,7 @@ const RevenueTab = ({
   const getCurrentItems = () => {
     switch (tableMode) {
       case 'movies':
-        return filteredMovieRows;
+        return [];
       case 'expenses':
         return filteredExpenses;
       case 'monthly':
@@ -242,7 +245,7 @@ const RevenueTab = ({
       case 'daily':
         return filteredRows;
       default:
-        return filteredMovieRows;
+        return [];
     }
   };
 
@@ -319,14 +322,14 @@ const RevenueTab = ({
       )}
 
       {/* Cảnh báo rõ ràng khi chưa có dữ liệu chi phí trong kỳ (Mục VII.2) */}
-      {!loading && data && !metrics.hasExpenseData && (
+      {!periodFinance.loading && periodSummary && periodSummary.cost==null && (
         <div className="p-4 rounded-2xl bg-amber-950/30 border border-amber-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
           <div className="space-y-0.5">
             <strong className="text-amber-300 block">
               ⚠️ Chưa đủ dữ liệu tính lợi nhuận trong kỳ {data.timeRangeLabel}
             </strong>
             <span className="text-slate-300">
-              {expenseLabel} chưa ghi nhận trong phạm vi báo cáo này.
+              {periodSummary.fixed==null?'Thiếu dữ liệu chi phí trong phạm vi này.':'Đã xác định chi phí cố định. Thiếu chi tiết để tính đủ giá vốn hoặc phí.'}
             </span>
           </div>
           <button
@@ -343,46 +346,33 @@ const RevenueTab = ({
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5 sm:gap-4">
         <StatisticCard
           title={planned ? 'Doanh thu mô phỏng' : 'Doanh thu đã xác minh'}
-          value={keepCurrencyUnit(metrics.netFormatted) || '0 đ'}
-          exactValue={`Trước chiết khấu: ${metrics.grossFormatted || '0 đ'}`}
-          tooltip="Tổng tiền đơn PAID của nguồn đã chọn, sau chiết khấu. Hoàn tiền được trình bày riêng."
-          loading={loading}
+          value={keepCurrencyUnit(currency(periodSummary?.revenue))}
+          tooltip="Doanh thu thuần của suất đã chiếu trong kỳ."
+          loading={periodFinance.loading}
           icon="💳"
           iconBg="bg-emerald-500/10 text-emerald-400"
         />
 
         <StatisticCard
-          title={expenseLabel}
-          value={metrics.hasExpenseData ? keepCurrencyUnit(metrics.expensesFormatted) || '0 đ' : 'Chưa ghi nhận'}
-          exactValue={
-            metrics.hasExpenseData
-              ? metrics.totalExpenses === 0 ? 'Đã ghi nhận khoản chi 0đ'
-                : `Trực tiếp phim: ${formatCurrency(metrics.directMovieExpenses || 0)} | Vận hành: ${formatCurrency(metrics.sharedOperationalExpenses || 0)}`
-              : 'Chưa có khoản chi trong kỳ'
-          }
+          title="Chi phí lũy kế"
+          value={keepCurrencyUnit(currency(periodSummary?.cost??periodSummary?.fixed))}
+          exactValue={periodSummary?.cost==null&&periodSummary?.fixed!=null?'Chi phí cố định lũy kế đã xác định'
+            :periodSummary?.target!=null?`Mục tiêu thu hồi cả kỳ: ${currency(periodSummary.target)}`:undefined}
           tooltip="Tổng chi phí trực tiếp (bản quyền phim, marketing) + chi phí vận hành rạp (điện nước, nhân sự, bảo trì)"
-          loading={loading}
+          loading={periodFinance.loading}
           icon="📉"
           iconBg="bg-rose-500/10 text-rose-400"
         />
 
         <StatisticCard
-          title={data?.financialPresentation?.profitLabel || 'Lợi nhuận tạm tính'}
-          value={metrics.profit == null ? 'Chưa xác định' : keepCurrencyUnit(metrics.profitFormatted)}
-          valueColor={
-            !metrics.hasExpenseData
-              ? 'text-amber-300'
-              : metrics.profitStatus === 'LOSS'
-              ? 'text-rose-400'
-              : 'text-emerald-400'
-          }
-          subtitle={
-            `${metrics.profitStatusLabel} • Biên LN: ${metrics.profitMargin == null ? '—' : `${metrics.profitMargin}%`} • ROI: ${metrics.roi == null ? '—' : `${metrics.roi}%`}`
-          }
+          title="Lợi nhuận lũy kế"
+          value={keepCurrencyUnit(currency(periodSummary?.profit))}
+          valueColor={periodSummary?.profit==null?'text-amber-300':periodSummary.profit<0?'text-rose-400':'text-emerald-400'}
+          subtitle={`Biên LN: ${percent(periodSummary?.margin)}`}
           tooltip={planned ? 'Doanh thu SIMULATED trừ chi phí dự kiến trong kỳ.' : 'Doanh thu VERIFIED trừ chi phí thực tế đã ghi nhận.'}
-          loading={loading}
-          icon={metrics.profitStatus === 'LOSS' ? '⚠️' : '💰'}
-          iconBg={metrics.profitStatus === 'LOSS' ? 'bg-rose-500/10 text-rose-400' : 'bg-emerald-500/10 text-emerald-400'}
+          loading={periodFinance.loading}
+          icon={periodSummary?.profit<0 ? '⚠️' : '💰'}
+          iconBg={periodSummary?.profit<0 ? 'bg-rose-500/10 text-rose-400' : 'bg-emerald-500/10 text-emerald-400'}
         />
 
         <StatisticCard
@@ -425,7 +415,7 @@ const RevenueTab = ({
             {metrics.missingRefundAmountCount} đơn có trạng thái hoàn hoặc chờ hoàn nhưng thiếu số tiền xác định. Các tổng chỉ gồm khoản có số tiền ghi nhận.
           </p>}
           {metrics.refundDateKnown === false && <p className="sm:col-span-2 text-slate-400">Tiền hoàn thống kê theo nhóm đơn tạo trong kỳ.</p>}
-          {metrics.hasExpenseData && <>
+          {!planned && metrics.hasExpenseData && <>
             <span>Chi phí trực tiếp phim và phòng: {formatCurrency(metrics.directMovieExpenses + metrics.directRoomExpenses)}</span>
             <span>Chi phí chung đã phân bổ: {formatCurrency(metrics.sharedOperationalExpenses - (metrics.unallocatedSharedExpenses ?? 0))}</span>
             <span>Chi phí chưa phân bổ: {formatCurrency(metrics.unallocatedExpenses)}</span>
@@ -457,12 +447,10 @@ const RevenueTab = ({
         {data?.missingSeatShowtimesCount > 0 && <p role="status" className="text-xs text-amber-300">
           {data.missingSeatShowtimesCount} suất thiếu dữ liệu ghế.
         </p>}
-        {!loading && data && <p className="text-xs text-slate-400">
-          {metrics.hasExpenseData ? `${expenseLabel} được đánh dấu theo ngày đã nhập.` : 'Chưa ghi nhận chi phí trong kỳ.'}
-          {' '}Doanh thu được ghi nhận đến thời điểm hiện tại.
-        </p>}
-        <RevenueChart data={data?.revenueChartData || []} loading={loading} showExpenseOverlay
-          financeMode={financeMode} expenseLabel={expenseLabel} />
+        {periodFinance.error&&<p role="alert" className="text-rose-300">{periodFinance.error}</p>}
+        {periodFinance.loading&&<p role="status">Đang tải kết quả theo kỳ…</p>}
+        {monthlyBreakdown.length>0&&<GroupedFinanceChart months={monthlyBreakdown} source={report.source}
+          label="Biểu đồ doanh thu, chi phí và lợi nhuận trong kỳ"/>}
       </div>
 
       {/* 3. CƠ CẤU CHI PHÍ THỰC TẾ & CƠ CẤU DOANH THU */}
@@ -475,12 +463,12 @@ const RevenueTab = ({
               <p className="text-xs text-slate-400">{expenseLabel} theo danh mục trong kỳ</p>
             </div>
             <span className="text-xs font-semibold text-rose-400">
-              {metrics.hasExpenseData ? keepCurrencyUnit(metrics.expensesFormatted) : 'Chưa ghi nhận'}
+              {currency(periodSummary?.cost??periodSummary?.fixed)}
             </span>
           </div>
 
           <div className="space-y-3">
-            {metrics.hasExpenseData && expensesByCategory.map((cat) => (
+            {expensesByCategory.map((cat) => (
               <div key={cat.type} className="space-y-1">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-slate-300">
@@ -499,7 +487,7 @@ const RevenueTab = ({
           </div>
 
           <div className="pt-2 border-t border-[var(--border-default)]/80 text-[11px] text-slate-400 leading-relaxed">
-            💡 <strong>Quy tắc phân bổ minh bạch:</strong> Chi phí gắn trực tiếp với phim (Bản quyền phim, Chia sẻ doanh thu, Marketing phim) được tính trực tiếp cho phim đó. Chi phí vận hành chung (Điện nước, Nhân sự, Bảo trì, Vệ sinh) được phân bổ theo tỷ lệ số suất chiếu thực tế của từng bộ phim, không bao giờ tính trùng hai lần.
+            {planned?'Bản quyền theo kỳ khai thác. Vận hành và khấu hao phân bổ theo phút sử dụng phòng. Chi phí chung chưa phân bổ và dự phòng được theo dõi riêng.':'Chi phí thực tế lấy từ chứng từ đã ghi nhận trong kỳ.'}
           </div>
         </div>
 
@@ -659,111 +647,8 @@ const RevenueTab = ({
 
         {/* BẢNG 1: BẢNG DOANH THU - CHI PHÍ - LỢI NHUẬN - BIÊN LN - ROI TỪNG BỘ PHIM (MỤC VII.4) */}
         {tableMode === 'movies' && (
-          <label className="flex flex-wrap items-center gap-2 text-sm">
-            Cơ sở chi phí từng phim
-            <select value={movieBasis} onChange={event=>{setMovieBasis(event.target.value);setCurrentPage(1);}}
-              className="rounded-lg border border-slate-700 bg-[var(--bg-surface)] px-3 py-2 text-sm text-white">
-              <option value="model">Mô hình tài chính</option>
-              <option value="ledger">Sổ chi phí trong kỳ</option>
-            </select>
-          </label>
-        )}
-        {tableMode === 'movies' && movieBasis === 'model' && financeMode && (
-          <FilmBusinessReport filters={filters} revision={refreshRevision} financeMode={financeMode}
-            searchTerm={searchTerm} />
-        )}
-        {tableMode === 'movies' && movieBasis === 'model' && !financeMode && (
-          <p role="status" className="text-sm text-slate-400">Đang xác định nguồn doanh thu…</p>
-        )}
-        {tableMode === 'movies' && movieBasis === 'ledger' && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-slate-300">
-              <thead className="bg-[var(--bg-surface)]/80 text-slate-400 font-bold uppercase text-[10px] tracking-wider border-b border-slate-700">
-                <tr>
-                  <th className="py-3 px-3 min-w-[200px]">Bộ phim</th>
-                  <th className="py-3 px-2 text-center">Suất chiếu</th>
-                  <th className="py-3 px-2 text-center">Vé bán</th>
-                  <th className="py-3 px-3 text-right">Doanh thu vé</th>
-                  <th className="py-3 px-3 text-right text-amber-300">Bắp nước</th>
-                  <th className="py-3 px-3 text-right font-bold text-white">Doanh thu thuần</th>
-                  <th className="py-3 px-3 text-right text-rose-300">Chi phí trực tiếp</th>
-                  <th className="py-3 px-3 text-right text-amber-300">Chi phí phân bổ</th>
-                  <th className="py-3 px-3 text-right font-bold text-rose-400">Tổng chi phí</th>
-                  <th className="py-3 px-3 text-right font-black text-emerald-400">Lợi nhuận</th>
-                  <th className="py-3 px-2 text-center">Biên LN</th>
-                  <th className="py-3 px-2 text-center">ROI</th>
-                  <th className="py-3 px-3 text-center">Trạng thái</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800 font-medium">
-                {paginatedItems.length > 0 ? (
-                  paginatedItems.map((mv, idx) => (
-                    <tr key={mv.movieId || idx} className="hover:bg-[var(--bg-surface)]/40 transition-colors">
-                      <td className="py-3 px-3">
-                        <div
-                          onClick={() => onSelectMovie && onSelectMovie(mv.movieId)}
-                          className="flex items-center space-x-2.5 cursor-pointer group"
-                        >
-                          <img
-                            src={mv.poster || undefined}
-                            alt={mv.title}
-                            className="w-8 h-11 rounded-lg object-cover shrink-0 border border-slate-700 shadow"
-                            onError={(e) => {
-                              e.target.src = 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=300&auto=format&fit=crop';
-                            }}
-                          />
-                          <div className="min-w-0">
-                            <span className="font-bold text-white group-hover:text-cyan-300 block line-clamp-2">
-                              {mv.title}
-                            </span>
-                            <span className="text-[10px] text-slate-500">
-                              Tỷ trọng phân bổ: {mv.allocationSharePercent == null ? '—' : `${mv.allocationSharePercent}%`}
-                            </span>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="py-3 px-2 text-center text-slate-300">{formatNumber(mv.showtimesCount || 0)}</td>
-                      <td className="py-3 px-2 text-center font-bold text-cyan-300">{formatNumber(mv.tickets || 0)}</td>
-                      <td className="py-3 px-3 text-right text-slate-300">{formatCurrency(mv.ticketRevenue || 0)}</td>
-                      <td className="py-3 px-3 text-right text-amber-300">{formatCurrency(mv.concessionRevenue || 0)}</td>
-                      <td className="py-3 px-3 text-right font-bold text-white">{formatCurrency(mv.netRevenue || 0)}</td>
-                      <td className="py-3 px-3 text-right text-rose-300">{mv.hasExpenseData ? formatCurrency(mv.directExpenses) : '—'}</td>
-                      <td className="py-3 px-3 text-right text-amber-300">
-                        {mv.hasExpenseData ? formatCurrency(mv.allocatedOperationalCost) : '—'}
-                      </td>
-                      <td className="py-3 px-3 text-right font-bold text-rose-400">{mv.hasExpenseData ? formatCurrency(mv.totalCost) : '—'}</td>
-                      <td
-                        className={`py-3 px-3 text-right font-black ${
-                          !mv.hasExpenseData
-                            ? 'text-amber-300'
-                            : (mv.profit || 0) >= 0
-                            ? 'text-emerald-400'
-                            : 'text-rose-400'
-                        }`}
-                      >
-                        {mv.profit == null ? '—' : formatCurrency(mv.profit)}
-                      </td>
-                      <td className="py-3 px-2 text-center font-bold">
-                        {mv.profitMargin != null ? `${mv.profitMargin}%` : '—'}
-                      </td>
-                      <td className="py-3 px-2 text-center font-bold">
-                        {mv.roi != null ? `${mv.roi}%` : '—'}
-                      </td>
-                      <td className="py-3 px-3 text-center">
-                        {renderStatusBadge(mv.profitStatus, mv.statusLabel)}
-                      </td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan="13" className="py-12 text-center text-slate-500">
-                      Chưa có dữ liệu phim trong kỳ đã chọn
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
+          <FilmBusinessReport filters={filters} report={periodFinance} searchTerm={searchTerm}
+            onMonth={onFinanceMonth} onRefresh={onFinanceRefresh} />
         )}
 
         {/* BẢNG 2: QUẢN LÝ DANH MỤC CHI PHÍ THỰC TẾ (EXPENSE CRUD - MỤC VIII) */}
@@ -869,48 +754,49 @@ const RevenueTab = ({
                   <th className="py-3 px-3 text-center">Số vé bán</th>
                   <th className="py-3 px-3 text-center">Suất chiếu</th>
                   <th className="py-3 px-4 text-right">Doanh thu thuần</th>
-                  <th className="py-3 px-4 text-right text-rose-300">Tổng chi phí</th>
-                  <th className="py-3 px-4 text-right font-black text-emerald-400">Lợi nhuận tạm tính</th>
+                  <th className="py-3 px-4 text-right text-rose-300">Chi phí lũy kế</th>
+                  <th className="py-3 px-4 text-right font-black text-emerald-400">Lợi nhuận lũy kế</th>
                   <th className="py-3 px-3 text-center">Biên LN</th>
                   <th className="py-3 px-3 text-center">Trạng thái</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800 font-medium">
                 {paginatedItems.length > 0 ? (
-                  paginatedItems.map((m, idx) => (
-                    <tr key={idx} className="hover:bg-[var(--bg-surface)]/40 transition-colors">
-                      <td className="py-3.5 px-4 font-mono font-bold text-white">{m.monthLabel}</td>
+                  paginatedItems.map(m => {
+                    const values=m.status==='FUTURE'?null:financeBasis(m,report.source);
+                    return <tr key={m.month} className="hover:bg-[var(--bg-surface)]/40 transition-colors">
+                      <td className="py-3.5 px-4 font-mono font-bold text-white">{m.month}</td>
                       <td className="py-3.5 px-3 text-center font-bold text-slate-200">
-                        {formatNumber(m.ticketsSold)}
+                        {values?formatNumber(m.tickets[report.source]):'—'}
                       </td>
                       <td className="py-3.5 px-3 text-center text-slate-400">
-                        {formatNumber(m.showtimesCount)}
+                        {formatNumber(m.showtimes)}
                       </td>
                       <td className="py-3.5 px-4 text-right font-bold text-slate-200">
-                        {m.formattedRevenue}
+                        {currency(values?.revenue)}
                       </td>
                       <td className="py-3.5 px-4 text-right text-rose-400 font-semibold">
-                        {m.hasExpenseData ? m.formattedExpenses : '—'}
+                        {currency(values?.cost)}
                       </td>
                       <td
                         className={`py-3.5 px-4 text-right font-black ${
-                          !m.hasExpenseData
+                          values?.profit==null
                             ? 'text-amber-300'
-                            : (m.profit || 0) >= 0
+                            : values.profit >= 0
                             ? 'text-emerald-400'
                             : 'text-rose-400'
                         }`}
                       >
-                        {m.formattedProfit}
+                        {currency(values?.profit)}
                       </td>
                       <td className="py-3.5 px-3 text-center font-bold text-slate-300">
-                        {m.profitMargin != null ? `${m.profitMargin}%` : '—'}
+                        {percent(values?.margin)}
                       </td>
                       <td className="py-3.5 px-3 text-center">
-                        {renderStatusBadge(m.profitStatus, m.statusLabel)}
+                        {m.status==='FUTURE'?monthState(m):renderStatusBadge(values?.profit==null?'UNKNOWN':values.profit>0?'PROFIT':values.profit<0?'LOSS':'BREAKEVEN')}
                       </td>
-                    </tr>
-                  ))
+                    </tr>;
+                  })
                 ) : (
                   <tr>
                     <td colSpan="8" className="py-12 text-center text-slate-500">
@@ -935,8 +821,8 @@ const RevenueTab = ({
                   <th className="py-3 px-4 text-right">Doanh thu vé</th>
                   <th className="py-3 px-4 text-right text-amber-400">Bắp nước</th>
                   <th className="py-3 px-4 text-right font-bold text-slate-200">Doanh thu thuần</th>
-                  <th className="py-3 px-4 text-right text-rose-400">Chi phí</th>
-                  <th className="py-3 px-4 text-right font-black text-emerald-400">Lợi nhuận tạm tính</th>
+                  <th className="py-3 px-4 text-right text-rose-400">Chi phí trong sổ</th>
+                  <th className="py-3 px-4 text-right font-black text-emerald-400">Chênh lệch tiền đơn và sổ chi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800 font-medium">
@@ -972,7 +858,7 @@ const RevenueTab = ({
         )}
 
         {/* Phân trang */}
-        {totalPages > 1 && (tableMode !== 'movies' || movieBasis === 'ledger') && (
+        {totalPages > 1 && tableMode !== 'movies' && (
           <div className="flex items-center justify-between pt-3 border-t border-[var(--border-default)] text-xs text-slate-400">
             <span>
               Trang {currentPage} / {totalPages} (Tổng {currentItems.length} bản ghi)

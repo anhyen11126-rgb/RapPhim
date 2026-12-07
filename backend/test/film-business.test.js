@@ -4,7 +4,8 @@ import mongoose from 'mongoose';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { calculateBusinessPlan, getFilmBusinessReport, getFilmBusinessYearReport } from '../src/services/filmBusinessService.js';
 import { getFilmBusinessRevision, saveFilmBusinessRevision } from '../src/services/filmBusinessConfigService.js';
-import { readMovieLicenses, writeMovieLicense } from '../src/controllers/filmBusinessController.js';
+import { exportFilmBusiness, readFilmBusinessYear, readMovieLicenses, writeMovieLicense } from '../src/controllers/filmBusinessController.js';
+import ExcelJS from 'exceljs';
 
 const assumptions = {
   ticketPrice: 150000, comboPrice: 100000, comboRate: 0.5,
@@ -154,10 +155,58 @@ test('report reconciles idle and booked cost without mixing payment sources or r
     reconciled.rows.filter(row=>row.month==='2020-01').reduce((sum,row)=>sum+row.operatingResult.SIMULATED.totalCost,0)+january.model.SIMULATED.common);
   assert(february.model.SIMULATED.profit<0);
   assert.equal(reconciled.summary.model.SIMULATED.profit,january.model.SIMULATED.profit+february.model.SIMULATED.profit);
+  const dayReport=await getFilmBusinessYearReport({year:2020,model:yearModel,filters:day('2020-01-01'),respectPeriod:true});
+  assert.deepEqual(dayReport.period,{start:'2020-01-01',end:'2020-01-01'});
+  assert.equal(dayReport.summary.model.SIMULATED.revenue,240000);
+  assert(Math.abs(dayReport.summary.model.SIMULATED.license-100000/31)<1e-8);
+  assert(dayReport.summary.model.SIMULATED.cost<january.model.SIMULATED.cost);
+  assert(dayReport.rows.every(row=>row.month==='2020-01'));
+  const filmDay=await getFilmBusinessYearReport({year:2020,model:yearModel,filters:{...day('2020-01-01'),movieId:String(movieId)},respectPeriod:true});
+  assert.equal(filmDay.rows.length,1);
+  assert.equal(filmDay.summary.model.SIMULATED.cost,filmDay.rows[0].operatingResult.SIMULATED.totalCost);
+  const priorMode=process.env.PAYMENT_MODE;
+  t.after(()=>{if(priorMode==null)delete process.env.PAYMENT_MODE;else process.env.PAYMENT_MODE=priorMode;});
+  const query={year:'2020',timeRange:'by_month',month:'1',scope:'period'};
+  process.env.PAYMENT_MODE='simulated';
+  await readFilmBusinessYear({query},response);
+  assert.equal(response.body.data.source,'SIMULATED');
+  const expected=response.body.data.summary.model.SIMULATED;
+  const excel={type(){return this;},attachment(){return this;},send(buffer){this.buffer=buffer;},status(code){this.code=code;return this;},json(body){this.body=body;}};
+  await exportFilmBusiness({query},excel);
+  assert.equal(excel.code,undefined);
+  const workbook=new ExcelJS.Workbook();
+  await workbook.xlsx.load(excel.buffer);
+  assert.equal(workbook.getWorksheet('Tổng hợp').getCell('B1').value,'SIMULATED');
+  assert.equal(workbook.getWorksheet('Tổng hợp').getCell('B4').value,expected.cost);
+  assert.equal(workbook.getWorksheet('Tổng hợp').getCell('B7').value,expected.profit);
+  process.env.PAYMENT_MODE='production';
+  await readFilmBusinessYear({query},response);
+  assert.equal(response.body.data.source,'VERIFIED');
+  assert.equal(response.body.data.summary.actual.revenue,140000);
+  assert.equal(response.body.data.summary.actual.cost,12000);
   const futureYear=await getFilmBusinessYearReport({year:2099,model});
   assert.equal(futureYear.rows.length,1);
   assert.equal(futureYear.monthly[0].status,'FUTURE');
   assert.equal(futureYear.monthly[0].model.SIMULATED.profit,null);
+
+  t.mock.timers.enable({apis:['Date'],now:new Date('2020-01-02T12:00:00+07:00')});
+  try{
+    const inProgress=await getFilmBusinessYearReport({year:2020,model:yearModel,filters:{timeRange:'by_month',year:2020,month:1},respectPeriod:true});
+    const dayOne=await getFilmBusinessYearReport({year:2020,model:yearModel,filters:day('2020-01-01'),respectPeriod:true});
+    const dayTwo=await getFilmBusinessYearReport({year:2020,model:yearModel,filters:day('2020-01-02'),respectPeriod:true});
+    const inYear=await getFilmBusinessYearReport({year:2020,model:yearModel});
+    const current=inProgress.summary.model.SIMULATED;
+    const close=(a,b)=>assert(Math.abs(a-b)<1e-7,`${a} != ${b}`);
+    close(current.fixed,220000*2/31);
+    close(current.cost,dayOne.summary.model.SIMULATED.cost+dayTwo.summary.model.SIMULATED.cost);
+    close(current.profit,dayOne.summary.model.SIMULATED.profit+dayTwo.summary.model.SIMULATED.profit);
+    close(inYear.summary.model.SIMULATED.cost,current.cost);
+    assert.equal(inProgress.monthly[0].model.SIMULATED.target,220000);
+    assert.equal(dayTwo.summary.model.SIMULATED.revenue,0);
+    assert(dayTwo.summary.model.SIMULATED.profit<0);
+    assert.equal(inYear.summary.model.SIMULATED.lossMonths,0);
+    assert.equal(inYear.monthly[1].model.SIMULATED.profit,null);
+  }finally{t.mock.timers.reset();}
 
   await insert('Booking', [{ bookingCode: 'LEGACY', showtimeId, status: 'PAID', paymentStatus: 'VERIFIED', seats: 'A3', totalAmount: 123000 }]);
   const [legacy] = (await getFilmBusinessReport({ model })).rows;

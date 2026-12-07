@@ -28,7 +28,7 @@ export const statisticsApi = {
 
   // 7. Xuất file Báo cáo CSV / Excel (Blob download)
   exportReport: async (type = 'revenue', params = {}) => {
-    const res = await api.get('/admin/statistics/export', {
+    const res = await api.get(type==='revenue'?'/admin/statistics/film-business/export':'/admin/statistics/export', {
       params: withSystemFinance({ ...params, type }),
       responseType: 'blob',
     });

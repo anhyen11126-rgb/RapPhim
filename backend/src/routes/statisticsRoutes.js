@@ -1,5 +1,5 @@
 import express from 'express';
-import { previewFilmBusiness, readFilmBusinessConfig, readFilmBusinessYear, writeFilmBusinessConfig } from '../controllers/filmBusinessController.js';
+import { exportFilmBusiness, previewFilmBusiness, readFilmBusinessConfig, readFilmBusinessYear, writeFilmBusinessConfig } from '../controllers/filmBusinessController.js';
 import {
   getFilterMovies,
   getOverview,
@@ -27,6 +27,7 @@ router.get('/overview', authenticateAdmin, getOverview);
 router.post('/film-business/preview', authenticateAdmin, previewFilmBusiness);
 router.get('/film-business/config', authenticateAdmin, readFilmBusinessConfig);
 router.get('/film-business/year', authenticateAdmin, readFilmBusinessYear);
+router.get('/film-business/export', authenticateAdmin, exportFilmBusiness);
 router.put('/film-business/config', authenticateAdmin, writeFilmBusinessConfig);
 router.get('/revenue', authenticateAdmin, getRevenue);
 router.get('/movies', authenticateAdmin, getMovies);

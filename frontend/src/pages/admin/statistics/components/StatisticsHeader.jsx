@@ -108,7 +108,7 @@ const StatisticsHeader = ({
                 className="w-full text-left px-3.5 py-2.5 hover:bg-[var(--bg-surface)] text-slate-200 flex items-center justify-between cursor-pointer"
               >
                 <span>Báo cáo Doanh thu, Chi phí & Lợi nhuận</span>
-                <span className="text-[10px] text-emerald-400 font-semibold">CSV</span>
+                <span className="text-[10px] text-emerald-400 font-semibold">XLSX</span>
               </button>
               <button
                 type="button"
