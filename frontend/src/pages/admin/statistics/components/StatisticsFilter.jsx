@@ -10,13 +10,14 @@ const ROOM_TYPES = ['IMAX Laser', 'Dolby Atmos', 'Gold Class'];
 
 const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], catalogRooms = [], catalogError }) => {
   const [picker, setPicker] = useState(null);
+  const [pendingMode, setPendingMode] = useState(null);
   const toolbarRef = useRef(null);
   const triggerRef = useRef(null);
   const pickerId = useId();
   const selectedYear = Number(filters.year);
   const roomTypes = [...new Set([...ROOM_TYPES, ...rooms.map(room => room.roomType)])];
   const appliedMode = filters.timeRange === 'custom' ? 'day' : filters.timeRange;
-  const visibleMode = picker || appliedMode;
+  const visibleMode = pendingMode || appliedMode;
   const formatDay = (date) => date?.split('-').reverse().join('/');
   const periodLabel = {
     by_month: `Tháng ${filters.month}/${selectedYear}`,
@@ -44,6 +45,7 @@ const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], catalogR
 
   const apply = (selection) => {
     onChange({ ...filters, ...selection, page: 1 });
+    setPendingMode(null);
     setPicker(null);
     triggerRef.current?.focus();
   };
@@ -62,7 +64,7 @@ const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], catalogR
         <label className="statistics-filter-field">
           <span>Kỳ báo cáo</span>
           <select aria-label="Kỳ báo cáo" value={visibleMode}
-            onChange={event => setPicker(event.target.value)} className="statistics-filter-control">
+            onChange={event => { setPendingMode(event.target.value); setPicker(null); }} className="statistics-filter-control">
             {timeOptions.map(opt => (
               <option key={opt.value} value={opt.value} className="bg-[var(--bg-secondary)] text-white">{opt.label}</option>
             ))}
@@ -70,16 +72,21 @@ const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], catalogR
         </label>
         <div className="statistics-filter-field">
           <span>Thời gian</span>
-          {periodLabel ? (
-            <button ref={triggerRef} type="button" className="statistics-filter-control"
-              aria-label={`Thời gian: ${periodLabel}`} aria-expanded={Boolean(picker)} aria-controls={picker ? pickerId : undefined}
-              onClick={() => setPicker(picker ? null : appliedMode)}>
-              <span>{periodLabel}</span>
-              <CalendarDays aria-hidden="true" className="h-4 w-4 shrink-0 text-cyan-300" />
-            </button>
-          ) : (
-            <span className="statistics-filter-control">{timeOptions.find(option => option.value === appliedMode)?.label}</span>
-          )}
+          <div className="relative min-w-0">
+            {periodLabel ? (
+              <button ref={triggerRef} type="button" className="statistics-filter-control"
+                aria-label={`Thời gian: ${periodLabel}`} aria-expanded={Boolean(picker)} aria-controls={picker ? pickerId : undefined}
+                onClick={() => setPicker(picker ? null : visibleMode)}>
+                <span>{periodLabel}</span>
+                <CalendarDays aria-hidden="true" className="h-4 w-4 shrink-0 text-cyan-300" />
+              </button>
+            ) : (
+              <span className="statistics-filter-control">{timeOptions.find(option => option.value === appliedMode)?.label}</span>
+            )}
+            {picker && (
+              <StatisticsCalendar key={picker} id={pickerId} mode={picker} filters={filters} onSelect={selectCalendar} />
+            )}
+          </div>
         </div>
         <StatisticsMoviePicker movies={movies} rooms={catalogRooms} value={filters.movieId}
           onOpen={() => setPicker(null)}
@@ -114,9 +121,6 @@ const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], catalogR
       </div>
 
       {catalogError && <p role="status" className="text-xs text-amber-300">{catalogError}</p>}
-      {picker && (
-        <StatisticsCalendar key={picker} id={pickerId} mode={picker} filters={filters} onSelect={selectCalendar} />
-      )}
     </div>
   );
 };
