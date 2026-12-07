@@ -11,6 +11,7 @@ import {
 import express from 'express';
 import { getBatchScheduleJob } from '../services/batchScheduleJobs.js';
 import { getMovies } from '../controllers/movieController.js';
+import { readMovieLicenses, writeMovieLicense } from '../controllers/filmBusinessController.js';
 import { getMovieMetadata, searchMovieMetadata } from '../controllers/movieMetadataController.js';
 import { syncCinemaBanners } from '../controllers/cinemaController.js';
 import {
@@ -86,6 +87,8 @@ router.get('/movies', authenticateAdmin, (req, res) => {
   return getMovies(req, res);
 });
 router.post('/movies', authenticateAdmin, createMovie);
+router.get('/movies/:id/licenses', authenticateAdmin, readMovieLicenses);
+router.put('/movies/:id/licenses', authenticateAdmin, writeMovieLicense);
 router.post('/movies/:id/release-months', authenticateAdmin, changeMovieReleaseMonth);
 router.get('/movie-release-coverage', authenticateAdmin, getReleaseCoverage);
 router.get('/movie-metadata', authenticateAdmin, searchMovieMetadata);

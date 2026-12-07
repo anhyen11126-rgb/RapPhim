@@ -3,6 +3,7 @@ import AdminSectionTabs from '../../components/admin/AdminSectionTabs';
 import SidebarAdmin from '../../components/admin/SidebarAdmin';
 import TopbarAdmin from '../../components/admin/TopbarAdmin';
 import MovieModal from '../../components/admin/MovieModal';
+import MovieLicenseDialog from '../../components/admin/MovieLicenseDialog';
 import MovieDetailDrawer from './statistics/drawers/MovieDetailDrawer';
 import api from '../../services/api';
 import { releaseMonths } from '../../utils/cinemaCalendar';
@@ -18,6 +19,7 @@ const MovieManagePage = ({ archiveOnly = false }) => {
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingMovie, setEditingMovie] = useState(null);
+  const [licenseMovie, setLicenseMovie] = useState(null);
   const [selectedMovieForShowtime, setSelectedMovieForShowtime] = useState(null);
 
   const [showtimeFormData, setShowtimeFormData] = useState({
@@ -330,6 +332,10 @@ const MovieManagePage = ({ archiveOnly = false }) => {
                           </span>
                         </td>
                         <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
+                          <button type="button" onClick={()=>setLicenseMovie(m)}
+                            className="rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs text-cyan-300 hover:bg-slate-700">
+                            Bản quyền
+                          </button>
                           {!archiveOnly && <button
                             type="button"
                             onClick={() => handleOpenEditModal(m)}
@@ -393,6 +399,7 @@ const MovieManagePage = ({ archiveOnly = false }) => {
         initialData={editingMovie}
       />
       {historyMovieId && <MovieDetailDrawer movieId={historyMovieId} onClose={() => setHistoryMovieId(null)} />}
+      {licenseMovie&&<MovieLicenseDialog movie={licenseMovie} onClose={()=>setLicenseMovie(null)}/>}
 
       {/* Modal Xếp Lịch Chiếu Phim Nhanh */}
       {selectedMovieForShowtime && (

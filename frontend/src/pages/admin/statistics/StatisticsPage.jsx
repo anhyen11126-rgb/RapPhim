@@ -6,6 +6,7 @@ import StatisticsHeader from './components/StatisticsHeader';
 import StatisticsFilter from './components/StatisticsFilter';
 import ShowtimePicker from './components/ShowtimePicker';
 import OverviewTab from './tabs/OverviewTab';
+import AnnualFinanceOverview from './tabs/AnnualFinanceOverview';
 import RevenueTab from './tabs/RevenueTab';
 import MoviesTab from './tabs/MoviesTab';
 import ShowtimesTab from './tabs/ShowtimesTab';
@@ -305,6 +306,7 @@ const StatisticsPage = () => {
   const visibleLoading = !catalogReady ? !catalogError : loading || !currentRequest;
   const visibleError = !catalogReady ? catalogError : currentRequest ? loadError : '';
   const currentSortValue = `${filters.sortBy || 'ticketsSold'}:${filters.sortOrder || 'desc'}`;
+  const setFinanceYear = year => setFilters(current=>({...current,year,timeRange:'this_year',page:1}));
 
   return (
     <div className="flex overflow-x-clip bg-[var(--bg-main)] min-h-screen text-slate-200 font-sans">
@@ -407,6 +409,10 @@ const StatisticsPage = () => {
           {/* 4. Nội dung chi tiết của Tab đang chọn */}
           <div className="min-w-0 transition-all duration-300">
             {activeTab === 'overview' && (
+              <div className="mb-6"><AnnualFinanceOverview filters={filters} revision={catalogRevision}
+                onYear={setFinanceYear} financeMode={financeMode}/></div>
+            )}
+            {activeTab === 'overview' && (
               <OverviewTab
                 data={currentRequest ? overviewData : null}
                 loading={visibleLoading}
@@ -427,6 +433,7 @@ const StatisticsPage = () => {
                 error={visibleError}
                 onRetry={refreshReports}
                 filters={filters}
+                onFinanceYear={setFinanceYear}
                 financeMode={financeMode}
                 moviesList={moviesList}
                 roomsList={roomsList}

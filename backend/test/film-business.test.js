@@ -2,8 +2,9 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import mongoose from 'mongoose';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
-import { calculateBusinessPlan, getFilmBusinessReport } from '../src/services/filmBusinessService.js';
+import { calculateBusinessPlan, getFilmBusinessReport, getFilmBusinessYearReport } from '../src/services/filmBusinessService.js';
 import { getFilmBusinessRevision, saveFilmBusinessRevision } from '../src/services/filmBusinessConfigService.js';
+import { readMovieLicenses, writeMovieLicense } from '../src/controllers/filmBusinessController.js';
 
 const assumptions = {
   ticketPrice: 150000, comboPrice: 100000, comboRate: 0.5,
@@ -120,6 +121,44 @@ test('report reconciles idle and booked cost without mixing payment sources or r
   assert.equal((await getFilmBusinessRevision())._id, 2);
   assert.equal((await getFilmBusinessRevision(1)).model.version, 'test');
   assert.equal(String((await getFilmBusinessRevision(1)).updatedBy), String(adminId));
+
+  const newFilm=id();
+  await insert('Movie',[{_id:newFilm,title:'New film',releaseMonths:['2020-01','2020-02','2099-01']}]);
+  await db.collection(mongoose.model('Movie').collection.name).updateOne({_id:movieId},{$set:{releaseMonths:['2020-01','2020-02']}});
+  const response={json(body){this.body=body;return this;},status(code){this.code=code;return this;}};
+  const req={params:{id:String(newFilm)},admin:{id:String(adminId)},body:{month:'2020-01',amount:5000}};
+  await writeMovieLicense(req,response);
+  assert.equal(response.code,undefined);
+  await readMovieLicenses(req,response);
+  assert.equal(response.body.data[0].amount,5000);
+  await writeMovieLicense({...req,params:{id:String(movieId)},body:{month:'2020-01',amount:95000}},response);
+  assert.equal(response.code,undefined);
+  await insert('Expense',[{cinemaId,date:new Date('2020-01-02'),amount:4000,costCode:'SHARED'}]);
+  const yearModel={...operatingPlan,reserves:[...model.reserves,{month:'2020-02',amount:0}],
+    films:[...model.films,{movieId:String(movieId),month:'2020-02',license:10000}],
+    roomMonths:[...model.roomMonths,{...model.roomMonths[0],month:'2020-02'}]};
+  const year=await getFilmBusinessYearReport({year:2020,model:yearModel});
+  assert.equal(year.monthly.length,12);
+  assert.deepEqual(year.rows.filter(row=>row.movieId===String(movieId)).map(row=>row.month),['2020-01','2020-02']);
+  assert.deepEqual(year.rows.filter(row=>row.movieId===String(movieId)).map(row=>row.license),[95000,10000]);
+  assert.deepEqual(year.rows.filter(row=>row.movieId===String(newFilm)).map(row=>row.license),[5000,null]);
+  assert.equal(year.monthly[0].actual.cost,12000);
+  assert.equal(year.monthly[0].actual.common,4000);
+  assert.equal(year.summary.actual.revenue,140000);
+  assert.equal(year.summary.actual.incompleteMonths,1);
+  assert.equal(year.summary.actual.common,4000);
+  const reconciled=await getFilmBusinessYearReport({year:2020,model:{...yearModel,films:[...yearModel.films,
+    {movieId:String(newFilm),month:'2020-02',license:0}]}});
+  const [january, february]=reconciled.monthly;
+  assert.equal(january.model.SIMULATED.cost,
+    reconciled.rows.filter(row=>row.month==='2020-01').reduce((sum,row)=>sum+row.operatingResult.SIMULATED.totalCost,0)+january.model.SIMULATED.common);
+  assert(february.model.SIMULATED.profit<0);
+  assert.equal(reconciled.summary.model.SIMULATED.profit,january.model.SIMULATED.profit+february.model.SIMULATED.profit);
+  const futureYear=await getFilmBusinessYearReport({year:2099,model});
+  assert.equal(futureYear.rows.length,1);
+  assert.equal(futureYear.monthly[0].status,'FUTURE');
+  assert.equal(futureYear.monthly[0].model.SIMULATED.profit,null);
+
   await insert('Booking', [{ bookingCode: 'LEGACY', showtimeId, status: 'PAID', paymentStatus: 'VERIFIED', seats: 'A3', totalAmount: 123000 }]);
   const [legacy] = (await getFilmBusinessReport({ model })).rows;
   assert.equal(legacy.revenue.VERIFIED.completed, 263000);
