@@ -19,6 +19,15 @@
 - Kiểm thử phiên bản ứng viên trong môi trường cô lập theo phạm vi thay đổi. Chỉ cập nhật bản chính khi đúng phiên bản đã PASS và người dùng đã phê duyệt. Nếu có mục bắt buộc FAIL, chưa kiểm thử hoặc chưa nghiệm thu thì dừng cập nhật. Nếu phiên bản thay đổi sau nghiệm thu, kiểm thử và xin phê duyệt lại.
 - Trả bảng nghiệm thu hai phía, Admin và khách hàng. Ghi kết quả thực tế và các mục chưa kiểm thử. Báo cáo sai lệch ngoài phạm vi và giữ nguyên các phần đó.
 
+## Tự chủ và xác nhận
+
+- Áp dụng cho mọi công việc. Mặc định sửa trực tiếp trên source chính và commit cục bộ trong phạm vi đã duyệt. Tự đọc source, kiểm tra Git, xử lý lỗi, chạy test và build theo phạm vi. Không tạo candidate riêng cho mỗi yêu cầu. Nếu cần kiểm thử dữ liệu hoặc preview, dùng sandbox cô lập.
+- Gộp lệnh và các lượt xin quyền liên quan khi công cụ hỗ trợ, tái sử dụng quyền đã cấp. Dùng lại kết quả audit và test còn hiệu lực. Chỉ kiểm tra lại khi có thay đổi hoặc cần xác minh kết quả.
+- Chỉ xin phê duyệt nghiệp vụ bổ sung khi push GitHub, ghi DB chính hoặc thay đổi nghiệp vụ ngoài phạm vi đã duyệt. Các quy tắc bảo vệ dữ liệu, ENV và main vẫn áp dụng. Dừng và báo nếu xung đột không thể giải quyết an toàn.
+- Khi người dùng đã duyệt đúng SHA và yêu cầu cập nhật main, tự hoàn thành kiểm tra, tích hợp, push, xác minh CI và dọn candidate an toàn sau khi thành công theo phạm vi được duyệt. Nếu SHA thay đổi sau nghiệm thu, kiểm thử phần bị ảnh hưởng và trình SHA mới để duyệt.
+- Tuân thủ cơ chế bảo mật và quyền thực thi của công cụ. Xin quyền kỹ thuật khi công cụ yêu cầu, giới hạn theo thao tác cần thiết. Không bypass sandbox hoặc cấp quyền PowerShell toàn bộ.
+- Báo cáo ngắn gọn SHA, PASS/FAIL, phần chưa kiểm thử và link preview auto-login nếu có.
+
 ## Push main an toàn
 
 - Sau khi clone, dùng Node.js 24 và cài hook chung một lần bằng `git config --local core.hooksPath .githooks`.

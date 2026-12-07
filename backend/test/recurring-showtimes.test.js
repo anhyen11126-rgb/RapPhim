@@ -210,7 +210,8 @@ test('01. Tạo 1 suất lẻ qua POST /api/admin/showtimes vẫn hoạt động
 });
 
 // 2. Lặp lịch cả tuần (7 ngày × 2 khung giờ = 14 suất)
-test('02. Lặp lịch cả tuần (7 ngày × 2 khung giờ = 14 suất) tạo đủ 14 suất chiếu', async () => {
+test('02. Lặp lịch cả tuần (7 ngày × 2 khung giờ = 14 suất) tạo đủ 14 suất chiếu', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+07:00') });
   // 2026-12-07 (Mon) -> 2026-12-13 (Sun) = 7 days
   const res = await apiReq('/api/admin/showtimes/recurring/commit', {
     account: admin,
@@ -572,7 +573,8 @@ test('15. Lặp lịch cho phim ENDED bị từ chối HTTP 400', async () => {
 });
 
 // 16. Preview không ghi dữ liệu vào DB
-test('16. Preview là 100% READ-ONLY: không tạo Showtime, ShowtimeSeat hoặc TicketPricingConfig trong DB', async () => {
+test('16. Preview là 100% READ-ONLY: không tạo Showtime, ShowtimeSeat hoặc TicketPricingConfig trong DB', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+07:00') });
   await TicketPricingConfig.deleteMany({});
   const beforeShowtimes = await Showtime.countDocuments({});
   const beforeSeats = await ShowtimeSeat.countDocuments({});
