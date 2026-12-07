@@ -143,8 +143,25 @@ const sumRevenue=(target,source)=>{
 
 const DAY_MS=86400000;
 
+function recoveryEstimate(fixed,assumptions,revenue,variable,films){
+  if(fixed==null||!assumptions)return null;
+  const combo=assumptions.comboPrice*assumptions.comboRate;
+  const gross=assumptions.ticketPrice+combo;
+  const {contribution}=calculateBusinessPlan(fixed,0,assumptions);
+  const rate=contribution/gross;
+  if(!Number.isFinite(rate)||rate<=0)return null;
+  const threshold=fixed/rate;
+  const collected=variable==null?null:revenue-variable;
+  const remainingRevenue=collected==null?null:Math.max(0,fixed-collected)/rate;
+  const capacity=films.reduce((sum,row)=>sum+row.futureCapacity+row.plannedCapacity,0);
+  const projectedRevenue=capacity>0?films.reduce((sum,row)=>sum+row.revenue.SIMULATED.advance
+    +Math.max(0,(row.futureCapacity+row.plannedCapacity)*assumptions.forecastFill-row.futureSold)*gross,0):null;
+  return {threshold,estimatedVariable:threshold-fixed,remainingRevenue,projectedRevenue,contributionRate:rate,
+    progress:collected==null||fixed<=0?null:Math.max(0,collected/fixed)};
+}
+
 function annualResult({annual,now,rows,model,expenses,plannedExpenses,knownMonths,idleByMonth,wholeRoom,scoped,filters,from,to,
-  durationShare,accruedShare,roomTargets}) {
+  durationShare,accruedShare,roomTargets,details}) {
   const current=day(now).slice(0,7);
   const selectExpenses=items=>Map.groupBy(items.filter(item=>scoped(item.movieId,filters.movieId)
     &&scoped(item.roomId,filters.roomId)
@@ -189,6 +206,8 @@ function annualResult({annual,now,rows,model,expenses,plannedExpenses,knownMonth
         variable:cost==null?null:cost-fixed,target};
     };
     const actualRevenue=films.reduce((sum,row)=>sum+row.revenue.VERIFIED.completed,0);
+    const simulated=aggregateModel('SIMULATED');
+    const assumptions=annual.monthAssumptions[month]??model.assumptions;
     return {month,status,filmCount:films.length,showtimes:total(films,'slots'),
       tickets:Object.fromEntries(sources.map(source=>[source,films.reduce((sum,row)=>sum+row.revenue[source].tickets,0)])),
       hasData:durationShare(month)>0&&Boolean(films.length||actualItems.length||plannedItems.length||knownMonths.has(month)),
@@ -196,7 +215,8 @@ function annualResult({annual,now,rows,model,expenses,plannedExpenses,knownMonth
       actual:metrics(actualRevenue,totals(actualItems),
         actualItems.length?total(actualItems.filter(item=>!attached.has(String(item.movieId))),'amount'):null,status),
       plannedLedger:totals(plannedItems),
-      model:{SIMULATED:aggregateModel('SIMULATED'),VERIFIED:aggregateModel('VERIFIED')}};
+      recovery:recoveryEstimate(simulated.target,assumptions,simulated.revenue,simulated.variable,films),
+      model:{SIMULATED:simulated,VERIFIED:aggregateModel('VERIFIED')}};
   });
   const summarize=selector=>{
     const elapsed=monthly.filter(item=>item.hasData&&item.status!=='FUTURE').map(selector);
@@ -212,8 +232,38 @@ function annualResult({annual,now,rows,model,expenses,plannedExpenses,knownMonth
       profitMonths:closed.filter(item=>item.profit>0).length,lossMonths:closed.filter(item=>item.profit<0).length,
       breakEvenMonths:closed.filter(item=>item.profit===0).length,incompleteMonths:elapsed.length-measured.length};
   };
+  const daily=[];
+  if(annual.period&&to-from<=31*DAY_MS){
+    const slotsByDay=Map.groupBy(details,slot=>slot.date);
+    const slotsByMonth=Map.groupBy(details,slot=>slot.month);
+    const allocatedByMonth=new Map([...slotsByMonth].map(([month,slots])=>[month,total(slots,'roomCost')]));
+    const actualByDay=Map.groupBy([...actual.values()].flat(),item=>day(item.date));
+    const daysByMonth=new Map(monthly.map(item=>[item.month,item]));
+    for(let at=from;at<to;at+=DAY_MS){
+      const date=day(new Date(at)),month=date.slice(0,7),monthRow=daysByMonth.get(month);
+      const slots=slotsByDay.get(date)??[], ledger=actualByDay.get(date)??[];
+      const status=date>day(now)?'FUTURE':date===day(now)?'CURRENT':'CLOSED';
+      const assumptions=annual.monthAssumptions[month]??model.assumptions;
+      const modelForDay=source=>{
+        const monthFinance=monthRow.model[source];
+        const share=accruedShare(month);
+        const revenue=slots.reduce((sum,item)=>sum+item.revenue[source].completed,0);
+        if(status==='FUTURE'||monthFinance.fixed==null||!share||!assumptions)return metrics(revenue,null,null,status);
+        const elapsedDays=share*(nextMonth(month)-monthsStart(month))/DAY_MS;
+        const allocated=total(slots,'roomCost');
+        const fixed=allocated+(monthFinance.fixed-(allocatedByMonth.get(month)??0))/elapsedDays;
+        const variable=slots.some(slot=>slot.revenue[source].completedMissingComboCost)?null:slots.reduce((sum,slot)=>
+          sum+slot.revenue[source].completedComboRevenue*assumptions.comboCostRate
+          +slot.revenue[source].completedFeeBase*assumptions.paymentRate,0);
+        return metrics(revenue,variable==null?null:fixed+variable,null,status);
+      };
+      daily.push({date,month,dateLabel:date.slice(8)+'/'+date.slice(5,7),status,hasData:monthRow.hasData,
+        actual:metrics(slots.reduce((sum,item)=>sum+item.revenue.VERIFIED.completed,0),totals(ledger),null,status),
+        model:{SIMULATED:modelForDay('SIMULATED'),VERIFIED:modelForDay('VERIFIED')}});
+    }
+  }
   return {year:annual.year,asOf:day(now),period:annual.period?{start:day(new Date(from)),end:day(new Date(to-1))}:null,
-    rows:rows.sort((a,b)=>a.month.localeCompare(b.month)||a.title.localeCompare(b.title,'vi')),monthly,
+    rows:rows.sort((a,b)=>a.month.localeCompare(b.month)||a.title.localeCompare(b.title,'vi')),monthly,daily,
     summary:{actual:summarize(item=>item.actual),model:Object.fromEntries(sources.map(source=>[source,summarize(item=>item.model[source])]))}};
 }
 
@@ -439,6 +489,7 @@ async function buildReport(model,filters,annual=null) {
       const profit=totalCost==null ? null : recorded.completed-totalCost;
       return [source,{variable,totalCost,profit,margin:profit==null||recorded.completed<=0 ? null : profit/recorded.completed}];
     }));
+    if(annual)row.recovery=recoveryEstimate(row.targetFixed,assumptions,row.revenue.SIMULATED.completed,row.operatingResult.SIMULATED.variable,[row]);
     const recovery=annual?row.targetFixed:row.fixed;
     row.model=assumptions&&recovery!=null ? calculateBusinessPlan(recovery,row.capacity+row.plannedCapacity,assumptions)
       : {breakEven:null,breakEvenFill:null};
@@ -468,7 +519,7 @@ async function buildReport(model,filters,annual=null) {
     for(const row of rows) if(row.missingBreakdown)row.roomBreakdown=null;
     const roomIdsByType=rooms.filter(room=>room.roomType===filters.roomType).map(room=>String(room._id));
     return annualResult({annual,now,rows,model,expenses,plannedExpenses,knownMonths:coveredMonths,idleByMonth,wholeRoom,scoped,
-      filters:{...filters,roomIdsByType},from,to,durationShare,accruedShare,roomTargets});
+      filters:{...filters,roomIdsByType},from,to,durationShare,accruedShare,roomTargets,details});
   }
   const idle=[...idleByMonth.values()].reduce((a,b)=>a+b,0);
   const fixed=total(rows,'fixed')+idle;

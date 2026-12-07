@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import statisticsApi from '../services/statisticsApi';
 import { formatCurrency, formatNumber, formatPercent } from '../utils/statisticsFormatter';
 
-const MovieDetailDrawer = ({ movieId, filters = {}, onClose, onSelectShowtime }) => {
+const MovieDetailDrawer = ({ operationalOnly=false, movieId, filters = {}, onClose, onSelectShowtime }) => {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
 
@@ -157,6 +157,7 @@ const MovieDetailDrawer = ({ movieId, filters = {}, onClose, onSelectShowtime })
               </div>
             </div>
 
+            {!operationalOnly&&<>
             {/* 2. Dãy Chỉ số Tài chính: Doanh Thu, Chi Phí & Lợi Nhuận */}
             <div className="p-4 rounded-2xl bg-gradient-to-br from-slate-900 to-slate-800 border border-slate-700/80 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -248,6 +249,7 @@ const MovieDetailDrawer = ({ movieId, filters = {}, onClose, onSelectShowtime })
               </div>
             )}
 
+            </>}
             {data.stats.missingSeatShowtimesCount > 0 &&
               <p role="status" className="text-xs text-amber-300">{data.stats.missingSeatShowtimesCount} suất thiếu dữ liệu ghế.</p>}
             {/* 4. Danh sách từng suất chiếu của phim (MỤC VI.4: Ngày, Giờ, Phòng, Tổng ghế, Đã bán, Chưa bán, Lấp đầy, Doanh thu) */}
@@ -271,7 +273,7 @@ const MovieDetailDrawer = ({ movieId, filters = {}, onClose, onSelectShowtime })
                       <th className="py-2.5 px-2 text-center">Đã bán</th>
                       <th className="py-2.5 px-2 text-center">Còn trống</th>
                       <th className="py-2.5 px-2.5 text-center">Lấp đầy</th>
-                      <th className="py-2.5 px-3 text-right">Doanh thu</th>
+                      {!operationalOnly&&<th className="py-2.5 px-3 text-right">Doanh thu</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/70">
@@ -304,9 +306,9 @@ const MovieDetailDrawer = ({ movieId, filters = {}, onClose, onSelectShowtime })
                         <td className="py-2 px-2.5 text-center font-bold text-amber-400">
                           {st.occupancyRate || 0}%
                         </td>
-                        <td className="py-2 px-3 text-right font-bold text-emerald-400">
+                        {!operationalOnly&&<td className="py-2 px-3 text-right font-bold text-emerald-400">
                           {st.revenueFormatted || formatCurrency(st.revenue || 0)}
-                        </td>
+                        </td>}
                       </tr>
                     ))}
                   </tbody>

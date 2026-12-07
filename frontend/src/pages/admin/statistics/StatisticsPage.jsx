@@ -6,7 +6,7 @@ import StatisticsHeader from './components/StatisticsHeader';
 import StatisticsFilter from './components/StatisticsFilter';
 import ShowtimePicker from './components/ShowtimePicker';
 import OverviewTab from './tabs/OverviewTab';
-import AnnualFinanceOverview, { useAnnualFinance } from './tabs/AnnualFinanceOverview';
+import { useAnnualFinance } from './tabs/AnnualFinanceOverview';
 import RevenueTab from './tabs/RevenueTab';
 import MoviesTab from './tabs/MoviesTab';
 import ShowtimesTab from './tabs/ShowtimesTab';
@@ -89,7 +89,7 @@ const StatisticsPage = () => {
   // Dữ liệu cho các Tabs chính
   const [financeMode, setFinanceMode] = useState(null);
   const [overviewData, setOverviewData] = useState(null);
-  const [revenueData, setRevenueData] = useState(null);
+  const [, setRevenueData] = useState(null);
   const [moviesData, setMoviesData] = useState(null);
   const [showtimesData, setShowtimesData] = useState(null);
 
@@ -276,7 +276,7 @@ const StatisticsPage = () => {
       setIsExporting(true);
       const exportFilters = activeTab === 'efficiency' && ['movies', 'showtimes'].includes(exportType)
         ? efficiencyFilters : filters;
-      const res = await statisticsApi.exportReport(exportType, exportFilters);
+      const res = await statisticsApi.exportReport(exportType, {...exportFilters, operationalOnly:exportType!=='revenue'});
       const excel=exportType==='revenue';
       const blob = new Blob([res.data], { type: excel?'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'text/csv;charset=utf-8;' });
       const url = window.URL.createObjectURL(blob);
@@ -387,17 +387,12 @@ const StatisticsPage = () => {
           {/* 4. Nội dung chi tiết của Tab đang chọn */}
           <div className="min-w-0 transition-all duration-300">
             {activeTab === 'overview' && (
-              <div className="mb-6"><AnnualFinanceOverview filters={filters} revision={catalogRevision}/></div>
-            )}
-            {activeTab === 'overview' && (
               <OverviewTab
+                filters={filters}
                 data={currentRequest ? overviewData : null}
                 loading={visibleLoading}
                 error={visibleError}
                 onRetry={refreshReports}
-                onSelectMovie={(id) => setSelectedMovieId(id)}
-                onSelectShowtime={(id) => setSelectedShowtimeId(id)}
-                onOpenExpenseManager={() => setActiveTab('revenue')}
                 financeMode={financeMode}
                 periodFinance={periodFinance}
               />
@@ -406,29 +401,22 @@ const StatisticsPage = () => {
             {activeTab === 'revenue' && (
               <RevenueTab
                 key={financeMode}
-                data={currentRequest ? revenueData : null}
-                loading={visibleLoading}
-                error={visibleError}
-                onRetry={refreshReports}
                 filters={filters}
                 financeMode={financeMode}
                 periodFinance={periodFinance}
                 onFinanceRefresh={()=>setCatalogRevision(value=>value+1)}
-                onFinanceMonth={value=>setFilters(current=>value==='ALL'
-                  ? {...current,timeRange:'this_year',page:1}
-                  : {...current,timeRange:'by_month',month:Number(value.slice(5)),page:1})}
                 moviesList={moviesList}
                 roomsList={roomsList}
                 refreshRevision={catalogRevision}
                 onSelectMovie={(id) => setSelectedMovieId(id)}
-                onExpenseMutated={() => fetchTabData(true)}
+                onExpenseMutated={refreshReports}
               />
             )}
 
             {activeTab === 'efficiency' && (
               <div className="mb-4 flex flex-wrap items-end gap-2">
                 {[
-                  ['movies', 'Hiệu suất Phim & Lợi nhuận'],
+                  ['movies', 'Hiệu suất Phim'],
                   ['showtimes', 'Chi tiết Suất chiếu & Ghế'],
                 ].map(([key, label]) => (
                   <button
@@ -476,6 +464,7 @@ const StatisticsPage = () => {
 
             {activeReport === 'showtimes' && (
               <ShowtimesTab
+                operationalOnly
                 showtimesData={currentRequest ? showtimesData : null}
                 loading={visibleLoading}
                 error={visibleError}
@@ -494,6 +483,7 @@ const StatisticsPage = () => {
       {/* Slide-out Drawer: Chi tiết phim khi Admin click */}
       {selectedMovieId && (
         <MovieDetailDrawer
+          operationalOnly
           movieId={selectedMovieId}
           filters={reportFilters}
           onClose={() => setSelectedMovieId(null)}
@@ -504,6 +494,7 @@ const StatisticsPage = () => {
       {/* Slide-out Drawer: Chi tiết suất chiếu & Sơ đồ 88 ghế thực tế khi Admin click */}
       {selectedShowtimeId && (
         <ShowtimeDetailDrawer
+          operationalOnly
           showtimeId={selectedShowtimeId}
           onClose={() => setSelectedShowtimeId(null)}
         />

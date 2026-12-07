@@ -179,6 +179,15 @@ test('report reconciles idle and booked cost without mixing payment sources or r
   assert.equal(workbook.getWorksheet('Tổng hợp').getCell('B1').value,'SIMULATED');
   assert.equal(workbook.getWorksheet('Tổng hợp').getCell('B4').value,expected.cost);
   assert.equal(workbook.getWorksheet('Tổng hợp').getCell('B7').value,expected.profit);
+  const recovery=response.body.data.recovery;
+  assert(recovery.threshold>expected.target);
+  assert.equal(workbook.getWorksheet('Tổng hợp').getCell('B11').value,recovery.threshold);
+  assert.equal(workbook.getWorksheet('Tổng hợp').getCell('B12').value,recovery.estimatedVariable);
+  assert.equal(workbook.getWorksheet('Theo ngày').rowCount,32);
+  const dailyQuery={...query,...day('2020-01-01')};
+  await readFilmBusinessYear({query:dailyQuery},response);
+  assert.equal(response.body.data.monthToDate.model.SIMULATED.cost,dayReport.summary.model.SIMULATED.cost);
+  assert.equal(response.body.data.recovery.threshold,recovery.threshold);
   process.env.PAYMENT_MODE='production';
   await readFilmBusinessYear({query},response);
   assert.equal(response.body.data.source,'VERIFIED');
@@ -201,6 +210,11 @@ test('report reconciles idle and booked cost without mixing payment sources or r
     close(current.cost,dayOne.summary.model.SIMULATED.cost+dayTwo.summary.model.SIMULATED.cost);
     close(current.profit,dayOne.summary.model.SIMULATED.profit+dayTwo.summary.model.SIMULATED.profit);
     close(inYear.summary.model.SIMULATED.cost,current.cost);
+    const plotted=inProgress.daily.filter(item=>item.status!=='FUTURE').map(item=>item.model.SIMULATED);
+    for(const metric of ['revenue','cost','profit']){
+      close(plotted.reduce((sum,item)=>sum+item[metric],0),current[metric]);
+    }
+    assert.equal(inProgress.daily[2].model.SIMULATED.profit,null);
     assert.equal(inProgress.monthly[0].model.SIMULATED.target,220000);
     assert.equal(dayTwo.summary.model.SIMULATED.revenue,0);
     assert(dayTwo.summary.model.SIMULATED.profit<0);

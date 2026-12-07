@@ -4,7 +4,7 @@ import statisticsApi from '../services/statisticsApi';
 import { formatCurrency, formatNumber, formatPercent } from '../utils/statisticsFormatter';
 import { SEAT_LAYOUT_CONFIG, resolveRowAisleSplitCol } from '../../../../components/seat-booking/seatLayout';
 
-const ShowtimeDetailDrawer = ({ showtimeId, onClose, onRequestDelete }) => {
+const ShowtimeDetailDrawer = ({ operationalOnly=false, showtimeId, onClose, onRequestDelete }) => {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
 
@@ -146,12 +146,12 @@ const ShowtimeDetailDrawer = ({ showtimeId, onClose, onRequestDelete }) => {
           <div className="space-y-6">
             {/* Dãy KPI tóm tắt */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="bg-[var(--bg-surface)]/60 border border-slate-700/70 p-3 rounded-xl">
+              {!operationalOnly&&<div className="bg-[var(--bg-surface)]/60 border border-slate-700/70 p-3 rounded-xl">
                 <span className="text-[11px] text-slate-400 block">{data.financialPresentation?.revenueLabel || 'Doanh thu suất'}</span>
                 <span className="text-sm sm:text-base font-bold text-emerald-400 block mt-1">
                   {formatCurrency(data.stats.totalRevenue)}
                 </span>
-              </div>
+              </div>}
               <div className="bg-[var(--bg-surface)]/60 border border-slate-700/70 p-3 rounded-xl">
                 <span className="text-[11px] text-slate-400 block">Ghế đã đặt</span>
                 <span className="text-sm sm:text-base font-bold text-white block mt-1">

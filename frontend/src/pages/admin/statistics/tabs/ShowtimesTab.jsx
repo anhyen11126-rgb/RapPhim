@@ -3,6 +3,7 @@ import { formatCurrency, formatNumber, formatPercent } from '../utils/statistics
 
 const ShowtimesTab = ({
   showtimesData,
+  operationalOnly=false,
   loading,
   error,
   onRetry,
@@ -98,7 +99,7 @@ const ShowtimesTab = ({
         <div>
           <h3 className="text-base sm:text-lg font-bold text-white">Thống Kê Chi Tiết Suất Chiếu ({formatNumber(total)} suất)</h3>
           <p className="text-xs text-slate-400">
-            Giám sát số ghế mở bán, ghế đã bán, ghế trống và doanh thu của từng suất chiếu thực tế
+            Số ghế mở bán, ghế đã bán và ghế trống theo suất chiếu{!operationalOnly&&' cùng doanh thu'}
           </p>
         </div>
 
@@ -150,7 +151,7 @@ const ShowtimesTab = ({
               <th className="py-3 px-2.5 text-center">Ghế đã bán</th>
               <th className="py-3 px-2.5 text-center">Ghế trống</th>
               <th className="py-3 px-3 min-w-[120px]">Lấp đầy (%)</th>
-              <th className="py-3 px-3 text-right">Doanh thu</th>
+                  {!operationalOnly&&<th className="py-3 px-3 text-right">Doanh thu</th>}
               <th className="py-3 px-3 text-center">Trạng thái</th>
               <th className="py-3 px-3 text-right">Thao tác</th>
             </tr>
@@ -158,7 +159,7 @@ const ShowtimesTab = ({
           <tbody className="divide-y divide-slate-800 font-medium">
             {loading ? (
               <tr>
-                <td colSpan="11" className="py-16 text-center">
+                <td colSpan={operationalOnly?10:11} className="py-16 text-center">
                   <div className="w-8 h-8 border-2 border-cyan-400 border-t-transparent rounded-full animate-spin mx-auto mb-2"></div>
                   <span className="text-slate-400 text-xs">Đang nạp danh sách suất chiếu...</span>
                 </td>
@@ -262,11 +263,9 @@ const ShowtimesTab = ({
                       </div>
                     </td>
 
-                    {/* Doanh thu */}
-                    <td className="py-3 px-3 text-right font-bold text-emerald-400">
+                    {!operationalOnly&&(<td className="py-3 px-3 text-right font-bold text-emerald-400">
                       {formatCurrency(st.revenue)}
-                    </td>
-
+                    </td>)}
                     {/* Trạng thái */}
                     <td className="py-3 px-3 text-center">
                       {renderLifecycleBadge(st)}
@@ -291,7 +290,7 @@ const ShowtimesTab = ({
               })
             ) : (
               <tr>
-                <td colSpan="11" className="py-12 text-center text-slate-500">
+                <td colSpan={operationalOnly?10:11} className="py-12 text-center text-slate-500">
                   Không tìm thấy suất chiếu nào phù hợp với bộ lọc hiện tại.
                 </td>
               </tr>

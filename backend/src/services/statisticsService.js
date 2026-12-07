@@ -4149,20 +4149,24 @@ class StatisticsService {
     let csvContent = '\uFEFF'; // BOM UTF-8
     const movieScopeCsv = selectedMovie ? `Phim,${csvTitle(selectedMovie.title)}\n` : '';
 
+    const operationalOnly = filters.operationalOnly === 'true';
     if (type === 'overview') {
       const data = await this.getOverviewStats(filters);
       csvContent += `BÁO CÁO TỔNG HỢP HOẠT ĐỘNG KINH DOANH - D'AVENOR CINEMA\n`;
       csvContent += `Khoảng thời gian: ${label} (${formatVietnamDateKey(start)} - ${formatVietnamDateKey(end)})\n`;
       csvContent += `Thời điểm xuất: ${nowStr}\n\n`;
-      csvContent += movieScopeCsv + financeCsv(data.finance, filters.financeMode === 'SYSTEM');
+      csvContent += movieScopeCsv;
+      if (!operationalOnly) csvContent += financeCsv(data.finance, filters.financeMode === 'SYSTEM');
       csvContent += `CHỈ SỐ KINH DOANH TỔNG HỢP\n`;
-      csvContent += `Doanh thu thuần (Theo thời điểm giao dịch),${data.kpis.netRevenue.value}\n`;
-      if (!data.finance) {
-        csvContent += `Doanh thu thực đã xác minh,${data.revenueSplitByPaymentStatus.verifiedRevenue}\n`;
-        csvContent += `Doanh thu mô phỏng,${data.revenueSplitByPaymentStatus.simulatedRevenue}\n`;
+      if (!operationalOnly) {
+        csvContent += `Doanh thu thuần (Theo thời điểm giao dịch),${data.kpis.netRevenue.value}\n`;
+        if (!data.finance) {
+          csvContent += `Doanh thu thực đã xác minh,${data.revenueSplitByPaymentStatus.verifiedRevenue}\n`;
+          csvContent += `Doanh thu mô phỏng,${data.revenueSplitByPaymentStatus.simulatedRevenue}\n`;
+        }
+        csvContent += `Doanh thu vé xem phim,${data.kpis.ticketRevenue.value}\n`;
+        csvContent += `Doanh thu bắp nước,${data.kpis.concessionRevenue.value}\n`;
       }
-      csvContent += `Doanh thu vé xem phim,${data.kpis.ticketRevenue.value}\n`;
-      csvContent += `Doanh thu bắp nước,${data.kpis.concessionRevenue.value}\n`;
       csvContent += `Số vé hợp lệ đã bán (Theo thời điểm giao dịch),${data.kpis.validTicketsSold.value}\n`;
       csvContent += `Số đơn đặt thành công,${data.kpis.validTicketsSold.successfulOrders}\n`;
       csvContent += `Số đơn hủy/hoàn,${data.kpis.validTicketsSold.cancelledOrders}\n`;
@@ -4182,21 +4186,22 @@ class StatisticsService {
       csvContent += `Tỷ lệ bán vé trên tổng ghế mở bán toàn kỳ (%),${data.occupancy.rate}%\n`;
       csvContent += `Tỷ lệ lấp đầy của các suất đã chiếu (%),${data.occupancy.completedOccupancyRate ?? 0}%\n`;
       csvContent += `Tỷ lệ đặt trước của các suất sắp chiếu (%),${data.occupancy.upcomingOccupancyRate ?? 0}%\n`;
-      const refunds = data.kpis.netRevenue;
-      csvContent += `Giá trị đơn đã hủy,${refunds.cancelledAmount}\n`;
-      csvContent += `Tổng số tiền đã hoàn,${refunds.totalRefundedAmount}\n`;
-      csvContent += `Hoàn tiền xác minh,${refunds.verifiedRefundedAmount}\n`;
-      csvContent += `Hoàn tiền mô phỏng,${refunds.simulatedRefundedAmount}\n`;
-      csvContent += `Chờ hoàn tiền,${refunds.pendingRefundAmount}\n`;
-      csvContent += `Đơn thiếu số tiền hoàn,${refunds.missingRefundAmountCount}\n`;
-      csvContent += `Tổng chi phí trong kỳ,${data.kpis.totalExpenses.hasExpenseData ? data.kpis.totalExpenses.value : 'Chưa ghi nhận'}\n`;
-      csvContent += `Lợi nhuận rạp tạm tính,${data.kpis.profit.value ?? 'Chưa đủ dữ liệu'}\n`;
-      csvContent += `Biên lợi nhuận (%),${data.kpis.profit.margin != null ? data.kpis.profit.margin + '%' : 'Chưa đủ dữ liệu'}\n\n`;
-
+      if (!operationalOnly) {
+        const refunds = data.kpis.netRevenue;
+        csvContent += `Giá trị đơn đã hủy,${refunds.cancelledAmount}\n`;
+        csvContent += `Tổng số tiền đã hoàn,${refunds.totalRefundedAmount}\n`;
+        csvContent += `Hoàn tiền xác minh,${refunds.verifiedRefundedAmount}\n`;
+        csvContent += `Hoàn tiền mô phỏng,${refunds.simulatedRefundedAmount}\n`;
+        csvContent += `Chờ hoàn tiền,${refunds.pendingRefundAmount}\n`;
+        csvContent += `Đơn thiếu số tiền hoàn,${refunds.missingRefundAmountCount}\n`;
+        csvContent += `Tổng chi phí trong kỳ,${data.kpis.totalExpenses.hasExpenseData ? data.kpis.totalExpenses.value : 'Chưa ghi nhận'}\n`;
+        csvContent += `Lợi nhuận rạp tạm tính,${data.kpis.profit.value ?? 'Chưa đủ dữ liệu'}\n`;
+        csvContent += `Biên lợi nhuận (%),${data.kpis.profit.margin != null ? data.kpis.profit.margin + '%' : 'Chưa đủ dữ liệu'}\n\n`;
+      }
       csvContent += `HIỆU SUẤT CÔNG SUẤT THEO PHÒNG VẬT LÝ\n`;
-      csvContent += `Phòng,Loại phòng,Ghế vật lý,Số suất chiếu,Tổng ghế mở bán,Ghế đã bán,Ghế trống,Tỷ lệ lấp đầy (%),Doanh thu (đ)\n`;
+      csvContent += `Phòng,Loại phòng,Ghế vật lý,Số suất chiếu,Tổng ghế mở bán,Ghế đã bán,Ghế trống,Tỷ lệ lấp đầy (%)${operationalOnly?"":",Doanh thu (đ)"}\n`;
       (data.roomOccupancyBreakdown || []).forEach((r) => {
-        csvContent += `"${r.roomName}","${r.roomType}",${r.physicalSeats},${r.showtimesCount},${r.totalSellableSeats},${r.soldSeats},${r.unsoldSeats},${r.occupancyRate}%,${r.revenue}\n`;
+        csvContent += `"${r.roomName}","${r.roomType}",${r.physicalSeats},${r.showtimesCount},${r.totalSellableSeats},${r.soldSeats},${r.unsoldSeats},${r.occupancyRate}%${operationalOnly?"":","+r.revenue}\n`;
       });
     } else if (type === 'revenue') {
       const data = await this.getRevenueStats(filters);
@@ -4247,15 +4252,15 @@ class StatisticsService {
       });
     } else if (type === 'movies') {
       const data = await this.getMoviesStats(filters, { paginate: false });
-      csvContent += `BÁO CÁO HIỆU SUẤT BÁN VÉ, CÔNG SUẤT & LỢI NHUẬN TỪNG PHIM - D'AVENOR CINEMA\n`;
+      csvContent += `BÁO CÁO HIỆU SUẤT BÁN VÉ VÀ CÔNG SUẤT TỪNG PHIM - D'AVENOR CINEMA\n`;
       csvContent += `Khoảng thời gian: ${label}\n`;
       csvContent += `Thời điểm xuất: ${nowStr}\n\n`;
       csvContent += movieScopeCsv;
       if (filters.financeMode === 'SYSTEM') csvContent += `Nguồn chi tiết,${data.financialPresentation.source}\n`;
-      csvContent += `Hạng,Tên phim,Thể loại,Trạng thái,Số suất chiếu,Suất đã chiếu,Suất sắp chiếu,Suất cháy vé,Tổng ghế mở bán,Vé giao dịch trong kỳ,Ghế đã đặt (Suất trong kỳ),Ghế không bán được (Đã chiếu),Ghế thực sự còn đặt được (Sắp chiếu),Tỷ lệ bán vé toàn kỳ (%),Tỷ lệ lấp đầy suất đã chiếu (%),Tỷ lệ đặt trước suất sắp chiếu (%),Doanh thu thuần (đ),Doanh thu xác minh (đ),Doanh thu mô phỏng (đ),Chi phí trực tiếp (đ),Chi phí phân bổ (đ),Tổng chi phí (đ),Lợi nhuận (đ),Biên LN (%),ROI (%),Trạng thái LN\n`;
+      csvContent += `Hạng,Tên phim,Thể loại,Trạng thái,Số suất chiếu,Suất đã chiếu,Suất sắp chiếu,Suất cháy vé,Tổng ghế mở bán,Vé giao dịch trong kỳ,Ghế đã đặt (Suất trong kỳ),Ghế không bán được (Đã chiếu),Ghế thực sự còn đặt được (Sắp chiếu),Tỷ lệ bán vé toàn kỳ (%),Tỷ lệ lấp đầy suất đã chiếu (%),Tỷ lệ đặt trước suất sắp chiếu (%)${operationalOnly?"":",Doanh thu thuần (đ),Doanh thu xác minh (đ),Doanh thu mô phỏng (đ),Chi phí trực tiếp (đ),Chi phí phân bổ (đ),Tổng chi phí (đ),Lợi nhuận (đ),Biên LN (%),ROI (%),Trạng thái LN"}\n`;
 
       data.items.forEach((m) => {
-        csvContent += `${m.salesRank || ''},${csvTitle(m.title)},"${m.genre}","${m.status}",${m.showtimesCount},${m.screenedShowtimesCount},${m.upcomingShowtimesCount},${m.soldOutShowtimesCount},${m.totalSellableSeats},${m.transactionTicketsSold},${m.showtimeBookedSeats},${m.completedUnsoldSeats},${m.upcomingAvailableSeats},${m.occupancyRate}%,${m.completedOccupancyRate ?? 0}%,${m.upcomingOccupancyRate ?? 0}%,${m.revenue},${m.verifiedRevenue},${m.simulatedRevenue},${m.hasExpenseData ? m.directExpenses : 'N/A'},${m.hasExpenseData ? m.allocatedExpenses : 'N/A'},${m.hasExpenseData ? m.totalExpenses : 'N/A'},${m.profit ?? 'N/A'},${m.profitMargin != null ? m.profitMargin + '%' : 'N/A'},${m.roi != null ? m.roi + '%' : 'N/A'},"${m.statusLabel}"\n`;
+        csvContent += `${m.salesRank || ''},${csvTitle(m.title)},"${m.genre}","${m.status}",${m.showtimesCount},${m.screenedShowtimesCount},${m.upcomingShowtimesCount},${m.soldOutShowtimesCount},${m.totalSellableSeats},${m.transactionTicketsSold},${m.showtimeBookedSeats},${m.completedUnsoldSeats},${m.upcomingAvailableSeats},${m.occupancyRate}%,${m.completedOccupancyRate ?? 0}%,${m.upcomingOccupancyRate ?? 0}%${operationalOnly?"":`,${m.revenue},${m.verifiedRevenue},${m.simulatedRevenue},${m.hasExpenseData ? m.directExpenses : 'N/A'},${m.hasExpenseData ? m.allocatedExpenses : 'N/A'},${m.hasExpenseData ? m.totalExpenses : 'N/A'},${m.profit ?? 'N/A'},${m.profitMargin != null ? m.profitMargin + '%' : 'N/A'},${m.roi != null ? m.roi + '%' : 'N/A'},"${m.statusLabel}"`}\n`;
       });
     } else if (type === 'showtimes') {
       const data = await this.getShowtimesStats(filters, { paginate: false });
@@ -4264,13 +4269,13 @@ class StatisticsService {
       csvContent += `Thời điểm xuất: ${nowStr}\n\n`;
       csvContent += movieScopeCsv;
       if (filters.financeMode === 'SYSTEM') csvContent += `Nguồn chi tiết,${data.financialPresentation.source}\n`;
-      csvContent += `Tên phim,Cụm rạp,Phòng chiếu,Loại phòng,Thời gian chiếu,Tổng ghế,Khách đặt vé,Ghế đã bán,Ghế chưa mở bán,Ghế còn trống,Ghế đóng bán,Ghế còn đặt được,Tỷ lệ lấp đầy (%),Doanh thu (đ),Doanh thu xác minh (đ),Doanh thu mô phỏng (đ),Trạng thái\n`;
+      csvContent += `Tên phim,Cụm rạp,Phòng chiếu,Loại phòng,Thời gian chiếu,Tổng ghế,Khách đặt vé,Ghế đã bán,Ghế chưa mở bán,Ghế còn trống,Ghế đóng bán,Ghế còn đặt được,Tỷ lệ lấp đầy (%)${operationalOnly?"":",Doanh thu (đ),Doanh thu xác minh (đ),Doanh thu mô phỏng (đ)"},Trạng thái\n`;
 
       data.items.forEach((st) => {
         const timeFormatted = new Date(st.startTime).toLocaleString('vi-VN', {
           timeZone: 'Asia/Ho_Chi_Minh',
         });
-        csvContent += `${csvTitle(st.movieTitle)},"${st.cinemaName}","${st.roomName}","${st.roomType}","${timeFormatted}",${st.totalSeats},${st.customerCount},${st.bookedSeats},${st.unopenedSeats},${st.availableSeats},${st.closedUnsoldSeats},${st.bookableAvailableSeats},${st.occupancyRate}%,${st.revenue},${st.verifiedRevenue},${st.simulatedRevenue},"${st.status}"\n`;
+        csvContent += `${csvTitle(st.movieTitle)},"${st.cinemaName}","${st.roomName}","${st.roomType}","${timeFormatted}",${st.totalSeats},${st.customerCount},${st.bookedSeats},${st.unopenedSeats},${st.availableSeats},${st.closedUnsoldSeats},${st.bookableAvailableSeats},${st.occupancyRate}%${operationalOnly?"":`,${st.revenue},${st.verifiedRevenue},${st.simulatedRevenue}`},"${st.status}"\n`;
       });
     } else if (type === 'customers') {
       const data = await this.getCustomersStats({ ...filters, limit: 200 });
