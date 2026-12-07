@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { currency, financeBasis } from './AnnualFinanceOverview';
 import './LiveFinanceChart.css';
 
@@ -19,42 +19,112 @@ function axis(groups,points){
     ticks:Array.from({length:upper-lower+1},(_,index)=>(upper-index)*step)};
 }
 
+function curve(points){
+  if(!points.length)return '';
+  return points.slice(1).reduce((path,[x,y],index)=>{
+    const [previousX,previousY]=points[index];
+    const third=(x-previousX)/3;
+    return `${path} C${previousX+third} ${previousY} ${x-third} ${y} ${x} ${y}`;
+  },`M${points[0].join(' ')}`);
+}
+
 function LiveLines({ live,points,y,inspect }){
+  const id=useId();
   const x=time=>(time-live.start)/(live.end-live.start)*100;
   const last=points.at(-1);
   if(!last)return null;
+  const zero=Math.min(100,Math.max(0,y(0)));
   return <>
-    <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full overflow-visible">
-      {series.flatMap(([key,,color])=>points.slice(1).map((point,index)=>{
-        const previous=points[index];
-        if(point[key]==null||previous[key]==null)return null;
-        const startX=x(previous.time),endX=x(point.time),startY=y(previous[key]),endY=y(point[key]);
-        return <g key={key+':'+point.time+':'+index}>
-          <path d={`M${startX} ${startY} H${endX}`} vectorEffect="non-scaling-stroke"
-            stroke={tone(key,previous[key],color)} strokeWidth="2" fill="none"/>
-          {startY!==endY&&<path d={`M${endX} ${startY} V${endY}`} vectorEffect="non-scaling-stroke"
-            stroke={tone(key,point[key],color)} strokeWidth="2" fill="none" pathLength="1" className="finance-live-event"/>}
-        </g>;
-      }))}
+    <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
+      <defs>
+        {series.map(([key,,color])=><linearGradient key={key} id={id+key+'area'} x2="0" y2="1">
+          <stop stopColor={color} stopOpacity=".26"/>
+          <stop offset="1" stopColor={key==='profit'?loss:color} stopOpacity=".04"/>
+        </linearGradient>)}
+        <linearGradient id={id+'profit'} gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="0" y2="100">
+          <stop offset={zero/100} stopColor="#34D399"/><stop offset={zero/100} stopColor={loss}/>
+        </linearGradient>
+      </defs>
+      {series.flatMap(([key,,color])=>{
+        const runs=[[]];
+        for(const point of points){
+          if(Number.isFinite(point[key]))runs.at(-1).push([x(point.time),y(point[key])]);
+          else if(runs.at(-1).length)runs.push([]);
+        }
+        return runs.filter(run=>run.length>1).map(run=>{
+          const path=curve(run);
+          const changed=run.filter((point,index)=>index===0||point[1]!==run[index-1][1]).map(point=>point.join(':')).join('/');
+          const stroke=key!=='profit'?color:run.every(([,value])=>value===zero)?'#94A3B8':`url(#${id}profit)`;
+          return <g key={key+run[0][0]}>
+            <path d={`${path} L${run.at(-1)[0]} ${zero} L${run[0][0]} ${zero} Z`} fill={`url(#${id+key}area)`} className="finance-live-area"/>
+            <path key={changed} d={path} vectorEffect="non-scaling-stroke" stroke={stroke}
+              strokeWidth="1.65" fill="none" pathLength="1" className="finance-live-event"/>
+          </g>;
+        });
+      })}
     </svg>
     {series.map(([key,,color])=>last[key]!=null&&<span key={key} className="finance-live-head" aria-hidden="true"
       style={{left:`${x(last.time)}%`,top:`${y(last[key])}%`,color:tone(key,last[key],color)}}/>)}
     <button type="button" className="absolute inset-0 focus-visible:outline focus-visible:outline-cyan-400"
-      aria-label="Số liệu trong ngày hoạt động" onFocus={()=>inspect(last)} onClick={()=>inspect(last)}
+      aria-label="Số liệu trong ngày hoạt động" onFocus={event=>inspect(last,event)} onClick={event=>inspect(last,event)}
       onPointerMove={event=>{
         if(event.pointerType!=='mouse'||event.buttons!==0)return;
         const rect=event.currentTarget.getBoundingClientRect();
         const time=live.start+(event.clientX-rect.left)/rect.width*(live.end-live.start);
-        inspect(points.findLast(point=>point.time<=time)??points[0]);
+        inspect(points.findLast(point=>point.time<=time)??points[0],event);
       }}/>
   </>;
 }
 
+function Minimap({groups,live,scroll,onSeek}){
+  const relative=useRef(null);
+  const width=scroll.max+scroll.width;
+  const selection=scroll.width/width*100;
+  const left=scroll.offset/width*100;
+  const peak=Math.max(1,...groups.map(group=>Math.abs(group.values?.revenue??0)),
+    ...(live?.points??[]).map(point=>Math.abs(point.revenue)));
+  const historical=live?groups.slice(0,-1):groups;
+  const unit=(width-(live?scroll.width:0))/Math.max(1,historical.length)/width*100;
+  const seek=(event,delta=0)=>{
+    const rect=event.currentTarget.getBoundingClientRect();
+    onSeek(Math.max(0,Math.min(scroll.max,(event.clientX-rect.left)/rect.width*width-delta)));
+  };
+  return <div role="slider" tabIndex={0} aria-label="Minimap thời gian" aria-valuemin={0}
+    aria-valuemax={Math.round(scroll.max)} aria-valuenow={Math.round(scroll.offset)} className="finance-minimap"
+    onPointerDown={event=>{
+      event.currentTarget.setPointerCapture(event.pointerId);
+      const rect=event.currentTarget.getBoundingClientRect();
+      const at=(event.clientX-rect.left)/rect.width*width;
+      relative.current=at>=scroll.offset&&at<=scroll.offset+scroll.width?at-scroll.offset:scroll.width/2;
+      seek(event,relative.current);
+    }}
+    onPointerMove={event=>{if(relative.current!=null)seek(event,relative.current);}}
+    onLostPointerCapture={()=>{relative.current=null;}}
+    onKeyDown={event=>{
+      const next={Home:0,End:scroll.max,ArrowLeft:scroll.offset-56,ArrowRight:scroll.offset+56}[event.key];
+      if(next!=null){event.preventDefault();onSeek(Math.max(0,Math.min(scroll.max,next)));}
+    }}>
+    <svg viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true">
+      {historical.map(({day,values},i)=>{
+        if(values?.revenue==null)return null;
+        const height=Math.max(1,Math.abs(values.revenue)/peak*24);
+        return <rect key={day.date} x={i*unit} y={29-height} width={unit*.72} height={height} rx=".3" fill="#22d3ee" opacity=".48"/>;
+      })}
+      {live&&<path d={curve(live.points.map(point=>[
+        100-selection+(point.time-live.start)/(live.end-live.start)*selection,
+        29-Math.abs(point.revenue)/peak*24,
+      ]))} fill="none" stroke="#67e8f9" vectorEffect="non-scaling-stroke"/>}
+    </svg>
+    <span className="finance-minimap-window" style={{left:`${left}%`,width:`${selection}%`}} aria-hidden="true"/>
+  </div>;
+}
+
 export default function LiveFinanceChart({days,live,source,monthlyLine}){
+  const chart=useRef(null);
   const viewport=useRef(null);
   const follow=useRef(true);
   const drag=useRef(null);
-  const [scroll,setScroll]=useState({offset:0,max:0});
+  const [scroll,setScroll]=useState({offset:0,max:0,width:0});
   const [inspected,setInspected]=useState(null);
   const livePoints=live?.points[source]??[];
   const groups=days.map(day=>({day,values:day.hasData?financeBasis(day,source):null}));
@@ -63,7 +133,8 @@ export default function LiveFinanceChart({days,live,source,monthlyLine}){
   const setPosition=(element,stick)=>{
     const max=Math.max(0,element.scrollWidth-element.clientWidth);
     if(stick)element.scrollLeft=max;
-    setScroll({offset:element.scrollLeft,max});
+    const offset=element.scrollLeft,width=element.clientWidth;
+    setScroll(previous=>previous.offset===offset&&previous.max===max&&previous.width===width?previous:{offset,max,width});
   };
   useLayoutEffect(()=>{
     const element=viewport.current;
@@ -78,13 +149,19 @@ export default function LiveFinanceChart({days,live,source,monthlyLine}){
     ?livePoints.findLast(point=>point.time<=inspected.time):null;
   const values=selected?(selectedPoint??selected.values):(livePoints.at(-1)??groups.at(-1)?.values);
   const shownDay=selected?.day??days.at(-1);
+  const inspect=(date,time,event)=>{
+    const bounds=chart.current.getBoundingClientRect();
+    const target=event.currentTarget.getBoundingClientRect();
+    const clientX=event.clientX||target.left+target.width/2;
+    setInspected({date,time,x:clientX-bounds.left});
+  };
   const goTo=offset=>{
     const element=viewport.current;
     follow.current=offset>=element.scrollWidth-element.clientWidth-2;
     element.scrollLeft=offset;
     setPosition(element,false);
   };
-  return <div className="space-y-3">
+  return <div ref={chart} className="finance-chart relative min-w-0 space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
       <div className="flex flex-wrap gap-3">
         {[...series.slice(0,2),['gain','Lãi','#34D399'],['loss','Lỗ',loss]].map(([key,label,color])=>
@@ -100,6 +177,7 @@ export default function LiveFinanceChart({days,live,source,monthlyLine}){
       </div>
       <div ref={viewport} className="finance-timeline min-w-0 overflow-x-auto cursor-grab active:cursor-grabbing"
         aria-label="Trục thời gian kết quả kinh doanh" tabIndex={0}
+        onPointerLeave={event=>{if(event.pointerType==='mouse')setInspected(null);}}
         onScroll={event=>{
           const element=event.currentTarget;
           follow.current=element.scrollLeft>=element.scrollWidth-element.clientWidth-2;
@@ -126,7 +204,7 @@ export default function LiveFinanceChart({days,live,source,monthlyLine}){
           {groups.map(({day,values})=>day.date===live?.date?<div key={day.date} className="finance-live-day shrink-0">
             <div className="relative h-44">
               <LiveLines key={day.date} live={live} points={livePoints} y={y}
-                inspect={point=>setInspected({date:day.date,time:point.time})}/>
+                inspect={(point,event)=>inspect(day.date,point.time,event)}/>
             </div>
             <div className="flex justify-between gap-1 pt-2 text-[10px] text-slate-300">
               {monthlyLine?<><span>{day.dateLabel} · Ngày 01</span><span>Ngày 10</span><span>Ngày 20</span><span>Cuối tháng</span></>
@@ -134,8 +212,8 @@ export default function LiveFinanceChart({days,live,source,monthlyLine}){
             </div>
           </div>:<button type="button" key={day.date} aria-label={day.date} data-history-day={day.date}
             className="relative flex min-w-14 flex-1 flex-col justify-start focus-visible:outline focus-visible:outline-cyan-400"
-            onClick={()=>setInspected({date:day.date})} onFocus={()=>setInspected({date:day.date})}
-            onMouseEnter={()=>{if(!drag.current?.moved)setInspected({date:day.date});}}>
+            onClick={event=>inspect(day.date,null,event)} onFocus={event=>inspect(day.date,null,event)}
+            onMouseEnter={event=>{if(!drag.current?.moved)inspect(day.date,null,event);}}>
             <span className="relative mx-auto block h-44 w-full max-w-20">
               {series.map(([key,,color],index)=>values?.[key]!=null&&<i key={key} className="absolute w-[17%] -translate-x-1/2 rounded-sm"
                 style={{left:`${27+index*23}%`,background:`linear-gradient(0deg,${tone(key,values[key],color)}55,${tone(key,values[key],color)})`,top:`${Math.min(y(0),y(values[key]))}%`,
@@ -146,15 +224,14 @@ export default function LiveFinanceChart({days,live,source,monthlyLine}){
         </div>
       </div>
     </div>
-    {scroll.max>0&&<div className="relative h-5">
-      <svg className="pointer-events-none absolute inset-0 h-full w-full opacity-50" viewBox={`0 0 ${groups.length} 20`} preserveAspectRatio="none" aria-hidden="true">
-        {groups.map(({day,values},index)=>{
-          const height=Math.max(1,Math.abs(y(values?.revenue??0)-y(0))/5);
-          return <rect key={day.date} x={index} y={20-height} width=".8" height={height} fill="#22D3EE"/>;
-        })}
-      </svg>
-      <input type="range" aria-label="Minimap thời gian" min={0} max={scroll.max} value={scroll.offset} step="any"
-        onChange={event=>goTo(Number(event.target.value))} className="finance-minimap relative h-full w-full cursor-ew-resize appearance-none bg-transparent"/>
+    {scroll.max>0&&<Minimap groups={groups} live={live&&{...live,points:livePoints}} scroll={scroll}
+      onSeek={value=>{setInspected(null);goTo(value);}}/>}
+    {selected&&<div role="tooltip" className="finance-chart-tooltip" style={{'--tooltip-anchor':`${inspected.x}px`}}>
+      <p className="font-semibold text-cyan-100">{shownDay.dateLabel}{selectedPoint&&` · ${clock.format(selectedPoint.time)}`}</p>
+      <dl>{series.map(([key,label,color])=><div key={key}>
+        <dt><i style={{background:tone(key,values?.[key],color)}}/>{label}</dt><dd>{currency(values?.[key])}</dd>
+      </div>)}</dl>
+      {shownDay.advance&&<p className="text-slate-400">Bán trước {currency(shownDay.advance[source])}</p>}
     </div>}
     <p className="min-h-5 text-xs text-slate-300">
       {shownDay?.dateLabel}{selectedPoint&&` · ${clock.format(selectedPoint.time)}`}
