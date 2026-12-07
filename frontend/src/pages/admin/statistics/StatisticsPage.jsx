@@ -102,7 +102,7 @@ const StatisticsPage = () => {
   const [loadedPeriod, setLoadedPeriod] = useState('');
   const catalogReady = loadedPeriod === periodKey;
   const periodFinance = useAnnualFinance(filters,`${catalogRevision}:${financeDayRevision}`,'period',
-    catalogReady&&activeTab!=='efficiency',activeTab==='revenue');
+    catalogReady&&activeTab!=='efficiency',activeTab==='revenue',activeTab==='overview');
   const moviesList = catalogReady ? catalog.movies : catalog.movies.filter(movie => movie.id === filters.movieId);
   const roomsList = catalogReady ? roomsForFilter(catalog, filters.movieId) : [];
   const scopeKey = efficiencyScopeFor(filters, periodKey);
@@ -259,7 +259,7 @@ const StatisticsPage = () => {
       const day = Math.floor(now / dayMs);
       if (day !== observedDay) {
         observedDay = day;
-        if (activeReport === 'overview') setFinanceDayRevision(value => value + 1);
+        if (activeReport === 'revenue') setFinanceDayRevision(value => value + 1);
         fetchTabData(true);
       }
       timeout = setTimeout(checkDay, (day + 1) * dayMs - now + 50);

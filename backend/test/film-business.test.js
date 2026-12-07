@@ -291,6 +291,49 @@ test('report reconciles idle and booked cost without mixing payment sources or r
     near(dec.daily.filter(row=>row.status!=='FUTURE').reduce((sum,row)=>sum+row.model.SIMULATED.cost,0),basis(dec).cost);
   }finally{t.mock.timers.reset();}
 
+  const first=id(),last=id();
+  await insert('Showtime',[
+    {_id:first,cinemaId,roomId,movieId,startTime:new Date('2026-12-07T08:00:00+07:00')},
+    {_id:last,cinemaId,roomId,movieId,startTime:new Date('2026-12-07T22:30:00+07:00')},
+  ]);
+  t.mock.timers.enable({apis:['Date'],now:new Date('2026-12-07T12:00:00+07:00')});
+  try{
+    const liveQuery={year:'2026',scope:'period',timeRange:'by_month',month:'12',timeline:'true',movieId:String(movieId)};
+    const liveReport=async()=>{
+      await readFilmBusinessYear({query:liveQuery},response);
+      return response.body.data;
+    };
+    process.env.PAYMENT_MODE='simulated';
+    const empty=await liveReport();
+    assert.equal(empty.live.date,'2026-12-07');
+    assert.equal(empty.live.points.SIMULATED.at(-1).revenue,0);
+    await insert('Booking',[
+      {bookingCode:'LIVE-RECOGNIZED',showtimeId:first,status:'PAID',paymentStatus:'SIMULATED',totalAmount:150000,seats:'A1',priceSnapshot:{tickets}},
+      {bookingCode:'LIVE-ADVANCE',showtimeId:last,status:'PAID',paymentStatus:'SIMULATED',totalAmount:150000,seats:'A1',priceSnapshot:{tickets}},
+    ]);
+    const active=await liveReport(),points=active.live.points.SIMULATED;
+    assert.equal(points.at(-1).revenue,150000);
+    const today=active.daily.find(row=>row.date===active.live.date);
+    assert.equal(today.advance.SIMULATED,150000);
+    assert.equal(today.model.SIMULATED.cost,points.at(-1).cost);
+    assert.deepEqual((await liveReport()).live,active.live);
+    await exportFilmBusiness({query:liveQuery},excel);
+    await workbook.xlsx.load(excel.buffer);
+    const liveSheet=workbook.getWorksheet('Trong ngày hoạt động');
+    assert.equal(liveSheet.getRow(liveSheet.rowCount).getCell(2).value,150000);
+    t.mock.timers.setTime(+new Date('2026-12-08T00:10:00+07:00'));
+    assert.equal((await liveReport()).live.date,'2026-12-07');
+    t.mock.timers.setTime(+new Date('2026-12-08T01:00:00+07:00'));
+    const closed=await liveReport();
+    assert.equal(closed.live,null);
+    assert.equal(closed.daily.find(row=>row.date==='2026-12-07').model.SIMULATED.revenue,300000);
+    t.mock.timers.setTime(+new Date('2026-12-08T08:00:00+07:00'));
+    const nextDay=await liveReport();
+    assert.equal(nextDay.live.date,'2026-12-08');
+    assert.equal(nextDay.live.points.SIMULATED.at(-1).revenue,0);
+    assert.equal(nextDay.live.start,+new Date('2026-12-08T08:00:00+07:00'));
+  }finally{t.mock.timers.reset();}
+
   await insert('Booking', [{ bookingCode: 'LEGACY', showtimeId, status: 'PAID', paymentStatus: 'VERIFIED', seats: 'A3', totalAmount: 123000 }]);
   const [legacy] = (await getFilmBusinessReport({ model })).rows;
   assert.equal(legacy.revenue.VERIFIED.completed, 263000);

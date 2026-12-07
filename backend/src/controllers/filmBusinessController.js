@@ -40,13 +40,15 @@ async function systemFinanceReport(filters){
   if(!Number.isInteger(year)||year<1||year>9999)throw Object.assign(new Error('Năm báo cáo không hợp lệ.'),{status:400});
   const source=cashSource();
   const configured=await getYearFinanceConfiguration(year);
-  const report=await getFilmBusinessYearReport({year,...configured,filters,respectPeriod:filters.scope==='period'});
-  const isDay=filters.scope==='period'&&filters.timeRange==='custom'&&filters.customStart===filters.customEnd&&report.period?.start;
+  const timeline=filters.timeline==='true';
+  const report=await getFilmBusinessYearReport({year,...configured,filters:{...filters,timeline},respectPeriod:filters.scope==='period'});
+  const isDay=(!timeline||filters.includeCash==='true')&&filters.scope==='period'&&filters.timeRange==='custom'
+    &&filters.customStart===filters.customEnd&&report.period?.start;
   const month=report.period?.start?.slice(0,7);
   const monthToDate=isDay?await getFilmBusinessYearReport({year,...configured,filters:{...filters,timeRange:'custom',
-    customStart:month+'-01',customEnd:report.period.start},respectPeriod:true}):null;
+    customStart:month+'-01',customEnd:report.period.start,timeline:false},respectPeriod:true}):null;
   const monthTarget=isDay&&source==='SIMULATED'?await getFilmBusinessYearReport({year,...configured,filters:{...filters,
-    timeRange:'by_month',month:Number(month.slice(5))},respectPeriod:true}):null;
+    timeRange:'by_month',month:Number(month.slice(5)),timeline:false},respectPeriod:true}):null;
   const target=monthTarget?.monthly.find(item=>item.month===month)?.recovery;
   const elapsed=monthToDate?.summary.model.SIMULATED;
   const contribution=elapsed?.variable==null?null:elapsed.revenue-elapsed.variable;
@@ -63,7 +65,7 @@ export const readFilmBusinessYear = respond(req=>systemFinanceReport(req.query))
 
 export async function exportFilmBusiness(req,res){
   try{
-    const report=await systemFinanceReport({...req.query,scope:'period',includeCash:'true'});
+    const report=await systemFinanceReport({...req.query,scope:'period',includeCash:'true',timeline:'true'});
     const simulated=report.source==='SIMULATED';
     const metrics=item=>simulated?item?.model?.SIMULATED:item?.actual;
     const book=new ExcelJS.Workbook();
@@ -119,11 +121,18 @@ export async function exportFilmBusiness(req,res){
     }
     if(report.daily?.length){
       const daily=book.addWorksheet('Theo ngày');
-      daily.addRow(['Ngày','Doanh thu','Chi phí','Lợi nhuận']);
+      daily.addRow(['Ngày','Doanh thu đã ghi nhận','Chi phí','Lợi nhuận','Bán trước thuần','Trạng thái']);
       for(const day of report.daily){
         const item=day.hasData&&day.status!=='FUTURE'?metrics(day):null;
-        daily.addRow([day.date,item?.revenue,item?.cost,item?.profit]);
+        daily.addRow([day.date,item?.revenue,item?.cost,item?.profit,day.advance?.[report.source],
+          day.date===report.live?.date?'Đang hoạt động':day.date>report.timelineThrough?'Chưa vào chu kỳ':'Đã chốt ngày']);
       }
+    }
+    if(report.live){
+      const live=book.addWorksheet('Trong ngày hoạt động');
+      const time=new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',dateStyle:'short',timeStyle:'short'});
+      live.addRow(['Giờ Việt Nam','Doanh thu đã ghi nhận','Chi phí','Lợi nhuận']);
+      live.addRows(report.live.points[report.source].map(point=>[time.format(point.time),point.revenue,point.cost,point.profit]));
     }
     const cash=book.addWorksheet('Nguồn tiền toàn rạp');
     const totals=report.cash.totals;

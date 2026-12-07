@@ -1,7 +1,8 @@
 import { ChartNoAxesCombined, Film, Receipt, Wallet } from 'lucide-react';
 import StatisticCard from '../components/StatisticCard';
 import { formatNumber, formatPercent } from '../utils/statisticsFormatter';
-import { currency, financeBasis, financeTone, GroupedFinanceChart, percent } from './AnnualFinanceOverview';
+import { currency, financeBasis, financeTone, percent } from './AnnualFinanceOverview';
+import LiveFinanceChart from './LiveFinanceChart';
 
 const periodDate = value => value?.split('-').reverse().join('/');
 
@@ -100,9 +101,7 @@ export default function OverviewTab({data,loading,error,onRetry,financeMode,peri
   const report=periodFinance.data;
   const summary=financeBasis(report?.summary,report?.source);
   const yearly=filters.timeRange==='this_year';
-  const days=report?.daily;
-  const currentMonth=filters.timeRange==='by_month'&&days?.length>0&&days[0].month===report.asOf?.slice(0,7);
-  const series=yearly?report?.monthly:currentMonth?days.filter(item=>item.date<=report.asOf):days;
+  const days=report?.daily?.filter(row=>row.date<=(report.timelineThrough??report.asOf))??[];
   const source=report?.source??financeMode;
   const planned=source==='SIMULATED';
   const period=report?.period;
@@ -133,8 +132,9 @@ export default function OverviewTab({data,loading,error,onRetry,financeMode,peri
     {periodFinance.error&&<p role="alert" className="text-[#F87171]">{periodFinance.error}</p>}
     <section className="space-y-3 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4">
       <h2 className="font-semibold text-white">{yearly?'Kết quả kinh doanh năm '+filters.year:filters.timeRange==='custom'?'Kết quả kinh doanh ngày':'Kết quả kinh doanh theo ngày trong tháng'}</h2>
-      {!!series?.length&&<GroupedFinanceChart months={series} source={report.source}
-        label={yearly?'Biểu đồ doanh thu, chi phí và lợi nhuận 12 tháng':'Biểu đồ doanh thu, chi phí và lợi nhuận theo ngày'}/>}
+      {days.length>0?<LiveFinanceChart key={JSON.stringify([period?.start,period?.end,filters.movieId,filters.roomId,filters.roomType])}
+        days={days} live={report.live} source={report.source}/>
+        :report&&<p className="text-sm text-slate-400">Chưa có ngày hoạt động trong kỳ đã chọn.</p>}
       {yearly&&summary&&<p className="text-xs text-slate-300">Tháng đã kết thúc · {summary.profitMonths} lời / {summary.lossMonths} lỗ / {summary.breakEvenMonths} hòa vốn</p>}
     </section>
     <RevenueRanking report={report} periodMovies={data?.periodMovies} limit={yearly?5:3} loading={periodFinance.loading}/>
