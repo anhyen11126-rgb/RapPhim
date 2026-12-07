@@ -286,6 +286,7 @@ function annualResult({annual,now,rows,model,expenses,plannedExpenses,knownMonth
   const end=midnight(activityDay)+26*HOUR_MS;
   const timelineThrough=+now<start?day(new Date(midnight(activityDay)-DAY_MS)):activityDay;
   let live=null;
+  let hourly=null;
   if(annual.period&&(to-from<=31*DAY_MS||filters.timeline)){
     const slotsByDay=Map.groupBy(details,slot=>slot.date);
     const prepByDay=Map.groupBy(preparations,item=>item.date);
@@ -315,6 +316,27 @@ function annualResult({annual,now,rows,model,expenses,plannedExpenses,knownMonth
         actual:metrics(slots.reduce((sum,item)=>sum+item.revenue.VERIFIED.completed,0),totals(ledger),null,status),
         model:{SIMULATED:modelForDay('SIMULATED'),VERIFIED:modelForDay('VERIFIED')}};
       daily.push(row);
+      if(filters.timeline&&to-from===DAY_MS&&date<=timelineThrough){
+        const opens=at+8*HOUR_MS,closes=at+26*HOUR_MS;
+        const traces=Object.fromEntries(sources.map(source=>[source,liveFinancePointSeries({
+          slots,ledger,values:source==='SIMULATED'?row.model.SIMULATED:row.actual,assumptions,source,
+          start:opens,end:closes,at:now,
+        })]));
+        hourly=Array.from({length:18},(_,index)=>{
+          const time=opens+index*HOUR_MS;
+          const bucket=source=>{
+            const points=traces[source];
+            const first=points[0];
+            const before=index===0?{revenue:0,cost:first.cost==null?null:0}:points.findLast(point=>point.time<time)??first;
+            const after=points.findLast(point=>index===17?point.time<=closes:point.time<time+HOUR_MS)??before;
+            const revenue=after.revenue-before.revenue;
+            const cost=after.cost==null||before.cost==null?null:after.cost-before.cost;
+            return metrics(revenue,cost,null,'CLOSED');
+          };
+          return {date:new Date(time).toISOString(),dateLabel:String((index+8)%24).padStart(2,'0')+':00',
+            hasData:row.hasData&&time<=+now,actual:bucket('VERIFIED'),model:{SIMULATED:bucket('SIMULATED')}};
+        });
+      }
       if(filters.timeline&&date===activityDay&&+now>=start&&+now<end){
         const activeSlots=slots.filter(slot=>slot.status!=='CANCELLED');
         if(!activeSlots.length||activeSlots.some(slot=>slot.status!=='COMPLETED')){
@@ -325,9 +347,26 @@ function annualResult({annual,now,rows,model,expenses,plannedExpenses,knownMonth
       }
     }
   }
+  const activeMonth=timelineThrough.slice(0,7);
+  const monthDays=filters.timeRange==='this_year'?daily.filter(row=>row.month===activeMonth&&row.date<=timelineThrough):[];
+  const yearLive=monthDays.some(row=>row.hasData)?{
+    date:activeMonth,start:monthsStart(activeMonth),end:nextMonth(activeMonth)+2*HOUR_MS,
+    points:Object.fromEntries(sources.map(source=>{
+      let revenue=0,cost=0;
+      const points=[{time:monthsStart(activeMonth),revenue,cost:null,profit:null}];
+      for(const row of monthDays){
+        const values=source==='SIMULATED'?row.model.SIMULATED:row.actual;
+        revenue+=values.revenue;
+        cost=!row.hasData||values.cost==null||cost==null?null:cost+values.cost;
+        const time=Math.min(+now,midnight(row.date)+26*HOUR_MS);
+        points.push({time,revenue,cost,profit:cost==null?null:revenue-cost});
+      }
+      return [source,points];
+    })),
+  }:null;
   return {year:annual.year,asOf:day(now),operationStart:model.operationStart??null,depreciationStart:model.depreciationStart??null,
     incompleteCostMonths:[...incompleteCosts],timelineThrough,period:annual.period?{start:day(new Date(from)),end:day(new Date(to-1))}:null,
-    rows:rows.sort((a,b)=>a.month.localeCompare(b.month)||a.title.localeCompare(b.title,'vi')),monthly,daily,live,
+    rows:rows.sort((a,b)=>a.month.localeCompare(b.month)||a.title.localeCompare(b.title,'vi')),monthly,daily,live,hourly,yearLive,
     summary:{actual:summarize(item=>item.actual),model:Object.fromEntries(sources.map(source=>[source,summarize(item=>item.model[source])]))}};
 }
 

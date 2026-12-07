@@ -128,11 +128,20 @@ export async function exportFilmBusiness(req,res){
           day.date===report.live?.date?'Đang hoạt động':day.date>report.timelineThrough?'Chưa vào chu kỳ':'Đã chốt ngày']);
       }
     }
-    if(report.live){
-      const live=book.addWorksheet('Trong ngày hoạt động');
+    const trace=report.yearLive??report.live;
+    if(trace){
+      const live=book.addWorksheet(report.yearLive?'Trong tháng hiện tại':'Trong ngày hoạt động');
       const time=new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',dateStyle:'short',timeStyle:'short'});
       live.addRow(['Giờ Việt Nam','Doanh thu đã ghi nhận','Chi phí','Lợi nhuận']);
-      live.addRows(report.live.points[report.source].map(point=>[time.format(point.time),point.revenue,point.cost,point.profit]));
+      live.addRows(trace.points[report.source].map(point=>[time.format(point.time),point.revenue,point.cost,point.profit]));
+    }
+    if(report.hourly&&!report.live){
+      const hours=book.addWorksheet('Theo giờ');
+      hours.addRow(['Giờ Việt Nam','Doanh thu đã ghi nhận','Chi phí','Lợi nhuận']);
+      hours.addRows(report.hourly.map(row=>{
+        const values=row.hasData?metrics(row):null;
+        return [row.dateLabel,values?.revenue,values?.cost,values?.profit];
+      }));
     }
     const cash=book.addWorksheet('Nguồn tiền toàn rạp');
     const totals=report.cash.totals;

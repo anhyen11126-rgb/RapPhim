@@ -6,7 +6,7 @@ const series=[['revenue','Doanh thu','#22D3EE'],['cost','Chi phí','#A78BFA'],['
 const loss='#F87171';
 const compact=new Intl.NumberFormat('vi-VN',{notation:'compact',maximumFractionDigits:1});
 const clock=new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',hour:'2-digit',minute:'2-digit'});
-const tone=(key,value,color)=>key==='profit'&&value<0?loss:color;
+const tone=(key,value,color)=>key==='profit'?(value<0?loss:value===0?'#94A3B8':color):color;
 
 function axis(groups,points){
   const values=[...groups.map(group=>group.values),...points].flatMap(item=>series.map(([key])=>item?.[key])).filter(Number.isFinite);
@@ -50,7 +50,7 @@ function LiveLines({ live,points,y,inspect }){
   </>;
 }
 
-export default function LiveFinanceChart({days,live,source}){
+export default function LiveFinanceChart({days,live,source,monthlyLine}){
   const viewport=useRef(null);
   const follow=useRef(true);
   const drag=useRef(null);
@@ -129,7 +129,8 @@ export default function LiveFinanceChart({days,live,source}){
                 inspect={point=>setInspected({date:day.date,time:point.time})}/>
             </div>
             <div className="flex justify-between gap-1 pt-2 text-[10px] text-slate-300">
-              <span>{day.dateLabel} · 08:00</span><span>14:00</span><span>20:00</span><span>02:00</span>
+              {monthlyLine?<><span>{day.dateLabel} · Ngày 01</span><span>Ngày 10</span><span>Ngày 20</span><span>Cuối tháng</span></>
+                :<><span>{day.dateLabel} · 08:00</span><span>14:00</span><span>20:00</span><span>02:00</span></>}
             </div>
           </div>:<button type="button" key={day.date} aria-label={day.date} data-history-day={day.date}
             className="relative flex min-w-14 flex-1 flex-col justify-start focus-visible:outline focus-visible:outline-cyan-400"
@@ -137,7 +138,7 @@ export default function LiveFinanceChart({days,live,source}){
             onMouseEnter={()=>{if(!drag.current?.moved)setInspected({date:day.date});}}>
             <span className="relative mx-auto block h-44 w-full max-w-20">
               {series.map(([key,,color],index)=>values?.[key]!=null&&<i key={key} className="absolute w-[17%] -translate-x-1/2 rounded-sm"
-                style={{left:`${27+index*23}%`,background:tone(key,values[key],color),top:`${Math.min(y(0),y(values[key]))}%`,
+                style={{left:`${27+index*23}%`,background:`linear-gradient(0deg,${tone(key,values[key],color)}55,${tone(key,values[key],color)})`,top:`${Math.min(y(0),y(values[key]))}%`,
                   height:`${Math.abs(y(0)-y(values[key]))}%`}}/>)}
             </span>
             <span className="w-full pt-2 text-center text-xs tabular-nums">{day.dateLabel}</span>
@@ -157,8 +158,9 @@ export default function LiveFinanceChart({days,live,source}){
     </div>}
     <p className="min-h-5 text-xs text-slate-300">
       {shownDay?.dateLabel}{selectedPoint&&` · ${clock.format(selectedPoint.time)}`}
-      {values?` · ${series.map(([key,label])=>label+' '+currency(values[key])).join(' · ')}`:' · Chưa đủ dữ liệu'}
+      {values?` · ${series.map(([key,label])=>label+' '+currency(values[key])).join(' · ')}`:null}
       {shownDay?.advance&&` · Bán trước ${currency(shownDay.advance[source])}`}
+      {values?.profit==null&&<span className="text-[#FBBF24]"> · Chưa đủ dữ liệu lợi nhuận</span>}
     </p>
   </div>;
 }

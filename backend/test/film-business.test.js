@@ -332,6 +332,21 @@ test('report reconciles idle and booked cost without mixing payment sources or r
     assert.equal(nextDay.live.date,'2026-12-08');
     assert.equal(nextDay.live.points.SIMULATED.at(-1).revenue,0);
     assert.equal(nextDay.live.start,+new Date('2026-12-08T08:00:00+07:00'));
+    const dailyQueryClosed={...liveQuery,timeRange:'custom',customStart:'2026-12-07',customEnd:'2026-12-07'};
+    await readFilmBusinessYear({query:dailyQueryClosed},response);
+    const hourly=response.body.data.hourly;
+    assert.equal(hourly.length,18);
+    assert.equal(hourly.reduce((sum,row)=>sum+row.model.SIMULATED.revenue,0),300000);
+    assert.equal(hourly[16].model.SIMULATED.revenue,150000);
+    await mongoose.connection.db.collection('bookings').updateOne({bookingCode:'LIVE-RECOGNIZED'},
+      {$set:{refundStatus:'SIMULATED',refundAmount:10000}});
+    const adjusted=await liveReport();
+    assert.equal(adjusted.daily.find(row=>row.date==='2026-12-07').model.SIMULATED.revenue,290000);
+    assert.equal(adjusted.live.points.SIMULATED.at(-1).revenue,0);
+    await readFilmBusinessYear({query:{...liveQuery,timeRange:'this_year'}},response);
+    const annual=response.body.data;
+    assert.equal(annual.yearLive.date,'2026-12');
+    assert.equal(annual.yearLive.points.SIMULATED.at(-1).revenue,290000);
   }finally{t.mock.timers.reset();}
 
   await insert('Booking', [{ bookingCode: 'LEGACY', showtimeId, status: 'PAID', paymentStatus: 'VERIFIED', seats: 'A3', totalAmount: 123000 }]);

@@ -102,6 +102,10 @@ export default function OverviewTab({data,loading,error,onRetry,financeMode,peri
   const summary=financeBasis(report?.summary,report?.source);
   const yearly=filters.timeRange==='this_year';
   const days=report?.daily?.filter(row=>row.date<=(report.timelineThrough??report.asOf))??[];
+  const hourly=filters.timeRange==='custom'&&!report?.live&&report?.hourly;
+  const chartRows=yearly?(report?.monthly??[]).filter(row=>row.month<=(report.timelineThrough??report.asOf)?.slice(0,7))
+    .map(row=>({...row,date:row.month,dateLabel:'T'+Number(row.month.slice(5))})):hourly||days;
+  const live=yearly?report?.yearLive:report?.live;
   const source=report?.source??financeMode;
   const planned=source==='SIMULATED';
   const period=report?.period;
@@ -132,8 +136,8 @@ export default function OverviewTab({data,loading,error,onRetry,financeMode,peri
     {periodFinance.error&&<p role="alert" className="text-[#F87171]">{periodFinance.error}</p>}
     <section className="space-y-3 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4">
       <h2 className="font-semibold text-white">{yearly?'Kết quả kinh doanh năm '+filters.year:filters.timeRange==='custom'?'Kết quả kinh doanh ngày':'Kết quả kinh doanh theo ngày trong tháng'}</h2>
-      {days.length>0?<LiveFinanceChart key={JSON.stringify([period?.start,period?.end,filters.movieId,filters.roomId,filters.roomType])}
-        days={days} live={report.live} source={report.source}/>
+      {chartRows.length>0?<LiveFinanceChart key={JSON.stringify([period?.start,period?.end,filters.movieId,filters.roomId,filters.roomType])}
+        days={chartRows} live={live} source={report.source} monthlyLine={yearly}/>
         :report&&<p className="text-sm text-slate-400">Chưa có ngày hoạt động trong kỳ đã chọn.</p>}
       {yearly&&summary&&<p className="text-xs text-slate-300">Tháng đã kết thúc · {summary.profitMonths} lời / {summary.lossMonths} lỗ / {summary.breakEvenMonths} hòa vốn</p>}
     </section>
