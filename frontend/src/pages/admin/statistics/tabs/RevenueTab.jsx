@@ -197,7 +197,7 @@ const RevenueTab = ({
     <FilmBusinessReport filters={filters} report={periodFinance} onRefresh={onFinanceRefresh}/>
     <details className="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4"
       onToggle={event=>setExpensesOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer font-semibold text-white">Sổ chứng từ và nhập chi phí</summary>
+      <summary className="cursor-pointer font-semibold text-white">Quản lý chi phí · Sổ chi phí</summary>
       <div className="my-3 flex justify-end">
         <button type="button" className="cinema-action rounded-lg px-3 py-2 text-sm" onClick={handleOpenAddExpense}>Thêm khoản chi</button>
       </div>

@@ -6,6 +6,7 @@ import { calculateBusinessPlan, getFilmBusinessReport, getFilmBusinessYearReport
 import { getFilmBusinessRevision, saveFilmBusinessRevision } from '../src/services/filmBusinessConfigService.js';
 import { exportFilmBusiness, readFilmBusinessYear, readMovieLicenses, writeMovieLicense } from '../src/controllers/filmBusinessController.js';
 import ExcelJS from 'exceljs';
+import { configureCash, postCash, readCash } from '../src/services/cinemaCashService.js';
 
 const assumptions = {
   ticketPrice: 150000, comboPrice: 100000, comboRate: 0.5,
@@ -171,6 +172,25 @@ test('report reconciles idle and booked cost without mixing payment sources or r
   await readFilmBusinessYear({query},response);
   assert.equal(response.body.data.source,'SIMULATED');
   const expected=response.body.data.summary.model.SIMULATED;
+  const cashDate='2020-01-01';
+  await configureCash({start:cashDate,operating:20_000_000_000,reserve:40_000_000_000,monthlyBudget:200_000_000,
+    version:0,confirmed:true},'admin','SIMULATED',cashDate);
+  const register=(kind,amount,id,date=cashDate,reference='')=>postCash({kind,amount,requestId:id,note:kind,
+    reference,confirmed:true},'admin','SIMULATED',date);
+  const receipt=()=>register('RECEIPT',500_000,'test-receipt-00001');
+  const duplicate=await Promise.all([receipt(),receipt()]);
+  assert.equal(String(duplicate[0]._id),String(duplicate[1]._id));
+  await register('PAYABLE',300_000,'test-payable-00001');
+  await register('RESERVE_IN',100_000,'test-reserve-00001');
+  await register('PAYMENT',100_000,'test-payment-00001','2020-01-02','test-payable-00001');
+  await assert.rejects(register('PAYMENT',300_000,'test-payment-00002','2020-01-02','test-payable-00001'),{status:409});
+  await register('RESERVE_OUT',40_000,'test-reserve-00002','2020-01-02');
+  const cash=await readCash({start:cashDate,end:'2020-01-31'},'SIMULATED','2020-01-31');
+  assert.deepEqual(cash.totals,{opening:20_000_000_000,received:500_000,refunds:0,due:300_000,paid:100_000,remaining:200_000,
+    operating:20_000_340_000,shortfall:0,reserveOpening:40_000_000_000,added:100_000,used:40_000,reserve:40_000_060_000});
+  assert.equal((await readCash({start:'2020-01-02',end:'2020-01-02'},'SIMULATED','2020-01-31')).totals.opening,20_000_400_000);
+  assert.equal((await readCash({start:cashDate,end:'2020-12-31'},'SIMULATED')).totals.reserve,cash.totals.reserve);
+  assert.equal((await readCash({start:cashDate,end:'2020-01-31'},'VERIFIED')).totals,null);
   const excel={type(){return this;},attachment(){return this;},send(buffer){this.buffer=buffer;},status(code){this.code=code;return this;},json(body){this.body=body;}};
   await exportFilmBusiness({query},excel);
   assert.equal(excel.code,undefined);
@@ -184,6 +204,8 @@ test('report reconciles idle and booked cost without mixing payment sources or r
   assert.equal(workbook.getWorksheet('Tổng hợp').getCell('B11').value,recovery.threshold);
   assert.equal(workbook.getWorksheet('Tổng hợp').getCell('B12').value,recovery.estimatedVariable);
   assert.equal(workbook.getWorksheet('Theo ngày').rowCount,32);
+  assert.equal(workbook.getWorksheet('Nguồn tiền toàn rạp').getCell('B15').value,cash.totals.reserve);
+  assert.equal(workbook.getWorksheet('Sổ tiền toàn rạp').rowCount,6);
   const dailyQuery={...query,...day('2020-01-01')};
   await readFilmBusinessYear({query:dailyQuery},response);
   assert.equal(response.body.data.monthToDate.model.SIMULATED.cost,dayReport.summary.model.SIMULATED.cost);

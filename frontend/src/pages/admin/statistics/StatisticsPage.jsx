@@ -97,24 +97,25 @@ const StatisticsPage = () => {
   const [catalogError, setCatalogError] = useState('');
   const [catalogRevision, setCatalogRevision] = useState(0);
   const [financeDayRevision, setFinanceDayRevision] = useState(0);
-  const periodFinance = useAnnualFinance(filters,`${catalogRevision}:${financeDayRevision}`,'period',activeTab!=='efficiency');
   const { timeRange, month, quarter, year, customStart, customEnd } = filters;
   const periodKey = periodKeyFor(filters);
   const [loadedPeriod, setLoadedPeriod] = useState('');
   const catalogReady = loadedPeriod === periodKey;
+  const periodFinance = useAnnualFinance(filters,`${catalogRevision}:${financeDayRevision}`,'period',
+    catalogReady&&activeTab!=='efficiency',activeTab==='revenue');
   const moviesList = catalogReady ? catalog.movies : catalog.movies.filter(movie => movie.id === filters.movieId);
   const roomsList = catalogReady ? roomsForFilter(catalog, filters.movieId) : [];
   const scopeKey = efficiencyScopeFor(filters, periodKey);
   const selection = efficiencySelection?.scopeKey === scopeKey ? efficiencySelection : null;
   const efficiencyFilters = useMemo(() => {
     if (!selection || !catalogReady) return filters;
-    const candidate = { ...filters, movieId: selection.movieId };
+    const candidate = { ...filters, movieId: filters.movieId==='ALL'?selection.movieId:filters.movieId };
     const options = showtimesForFilters(catalog, candidate);
     if (selection.showtimeId !== 'ALL') {
       return options.some(slot => slot.id === selection.showtimeId)
         ? { ...candidate, showtimeId: selection.showtimeId } : filters;
     }
-    return selection.movieId === 'ALL' || options.length ? candidate : filters;
+    return filters;
   }, [selection, catalogReady, catalog, filters]);
   const reportFilters = activeTab === 'efficiency' ? efficiencyFilters : filters;
   const showtimeOptions = activeTab === 'efficiency' && catalogReady ? showtimesForFilters(catalog, efficiencyFilters) : [];
@@ -277,7 +278,8 @@ const StatisticsPage = () => {
     try {
       setIsExporting(true);
       const exportFilters = activeTab === 'efficiency' && ['movies', 'showtimes'].includes(exportType)
-        ? efficiencyFilters : filters;
+        ? {...efficiencyFilters,status:exportType==='showtimes'?filters.status:undefined}
+        : {...filters,search:undefined,status:undefined};
       const res = await statisticsApi.exportReport(exportType, {...exportFilters, operationalOnly:exportType!=='revenue'});
       const excel=exportType==='revenue';
       const blob = new Blob([res.data], { type: excel?'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'text/csv;charset=utf-8;' });
@@ -368,9 +370,6 @@ const StatisticsPage = () => {
                   key={tab.id}
                   type="button"
                   onClick={() => {
-                    if (tab.id === 'efficiency' && timeRange === 'by_quarter') {
-                      setFilters(current => ({ ...current, timeRange: 'by_month', month: current.quarter * 3 - 2, page: 1 }));
-                    }
                     setActiveTab(tab.id);
                   }}
                   className={`flex items-center space-x-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap cursor-pointer ${

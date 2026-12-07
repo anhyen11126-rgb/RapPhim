@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import SeatScope from '../components/SeatScope';
 import { formatNumber, formatPercent } from '../utils/statisticsFormatter';
 
 const SORT_OPTIONS = [
@@ -46,12 +47,9 @@ const MoviesTab = ({
   }
 
   const items = moviesData?.items || [];
-  const allActiveMovies = moviesData?.allActiveMovies || items.filter((m) => m.showtimesCount > 0 || m.ticketsSold > 0);
   const total = moviesData?.total || 0;
   const page = moviesData?.page || 1;
   const totalPages = moviesData?.totalPages || 1;
-  const rankings = moviesData?.rankings || {};
-  const summary = moviesData?.summary || {};
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
@@ -94,203 +92,13 @@ const MoviesTab = ({
     );
   };
 
-  const maxActiveSellable = Math.max(...allActiveMovies.map((m) => m.totalSellableSeats || 0), 1);
 
   return (
     <div className="space-y-6">
-      {/* Xếp hạng bán vé và công suất */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-3 gap-3 sm:gap-3.5">
-        {/* Phim bán nhiều vé nhất */}
-        <div className="bg-[var(--bg-secondary)] border border-[var(--border-default)] rounded-2xl p-3.5 space-y-2 shadow-lg">
-          <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-            <span>Bán nhiều vé nhất</span>
-            <span className="text-sm">🎟️</span>
-          </div>
-          {rankings.topSold?.transactionTicketsSold > 0 ? (
-            <div
-              onClick={rankings.topSold.tieCount > 1 ? undefined : () => onSelectMovie?.(rankings.topSold.id)}
-              className="cursor-pointer group"
-            >
-              <h5 className="text-xs font-bold text-white group-hover:text-cyan-300 line-clamp-2">
-                {rankings.topSold.tieCount > 1 ? `${rankings.topSold.tieCount} phim đồng hạng` : rankings.topSold.title}
-              </h5>
-              <div className="text-sm font-black text-cyan-300 mt-1">
-                {formatNumber(rankings.topSold.transactionTicketsSold)} vé giao dịch
-              </div>
-              {!(rankings.topSold.tieCount > 1) && (
-              <span className="text-[10px] text-slate-500">
-                Lấp đầy: {rankings.topSold.occupancyRate}% ({rankings.topSold.showtimesCount} suất)
-              </span>
-              )}
-            </div>
-          ) : (
-            <span className="text-xs text-slate-500">Chưa có phim hoạt động</span>
-          )}
-        </div>
-
-        {/* Phim có tỷ lệ lấp đầy cao nhất */}
-        <div className="bg-[var(--bg-secondary)] border border-[var(--border-default)] rounded-2xl p-3.5 space-y-2 shadow-lg">
-          <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-            <span>Lấp đầy cao nhất</span>
-            <span className="text-sm">🌟</span>
-          </div>
-          {rankings.topOccupancy?.occupancyRate > 0 ? (
-            <div
-              onClick={rankings.topOccupancy.tieCount > 1 ? undefined : () => onSelectMovie?.(rankings.topOccupancy.id)}
-              className="cursor-pointer group"
-            >
-              <h5 className="text-xs font-bold text-white group-hover:text-cyan-300 line-clamp-2">
-                {rankings.topOccupancy.tieCount > 1 ? `${rankings.topOccupancy.tieCount} phim đồng hạng` : rankings.topOccupancy.title}
-              </h5>
-              <div className="text-sm font-black text-amber-400 mt-1">
-                {rankings.topOccupancy.occupancyRate}%
-              </div>
-              {!(rankings.topOccupancy.tieCount > 1) && (
-              <span className="text-[10px] text-slate-500">
-                {formatNumber(rankings.topOccupancy.showtimeBookedSeats)} vé / {formatNumber(rankings.topOccupancy.totalSellableSeats)} ghế
-              </span>
-              )}
-            </div>
-          ) : (
-            <span className="text-xs text-slate-500">Chưa có dữ liệu</span>
-          )}
-        </div>
-
-        {/* Phim bán chậm nhất (trong nhóm có suất chiếu) */}
-        <div className="bg-[var(--bg-secondary)] border border-[var(--border-default)] rounded-2xl p-3.5 space-y-2 shadow-lg">
-          <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-            <span>Bán chậm nhất</span>
-            <span className="text-sm">📉</span>
-          </div>
-          {rankings.lowestSold ? (
-            <div
-              onClick={rankings.lowestSold.tieCount > 1 ? undefined : () => onSelectMovie?.(rankings.lowestSold.id)}
-              className="cursor-pointer group"
-            >
-              <h5 className="text-xs font-bold text-white group-hover:text-cyan-300 line-clamp-2">
-                {rankings.lowestSold.tieCount > 1 ? `${rankings.lowestSold.tieCount} phim đồng hạng` : rankings.lowestSold.title}
-              </h5>
-              <div className="text-sm font-bold text-slate-300 mt-1">
-                {formatNumber(rankings.lowestSold.ticketsSold)}{' '}
-                <span className="text-[10px] text-slate-400 font-normal">vé</span>
-              </div>
-              {!(rankings.lowestSold.tieCount > 1) && (
-              <span className="text-[10px] text-slate-500">
-                Lấp đầy: {rankings.lowestSold.occupancyRate}% ({rankings.lowestSold.showtimesCount} suất)
-              </span>
-              )}
-            </div>
-          ) : (
-            <span className="text-xs text-slate-500">—</span>
-          )}
-        </div>
-
-      </div>
-
-      {/* 2. BIỂU ĐỒ TRỰC QUAN TỶ LỆ BÁN VÉ & SO SÁNH GHẾ ĐÃ BÁN VS GHẾ CHƯA BÁN TỪNG PHIM (MỤC IX.2) */}
-      {!loading && allActiveMovies.length > 0 && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Biểu đồ thanh ngang tỷ lệ bán vé của từng phim (6 cols) */}
-          <div className="lg:col-span-6 bg-[var(--bg-secondary)] border border-[var(--border-default)] rounded-3xl p-6 space-y-4 shadow-xl">
-            <div className="flex items-center justify-between border-b border-[var(--border-default)]/80 pb-3">
-              <div>
-                <h3 className="text-base font-bold text-white">Biểu Đồ Tỷ Lệ Bán Vé Từng Bộ Phim (%)</h3>
-                <p className="text-xs text-slate-400">
-                  Tỷ lệ lấp đầy = Số vé đã bán / Tổng ghế mở bán của các suất chiếu trong kỳ
-                </p>
-              </div>
-              <span className="text-xs font-bold text-cyan-300">
-                TB toàn rạp: {summary.overallOccupancyRate || 0}%
-              </span>
-            </div>
-
-            <div className="space-y-3.5">
-              {allActiveMovies.slice(0, 8).map((m) => (
-                <div
-                  key={m.id}
-                  onClick={() => onSelectMovie && onSelectMovie(m.id)}
-                  className="space-y-1.5 cursor-pointer group"
-                >
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-white group-hover:text-cyan-300 line-clamp-2 max-w-[240px]">
-                      {m.title} ({m.showtimesCount} suất)
-                    </span>
-                    <span className="font-mono text-slate-300">
-                      <strong className="text-cyan-300">{m.occupancyRate}%</strong> ({formatNumber(m.showtimeBookedSeats)} /{' '}
-                      {formatNumber(m.totalSellableSeats)} ghế)
-                    </span>
-                  </div>
-                  <div className="h-2.5 bg-[var(--bg-surface)] rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-gradient-to-r from-cyan-400 to-violet-500 rounded-full transition-all duration-700"
-                      style={{ width: `${Math.min(100, Math.max(m.showtimeBookedSeats > 0 ? 4 : 0, m.occupancyRate))}%` }}
-                    ></div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Biểu đồ so sánh Ghế đã bán vs Ghế không bán được (Đã chiếu) vs Ghế còn trống (Sắp chiếu) (6 cols) */}
-          <div className="lg:col-span-6 bg-[var(--bg-secondary)] border border-[var(--border-default)] rounded-3xl p-6 space-y-4 shadow-xl">
-            <div className="flex items-center justify-between border-b border-[var(--border-default)]/80 pb-3">
-              <div>
-                <h3 className="text-base font-bold text-white">Cơ Cấu Ghế Mở Bán Theo Từng Bộ Phim</h3>
-                <p className="text-xs text-slate-400">
-                  Ghế đã bán, đang giữ, trống đã đóng bán và còn đặt được
-                </p>
-              </div>
-              <span className="text-xs font-bold text-violet-400">
-                Tổng: {formatNumber(summary.totalSellableSeats || 0)} ghế
-              </span>
-            </div>
-
-            <div className="space-y-3.5">
-              {allActiveMovies.slice(0, 8).map((m) => {
-                const widthRatio = Math.max(15, Math.round(((m.totalSellableSeats || 0) / maxActiveSellable) * 100));
-                const segments = [
-                  { label: 'Đã bán', seats: m.showtimeBookedSeats, color: 'bg-cyan-400' },
-                  { label: 'Đóng bán', seats: m.closedUnsoldSeats, color: 'bg-slate-600' },
-                  { label: 'Còn đặt được', seats: m.upcomingAvailableSeats, color: 'bg-emerald-500/50' },
-                ];
-                return (
-                  <div key={m.id} className="space-y-1">
-                    <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
-                      <span className="font-bold text-white">{m.title}</span>
-                      <div className="flex flex-wrap gap-x-2 text-[11px] text-slate-300">
-                        {segments.map(({ label, seats, color }) => <span key={label} className="inline-flex items-center gap-1"><i className={`h-2 w-2 rounded-full ${color}`} />{label}: {formatNumber(seats)}</span>)}
-                      </div>
-                    </div>
-                    <div style={{ width: `${widthRatio}%` }}
-                      className="h-2.5 bg-[var(--bg-surface)] rounded-full overflow-hidden flex">
-                      {segments.map(({ label, seats, color }) => (
-                        <div key={label} className={color} title={`${label}: ${seats} ghế`}
-                          style={{ width: `${m.totalSellableSeats ? (seats / m.totalSellableSeats) * 100 : 0}%` }} />
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-[var(--border-default)] text-[11px] text-slate-400">
-              <span className="flex items-center space-x-1.5">
-                <span className="w-2.5 h-2.5 rounded-sm bg-cyan-400"></span>
-                <span>Ghế đã bán ({formatNumber(summary.totalTicketsSold || 0)})</span>
-              </span>
-              <span className="flex items-center space-x-1.5">
-                <span className="w-2.5 h-2.5 rounded-sm bg-slate-600"></span>
-                <span>Không bán được - Đã chiếu ({formatNumber(summary.totalCompletedUnsoldSeats || 0)})</span>
-              </span>
-              <span className="flex items-center space-x-1.5">
-                <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500/60"></span>
-                <span>Còn có thể đặt - Sắp chiếu ({formatNumber(summary.totalUpcomingAvailableSeats || 0)})</span>
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
-
+      <SeatScope scope={moviesData?.summary?.seatScope}/>
+      {moviesData&&<p className="text-xs text-slate-400">
+        Vé giao dịch được đếm theo ngày mua. Ghế đã bán và công suất được đếm theo ngày chiếu.
+      </p>}
       {/* Bảng hiệu suất từng phim */}
       <div className="bg-[var(--bg-secondary)] border border-[var(--border-default)] rounded-3xl p-6 space-y-5 shadow-xl">
         {/* Tiêu đề và bộ sắp xếp */}
@@ -353,12 +161,11 @@ const MoviesTab = ({
                   <th className="py-3 px-2.5 text-center">STT</th>
                   <th className="py-3 px-3 min-w-[220px]">Bộ phim & Thể loại</th>
                   <th className="py-3 px-2.5 text-center">Số suất chiếu</th>
-                  <th className="py-3 px-2.5 text-center">Tổng ghế mở bán</th>
+                  <th className="py-3 px-2.5 text-center">Ghế theo suất</th>
                   <th className="py-3 px-2.5 text-center font-bold text-cyan-300">Vé giao dịch</th>
                   <th className="py-3 px-2.5 text-center">Ghế trống</th>
                   <th className="py-3 px-2.5 text-center">Suất cháy vé</th>
                   <th className="py-3 px-3 min-w-[140px]">Tỷ lệ lấp đầy (%)</th>
-                  <th className="py-3 px-2.5 text-center">Xếp hạng</th>
                   <th className="py-3 px-3 text-center">Trạng thái</th>
                   <th className="py-3 px-2.5 text-right">Chi tiết</th>
                 </tr>
@@ -366,14 +173,13 @@ const MoviesTab = ({
               <tbody className="divide-y divide-slate-800 font-medium">
                 {loading ? (
                   <tr>
-                    <td colSpan="11" className="py-16 text-center">
+                    <td colSpan="10" className="py-16 text-center">
                       <div className="w-8 h-8 border-2 border-cyan-400 border-t-transparent rounded-full animate-spin mx-auto mb-2"></div>
                       <span className="text-slate-400 text-xs">Đang nạp dữ liệu thống kê phim...</span>
                     </td>
                   </tr>
                 ) : items.length > 0 ? (
                   items.map((m, idx) => {
-                    const isHot = m.occupancyRate >= 65;
                     const stt = (page - 1) * 20 + idx + 1;
                     return (
                       <tr key={m.id} className="hover:bg-[var(--bg-surface)]/40 transition-colors">
@@ -418,7 +224,7 @@ const MoviesTab = ({
                           )}
                         </td>
 
-                        {/* Tổng ghế mở bán */}
+                        {/* Ghế theo suất */}
                         <td className="py-3 px-2.5 text-center font-semibold text-slate-200">
                           {formatNumber(m.totalSellableSeats)}
                         </td>
@@ -434,7 +240,7 @@ const MoviesTab = ({
                           <strong className="text-slate-300 block">{formatNumber(m.availableSeats)}</strong>
                           {m.showtimesCount > 0 && (
                             <span className="text-[10px] text-slate-500 block">
-                              Đóng bán: {formatNumber(m.closedUnsoldSeats)} • Còn mở: {formatNumber(m.upcomingAvailableSeats)}
+                              Đóng bán: {formatNumber(m.closedUnsoldSeats)} • Chưa mở: {formatNumber(m.unopenedSeats)} • Còn đặt: {formatNumber(m.upcomingAvailableSeats)}
                             </span>
                           )}
                         </td>
@@ -451,37 +257,24 @@ const MoviesTab = ({
                         <td className="py-3 px-3">
                           <div className="space-y-1">
                             <div className="flex items-center justify-between text-[11px]">
-                              <strong className={isHot ? 'text-amber-400 font-black' : 'text-cyan-300 font-bold'}>
+                              <strong className="text-cyan-300 font-bold">
                                 {m.occupancyRate}%
                               </strong>
                               <span className="text-[9px] text-slate-500">
-                                {formatNumber(m.ticketsSold)}/{formatNumber(m.totalSellableSeats)}
+                                {formatNumber(m.showtimeBookedSeats)}/{formatNumber(m.totalSellableSeats)}
                               </span>
                             </div>
                             <div className="h-2 bg-[var(--bg-surface)] rounded-full overflow-hidden">
                               <div
-                                className={`h-full rounded-full transition-all duration-700 ${
-                                  isHot ? 'bg-gradient-to-r from-amber-500 to-rose-500' : 'bg-cyan-400'
-                                }`}
-                                style={{ width: `${Math.min(100, Math.max(m.showtimeBookedSeats > 0 ? 4 : 0, m.occupancyRate))}%` }}
+                                className="h-full rounded-full bg-cyan-400"
+                                style={{ width: `${m.occupancyRate}%` }}
                               ></div>
                             </div>
                             <div className="text-[9px] text-slate-400 flex items-center justify-between">
-                              <span>Đã chiếu: {m.completedOccupancyRate ?? 0}%</span>
+                              <span>Đã chiếu: {formatPercent(100*(m.seatScope?.completed.sold??0)/Math.max(1,m.seatScope?.completed.capacity??0),1)}</span>
                               <span>Sắp chiếu: {m.upcomingOccupancyRate ?? 0}%</span>
                             </div>
                           </div>
-                        </td>
-
-                        {/* Xếp hạng bán chạy */}
-                        <td className="py-3 px-2.5 text-center">
-                          {m.showtimesCount > 0 || m.ticketsSold > 0 ? (
-                            <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-xs font-bold text-white">
-                              {m.salesRank ? `#${m.salesRank}` : '—'}
-                            </span>
-                          ) : (
-                            <span className="text-slate-500">—</span>
-                          )}
                         </td>
 
                         {/* Trạng thái hiệu suất */}
@@ -502,7 +295,7 @@ const MoviesTab = ({
                   })
                 ) : (
                   <tr>
-                    <td colSpan="11" className="py-12 text-center text-slate-500">
+                    <td colSpan="10" className="py-12 text-center text-slate-500">
                       Không tìm thấy bộ phim nào phù hợp.
                     </td>
                   </tr>

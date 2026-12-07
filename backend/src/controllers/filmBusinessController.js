@@ -5,6 +5,7 @@ import Showtime from '../models/Showtime.js';
 import MovieLicense from '../models/MovieLicense.js';
 import { businessDate } from '../services/bookingPolicy.js';
 import ExcelJS from 'exceljs';
+import { cashSource, configureCash, postCash, readCash } from '../services/cinemaCashService.js';
 
 const publicRevision = revision => revision && { revision: revision._id, model: revision.model, createdAt: revision.createdAt };
 const respond = action => async (req, res) => {
@@ -26,10 +27,18 @@ export const readFilmBusinessConfig = respond(async () => {
 export const writeFilmBusinessConfig = respond(async req =>
   publicRevision(await saveFilmBusinessRevision(req.body ?? {}, req.admin.id)));
 
+const cashWrite = action => respond(req=>{
+  const source=cashSource();
+  if(req.body?.source!==source)throw Object.assign(new Error('Nguồn tiền đã thay đổi. Hãy tải lại báo cáo.'),{status:409});
+  return action(req.body,req.admin.id,source);
+});
+export const writeCinemaCashConfig = cashWrite(configureCash);
+export const writeCinemaCashEntry = cashWrite(postCash);
+
 async function systemFinanceReport(filters){
   const year=Number(filters.year);
   if(!Number.isInteger(year)||year<1||year>9999)throw Object.assign(new Error('Năm báo cáo không hợp lệ.'),{status:400});
-  const source=process.env.PAYMENT_MODE?.trim().toLowerCase()==='simulated'?'SIMULATED':'VERIFIED';
+  const source=cashSource();
   const configured=await getYearFinanceConfiguration(year);
   const report=await getFilmBusinessYearReport({year,...configured,filters,respectPeriod:filters.scope==='period'});
   const isDay=filters.scope==='period'&&filters.timeRange==='custom'&&filters.customStart===filters.customEnd&&report.period?.start;
@@ -47,13 +56,14 @@ async function systemFinanceReport(filters){
     progress:contribution==null||fixed<=0?null:Math.max(0,contribution/fixed),
     projectedRevenue:report.period.start===report.asOf?target.projectedRevenue:null,
   }:filters.timeRange==='by_month'?report.monthly.find(item=>item.hasData)?.recovery:null;
-  return {...report,source,monthToDate:monthToDate?.summary??null,recovery};
+  const cash=filters.includeCash==='true'?await readCash(report.period,source,report.asOf):undefined;
+  return {...report,source,monthToDate:monthToDate?.summary??null,recovery,cash};
 }
 export const readFilmBusinessYear = respond(req=>systemFinanceReport(req.query));
 
 export async function exportFilmBusiness(req,res){
   try{
-    const report=await systemFinanceReport({...req.query,scope:'period'});
+    const report=await systemFinanceReport({...req.query,scope:'period',includeCash:'true'});
     const simulated=report.source==='SIMULATED';
     const metrics=item=>simulated?item?.model?.SIMULATED:item?.actual;
     const book=new ExcelJS.Workbook();
@@ -110,6 +120,25 @@ export async function exportFilmBusiness(req,res){
         daily.addRow([day.date,item?.revenue,item?.cost,item?.profit]);
       }
     }
+    const cash=book.addWorksheet('Nguồn tiền toàn rạp');
+    const totals=report.cash.totals;
+    cash.addRows([
+      ['Nguồn tiền toàn rạp',simulated?'Mô phỏng':'Thực tế'],
+      ['Kỳ báo cáo',range?.start,range?.end],
+      ['Phạm vi','Toàn rạp, theo sổ tiền đã xác nhận'],
+      ['Số dư đầu kỳ',totals?.opening],['Tiền thu',totals?.received],['Tiền hoàn',totals?.refunds],
+      ['Tổng phải chi',totals?.due],['Đã chi',totals?.paid],['Còn phải chi',totals?.remaining],
+      ['Tiền hiện có',totals?.operating],['Thiếu cần bù',totals?.shortfall],
+      ['Quỹ đầu kỳ',totals?.reserveOpening],['Bổ sung quỹ',totals?.added],['Sử dụng quỹ',totals?.used],
+      ['Quỹ còn lại',totals?.reserve],['Ngân sách dự phòng tháng',report.cash.account?.monthlyBudget],
+      [],['Kỳ','Đầu kỳ','Tiền thu','Tiền hoàn','Đã chi','Cuối kỳ','Quỹ còn lại'],
+    ]);
+    cash.addRows(report.cash.series.map(row=>[row.key,row.opening,row.received,row.refunds,row.paid,row.closing,row.reserve]));
+    const journal=book.addWorksheet('Sổ tiền toàn rạp');
+    journal.addRow(['Ngày','Loại','Số tiền','Mã giao dịch','Khoản phải chi liên quan','Diễn giải']);
+    const entryLabels={RECEIPT:'Thu tiền',REFUND:'Hoàn tiền',PAYABLE:'Ghi nhận phải chi',PAYMENT:'Thanh toán',
+      RESERVE_IN:'Bổ sung quỹ',RESERVE_OUT:'Sử dụng quỹ'};
+    journal.addRows(report.cash.entries.map(row=>[row.date,entryLabels[row.kind],row.amount,row.requestId,row.reference,row.note]));
     for(const sheet of book.worksheets){
       sheet.getRow(1).font={bold:true};
       sheet.columns.forEach(column=>{column.width=24;});

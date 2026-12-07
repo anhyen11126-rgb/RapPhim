@@ -8,19 +8,19 @@ export const monthState = item=>item.status==='FUTURE'?'Tương lai':!item.hasDa
   :item.status==='CURRENT'?'Đang diễn ra':'Đã kết thúc';
 export const field = 'rounded-lg border border-slate-700 bg-[var(--bg-surface)] px-3 py-2 text-sm text-white';
 
-export function useAnnualFinance(filters,revision,scope='year',enabled=true) {
+export function useAnnualFinance(filters,revision,scope='year',enabled=true,includeCash=false) {
   const [result,setResult]=useState(null);
   const {year,movieId,roomId,roomType,timeRange,month,quarter,customStart,customEnd}=filters;
   const period=scope==='period'?JSON.stringify({timeRange,month,quarter,customStart,customEnd}):'{}';
-  const requestKey=JSON.stringify([year,movieId,roomId,roomType,scope,period,revision]);
+  const requestKey=JSON.stringify([year,movieId,roomId,roomType,scope,period,revision,includeCash]);
   useEffect(()=>{
     if(!enabled)return;
     const controller=new AbortController();
-    api.get('/admin/statistics/film-business/year',{params:{year,movieId,roomId,roomType,scope,...JSON.parse(period)},signal:controller.signal})
+    api.get('/admin/statistics/film-business/year',{params:{year,movieId,roomId,roomType,scope,includeCash,...JSON.parse(period)},signal:controller.signal})
       .then(response=>{if(!controller.signal.aborted)setResult({key:requestKey,data:response.data.data,error:'',loading:false});})
       .catch(error=>{if(!controller.signal.aborted)setResult({key:requestKey,data:null,error:error.response?.data?.message||'Không tải được báo cáo tài chính.',loading:false});});
     return ()=>controller.abort();
-  },[year,movieId,roomId,roomType,scope,period,requestKey,enabled]);
+  },[year,movieId,roomId,roomType,scope,period,requestKey,enabled,includeCash]);
   return enabled&&result?.key===requestKey?result:{data:null,error:'',loading:enabled};
 }
 

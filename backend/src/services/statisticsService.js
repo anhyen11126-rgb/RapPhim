@@ -119,6 +119,23 @@ const sumRefunds = (bookings, financeMode) => {
   };
 };
 
+const seatBucket = () => ({ capacity:0,sold:0,held:0,vacant:0,closed:0,unopened:0,bookable:0,showtimes:0 });
+const seatBreakdown = () => ({ completed:seatBucket(), ongoing:seatBucket(), upcoming:seatBucket() });
+
+function addSeatBreakdown(breakdown, seat) {
+  if(!seat||seat.lifecycle==='CANCELLED')return;
+  const bucket=breakdown[seat.lifecycle==='UPCOMING'?'upcoming':seat.lifecycle==='COMPLETED'?'completed':'ongoing'];
+  const vacant=Math.max(0,seat.totalSeats-seat.bookedSeatsFromSeatDoc-seat.holdingSeats);
+  bucket.capacity+=seat.totalSeats;
+  bucket.sold+=seat.bookedSeatsFromSeatDoc;
+  bucket.held+=seat.holdingSeats;
+  bucket.vacant+=vacant;
+  bucket.closed+=vacant-seat.bookableAvailableSeats-(seat.unopenedSeats??0);
+  bucket.unopened+=seat.unopenedSeats??0;
+  bucket.bookable+=seat.bookableAvailableSeats;
+  bucket.showtimes++;
+}
+
 class StatisticsService {
   resolvePeriodFilter(filters = {}) {
     return parseDateFilter(filters);
@@ -2826,11 +2843,13 @@ class StatisticsService {
       let bookedFromSeatDocs = 0;
       let holdingSeatsCount = 0;
       let completedHoldingSeatsCount = 0;
+      const seatScope=seatBreakdown();
 
       for (const st of movieShowtimes) {
         const stId = String(st._id);
         const seatInfo = seatStats.perShowtimeMap.get(stId);
         const lifecycle = seatInfo?.lifecycle || this.resolveShowtimeLifecycle(st, now);
+        addSeatBreakdown(seatScope,seatInfo);
 
         if (lifecycle === 'CANCELLED') {
           cancelledShowtimesCount += 1;
@@ -3001,7 +3020,9 @@ class StatisticsService {
         completedUnsoldSeats,
         lockedUpcomingUnsoldSeats,
         upcomingAvailableSeats,
-        closedUnsoldSeats: availableSeats - upcomingAvailableSeats,
+        closedUnsoldSeats: Object.values(seatScope).reduce((sum,bucket)=>sum+bucket.closed,0),
+        unopenedSeats: seatScope.upcoming.unopened,
+        seatScope,
         occupancyRate,
         overallOccupancyRate: occupancyRate,
         completedOccupancyRate,
@@ -3177,6 +3198,12 @@ class StatisticsService {
       0
     );
     const totalSellableAll = moviesStatsList.reduce((s, m) => s + m.totalSellableSeats, 0);
+    const seatsByPhase=seatBreakdown();
+    for(const movie of moviesStatsList){
+      for(const [phase,totals] of Object.entries(movie.seatScope)){
+        for(const [key,count] of Object.entries(totals))seatsByPhase[phase][key]+=count;
+      }
+    }
     const totalCompletedSellableAll = moviesStatsList.reduce(
       (s, m) => s + (m.completedSellableSeats || 0),
       0
@@ -3240,6 +3267,7 @@ class StatisticsService {
         topLoss,
       },
       summary: {
+        seatScope: seatsByPhase,
         activeMoviesCount: moviesStatsList.filter((movie) => movie.showtimesCount > 0).length,
       financialActivityMoviesCount: moviesStatsList.filter((movie) => movie.ordersCount > 0 || movie.hasExpenseData).length,
         totalShowtimes: totalShowtimesAll,
@@ -3250,7 +3278,7 @@ class StatisticsService {
         totalTransactionTicketsSold: totalTransactionTicketsAll,
         totalSellableSeats: totalSellableAll,
         totalHoldingSeats: totalHoldingAll,
-        totalAvailableSeats: Math.max(0, totalSellableAll - totalTicketsAll - totalHoldingAll),
+        totalAvailableSeats: Object.values(seatsByPhase).reduce((sum,bucket)=>sum+bucket.vacant,0),
         totalCompletedUnsoldSeats: totalCompletedUnsoldAll,
         totalLockedUpcomingUnsoldSeats: totalLockedUpcomingUnsoldAll,
         totalUpcomingAvailableSeats: totalUpcomingAvailableAll,
@@ -3682,7 +3710,7 @@ class StatisticsService {
       })
         .select('showtimeId userId customerPhone totalAmount paymentStatus')
         .lean(),
-      this.computeShowtimeSeatStats(pageShowtimes, roomMap, now),
+      this.computeShowtimeSeatStats(showtimes, roomMap, now),
       Showtime.find({
         movieId: { $in: movieIds },
         cancelledAt: null,
@@ -3785,13 +3813,16 @@ class StatisticsService {
       };
     });
 
+    const seatScope=seatBreakdown();
+    for(const seat of seatStats.perShowtimeMap.values())addSeatBreakdown(seatScope,seat);
     return {
       timeRangeLabel: label,
       financialPresentation: financialPresentation(financeMode),
       schedulePolicyWarning,
       total,
       capacityPeriodBasis: 'SHOWTIME_START_TIME',
-      missingSeatShowtimesOnPage: seatStats.missingSeatShowtimesCount,
+      seatScope,
+      missingSeatShowtimesOnPage: pageShowtimes.filter(st=>seatStats.missingSeatShowtimeIds.includes(String(st._id))).length,
       page: currentPage,
       totalPages,
       items,

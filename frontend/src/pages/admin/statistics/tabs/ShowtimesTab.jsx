@@ -1,3 +1,4 @@
+import SeatScope from '../components/SeatScope';
 import React, { useState } from 'react';
 import { formatCurrency, formatNumber, formatPercent } from '../utils/statisticsFormatter';
 
@@ -92,6 +93,7 @@ const ShowtimesTab = ({
 
   return (
     <div className="bg-[var(--bg-secondary)] border border-[var(--border-default)] rounded-3xl p-6 space-y-5 shadow-xl">
+      {operationalOnly&&<SeatScope scope={showtimesData?.seatScope}/>}
       {showtimesData?.missingSeatShowtimesOnPage > 0 &&
         <p role="status" className="text-xs text-amber-300">{showtimesData.missingSeatShowtimesOnPage} suất trên trang thiếu dữ liệu ghế.</p>}
       {/* Header & Tìm kiếm */}
@@ -99,7 +101,7 @@ const ShowtimesTab = ({
         <div>
           <h3 className="text-base sm:text-lg font-bold text-white">Thống Kê Chi Tiết Suất Chiếu ({formatNumber(total)} suất)</h3>
           <p className="text-xs text-slate-400">
-            Số ghế mở bán, ghế đã bán và ghế trống theo suất chiếu{!operationalOnly&&' cùng doanh thu'}
+            Sức chứa, ghế đã bán và ghế trống theo suất chiếu{!operationalOnly&&' cùng doanh thu'}
           </p>
         </div>
 
