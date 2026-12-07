@@ -37,37 +37,43 @@ export function GroupedFinanceChart({months,source,label='Biểu đồ doanh thu
   });
   const numbers=groups.flatMap(({values})=>values?series.map(([key])=>values[key]):[]);
   const max=Math.max(1,...numbers),min=Math.min(0,...numbers);
-  const position=value=>(max-value)/(max-min)*100;
-  const ticks=[...new Set([max,(max+min)/2,0,min])].sort((a,b)=>b-a).filter((value,index,list)=>
-    index===0||position(value)-position(list[index-1])>=8);
+  const rawStep=(max-min)/5;
+  const magnitude=10**Math.floor(Math.log10(rawStep));
+  const step=Math.max(1,[1,2,2.5,5,10].find(value=>value>=rawStep/magnitude)*magnitude);
+  const topTick=Math.ceil(max/step), bottomTick=Math.floor(min/step);
+  const position=value=>(topTick-value/step)/(topTick-bottomTick)*100;
+  const ticks=Array.from({length:topTick-bottomTick+1},(_,index)=>(topTick-index)*step);
   const inspected=groups.find(({month})=>(month.date??month.month)===hover);
   return <div className="space-y-2">
     <div className="flex flex-wrap gap-3 text-xs" aria-label="Chú giải">
       {[...series.slice(0,2),['gain','Lãi','bg-[#34D399]'],['loss','Lỗ','bg-[#F87171]']].map(([key,label,color])=>
         <span className="flex items-center gap-1" key={key}><i className={`h-2 w-2 rounded ${color}`} aria-hidden="true"/>{label}</span>)}
     </div>
-    <div className="overflow-x-auto" aria-label={label}>
-      <div className={`grid grid-cols-[5rem_1fr] ${months.length>14?'min-w-[70rem]':months.length>4?'min-w-[42rem]':'min-w-60'}`}>
-        <div className="relative h-44 text-xs text-slate-400" aria-label="Trục tiền VND">
-          {ticks.map(value=><span key={value} style={{top:position(value)+'%'}} className="absolute right-2 -translate-y-1/2">
+    <div className="min-w-0 overflow-x-auto" aria-label={label}>
+      <div className="grid grid-cols-[max-content_minmax(0,1fr)] px-1 pt-3 pb-2"
+        style={{minWidth:`${5+groups.length*3.5}rem`}}>
+        <div className="grid h-44 pr-3 text-xs tabular-nums text-slate-400" aria-label="Trục tiền VND">
+          {ticks.map(value=><span key={value} style={{gridArea:'1 / 1',top:position(value)+'%'}}
+            className="relative self-start justify-self-end -translate-y-1/2 whitespace-nowrap">
             {compact.format(value)} đ
           </span>)}
         </div>
-        <div className="relative grid gap-1" style={{gridTemplateColumns:`repeat(${months.length}, minmax(0, 1fr))`}}>
+        <div className="relative grid gap-2.5 px-1" style={{gridTemplateColumns:`repeat(${groups.length}, minmax(0, 1fr))`}}>
           <div className="pointer-events-none absolute inset-x-0 top-0 h-44">
-            {ticks.map(value=><div key={value} style={{top:position(value)+'%'}} className="absolute inset-x-0 border-t border-slate-700"/>)}
+            {ticks.map(value=><div key={value} style={{top:position(value)+'%'}}
+              className={`absolute inset-x-0 border-t ${value===0?'border-slate-400':'border-slate-700'}`}/>)}
           </div>
           {groups.map(({month,values})=><button type="button" key={month.date??month.month}
             className="relative min-w-0 text-xs focus-visible:outline focus-visible:outline-cyan-400"
-            aria-label={`Tháng ${Number(month.month.slice(5))}: ${values?series.map(([key,name])=>name+' '+currency(values[key])).join(', ')+(month.status==='CURRENT'?' · Lũy kế':''):month.status==='FUTURE'?'Tương lai':'Chưa đủ dữ liệu'}`}
+            aria-label={`${month.dateLabel??'Tháng '+Number(month.month.slice(5))}: ${values?series.map(([key,name])=>name+' '+currency(values[key])).join(', ')+(month.status==='CURRENT'?' · Lũy kế':''):month.status==='FUTURE'?'Tương lai':'Chưa đủ dữ liệu'}`}
             onFocus={()=>setHover(month.date??month.month)} onBlur={()=>setHover(null)} onMouseEnter={()=>setHover(month.date??month.month)}
             onMouseLeave={()=>setHover(null)} onClick={()=>setHover(month.date??month.month)}>
-            <span className="relative block h-44">
+            <span className="relative mx-auto block h-44 max-w-32">
               {values&&series.map(([key,,color],j)=><span aria-hidden="true" key={key}
                 className={`absolute w-[20%] max-w-12 -translate-x-1/2 rounded-sm ${key==='profit'&&values[key]<0?'bg-[#F87171]':color}`}
-                style={{left:(18+j*22)+'%',top:Math.min(position(0),position(values[key]))+'%',
+                style={{left:(27+j*23)+'%',top:Math.min(position(0),position(values[key]))+'%',
                   height:Math.abs(position(values[key])-position(0))+'%'}}/>)}
-            </span><span>{month.dateLabel??("T"+Number(month.month.slice(5)))}</span>
+            </span><span className="mt-2 block whitespace-nowrap tabular-nums">{month.dateLabel??("T"+Number(month.month.slice(5)))}</span>
           </button>)}
         </div>
       </div>

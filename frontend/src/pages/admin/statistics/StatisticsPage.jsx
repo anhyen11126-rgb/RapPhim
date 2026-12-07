@@ -96,7 +96,8 @@ const StatisticsPage = () => {
   const [catalog, setCatalog] = useState({ movies: [], rooms: [], showtimes: [] });
   const [catalogError, setCatalogError] = useState('');
   const [catalogRevision, setCatalogRevision] = useState(0);
-  const periodFinance = useAnnualFinance(filters,catalogRevision,'period',activeTab!=='efficiency');
+  const [financeDayRevision, setFinanceDayRevision] = useState(0);
+  const periodFinance = useAnnualFinance(filters,`${catalogRevision}:${financeDayRevision}`,'period',activeTab!=='efficiency');
   const { timeRange, month, quarter, year, customStart, customEnd } = filters;
   const periodKey = periodKeyFor(filters);
   const [loadedPeriod, setLoadedPeriod] = useState('');
@@ -257,6 +258,7 @@ const StatisticsPage = () => {
       const day = Math.floor(now / dayMs);
       if (day !== observedDay) {
         observedDay = day;
+        if (activeReport === 'overview') setFinanceDayRevision(value => value + 1);
         fetchTabData(true);
       }
       timeout = setTimeout(checkDay, (day + 1) * dayMs - now + 50);

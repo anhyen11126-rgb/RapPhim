@@ -29,7 +29,9 @@ export default function OverviewTab({data,loading,error,onRetry,financeMode,peri
   const report=periodFinance.data;
   const summary=financeBasis(report?.summary,report?.source);
   const yearly=filters.timeRange==='this_year';
-  const series=yearly?report?.monthly:report?.daily;
+  const days=report?.daily;
+  const currentMonth=filters.timeRange==='by_month'&&days?.length>0&&days[0].month===report.asOf?.slice(0,7);
+  const series=yearly?report?.monthly:currentMonth?days.filter(item=>item.date<=report.asOf):days;
   const planned=(report?.source??financeMode)==='SIMULATED';
   const occupancy=data?.occupancy;
   const ops=data?.kpis;
