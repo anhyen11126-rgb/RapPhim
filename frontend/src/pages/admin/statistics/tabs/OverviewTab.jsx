@@ -40,7 +40,7 @@ function RevenueRanking({ report, periodMovies, limit, loading }) {
                 <th scope="col" className="pb-2 pr-3">Phim</th>
                 <th scope="col" className="pb-2 pr-3 text-right">Doanh thu</th>
                 <th scope="col" className="w-1/5 pb-2 pr-3" title="Tỷ trọng trên tổng doanh thu dương của các phim trong kỳ">Tỷ trọng</th>
-                <th scope="col" className="pb-2 text-right">Lợi nhuận</th>
+                <th scope="col" className="pb-2 text-right">Lợi nhuận trước khấu hao</th>
               </tr>
             </thead>
             <tbody>
@@ -117,7 +117,7 @@ export default function OverviewTab({data,loading,error,onRetry,financeMode,peri
     ['Tổng doanh thu',summary?.revenue,null,Wallet,'border-cyan-500/25 from-cyan-500/10','text-cyan-200'],
     ['Tổng chi phí',summary?.cost??summary?.fixed,summary?.cost==null&&summary?.fixed!=null
       ?'Chi phí cố định đã xác định':source?planned?'Chi phí dự toán':'Chi phí thực tế':null,Receipt,'border-fuchsia-500/25 from-fuchsia-500/10','text-fuchsia-200'],
-    ['Lợi nhuận',summary?.profit,null,ChartNoAxesCombined,
+    ['Lợi nhuận',summary?.profit,'Khai thác trước khấu hao',ChartNoAxesCombined,
       'border-violet-500/30 from-violet-500/10',financeTone(summary?.profit)],
   ];
   return <div className="space-y-5">
@@ -136,6 +136,7 @@ export default function OverviewTab({data,loading,error,onRetry,financeMode,peri
     {periodFinance.error&&<p role="alert" className="text-[#F87171]">{periodFinance.error}</p>}
     <section className="space-y-3 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4">
       <h2 className="font-semibold text-white">{yearly?'Kết quả kinh doanh năm '+filters.year:filters.timeRange==='custom'?'Kết quả kinh doanh ngày':'Kết quả kinh doanh theo ngày trong tháng'}</h2>
+      <p className="text-xs text-slate-400">Lợi nhuận khai thác trước khấu hao</p>
       {chartRows.length>0?<LiveFinanceChart key={JSON.stringify([period?.start,period?.end,filters.movieId,filters.roomId,filters.roomType])}
         days={chartRows} live={live} source={report.source} monthlyLine={yearly}/>
         :report&&<p className="text-sm text-slate-400">Chưa có ngày hoạt động trong kỳ đã chọn.</p>}

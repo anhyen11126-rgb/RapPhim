@@ -16,7 +16,7 @@ function Result({ title, values }) {
       {[
         ['Tổng doanh thu',values?.revenue],
         [values?.cost==null&&values?.fixed!=null?'Chi phí cố định đã xác định':'Tổng chi phí',values?.cost??values?.fixed],
-        ['Lợi nhuận',values?.profit],
+        ['Lợi nhuận khai thác trước khấu hao',values?.profit],
       ].map(([label,value],index)=><div key={label}><dt className="text-slate-400">{label}</dt>
         <dd className={index===2?financeTone(value):'text-white'}>{currency(value)}</dd></div>)}
     </dl>
@@ -77,7 +77,7 @@ export default function FilmBusinessReport({filters,report,onRefresh}) {
 
   const filmTable=rows=><div className="overflow-x-auto"><table className="w-full text-left text-xs text-slate-200">
       <thead className="bg-[var(--bg-surface)] text-slate-300"><tr>
-        {['Kỳ / phim','Đã chiếu thuần','Bán trước thuần','Chi phí lũy kế','Lãi / lỗ lũy kế','Tỷ suất','Vé hòa vốn cả kỳ'].map(label=><th key={label} scope="col" className={cell}>{label}</th>)}
+        {['Kỳ / phim','Đã chiếu thuần','Bán trước thuần','Chi phí lũy kế','Lãi / lỗ trước khấu hao','Tỷ suất','Vé hòa vốn cả kỳ'].map(label=><th key={label} scope="col" className={cell}>{label}</th>)}
       </tr></thead>
       <tbody>
         {rows.map(row=>{
@@ -90,11 +90,11 @@ export default function FilmBusinessReport({filters,report,onRefresh}) {
             ['Doanh thu thuần',currency(revenue.completed)],
             ...(simulated?[
               ['Bản quyền lũy kế',currency(row.license)],['Vận hành phân bổ lũy kế',currency(row.operatingCost)],
-              ['Khấu hao phân bổ lũy kế',currency(row.depreciation)],['Doanh thu hòa vốn cuối kỳ',currency(row.recovery?.threshold)],
+              ['Khấu hao tham chiếu (ngoài chi phí khai thác)',currency(row.depreciation)],['Doanh thu hòa vốn cuối kỳ',currency(row.recovery?.threshold)],
             ]:[['Bản quyền đã ghi nhận',currency(row.actual.license)]]),
             ['Chi phí biến đổi tại hòa vốn',currency(simulated?row.recovery?.estimatedVariable:null)],
             ['Chi phí',currency(result.cost??result.totalCost)],
-            ['Lợi nhuận',currency(result.profit)],['Tỷ suất lợi nhuận',percent(result.margin)],
+            ['Lợi nhuận khai thác trước khấu hao',currency(result.profit)],['Tỷ suất lợi nhuận',percent(result.margin)],
             ...(simulated?[['Hòa vốn dự toán',count(row.model?.breakEven)],['Hòa vốn theo số ghế lịch',percent(row.scheduledBreakEvenFill)]]:[]),
           ];
           return <Fragment key={id}>
@@ -122,7 +122,7 @@ export default function FilmBusinessReport({filters,report,onRefresh}) {
         Admin cần xác nhận ngày bắt đầu vận hành trong Quản lý chi phí để báo cáo tính đủ chi phí và lợi nhuận.
       </p>}
       {simulated&&data.operationStart&&!!data.incompleteCostMonths?.length&&<p role="status" className="text-sm text-[#FBBF24]">
-        Một số tháng còn thiếu ngày bắt đầu khấu hao hoặc chi tiết tách khấu hao khỏi ngân sách phòng.
+        Một số tháng thiếu chi tiết để tách chi phí vận hành khỏi khấu hao.
       </p>}
       <Result title={daily?'Kết quả kinh doanh ngày':yearly?'Kết quả kinh doanh năm':'Kết quả kinh doanh tháng'} values={summary}/>
       {daily&&<Result title="Lũy kế tháng đến ngày đã chọn" values={financeBasis(data.monthToDate,source)}/>}
@@ -153,7 +153,7 @@ export default function FilmBusinessReport({filters,report,onRefresh}) {
         <summary className="cursor-pointer font-semibold text-white">Quản lý chi phí · Dự toán</summary>
         <dl className="my-3 grid gap-2 text-sm sm:grid-cols-3">
           {[
-            ['Bản quyền lũy kế',summary?.license],['Vận hành và khấu hao phân bổ',summary?.allocated],
+            ['Bản quyền lũy kế',summary?.license],['Vận hành phân bổ',summary?.allocated],
             ['Giá vốn và phí lũy kế',summary?.variable],['Dự phòng theo dõi riêng',selectedMonth?.reserve],
             ['Chi phí chung chưa phân bổ',summary?.common],
             ['Chi phí chuẩn bị',summary?.preparation],

@@ -77,7 +77,7 @@ export async function exportFilmBusiness(req,res){
       ['Kỳ báo cáo',range?.start??report.year,range?.end],
       ['Doanh thu đã chiếu lũy kế',values?.revenue],['Chi phí lũy kế',values?.cost],
       ['Chi phí cố định lũy kế đã xác định',values?.fixed],['Chi phí chung chưa phân bổ',values?.common],
-      ['Lợi nhuận lũy kế',values?.profit],['Tỷ suất lợi nhuận',values?.margin],
+      ['Lợi nhuận khai thác trước khấu hao',values?.profit],['Tỷ suất lợi nhuận',values?.margin],
       ['Ngày đối soát (Việt Nam)',report.asOf],['Mục tiêu thu hồi chi phí cố định cả kỳ',values?.target],
       ['Doanh thu hòa vốn cuối kỳ',simulated?report.recovery?.threshold:null],
       ['Chi phí biến đổi dự kiến tại hòa vốn',simulated?report.recovery?.estimatedVariable:null],
@@ -88,7 +88,7 @@ export async function exportFilmBusiness(req,res){
     if(report.monthToDate){
       const elapsed=metrics(report.monthToDate);
       summary.addRows([['Doanh thu lũy kế tháng',elapsed.revenue],['Chi phí lũy kế tháng',elapsed.cost],
-        ['Lợi nhuận lũy kế tháng',elapsed.profit]]);
+        ['Lợi nhuận khai thác trước khấu hao tháng',elapsed.profit]]);
     }
     summary.getColumn(2).numFmt='#,##0.00;[Red](#,##0.00)';
     summary.getCell('B8').numFmt='0.00%';
@@ -100,7 +100,7 @@ export async function exportFilmBusiness(req,res){
     ]);
     const films=book.addWorksheet('Từng phim');
     films.addRow(['Kỳ','Movie ID','Phim','Vé gộp','Combo gộp','Đã chiếu thuần','Bán trước thuần',
-      'Bản quyền lũy kế','Vận hành phân bổ lũy kế','Khấu hao phân bổ lũy kế','Chi phí lũy kế','Lợi nhuận lũy kế','Tỷ suất',
+      'Bản quyền lũy kế','Vận hành phân bổ lũy kế','Khấu hao tham chiếu (ngoài chi phí khai thác)','Chi phí lũy kế','Lợi nhuận khai thác trước khấu hao','Tỷ suất',
       'Vé hòa vốn dự toán','Mục tiêu thu hồi chi phí cố định','Doanh thu hòa vốn','Chi phí biến đổi tại hòa vốn']);
     for(const row of report.rows){
       const revenue=row.revenue[report.source], result=simulated?row.operatingResult.SIMULATED:row.actual;
@@ -112,7 +112,7 @@ export async function exportFilmBusiness(req,res){
     }
     films.getColumn(13).numFmt='0.00%';
     const months=book.addWorksheet('Theo tháng trong kỳ');
-    months.addRow(['Tháng','Doanh thu lũy kế','Chi phí lũy kế','Lợi nhuận lũy kế','Chi phí chung chưa phân bổ',
+    months.addRow(['Tháng','Doanh thu lũy kế','Chi phí lũy kế','Lợi nhuận khai thác trước khấu hao','Chi phí chung chưa phân bổ',
       'Mục tiêu thu hồi chi phí cố định','Doanh thu hòa vốn','Chi phí biến đổi tại hòa vốn']);
     for(const month of report.monthly){
       const item=month.hasData&&month.status!=='FUTURE'?metrics(month):null;
@@ -121,7 +121,7 @@ export async function exportFilmBusiness(req,res){
     }
     if(report.daily?.length){
       const daily=book.addWorksheet('Theo ngày');
-      daily.addRow(['Ngày','Doanh thu đã ghi nhận','Chi phí','Lợi nhuận','Bán trước thuần','Trạng thái']);
+      daily.addRow(['Ngày','Doanh thu đã ghi nhận','Chi phí','Lợi nhuận khai thác trước khấu hao','Bán trước thuần','Trạng thái']);
       for(const day of report.daily){
         const item=day.hasData&&day.status!=='FUTURE'?metrics(day):null;
         daily.addRow([day.date,item?.revenue,item?.cost,item?.profit,day.advance?.[report.source],
@@ -132,12 +132,12 @@ export async function exportFilmBusiness(req,res){
     if(trace){
       const live=book.addWorksheet(report.yearLive?'Trong tháng hiện tại':'Trong ngày hoạt động');
       const time=new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',dateStyle:'short',timeStyle:'short'});
-      live.addRow(['Giờ Việt Nam','Doanh thu đã ghi nhận','Chi phí','Lợi nhuận']);
+      live.addRow(['Giờ Việt Nam','Doanh thu đã ghi nhận','Chi phí','Lợi nhuận khai thác trước khấu hao']);
       live.addRows(trace.points[report.source].map(point=>[time.format(point.time),point.revenue,point.cost,point.profit]));
     }
     if(report.hourly&&!report.live){
       const hours=book.addWorksheet('Theo giờ');
-      hours.addRow(['Giờ Việt Nam','Doanh thu đã ghi nhận','Chi phí','Lợi nhuận']);
+      hours.addRow(['Giờ Việt Nam','Doanh thu đã ghi nhận','Chi phí','Lợi nhuận khai thác trước khấu hao']);
       hours.addRows(report.hourly.map(row=>{
         const values=row.hasData?metrics(row):null;
         return [row.dateLabel,values?.revenue,values?.cost,values?.profit];

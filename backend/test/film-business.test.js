@@ -50,7 +50,10 @@ test('report reconciles idle and booked cost without mixing payment sources or r
       { bookingCode: 'PENDING', showtimeId, status: 'PENDING', paymentStatus: 'VERIFIED', seats: 'A3', totalAmount: 150000 },
     ]),
     insert('PaymentRefund', [{ bookingId: verifiedId, operation: 'test-refund', requestId: 'test-refund', amount: 10000, status: 'REFUNDED' }]),
-    insert('Expense', [{ cinemaId, movieId, date: new Date('2020-01-02'), amount: 8000 }]),
+    insert('Expense', [
+      { cinemaId, movieId, date: new Date('2020-01-02'), amount: 8000 },
+      { cinemaId, movieId, date: new Date('2020-01-02'), amount: 60000, type:'DEPRECIATION', costCode:'LEGACY-DEPRECIATION' },
+    ]),
   ]);
   const model = {
     version: 'test', cinemaId: String(cinemaId), assumptions,operationStart:'2020-01-01',depreciationStart:'2020-01-01',
@@ -64,17 +67,17 @@ test('report reconciles idle and booked cost without mixing payment sources or r
   const [film] = report.rows;
   assert.equal(report.details.length, 2);
   assert.equal(film.cancelled, 1);
-  assert.equal(film.roomCost, 12000);
-  assert.equal(film.plannedRoomCost, 12000);
+  assert.equal(film.roomCost, 6000);
+  assert.equal(film.plannedRoomCost, 6000);
   assert.equal(film.roomBreakdown.depreciation, 12000);
   assert.equal(report.summary.budgetBreakdown.depreciation, 60000);
-  assert.equal(report.summary.idle, 96000);
-  assert.equal(report.summary.fixed, 220000);
+  assert.equal(report.summary.idle, 48000);
+  assert.equal(report.summary.fixed, 160000);
   assert.equal(report.summary.reserve, 30000);
   assert.equal(report.summary.recordedExpense, 8000);
   assert.equal(report.summary.allocationVariance, 0);
-  assert.equal(report.summary.scheduledBreakEvenFill, 1);
-  assert.equal(report.summary.breakEvenFill, 2/12);
+  assert.equal(report.summary.scheduledBreakEvenFill, 0.5);
+  assert.equal(report.summary.breakEvenFill, 1/12);
   assert.equal(film.revenue.VERIFIED.completed, 140000);
   assert.equal(film.revenue.VERIFIED.refunded, 10000);
   assert.equal(film.revenue.SIMULATED.completed, 240000);
@@ -82,11 +85,11 @@ test('report reconciles idle and booked cost without mixing payment sources or r
   assert.equal(film.revenue.SIMULATED.comboRevenue, 100000);
   assert.equal(film.revenue.SIMULATED.completedTicketRevenue, 150000);
   assert.equal(film.revenue.SIMULATED.completedComboRevenue, 100000);
-  assert.deepEqual(film.operatingResult.SIMULATED, { variable: 33000, totalCost: 157000, profit: 83000, margin: 83000/240000 });
-  assert.deepEqual(film.operatingResult.VERIFIED, { variable: 1400, totalCost: 125400, profit: 14600, margin: 14600/140000 });
+  assert.deepEqual(film.operatingResult.SIMULATED, { variable: 33000, totalCost: 145000, profit: 95000, margin: 95000/240000 });
+  assert.deepEqual(film.operatingResult.VERIFIED, { variable: 1400, totalCost: 113400, profit: 26600, margin: 26600/140000 });
   const scoped = await getFilmBusinessReport({ model, filters: { showtimeId: String(showtimeId) } });
   assert.equal(scoped.details.length, 1);
-  assert.equal(scoped.summary.fixed, 12000);
+  assert.equal(scoped.summary.fixed, 6000);
   assert.equal(scoped.summary.reserve, null);
   const incorrect = structuredClone(model);
   incorrect.roomMonths[0].breakdown.overhead++;
@@ -98,7 +101,7 @@ test('report reconciles idle and booked cost without mixing payment sources or r
   assert.equal(full.summary.capacity, 2);
   assert.equal(full.summary.capacityPlan.seats, 712800);
   assert.equal(full.summary.scenarios.at(-1).tickets, 712800);
-  assert.equal(full.summary.breakEvenFill, 2/712800);
+  assert.equal(full.summary.breakEvenFill, 1/712800);
   const day = date => ({ wholeModel:false,timeRange:'custom',customStart:date,customEnd:date });
   const partial = await getFilmBusinessReport({ model:operatingPlan,filters:day('2020-01-01') });
   assert.equal(partial.summary.capacityPlan.seats, Math.round(712800/31));
@@ -152,10 +155,10 @@ test('report reconciles idle and booked cost without mixing payment sources or r
   const reconciled=await getFilmBusinessYearReport({year:2020,model:{...yearModel,films:[...yearModel.films,
     {movieId:String(newFilm),month:'2020-02',license:0}]}});
   const [january, february]=reconciled.monthly;
-  assert.equal(january.model.SIMULATED.cost,
-    reconciled.rows.filter(row=>row.month==='2020-01').reduce((sum,row)=>sum+row.operatingResult.SIMULATED.totalCost,0)+january.model.SIMULATED.common);
+  assert(Math.abs(january.model.SIMULATED.cost-
+    (reconciled.rows.filter(row=>row.month==='2020-01').reduce((sum,row)=>sum+row.operatingResult.SIMULATED.totalCost,0)+january.model.SIMULATED.common))<1e-7);
   assert(february.model.SIMULATED.profit<0);
-  assert.equal(reconciled.summary.model.SIMULATED.profit,january.model.SIMULATED.profit+february.model.SIMULATED.profit);
+  assert(Math.abs(reconciled.summary.model.SIMULATED.profit-january.model.SIMULATED.profit-february.model.SIMULATED.profit)<1e-7);
   const dayReport=await getFilmBusinessYearReport({year:2020,model:yearModel,filters:day('2020-01-01'),respectPeriod:true});
   assert.deepEqual(dayReport.period,{start:'2020-01-01',end:'2020-01-01'});
   assert.equal(dayReport.summary.model.SIMULATED.revenue,240000);
@@ -228,7 +231,7 @@ test('report reconciles idle and booked cost without mixing payment sources or r
     const inYear=await getFilmBusinessYearReport({year:2020,model:yearModel});
     const current=inProgress.summary.model.SIMULATED;
     const close=(a,b)=>assert(Math.abs(a-b)<1e-7,`${a} != ${b}`);
-    close(current.fixed,220000*2/31);
+    close(current.fixed,160000*2/31);
     close(current.cost,dayOne.summary.model.SIMULATED.cost+dayTwo.summary.model.SIMULATED.cost);
     close(current.profit,dayOne.summary.model.SIMULATED.profit+dayTwo.summary.model.SIMULATED.profit);
     close(inYear.summary.model.SIMULATED.cost,current.cost);
@@ -237,7 +240,7 @@ test('report reconciles idle and booked cost without mixing payment sources or r
       close(plotted.reduce((sum,item)=>sum+item[metric],0),current[metric]);
     }
     assert.equal(inProgress.daily[2].model.SIMULATED.profit,null);
-    assert.equal(inProgress.monthly[0].model.SIMULATED.target,220000);
+    close(inProgress.monthly[0].model.SIMULATED.target,160000);
     assert.equal(dayTwo.summary.model.SIMULATED.revenue,0);
     assert(dayTwo.summary.model.SIMULATED.profit<0);
     assert.equal(inYear.summary.model.SIMULATED.lossMonths,0);
@@ -274,19 +277,24 @@ test('report reconciles idle and booked cost without mixing payment sources or r
     ]);
     const basis=report=>report.summary.model.SIMULATED;
     const near=(a,b)=>assert(Math.abs(a-b)<1e-7,`${a} != ${b}`);
-    near(basis(nov).cost,20700);
-    near(basis(dec).cost,7700);
-    near(basis(year).cost,28400);
+    near(basis(nov).cost,12700);
+    near(basis(dec).cost,4900);
+    near(basis(year).cost,17600);
     near(basis(prepDay).cost,800);
-    near(basis(depreciationDay).cost,500);
-    near(basis(noAudience).cost,1100);
+    near(basis(depreciationDay).cost,100);
+    near(basis(noAudience).cost,700);
     assert.equal(basis(noAudience).revenue,0);
-    near(basis(noAudience).profit,-1100);
+    near(basis(noAudience).profit,-700);
     assert.equal(basis(nov).revenue,150000);
     assert.equal(basis(noDate).revenue,150000);
     assert.equal(basis(noDate).cost,null);
     assert.equal(basis(noDate).profit,null);
-    near(basis(noDate).fixed,11700);
+    near(basis(noDate).fixed,3700);
+    const withoutDepreciationDate=await load({timeRange:'by_month',year:2026,month:11},{...season,depreciationStart:null});
+    near(basis(withoutDepreciationDate).cost,basis(nov).cost);
+    const byRoom=await load({timeRange:'by_month',year:2026,month:11,roomId:String(roomId)});
+    assert.equal(byRoom.rows[0].targetFixed,0);
+    assert.equal(byRoom.rows[0].operatingResult.SIMULATED.totalCost,0);
     near(nov.daily.reduce((sum,row)=>sum+row.model.SIMULATED.cost,0),basis(nov).cost);
     near(dec.daily.filter(row=>row.status!=='FUTURE').reduce((sum,row)=>sum+row.model.SIMULATED.cost,0),basis(dec).cost);
   }finally{t.mock.timers.reset();}
@@ -315,7 +323,7 @@ test('report reconciles idle and booked cost without mixing payment sources or r
     assert.equal(points.at(-1).revenue,150000);
     const today=active.daily.find(row=>row.date===active.live.date);
     assert.equal(today.advance.SIMULATED,150000);
-    assert.equal(today.model.SIMULATED.cost,points.at(-1).cost);
+    assert(Math.abs(today.model.SIMULATED.cost-points.at(-1).cost)<1e-7);
     assert.deepEqual((await liveReport()).live,active.live);
     await exportFilmBusiness({query:liveQuery},excel);
     await workbook.xlsx.load(excel.buffer);

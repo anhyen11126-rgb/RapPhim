@@ -14,6 +14,9 @@ import { countSeatsFromString, getVietnamParts, parseDateFilter } from '../utils
 const levels = [0, 10, 25, 50, 75, 90, 100];
 const sources = ['VERIFIED', 'SIMULATED'];
 const costCategories = ['utilities', 'staff', 'marketing', 'maintenance', 'depreciation', 'overhead'];
+const operatingBudget = rate => rate?.breakdown
+  ? costCategories.reduce((sum,category)=>sum+(category==='depreciation'?0:rate.breakdown[category]),0)
+  : 0;
 const roomCosts = () => Object.fromEntries(costCategories.map(category => [category, 0]));
 const addRoomCosts = (target, rate, fraction) => {
   if (!rate?.breakdown) return;
@@ -232,7 +235,7 @@ function annualResult({annual,now,rows,model,expenses,plannedExpenses,knownMonth
       row.ledgerPlan=totals(plannedFilms.get(row.movieId)??[]);
       row.depreciation=status==='FUTURE'||row.missingRates||!knownMonths.has(month)||!row.roomBreakdown?null:row.roomBreakdown.depreciation;
       row.allocatedCost=status==='FUTURE'||row.missingRates||!knownMonths.has(month)?null:row.roomCost;
-      row.operatingCost=row.depreciation==null||row.allocatedCost==null?null:row.allocatedCost-row.depreciation;
+      row.operatingCost=incompleteCosts.has(month)?null:row.allocatedCost;
       for(const source of sources){
         if(status==='FUTURE')Object.assign(row.operatingResult[source],{profit:null,margin:null});
       }
@@ -240,8 +243,8 @@ function annualResult({annual,now,rows,model,expenses,plannedExpenses,knownMonth
     const attached=new Set(films.map(row=>row.movieId));
     const aggregateModel=source=>{
       const revenue=films.reduce((sum,row)=>sum+row.revenue[source].completed,0);
-      const prepOnly=prep.length>0&&!films.length&&model.operationStart&&model.depreciationStart
-        &&Math.min(to,nextMonth(month))<=Math.min(midnight(model.operationStart),midnight(model.depreciationStart));
+      const prepOnly=prep.length>0&&!films.length&&model.operationStart
+        &&Math.min(to,nextMonth(month))<=midnight(model.operationStart);
       const covered=(knownMonths.has(month)||prepOnly)&&durationShare(month)>0;
       const fixed=covered&&accruedShare(month)>0&&films.every(row=>row.license!=null&&!row.missingRates)?total(films,'fixed')+common:null;
       const cost=fixed!=null&&!incompleteCosts.has(month)&&films.every(row=>row.operatingResult[source].totalCost!=null)
@@ -372,6 +375,9 @@ function annualResult({annual,now,rows,model,expenses,plannedExpenses,knownMonth
 
 export async function getFilmBusinessReport(body) {
   const model=validateFilmBusinessModel(body?.model);
+  if(model.roomMonths.some(rate=>rate.budget>0&&!rate.breakdown)){
+    throw Object.assign(new Error('Cần tách khấu hao khỏi ngân sách phòng trước khi tính hiệu quả khai thác.'),{status:400});
+  }
   const licenseRows=await MovieLicense.find({movieId:{$in:model.films.map(film=>film.movieId)},month:{$in:model.films.map(film=>film.month)}}).lean();
   const fees=new Map(licenseRows.map(fee=>[key(fee.movieId,fee.month),fee.amount]));
   model.films=model.films.map(film=>({...film,license:fees.get(key(film.movieId,film.month))??film.license}));
@@ -403,13 +409,7 @@ async function buildReport(model,filters,annual=null) {
   const accruedShare=month=>share(month,accruedTo);
   const operation=model.operationStart?midnight(model.operationStart):null;
   const depreciation=model.depreciationStart?midnight(model.depreciationStart):null;
-  const costAt=(rate,at)=>{
-    if(!rate)return 0;
-    if(!rate.breakdown)return operation!=null&&operation===depreciation&&at>=operation?rate.budget:0;
-    const depreciationBudget=rate.breakdown.depreciation;
-    return (operation!=null&&at>=operation?rate.budget-depreciationBudget:0)
-      +(depreciation!=null&&at>=depreciation?depreciationBudget:0);
-  };
+  const costAt=(rate,at)=>operation!=null&&at>=operation?operatingBudget(rate):0;
   const roomIds=[...new Set(model.roomMonths.map(r=>r.roomId))];
   const filmsById=new Map(model.films.map(f=>[f.movieId,f]));
   const expenseMatch={date:{$gte:new Date(from),$lt:new Date(to)},$or:[{cinemaId:model.cinemaId},{cinemaId:null}]};
@@ -418,7 +418,8 @@ async function buildReport(model,filters,annual=null) {
     Room.find({...(annual?{}:{_id:{$in:roomIds}}),cinemaId:model.cinemaId}).select('name roomType totalSeats').lean(),
     Showtime.find({cinemaId:model.cinemaId,...(annual?{}:{roomId:{$in:roomIds}}),startTime:{$gte:new Date(monthsStart(months[0])),$lt:new Date(nextMonth(months.at(-1)))}})
       .select('cinemaId movieId roomId startTime endTime cleaningMinutes cancelledAt lifecycleStatus isLocked').lean(),
-    Expense.find(annual?{...expenseMatch,date:{...expenseMatch.date,$lte:now}}:expenseMatch).select('movieId roomId amount date type').lean(),
+    Expense.find({...expenseMatch,type:{$ne:'DEPRECIATION'},...(annual&&{date:{...expenseMatch.date,$lte:now}})})
+      .select('movieId roomId amount date type').lean(),
     annual?PlannedExpense.find(expenseMatch).select('movieId roomId amount date type').lean():[],
     annual?MovieLicense.find({month:{$in:months}}).lean():[],
   ]);
@@ -428,9 +429,7 @@ async function buildReport(model,filters,annual=null) {
   const scoped = (value,filter)=>!filter||filter==='ALL'||String(value)===filter;
   const roomMatch=room=>scoped(room?._id,filters.roomId)&&scoped(room?.roomType,filters.roomType);
   const incompleteCosts=new Set(model.roomMonths.filter(rate=>durationShare(rate.month)>0&&roomMatch(byRoom.get(rate.roomId))
-    &&rate.budget>0&&(rate.breakdown
-      ? (rate.budget>rate.breakdown.depreciation&&operation==null)||(rate.breakdown.depreciation>0&&depreciation==null)
-      : operation==null||operation!==depreciation)).map(rate=>rate.month));
+    &&rate.budget>0&&(!rate.breakdown||operatingBudget(rate)>0&&operation==null)).map(rate=>rate.month));
   const configuredFilms=new Map(model.films.map(f=>[key(f.movieId,f.month),f]));
   const fees=new Map(licenseRows.map(fee=>[key(fee.movieId,fee.month),fee.amount]));
   const filmPeriods=new Map();
@@ -519,7 +518,7 @@ async function buildReport(model,filters,annual=null) {
     if(accrued&&!rate){missingRates++;movie.missingRates++;}
     if(annual&&minutes&&!rate)movie.missingTargetRates=true;
     const fraction=annual?dayFraction(accruedDayMinutes,slot.roomId,when,accrued):rate?minutes/rate.standardMinutes:0;
-    const roomCost=fraction*(annual?costAt(rate,midnight(when)):rate?.budget??0);
+    const roomCost=fraction*(annual?costAt(rate,midnight(when)):operatingBudget(rate));
     if(annual&&rate)movie.targetRoomCost+=dayFraction(scheduledDayMinutes,slot.roomId,when,minutes)*costAt(rate,midnight(when));
     if(accrued&&!rate?.breakdown)movie.missingBreakdown=true;
     if(annual&&rate?.breakdown){
@@ -562,7 +561,7 @@ async function buildReport(model,filters,annual=null) {
       }
       continue;
     }
-    film.plannedRoomCost+=plan.count*plan.minutes*rate.budget/rate.standardMinutes;
+    film.plannedRoomCost+=plan.count*plan.minutes*operatingBudget(rate)/rate.standardMinutes;
     if(plan.count&&!rate.breakdown)film.missingBreakdown=true;
     addRoomCosts(film.roomBreakdown,rate,plan.count*plan.minutes/rate.standardMinutes);
     used.set(index,(used.get(index)||0)+plan.count*plan.minutes);
@@ -592,9 +591,9 @@ async function buildReport(model,filters,annual=null) {
     const consumed=used.get(key(rate.month,rate.roomId))||0;
     if(consumed>standard)overCapacity++;
     if(wholeRoom){
-      roomBudgetTotal+=rate.budget*fraction;
+      roomBudgetTotal+=operatingBudget(rate)*fraction;
       addRoomCosts(budgetBreakdown,rate,fraction);
-      const unused=Math.max(0,standard-consumed)*rate.budget/rate.standardMinutes;
+      const unused=Math.max(0,standard-consumed)*operatingBudget(rate)/rate.standardMinutes;
       idleByMonth.set(rate.month,(idleByMonth.get(rate.month)||0)+unused);
     }
   }
