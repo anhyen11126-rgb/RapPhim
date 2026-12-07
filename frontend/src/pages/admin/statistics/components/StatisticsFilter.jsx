@@ -2,38 +2,26 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { CalendarDays } from 'lucide-react';
 import StatisticsMoviePicker from './StatisticsMoviePicker';
 import StatisticsCalendar from './StatisticsCalendar';
-import { cinemaDate } from '../../../../utils/cinemaCalendar';
 
 const timeOptions = [
-  ['today', 'Hôm nay'], ['yesterday', 'Hôm qua'], ['this_week', 'Tuần này'],
-  ['7_days', '7 ngày qua'], ['by_month', 'Theo tháng'],
-  ['day', 'Theo ngày'], ['by_quarter', 'Theo quý'], ['this_year', 'Theo năm'], ['custom', 'Khoảng tùy chỉnh'],
+  ['day', 'Theo ngày'], ['by_month', 'Theo tháng'], ['this_year', 'Theo năm'],
 ].map(([value, label]) => ({ value, label }));
 const ROOM_TYPES = ['IMAX Laser', 'Dolby Atmos', 'Gold Class'];
-const calendarModes = ['day', 'by_month', 'by_quarter', 'this_year', 'custom'];
-const control = 'min-w-0 rounded-lg bg-[var(--bg-surface)] px-2.5 py-1.5 border border-slate-700 text-white focus:border-cyan-400';
 
-const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], catalogRooms = [], catalogError, allowQuarter = false }) => {
+const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], catalogRooms = [], catalogError }) => {
   const [picker, setPicker] = useState(null);
-  const [customMode, setCustomMode] = useState('custom');
-  const [localStart, setLocalStart] = useState(filters.customStart || '');
-  const [localEnd, setLocalEnd] = useState(filters.customEnd || '');
   const toolbarRef = useRef(null);
   const triggerRef = useRef(null);
   const pickerId = useId();
   const selectedYear = Number(filters.year);
   const roomTypes = [...new Set([...ROOM_TYPES, ...rooms.map(room => room.roomType)])];
-  const appliedMode = filters.timeRange === 'custom' ? customMode : filters.timeRange;
+  const appliedMode = filters.timeRange === 'custom' ? 'day' : filters.timeRange;
   const visibleMode = picker || appliedMode;
   const formatDay = (date) => date?.split('-').reverse().join('/');
   const periodLabel = {
     by_month: `Tháng ${filters.month}/${selectedYear}`,
-    by_quarter: `Quý ${filters.quarter}/${selectedYear}`,
     this_year: `Năm ${selectedYear}`,
     day: filters.customStart ? formatDay(filters.customStart) : 'Chọn ngày',
-    custom: filters.customStart && filters.customEnd
-      ? `${formatDay(filters.customStart)} – ${formatDay(filters.customEnd)}`
-      : 'Chọn khoảng ngày',
   }[visibleMode];
 
   useEffect(() => {
@@ -54,34 +42,17 @@ const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], catalogR
     };
   }, [picker]);
 
-  const openPicker = (mode) => {
-    setLocalStart(filters.customStart || '');
-    setLocalEnd(filters.customEnd || '');
-    setPicker(mode);
-  };
-
-  const handleTimeRangeChange = (timeRange) => {
-    if (calendarModes.includes(timeRange)) {
-      openPicker(timeRange);
-      return;
-    }
-    const [year,month] = cinemaDate(Date.now() - (timeRange === 'yesterday' ? 86400000 : 0)).split('-').map(Number);
-    onChange({ ...filters, year, month, quarter: Math.ceil(month / 3), timeRange, page: 1 });
-    setPicker(null);
-  };
-  const apply = (selection, customType) => {
+  const apply = (selection) => {
     onChange({ ...filters, ...selection, page: 1 });
-    if (customType) setCustomMode(customType);
     setPicker(null);
     triggerRef.current?.focus();
   };
-  const selectCalendar = ({ year, month, date, quarter }) => {
+  const selectCalendar = ({ year, month, date }) => {
     if (picker === 'day') {
-      apply({ year, month, quarter: Math.ceil(month / 3), timeRange: 'custom', customStart: date, customEnd: date }, 'day');
+      apply({ year, month, quarter: Math.ceil(month / 3), timeRange: 'custom', customStart: date, customEnd: date });
       return;
     }
-    apply({ year, timeRange: picker, ...(month && { month, quarter: Math.ceil(month / 3) }),
-      ...(quarter && { quarter }) });
+    apply({ year, timeRange: picker, ...(month && { month, quarter: Math.ceil(month / 3) }) });
   };
 
   return (
@@ -91,8 +62,8 @@ const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], catalogR
         <label className="statistics-filter-field">
           <span>Kỳ báo cáo</span>
           <select aria-label="Kỳ báo cáo" value={visibleMode}
-            onChange={event => handleTimeRangeChange(event.target.value)} className="statistics-filter-control">
-            {timeOptions.filter(opt => opt.value !== 'by_quarter' || allowQuarter).map(opt => (
+            onChange={event => setPicker(event.target.value)} className="statistics-filter-control">
+            {timeOptions.map(opt => (
               <option key={opt.value} value={opt.value} className="bg-[var(--bg-secondary)] text-white">{opt.label}</option>
             ))}
           </select>
@@ -102,7 +73,7 @@ const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], catalogR
           {periodLabel ? (
             <button ref={triggerRef} type="button" className="statistics-filter-control"
               aria-label={`Thời gian: ${periodLabel}`} aria-expanded={Boolean(picker)} aria-controls={picker ? pickerId : undefined}
-              onClick={() => picker ? setPicker(null) : openPicker(appliedMode)}>
+              onClick={() => setPicker(picker ? null : appliedMode)}>
               <span>{periodLabel}</span>
               <CalendarDays aria-hidden="true" className="h-4 w-4 shrink-0 text-cyan-300" />
             </button>
@@ -143,30 +114,8 @@ const StatisticsFilter = ({ filters, onChange, movies = [], rooms = [], catalogR
       </div>
 
       {catalogError && <p role="status" className="text-xs text-amber-300">{catalogError}</p>}
-      {picker && picker !== 'custom' && (
+      {picker && (
         <StatisticsCalendar key={picker} id={pickerId} mode={picker} filters={filters} onSelect={selectCalendar} />
-      )}
-      {picker === 'custom' && (
-        <div id={pickerId} role="dialog" aria-label="Chọn khoảng ngày"
-          className="absolute left-2 top-full z-40 mt-2 w-72 max-w-[calc(100%-1rem)] rounded-2xl border border-cyan-900 bg-[var(--bg-secondary)] p-3 text-xs shadow-lg">
-          <form className="space-y-2" onSubmit={event => {
-            event.preventDefault();
-            if (!localStart || !localEnd || localStart > localEnd) return;
-            const [year, month] = localStart.split('-').map(Number);
-            apply({ year, month, quarter: Math.ceil(month / 3), timeRange: 'custom',
-              customStart: localStart, customEnd: localEnd }, 'custom');
-          }}>
-            <label className="flex flex-wrap items-center justify-between gap-2">Từ ngày
-              <input className={control} type="date" required max={localEnd || undefined} value={localStart}
-                onChange={event => setLocalStart(event.target.value)} />
-            </label>
-            <label className="flex flex-wrap items-center justify-between gap-2">Đến ngày
-              <input className={control} type="date" required min={localStart || undefined} value={localEnd}
-                onChange={event => setLocalEnd(event.target.value)} />
-            </label>
-            <button type="submit" className="cinema-action rounded-lg px-3 py-1.5 font-bold text-white">Áp dụng</button>
-          </form>
-        </div>
       )}
     </div>
   );

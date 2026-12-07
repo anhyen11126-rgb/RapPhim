@@ -355,7 +355,6 @@ const StatisticsPage = () => {
             rooms={roomsList}
             catalogRooms={catalogReady ? catalog.rooms : []}
             catalogError={catalogError}
-            allowQuarter={activeTab !== 'efficiency'}
           />
 
           {/* Điều hướng báo cáo */}
