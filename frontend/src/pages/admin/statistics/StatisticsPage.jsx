@@ -119,6 +119,19 @@ const StatisticsPage = () => {
   }, [selection, catalogReady, catalog, filters]);
   const reportFilters = activeTab === 'efficiency' ? efficiencyFilters : filters;
   const showtimeOptions = activeTab === 'efficiency' && catalogReady ? showtimesForFilters(catalog, efficiencyFilters) : [];
+  const efficiencyBoundaries = useMemo(() => {
+    if (activeTab !== 'efficiency' || !catalogReady) return [];
+    const slots = [...showtimesForFilters(catalog, efficiencyFilters), ...(showtimesData?.items ?? [])];
+    const boundaries = slots.flatMap(slot => {
+      if (slot.lifecycleStatus === 'CANCELLED') return [];
+      const end = Date.parse(slot.endTime);
+      const cleaningEnd = slot.cleaningEndTime
+        ? Date.parse(slot.cleaningEndTime)
+        : Number.isFinite(slot.cleaningMinutes) ? end + slot.cleaningMinutes * 60_000 : NaN;
+      return [Date.parse(slot.startTime), end, cleaningEnd].filter(Number.isFinite);
+    });
+    return [...new Set(boundaries)].sort((a, b) => a - b);
+  }, [activeTab, catalogReady, catalog, efficiencyFilters, showtimesData]);
 
   const requestControllerRef = useRef(null);
   const requestSeqRef = useRef(0);
@@ -157,15 +170,19 @@ const StatisticsPage = () => {
 
   // 2. Nạp dữ liệu theo Tab và Bộ lọc đang kích hoạt (Chống race-condition bằng requestSeqRef + AbortController)
   const fetchTabData = useCallback(
-    async (isManualRefresh = false) => {
+    async (isManualRefresh = false, background = false) => {
       if (!catalogReady) return;
+      const inFlight = requestControllerRef.current;
+      if (activeTab === 'efficiency' && isManualRefresh && inFlight && !inFlight.signal.aborted) return;
       requestControllerRef.current?.abort();
       const controller = new AbortController();
       requestControllerRef.current = controller;
       const mySeq = ++requestSeqRef.current;
 
-      setLoadError('');
-      setRetryConnection(false);
+      if (!background) {
+        setLoadError('');
+        setRetryConnection(false);
+      }
       if (!isManualRefresh) {
         setOverviewData(null);
         setRevenueData(null);
@@ -173,8 +190,8 @@ const StatisticsPage = () => {
         setShowtimesData(null);
       }
       try {
-        if (isManualRefresh) setIsRefreshing(true);
-        else setLoading(true);
+        if (!isManualRefresh) setLoading(true);
+        else if (!background) setIsRefreshing(true);
 
         const reports = {
           overview: [statisticsApi.getOverview, setOverviewData],
@@ -188,6 +205,10 @@ const StatisticsPage = () => {
         if (!response.data?.data) throw new Error('Thiếu dữ liệu báo cáo');
         const report = response.data.data;
         setReport(report);
+        if (background) {
+          setLoadError('');
+          setRetryConnection(false);
+        }
         if (report.finance?.mode) setFinanceMode(report.finance.mode);
         const now = new Date();
         setLastUpdated(
@@ -211,6 +232,7 @@ const StatisticsPage = () => {
             });
             return;
           }
+          if (background) return;
           const disconnected = err?.code === 'ERR_NETWORK';
           setRetryConnection(disconnected);
           const msg =
@@ -219,6 +241,7 @@ const StatisticsPage = () => {
           setLoadError(msg);
         }
       } finally {
+        if (requestControllerRef.current === controller) requestControllerRef.current = null;
         if (!controller.signal.aborted && mySeq === requestSeqRef.current) {
           setSettledKey(requestKey);
           setLoading(false);
@@ -226,7 +249,7 @@ const StatisticsPage = () => {
         }
       }
     },
-    [activeReport, catalogReady, reportFilters, navigate, requestKey]
+    [activeTab, activeReport, catalogReady, reportFilters, navigate, requestKey]
   );
 
   const refreshReports = useCallback(() => {
@@ -244,6 +267,25 @@ const StatisticsPage = () => {
     fetchTabData();
     return () => requestControllerRef.current?.abort();
   }, [fetchTabData]);
+
+  useEffect(() => {
+    if (activeTab !== 'efficiency' || !catalogReady) return;
+    let timer;
+    let stopped = false;
+    const schedule = () => {
+      const now = Date.now();
+      const nextBoundary = efficiencyBoundaries.find(at => at > now) ?? Infinity;
+      timer = window.setTimeout(async () => {
+        await fetchTabData(true, true);
+        if (!stopped) schedule();
+      }, Math.min(15_000, nextBoundary - now));
+    };
+    schedule();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [activeTab, catalogReady, efficiencyBoundaries, fetchTabData]);
 
   useEffect(() => {
     if (activeReport !== 'overview' && activeReport !== 'revenue') return;
