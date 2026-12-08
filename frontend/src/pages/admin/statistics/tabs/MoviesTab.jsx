@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import SeatScope from '../components/SeatScope';
-import { formatNumber, formatPercent } from '../utils/statisticsFormatter';
+import { formatNumber } from '../utils/statisticsFormatter';
 
 const SORT_OPTIONS = [
   { value: 'ticketsSold:desc', label: 'Bán nhiều vé nhất' },
-  { value: 'occupancyRate:desc', label: 'Tỷ lệ lấp đầy cao nhất' },
+  { value: 'completedOccupancyRate:desc', label: 'Lấp đầy suất hoàn tất cao nhất' },
   { value: 'showtimesCount:desc', label: 'Nhiều suất chiếu nhất' },
   { value: 'lowestPerformance:asc', label: 'Hiệu suất thấp nhất' },
 ];
@@ -165,7 +165,7 @@ const MoviesTab = ({
                   <th className="py-3 px-2.5 text-center font-bold text-cyan-300">Vé giao dịch</th>
                   <th className="py-3 px-2.5 text-center">Ghế trống</th>
                   <th className="py-3 px-2.5 text-center">Suất cháy vé</th>
-                  <th className="py-3 px-3 min-w-[140px]">Tỷ lệ lấp đầy (%)</th>
+                  <th className="py-3 px-3 min-w-[140px]">Lấp đầy suất hoàn tất</th>
                   <th className="py-3 px-3 text-center">Trạng thái</th>
                   <th className="py-3 px-2.5 text-right">Chi tiết</th>
                 </tr>
@@ -253,26 +253,25 @@ const MoviesTab = ({
                           <span className="text-[10px] text-slate-500 block">({m.soldOutRate || 0}%)</span>
                         </td>
 
-                        {/* Tỷ lệ lấp đầy (%) — Phân biệt rõ Toàn kỳ / Suất đã chiếu / Suất sắp chiếu */}
+                        {/* Lấp đầy suất hoàn tất — Phân biệt rõ Toàn kỳ / Suất đã chiếu / Suất sắp chiếu */}
                         <td className="py-3 px-3">
                           <div className="space-y-1">
                             <div className="flex items-center justify-between text-[11px]">
                               <strong className="text-cyan-300 font-bold">
-                                {m.occupancyRate}%
+                                {m.completedOccupancyRate==null?'—':m.completedOccupancyRate+'%'}
                               </strong>
                               <span className="text-[9px] text-slate-500">
-                                {formatNumber(m.showtimeBookedSeats)}/{formatNumber(m.totalSellableSeats)}
+                                {formatNumber(m.seatScope?.completed.sold)}/{formatNumber(m.seatScope?.completed.capacity)}
                               </span>
                             </div>
                             <div className="h-2 bg-[var(--bg-surface)] rounded-full overflow-hidden">
                               <div
                                 className="h-full rounded-full bg-cyan-400"
-                                style={{ width: `${m.occupancyRate}%` }}
+                                style={{ width: `${m.completedOccupancyRate??0}%` }}
                               ></div>
                             </div>
                             <div className="text-[9px] text-slate-400 flex items-center justify-between">
-                              <span>Đã chiếu: {formatPercent(100*(m.seatScope?.completed.sold??0)/Math.max(1,m.seatScope?.completed.capacity??0),1)}</span>
-                              <span>Sắp chiếu: {m.upcomingOccupancyRate ?? 0}%</span>
+                              <span>Đặt trước: {m.seatScope?.upcoming.capacity&&!m.seatScope.upcoming.missingShowtimes?m.upcomingOccupancyRate+'%':'—'}</span>
                             </div>
                           </div>
                         </td>

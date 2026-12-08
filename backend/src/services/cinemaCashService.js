@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { businessDate } from './bookingPolicy.js';
+import { ticketCashEvents } from './ticketCashService.js';
 
 const accountSchema = new mongoose.Schema({
   _id: String, start: String, operating: Number, reserve: Number, monthlyBudget: Number,
@@ -19,7 +20,9 @@ const failure = (message,status=400) => Object.assign(new Error(message), { stat
 const money = value => Number.isSafeInteger(value)&&value>=0;
 const validDay = value => typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)
   && Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
-const kinds = ['RECEIPT','REFUND','PAYABLE','PAYMENT','RESERVE_IN','RESERVE_OUT'];
+const kinds = ['PAYABLE','PAYMENT','RESERVE_IN','RESERVE_OUT'];
+const legacyTicket = entry => entry.kind==='RECEIPT'||entry.kind==='REFUND';
+const sorted = entries => entries.sort((a,b)=>a.date.localeCompare(b.date)||(a.sequence??0)-(b.sequence??0));
 
 export async function configureCash(input,adminId,source=cashSource(),today=businessDate(new Date())) {
   const {start,operating,reserve,monthlyBudget,version,confirmed}=input;
@@ -76,7 +79,8 @@ export async function postCash(input,adminId,source=cashSource(),today=businessD
     if(!account||today<account.start)throw failure('Cần thiết lập số dư đầu kỳ trước khi ghi sổ.',409);
     const entries=await Entry.find({source}).session(session).sort({sequence:1}).lean();
     if(entries.at(-1)?.date>today)throw failure('Ngày ghi sổ sớm hơn giao dịch gần nhất.',409);
-    const state=balances(account,entries);
+    const ticketEntries=entries.some(legacyTicket)?[]:await ticketCashEvents(account.start,today,source,session);
+    const state=balances(account,sorted([...entries,...ticketEntries]));
     if(kind==='PAYMENT'&&amount>(state.open.get(reference)??0))throw failure('Số chi vượt khoản còn phải trả.',409);
     if(kind==='RESERVE_IN'&&amount>state.operating)throw failure('Nguồn tiền vận hành không đủ để bổ sung quỹ.',409);
     if(kind==='RESERVE_OUT'&&amount>state.reserve)throw failure('Quỹ dự phòng không đủ số dư.',409);
@@ -87,9 +91,22 @@ export async function postCash(input,adminId,source=cashSource(),today=businessD
 
 export async function readCash(period,source=cashSource(),today=businessDate(new Date())){
   const account=await Account.findById(source).lean();
-  if(!account||!period||period.end<account.start||period.start>today)return {source,account,totals:null,entries:[],series:[],outstanding:[]};
+  if(!period||period.start>today)return {source,account,totals:null,entries:[],series:[],outstanding:[]};
   const end=period.end<today?period.end:today;
-  const entries=await Entry.find({source,date:{$lte:end},sequence:{$lte:account.sequence}}).sort({date:1,sequence:1}).lean();
+  const ticketEntries=await ticketCashEvents(account&&account.start<period.start?account.start:period.start,end,source);
+  const selectedTickets=ticketEntries.filter(entry=>entry.date>=period.start);
+  const ticketActivity={
+    received:selectedTickets.reduce((sum,entry)=>sum+(entry.kind==='RECEIPT'?entry.amount:0),0),
+    refunds:selectedTickets.reduce((sum,entry)=>sum+(entry.kind==='REFUND'?entry.amount:0),0),
+  };
+  if(!account||end<account.start)return {source,account,totals:null,ticketActivity,entries:selectedTickets,series:[],outstanding:[]};
+  const scope={source,sequence:{$lte:account.sequence}};
+  const [manual,legacy]=await Promise.all([
+    Entry.find({...scope,date:{$lte:end}}).lean(),
+    Entry.exists({...scope,kind:{$in:['RECEIPT','REFUND']}}),
+  ]);
+  const legacyTicketEntries=Boolean(legacy);
+  const entries=sorted([...manual,...(legacyTicketEntries?[]:ticketEntries.filter(entry=>entry.date>=account.start))]);
   const before=entries.filter(entry=>entry.date<period.start);
   const inPeriod=entries.filter(entry=>entry.date>=period.start);
   const opening=balances(account,before);
@@ -112,5 +129,5 @@ export async function readCash(period,source=cashSource(),today=businessDate(new
   }
   const outstanding=entries.filter(entry=>entry.kind==='PAYABLE'&&state.open.get(entry.requestId)>0)
     .map(entry=>({reference:entry.requestId,note:entry.note,amount:state.open.get(entry.requestId)}));
-  return {source,account,totals,entries:inPeriod,series,outstanding};
+  return {source,account,totals,ticketActivity,legacyTicketEntries,entries:inPeriod,series,outstanding};
 }

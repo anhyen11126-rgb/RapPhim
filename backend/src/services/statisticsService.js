@@ -119,7 +119,7 @@ const sumRefunds = (bookings, financeMode) => {
   };
 };
 
-const seatBucket = () => ({ capacity:0,sold:0,held:0,vacant:0,closed:0,unopened:0,bookable:0,showtimes:0 });
+const seatBucket = () => ({ capacity:0,sold:0,held:0,vacant:0,closed:0,unopened:0,bookable:0,showtimes:0,missingShowtimes:0 });
 const seatBreakdown = () => ({ completed:seatBucket(), ongoing:seatBucket(), upcoming:seatBucket() });
 
 function addSeatBreakdown(breakdown, seat) {
@@ -134,6 +134,7 @@ function addSeatBreakdown(breakdown, seat) {
   bucket.unopened+=seat.unopenedSeats??0;
   bucket.bookable+=seat.bookableAvailableSeats;
   bucket.showtimes++;
+  if(!seat.hasSeatRecords)bucket.missingShowtimes++;
 }
 
 class StatisticsService {
@@ -2837,8 +2838,6 @@ class StatisticsService {
       let completedSellableSeats = 0;
       let upcomingSellableSeats = 0;
       let completedSoldSeats = 0;
-      let inProgressSeats = 0;
-      let inProgressSold = 0;
       let upcomingSoldSeats = 0;
       let bookedFromSeatDocs = 0;
       let holdingSeatsCount = 0;
@@ -2880,8 +2879,6 @@ class StatisticsService {
           completedHoldingSeatsCount += stHold;
         } else if (lifecycle === 'NOW_SHOWING') {
           nowShowingShowtimesCount += 1;
-          inProgressSeats += stCap;
-          inProgressSold += stSold;
           completedSellableSeats += stCap;
           completedSoldSeats += stSold;
           completedHoldingSeatsCount += stHold;
@@ -2936,10 +2933,8 @@ class StatisticsService {
         totalSellableSeats > 0
           ? Number(Math.min(100, (periodShowtimeBookedSeats / totalSellableSeats) * 100).toFixed(2))
           : 0;
-      const completedOccupancyRate =
-        completedSellableSeats > 0
-          ? Number(Math.min(100, (completedSoldSeats / completedSellableSeats) * 100).toFixed(2))
-          : 0;
+      const completedOccupancyRate = seatScope.completed.capacity>0&&!seatScope.completed.missingShowtimes
+        ? Number((seatScope.completed.sold/seatScope.completed.capacity*100).toFixed(2)):null;
       const upcomingOccupancyRate =
         upcomingSellableSeats > 0
           ? Number(Math.min(100, (upcomingSoldSeats / upcomingSellableSeats) * 100).toFixed(2))
@@ -2950,25 +2945,22 @@ class StatisticsService {
           ? Number(((soldOutShowtimesCount / activeShowtimesCount) * 100).toFixed(1))
           : 0;
 
-      const evaluatedCapacity = completedSellableSeats - inProgressSeats;
-      const evaluatedSales = completedSoldSeats - inProgressSold;
-      const evaluatedOccupancy = evaluatedCapacity > 0 ? evaluatedSales / evaluatedCapacity * 100 : 0;
       let performanceStatus = 'NO_SHOWTIMES';
       let performanceLabel = 'Chưa có suất chiếu';
-      if (activeShowtimesCount > 0 && completedShowtimesCount + cleaningShowtimesCount === 0) {
+      if (activeShowtimesCount > 0 && completedShowtimesCount === 0) {
         performanceStatus = 'INSUFFICIENT_SCREENINGS';
         performanceLabel = 'Chưa đủ suất đã chiếu để đánh giá';
-      } else if (activeShowtimesCount > 0 && evaluatedCapacity === 0) {
+      } else if (activeShowtimesCount > 0 && completedOccupancyRate==null) {
         performanceStatus = 'INSUFFICIENT_SCREENINGS';
         performanceLabel = 'Chưa đủ dữ liệu sức chứa';
       } else if (activeShowtimesCount > 0) {
-        if (evaluatedOccupancy >= 20) {
+        if (completedOccupancyRate >= 20) {
           performanceStatus = 'HIGH';
           performanceLabel = 'Bán chạy cao';
-        } else if (evaluatedOccupancy >= 8) {
+        } else if (completedOccupancyRate >= 8) {
           performanceStatus = 'MEDIUM';
           performanceLabel = 'Hiệu suất ổn định';
-        } else if (evaluatedSales > 0) {
+        } else if (seatScope.completed.sold > 0) {
           performanceStatus = 'LOW';
           performanceLabel = 'Cần tối ưu suất';
         } else {
@@ -3168,7 +3160,8 @@ class StatisticsService {
         const aActive = a.showtimesCount > 0 ? 0 : 1;
         const bActive = b.showtimesCount > 0 ? 0 : 1;
         if (aActive !== bActive) return aActive - bActive;
-        return a.occupancyRate - b.occupancyRate || a.ticketsSold - b.ticketsSold;
+        return (a.completedOccupancyRate==null)-(b.completedOccupancyRate==null)
+          || (a.completedOccupancyRate??0)-(b.completedOccupancyRate??0) || a.ticketsSold-b.ticketsSold;
       }
       const rawA = a[sortBy];
       const rawB = b[sortBy];

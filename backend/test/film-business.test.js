@@ -180,10 +180,12 @@ test('report reconciles idle and booked cost without mixing payment sources or r
     version:0,confirmed:true},'admin','SIMULATED',cashDate);
   const register=(kind,amount,id,date=cashDate,reference='')=>postCash({kind,amount,requestId:id,note:kind,
     reference,confirmed:true},'admin','SIMULATED',date);
-  const receipt=()=>register('RECEIPT',500_000,'test-receipt-00001');
-  const duplicate=await Promise.all([receipt(),receipt()]);
+  await insert('Booking',[{bookingCode:'CASH-PAID',showtimeId:future,status:'PAID',paymentStatus:'SIMULATED',
+    totalAmount:500_000,createdAt:new Date('2020-01-01T10:00:00+07:00')}]);
+  const payable=()=>register('PAYABLE',300_000,'test-payable-00001');
+  const duplicate=await Promise.all([payable(),payable()]);
   assert.equal(String(duplicate[0]._id),String(duplicate[1]._id));
-  await register('PAYABLE',300_000,'test-payable-00001');
+  await assert.rejects(register('RECEIPT',500_000,'test-receipt-00001'),{status:400});
   await register('RESERVE_IN',100_000,'test-reserve-00001');
   await register('PAYMENT',100_000,'test-payment-00001','2020-01-02','test-payable-00001');
   await assert.rejects(register('PAYMENT',300_000,'test-payment-00002','2020-01-02','test-payable-00001'),{status:409});
@@ -194,6 +196,25 @@ test('report reconciles idle and booked cost without mixing payment sources or r
   assert.equal((await readCash({start:'2020-01-02',end:'2020-01-02'},'SIMULATED','2020-01-31')).totals.opening,20_000_400_000);
   assert.equal((await readCash({start:cashDate,end:'2020-12-31'},'SIMULATED')).totals.reserve,cash.totals.reserve);
   assert.equal((await readCash({start:cashDate,end:'2020-01-31'},'VERIFIED')).totals,null);
+  const cashVerified=id(),cashSandbox=id();
+  await insert('Booking',[
+    {_id:cashVerified,bookingCode:'CASH-VERIFIED',showtimeId:future,status:'CANCELLED',paymentStatus:'VERIFIED',
+      totalAmount:600_000,createdAt:new Date('2020-02-02T10:00:00+07:00'),refundAmount:200_000,refundStatus:'REFUNDED'},
+    {_id:cashSandbox,bookingCode:'CASH-SANDBOX',showtimeId:future,status:'PAID',paymentStatus:'VERIFIED',
+      paymentMode:'SANDBOX',totalAmount:999,createdAt:new Date('2020-02-02T10:00:00+07:00')},
+    {bookingCode:'CASH-EXCHANGE',showtimeId:future,status:'CANCELLED',paymentStatus:'SIMULATED',totalAmount:190_000,
+      createdAt:new Date('2020-02-02T10:00:00+07:00'),updatedAt:new Date('2020-02-04T10:00:00+07:00'),
+      exchangeHistory:[{paymentStatus:'SIMULATED',priceDiff:-10_000,refundStatus:'SIMULATED',exchangedAt:new Date('2020-02-03T10:00:00+07:00')}],
+      refundStatus:'SIMULATED',refundAmount:190_000},
+  ]);
+  await insert('PaymentRefund',[{bookingId:cashVerified,status:'REFUNDED',operation:'cash-refund',requestId:'cash-refund',
+    amount:200_000,updatedAt:new Date('2020-02-04T10:00:00+07:00')}]);
+  const feb={start:'2020-02-01',end:'2020-02-05'};
+  assert.deepEqual((await readCash(feb,'VERIFIED')).ticketActivity,{received:600_000,refunds:200_000});
+  const febCash=await readCash(feb,'SIMULATED');
+  assert.deepEqual(febCash.ticketActivity,{received:200_000,refunds:200_000});
+  assert.equal(febCash.totals.operating,cash.totals.operating);
+  assert.equal(febCash.totals.reserve,cash.totals.reserve);
   const excel={type(){return this;},attachment(){return this;},send(buffer){this.buffer=buffer;},status(code){this.code=code;return this;},json(body){this.body=body;}};
   await exportFilmBusiness({query},excel);
   assert.equal(excel.code,undefined);
@@ -356,6 +377,19 @@ test('report reconciles idle and booked cost without mixing payment sources or r
     assert.equal(annual.yearLive.date,'2026-12');
     assert.equal(annual.yearLive.points.SIMULATED.at(-1).revenue,290000);
   }finally{t.mock.timers.reset();}
+
+  const cashAccount=mongoose.model('CinemaCashAccount').collection;
+  const priorCash=await cashAccount.findOne({_id:'SIMULATED'});
+  const priorSequence=priorCash.sequence;
+  await mongoose.model('CinemaCashEntry').collection.insertOne({source:'SIMULATED',kind:'RECEIPT',date:'2020-02-05',
+    sequence:priorSequence+1,requestId:'legacy-unmatched-1',amount:200_000,note:'Legacy manual receipt'});
+  await cashAccount.updateOne({_id:'SIMULATED'},{$inc:{sequence:1}});
+  const legacyCash=await readCash(feb,'SIMULATED');
+  assert.equal(legacyCash.legacyTicketEntries,true);
+  assert.equal(legacyCash.totals.received,200_000);
+  assert.equal(legacyCash.totals.refunds,0);
+  assert.deepEqual(legacyCash.ticketActivity,febCash.ticketActivity);
+  assert.equal((await readCash({start:cashDate,end:'2020-01-31'},'SIMULATED')).legacyTicketEntries,true);
 
   await insert('Booking', [{ bookingCode: 'LEGACY', showtimeId, status: 'PAID', paymentStatus: 'VERIFIED', seats: 'A3', totalAmount: 123000 }]);
   const [legacy] = (await getFilmBusinessReport({ model })).rows;

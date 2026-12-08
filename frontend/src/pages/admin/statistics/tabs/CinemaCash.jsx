@@ -24,7 +24,7 @@ export default function CinemaCash({cash,section,onRefresh,panel}) {
   const entries=cash?.entries?.filter(entry=>entry.kind.startsWith('RESERVE_'))??[];
   const startConfig=()=>setForm({type:'config',start:account?.start??cinemaDate(),operating:account?.operating??'',
     reserve:account?.reserve??'',monthlyBudget:account?.monthlyBudget??'',version:account?.version??0});
-  const startEntry=()=>setForm({type:'entry',requestId:crypto.randomUUID(),kind:fund?'RESERVE_IN':'RECEIPT',amount:'',note:'',reference:''});
+  const startEntry=()=>setForm({type:'entry',requestId:crypto.randomUUID(),kind:fund?'RESERVE_IN':'PAYABLE',amount:'',note:'',reference:''});
   const set=(key,value)=>setForm(current=>({...current,[key]:value,confirmed:false}));
 
   async function submit(event) {
@@ -47,7 +47,7 @@ export default function CinemaCash({cash,section,onRefresh,panel}) {
     ['Số dư đầu kỳ',t?.reserveOpening],['Bổ sung',t?.added],['Sử dụng',t?.used],['Còn lại',t?.reserve],
     ['Ngân sách dự phòng tháng',account?.monthlyBudget],
   ]:[
-    ['Số dư đầu kỳ',t?.opening],['Tiền thu',t?.received],['Tiền hoàn',t?.refunds],['Tổng tiền phải chi',t?.due],
+    ['Số dư đầu kỳ',t?.opening],['Tiền thu',t?.received??cash?.ticketActivity?.received],['Tiền hoàn',t?.refunds??cash?.ticketActivity?.refunds],['Tổng tiền phải chi',t?.due],
     ['Đã chi',t?.paid],['Còn phải chi',t?.remaining],['Tiền hiện có',t?.operating,
       t?.operating==null?'':t.operating<0?'text-[#F87171]':'text-[#34D399]'],
     ['Số tiền thiếu cần bù',t?.shortfall,t?.shortfall>0?'text-[#F87171]':t?.shortfall===0?'text-[#34D399]':''],
@@ -61,8 +61,12 @@ export default function CinemaCash({cash,section,onRefresh,panel}) {
       </div>}
     </div>
     <p className="text-xs text-slate-400">{cash?.source==='SIMULATED'?'Mô phỏng':'Thực tế'} · Toàn rạp theo kỳ chung, kể cả khi lọc phim hoặc phòng.
-      {fund?' Ngân sách tháng theo dõi riêng với số dư quỹ.':' Số tiền thu, hoàn và chi lấy từ sổ tiền đã xác nhận.'}</p>
+      {fund?' Ngân sách tháng theo dõi riêng với số dư quỹ.':' Thu và hoàn vé lấy từ giao dịch hợp lệ. Phải chi và đã chi lấy từ sổ tiền; dự toán theo dõi riêng.'}</p>
     {!t&&<p className="text-sm text-[#FBBF24]">{account?'Kỳ này nằm ngoài thời gian ghi sổ.':'Chưa thiết lập số dư cho nguồn tiền này.'}</p>}
+    {!fund&&cash?.legacyTicketEntries&&<p role="status" className="text-sm text-[#FBBF24]">
+      Có thu/hoàn ghi tay chưa đối chiếu. Số dư vẫn dùng sổ cũ để tránh cộng trùng.
+      Giao dịch vé trong kỳ: thu {currency(cash.ticketActivity?.received)}, hoàn {currency(cash.ticketActivity?.refunds)}.
+    </p>}
     <Figures items={data}/>
     {fund&&<details className="text-sm">
       <summary className="cursor-pointer text-slate-200">Lịch sử giao dịch quỹ ({entries.length})</summary>
@@ -90,7 +94,7 @@ export default function CinemaCash({cash,section,onRefresh,panel}) {
       </>:<>
         <label>Loại giao dịch <select className={field} value={form.kind} onChange={event=>setForm(current=>({...current,
           kind:event.target.value,reference:'',confirmed:false}))}>
-          {Object.entries(labels).filter(([kind])=>kind.startsWith('RESERVE_')===fund)
+          {Object.entries(labels).filter(([kind])=>kind.startsWith('RESERVE_')===fund&&!['RECEIPT','REFUND'].includes(kind))
             .map(([kind,label])=><option key={kind} value={kind}>{label}</option>)}
         </select></label>
         {form.kind==='PAYMENT'&&<label>Khoản phải chi <select className={field} required value={form.reference}

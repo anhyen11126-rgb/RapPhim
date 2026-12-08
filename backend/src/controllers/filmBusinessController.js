@@ -149,7 +149,8 @@ export async function exportFilmBusiness(req,res){
       ['Nguồn tiền toàn rạp',simulated?'Mô phỏng':'Thực tế'],
       ['Kỳ báo cáo',range?.start,range?.end],
       ['Phạm vi','Toàn rạp, theo sổ tiền đã xác nhận'],
-      ['Số dư đầu kỳ',totals?.opening],['Tiền thu',totals?.received],['Tiền hoàn',totals?.refunds],
+      ['Số dư đầu kỳ',totals?.opening],['Tiền thu',totals?.received??report.cash.ticketActivity?.received],
+      ['Tiền hoàn',totals?.refunds??report.cash.ticketActivity?.refunds],
       ['Tổng phải chi',totals?.due],['Đã chi',totals?.paid],['Còn phải chi',totals?.remaining],
       ['Tiền hiện có',totals?.operating],['Thiếu cần bù',totals?.shortfall],
       ['Quỹ đầu kỳ',totals?.reserveOpening],['Bổ sung quỹ',totals?.added],['Sử dụng quỹ',totals?.used],
@@ -158,10 +159,13 @@ export async function exportFilmBusiness(req,res){
     ]);
     cash.addRows(report.cash.series.map(row=>[row.key,row.opening,row.received,row.refunds,row.paid,row.closing,row.reserve]));
     const journal=book.addWorksheet('Sổ tiền toàn rạp');
-    journal.addRow(['Ngày','Loại','Số tiền','Mã giao dịch','Khoản phải chi liên quan','Diễn giải']);
+    journal.addRow(['Ngày','Loại','Số tiền','Mã giao dịch','Khoản phải chi liên quan','Diễn giải','Nguồn']);
     const entryLabels={RECEIPT:'Thu tiền',REFUND:'Hoàn tiền',PAYABLE:'Ghi nhận phải chi',PAYMENT:'Thanh toán',
       RESERVE_IN:'Bổ sung quỹ',RESERVE_OUT:'Sử dụng quỹ'};
-    journal.addRows(report.cash.entries.map(row=>[row.date,entryLabels[row.kind],row.amount,row.requestId,row.reference,row.note]));
+    journal.addRows(report.cash.entries.map(row=>[row.date,entryLabels[row.kind],row.amount,row.requestId,row.reference,row.note,
+      row.origin==='TICKET'?'Thanh toán / hoàn vé':'Sổ tiền Admin']));
+    if(report.cash.legacyTicketEntries)journal.addRow(['Sổ cũ có phiếu thu/hoàn chưa đối chiếu. Thu/hoàn vé tự động chưa cộng vào số dư.',
+      null,report.cash.ticketActivity.received,null,null,'Hoàn vé: '+report.cash.ticketActivity.refunds]);
     for(const sheet of book.worksheets){
       sheet.getRow(1).font={bold:true};
       sheet.columns.forEach(column=>{column.width=24;});

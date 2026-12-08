@@ -2,7 +2,6 @@ import { formatNumber } from '../utils/statisticsFormatter';
 
 const segments=[
   ['sold','Đã bán','bg-cyan-400'],
-  ['held','Đang giữ','bg-violet-400'],
   ['closed','Đóng bán','bg-slate-500'],
   ['unopened','Chưa mở bán','bg-[#FBBF24]'],
   ['bookable','Còn đặt được','bg-[#34D399]'],
@@ -17,6 +16,10 @@ export default function SeatScope({ scope }) {
       return <article key={phase} className="space-y-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
         <h3 className="font-semibold text-white">{label}</h3>
         <p className="text-xs text-slate-300">{formatNumber(bucket.showtimes)} suất · {formatNumber(bucket.capacity)} ghế theo suất · {formatNumber(bucket.vacant)} ghế trống</p>
+        {phase!=='ongoing'&&<p className="text-xs text-cyan-200">
+          {phase==='completed'?'Lấp đầy suất hoàn tất':'Tỷ lệ đặt trước'}{' '}
+          {bucket.capacity&&!bucket.missingShowtimes?(bucket.sold/bucket.capacity).toLocaleString('vi-VN',{style:'percent',maximumFractionDigits:2}):'—'}
+        </p>}
         <div aria-hidden="true" className="flex h-2 overflow-hidden rounded bg-slate-800">
           {segments.map(([key,,color])=><span key={key} className={color}
             style={{width:`${bucket.capacity?bucket[key]/bucket.capacity*100:0}%`}}/>)}
