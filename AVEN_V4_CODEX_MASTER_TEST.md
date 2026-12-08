@@ -2481,7 +2481,7 @@ Nếu vẫn không thấy vé, nhân viên chăm sóc khách hàng sẽ kiểm t
 Sau
 
 ```text
-Đã thanh toán mà chưa thấy vé chắc hẳn khiến bạn sốt ruột. Bạn khoan thanh toán lại nhé. 
+Đã thanh toán mà chưa thấy vé chắc hẳn khiến bạn sốt ruột. Bạn khoan thanh toán lại nhé.
 🎟️ **Lịch sử đặt vé của Nguyễn Văn A (1 đơn):**
 
 🟢 **Vé mới nhất / Sắp xem:**
@@ -5544,7 +5544,7 @@ Nếu vẫn không thấy vé, nhân viên chăm sóc khách hàng sẽ kiểm t
 **D02-true · Mình bị trừ tiền rồi mà chưa thấy vé đâu.** · BOOKING_AUTH_LOOKUP
 
 ```text
-Đã thanh toán mà chưa thấy vé chắc hẳn khiến bạn sốt ruột. Bạn khoan thanh toán lại nhé. 
+Đã thanh toán mà chưa thấy vé chắc hẳn khiến bạn sốt ruột. Bạn khoan thanh toán lại nhé.
 🎟️ **Lịch sử đặt vé của Nguyễn Văn A (1 đơn):**
 
 🟢 **Vé mới nhất / Sắp xem:**
@@ -5746,7 +5746,7 @@ Nếu vẫn không thấy vé, nhân viên chăm sóc khách hàng sẽ kiểm t
 **D02-true · Mình bị trừ tiền rồi mà chưa thấy vé đâu.** · BOOKING_AUTH_LOOKUP
 
 ```text
-Đã thanh toán mà chưa thấy vé chắc hẳn khiến bạn sốt ruột. Bạn khoan thanh toán lại nhé. 
+Đã thanh toán mà chưa thấy vé chắc hẳn khiến bạn sốt ruột. Bạn khoan thanh toán lại nhé.
 🎟️ **Lịch sử đặt vé của Nguyễn Văn A (1 đơn):**
 
 🟢 **Vé mới nhất / Sắp xem:**
@@ -5846,7 +5846,7 @@ Venom: Kèo Cuối · 18:45 · Ghế VIP: 2 vé × 147.000đ = **294.000đ**. Gh
 Khách: Hai ghế VIP suất Venom 18:45 ngày mai và một combo GĐ16 tổng bao nhiêu?
 
 ```text
-Bạn muốn chọn combo nào để mình tính tổng tiền? Các lựa chọn hiện có gồm 
+Bạn muốn chọn combo nào để mình tính tổng tiền? Các lựa chọn hiện có gồm
 ```
 
 **16D · expired voucher** · DATABASE_RAG
@@ -5862,7 +5862,7 @@ SYNC16 · 37%  Ưu đãi riêng của tài khoản cần được kiểm tra khi
 Khách: Mình bị trừ tiền rồi mà chưa thấy vé đâu.
 
 ```text
-Đã thanh toán mà chưa thấy vé chắc hẳn khiến bạn sốt ruột. Bạn khoan thanh toán lại nhé. 
+Đã thanh toán mà chưa thấy vé chắc hẳn khiến bạn sốt ruột. Bạn khoan thanh toán lại nhé.
 🎟️ **Lịch sử đặt vé của Nguyễn Văn A (1 đơn):**
 
 🟢 **Vé mới nhất / Sắp xem:**
