@@ -1,30 +1,65 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useState } from 'react';
 import api from '../../../../services/api';
 import FilmBusinessConfigEditor from './FilmBusinessConfigEditor';
-import { currency, percent, field, FinanceBasis, useAnnualFinance, financeBasis, monthState } from './AnnualFinanceOverview';
+import CinemaCash from './CinemaCash';
+import { currency, percent, field, financeBasis, financeTone, monthState } from './AnnualFinanceOverview';
 
 const configEndpoint='/admin/statistics/film-business/config';
 const panel='rounded-2xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4';
 const count=value=>value==null?'—':new Intl.NumberFormat('vi-VN').format(value);
 const cell='p-3 whitespace-nowrap';
 
-export default function FilmBusinessReport({filters,revision,financeMode,searchTerm}) {
-  const [month,setMonth]=useState('ALL');
+function Result({ title, values }) {
+  return <div className={panel}>
+    <h3 className="mb-3 font-semibold text-white">{title}</h3>
+    <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+      {[
+        ['Tổng doanh thu',values?.revenue],
+        [values?.cost==null&&values?.fixed!=null?'Chi phí cố định đã xác định':'Tổng chi phí',values?.cost??values?.fixed],
+        ['Lợi nhuận khai thác trước khấu hao',values?.profit],
+      ].map(([label,value],index)=><div key={label}><dt className="text-slate-400">{label}</dt>
+        <dd className={index===2?financeTone(value):'text-white'}>{currency(value)}</dd></div>)}
+    </dl>
+  </div>;
+}
+
+function Recovery({ estimate, closed }) {
+  if(!estimate||estimate.threshold==null)return null;
+  const risk=estimate.projectedRevenue!=null&&estimate.remainingRevenue>estimate.projectedRevenue;
+  return <div className={panel}>
+    <h3 className="mb-3 font-semibold text-white">Tiến độ hòa vốn cả tháng · Dự toán</h3>
+    <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+      {[
+        ['Doanh thu mục tiêu',currency(estimate.threshold)],
+        ['Chi phí biến đổi tại hòa vốn',currency(estimate.estimatedVariable)],
+        ['Doanh thu cần thêm',currency(estimate.remainingRevenue)],
+        ['Tiến độ thu hồi',percent(estimate.progress)],
+      ].map(([label,value])=><div key={label}><dt className="text-slate-400">{label}</dt><dd>{value}</dd></div>)}
+    </dl>
+    {!closed&&estimate.projectedRevenue!=null&&<p className={`mt-3 text-sm ${risk?'text-[#FBBF24]':'text-slate-300'}`}>
+      Doanh thu dự kiến từ các suất còn lại: {currency(estimate.projectedRevenue)}.
+      {risk&&' Có nguy cơ chưa thu hồi đủ chi phí cuối kỳ.'}
+    </p>}
+  </div>;
+}
+
+export default function FilmBusinessReport({filters,report,onRefresh}) {
   const [opened,setOpened]=useState(null);
-  const [override,setOverride]=useState(null);
   const [config,setConfig]=useState(null);
   const [editing,setEditing]=useState(false);
   const [configError,setConfigError]=useState('');
-  const [refresh,setRefresh]=useState(0);
-  const basis=override??(financeMode==='VERIFIED'?'actual':'simulated');
-  const source=basis==='simulated'?'SIMULATED':'VERIFIED';
-  const {data,loading,error}=useAnnualFinance(filters,revision+refresh);
-  const rows=(data?.rows??[]).filter(row=>(month==='ALL'||row.month===month)
-    &&row.title.toLocaleLowerCase('vi').includes(searchTerm.trim().toLocaleLowerCase('vi')));
-  const selectedMonth=(data?.monthly??[]).find(item=>item.month===month);
-  const summary=selectedMonth?financeBasis(selectedMonth,basis):financeBasis(data?.summary,basis);
-
-  useEffect(()=>{setMonth('ALL');setOpened(null);},[filters.year]);
+  const {data,loading,error}=report;
+  const source=data?.source;
+  const simulated=source==='SIMULATED';
+  const yearly=filters.timeRange==='this_year';
+  const daily=filters.timeRange==='custom';
+  const summary=financeBasis(data?.summary,source);
+  const selectedMonth=data?.monthly?.find(item=>item.hasData);
+  const rows=data?.rows??[];
+  const monthResults=new Map((data?.monthly??[]).map(item=>[item.month,item]));
+  const profits=rows.map(row=>simulated?row.operatingResult.SIMULATED.profit:row.actual.profit).filter(value=>value!=null);
+  const gain=profits.reduce((sum,value)=>sum+Math.max(0,value),0);
+  const loss=profits.reduce((sum,value)=>sum+Math.min(0,value),0);
 
   async function openEditor(){
     setConfigError('');
@@ -37,60 +72,38 @@ export default function FilmBusinessReport({filters,revision,financeMode,searchT
   async function save(model){
     await api.put(configEndpoint,{expectedRevision:config.config?.revision??0,model});
     setEditing(false);
-    setRefresh(value=>value+1);
+    onRefresh();
   }
 
-  return <section className="space-y-4" aria-label="Kết quả kinh doanh theo mô hình">
-    <div className="flex flex-wrap items-end gap-3">
-      <p className="self-center text-sm font-semibold text-slate-200">Năm kinh doanh {filters.year}</p>
-      <label className="grid gap-1 text-xs">Tháng khai thác
-        <select value={month} className={field} onChange={event=>{setMonth(event.target.value);setOpened(null);}}>
-          <option value="ALL">Tất cả</option>
-          {Array.from({length:12},(_,i)=>String(filters.year).padStart(4,'0')+'-'+String(i+1).padStart(2,'0')).map((value,i)=>
-            <option key={value} value={value}>Tháng {i+1}</option>)}
-        </select>
-      </label>
-      <FinanceBasis basis={basis} onChange={setOverride}/>
-      {!editing&&<button type="button" className={field+' ml-auto'} onClick={openEditor}>Chỉnh sửa cấu hình dự toán</button>}
-    </div>
-    {editing&&<FilmBusinessConfigEditor config={config.config} catalog={config.catalog} onSave={save}
-      onClose={()=>setEditing(false)} panel={panel} field={field}/>}
-    {(error||configError)&&<p role="alert" className="text-rose-300">{error||configError}</p>}
-    {loading&&<p role="status">Đang tính báo cáo…</p>}
-    {summary&&<dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
-      {[
-        ['Doanh thu đã chiếu',summary.revenue],['Tổng chi phí',summary.cost],
-        ['Chi phí chung chưa phân bổ',summary.common],['Lãi / lỗ',summary.profit],
-      ].map(([label,value])=><div key={label}><dt className="text-slate-400">{label}</dt><dd>{currency(value)}</dd></div>)}
-    </dl>}
-    {selectedMonth&&<p className="text-xs text-slate-400">{monthState(selectedMonth)} · Dự phòng {currency(selectedMonth.reserve)} · Sổ dự toán {currency(selectedMonth.plannedLedger)}</p>}
-    {basis==='actual'
-      ? <p className="text-xs text-slate-400">Chi phí dựa trên chứng từ đã ghi nhận. Kết quả từng phim gồm chi phí gắn trực tiếp, còn chi phí chung nằm trong tổng tháng và năm.</p>
-      : <p className="text-xs text-slate-400">Chi phí mô hình gồm phí bản quyền, vận hành, khấu hao phân bổ, giá vốn combo và phí thanh toán ước tính. Sổ chi phí và dự phòng được theo dõi riêng.</p>}
-    {data&&<div className="overflow-x-auto"><table className="w-full text-left text-xs text-slate-200">
+  const filmTable=rows=><div className="overflow-x-auto"><table className="w-full text-left text-xs text-slate-200">
       <thead className="bg-[var(--bg-surface)] text-slate-300"><tr>
-        {['Kỳ / phim','Đã chiếu thuần','Bán trước thuần','Chi phí','Lãi / lỗ','Tỷ suất','Vé hòa vốn'].map(label=><th key={label} scope="col" className={cell}>{label}</th>)}
+        {['Kỳ / phim','Đã chiếu thuần','Bán trước thuần','Chi phí lũy kế','Lãi / lỗ trước khấu hao','Tỷ suất','Vé hòa vốn cả kỳ'].map(label=><th key={label} scope="col" className={cell}>{label}</th>)}
       </tr></thead>
       <tbody>
         {rows.map(row=>{
           const id=row.movieId+'/'+row.month, active=opened===id;
-          const revenue=row.revenue[source], result=basis==='actual'?row.actual:row.operatingResult[source];
-          const status=data.monthly.find(item=>item.month===row.month);
+          const revenue=row.revenue[source], result=simulated?row.operatingResult.SIMULATED:row.actual;
+          const status=monthResults.get(row.month);
           const values=[
             ['Doanh thu vé gộp',currency(revenue.completedMissingSplit?null:revenue.completedTicketRevenue)],
             ['Doanh thu combo gộp',currency(revenue.completedMissingSplit?null:revenue.completedComboRevenue)],
-            ['Doanh thu thuần',currency(revenue.completed)],['Bản quyền đã ghi nhận',currency(row.actual.license)],
-            ['Bản quyền dự toán',currency(row.license)],['Vận hành phân bổ dự toán',currency(row.operatingCost)],
-            ['Khấu hao phân bổ dự toán',currency(row.depreciation)],['Chi phí theo nguồn đã chọn',currency(result.cost??result.totalCost)],
-            ['Lợi nhuận',currency(result.profit)],['Tỷ suất lợi nhuận',percent(result.margin)],
-            ['Hòa vốn dự toán',count(row.model.breakEven)],['Hòa vốn theo số ghế lịch',percent(row.scheduledBreakEvenFill)],
+            ['Doanh thu thuần',currency(revenue.completed)],
+            ...(simulated?[
+              ['Bản quyền lũy kế',currency(row.license)],['Bản quyền dự toán trong kỳ',currency(row.targetLicense)],
+              ['Vận hành phân bổ lũy kế',currency(row.operatingCost)],
+              ['Khấu hao tham chiếu (ngoài chi phí khai thác)',currency(row.depreciation)],['Doanh thu hòa vốn cuối kỳ',currency(row.recovery?.threshold)],
+            ]:[['Bản quyền đã ghi nhận',currency(row.actual.license)]]),
+            ['Chi phí biến đổi tại hòa vốn',currency(simulated?row.recovery?.estimatedVariable:null)],
+            ['Chi phí',currency(result.cost??result.totalCost)],
+            ['Lợi nhuận khai thác trước khấu hao',currency(result.profit)],['Tỷ suất lợi nhuận',percent(result.margin)],
+            ...(simulated?[['Hòa vốn dự toán',count(row.model?.breakEven)],['Hòa vốn theo số ghế lịch',percent(row.scheduledBreakEvenFill)]]:[]),
           ];
           return <Fragment key={id}>
             <tr className="border-t border-slate-800">
               <th scope="row" className="min-w-52 p-3"><button type="button" aria-expanded={active} className="text-left font-semibold text-white hover:text-cyan-300"
-                onClick={()=>setOpened(active?null:id)}>{row.title}</button><div className="text-slate-400">{row.month} · {monthState(status)}</div></th>
+                onClick={()=>setOpened(active?null:id)}>{row.title}</button><div className="text-slate-400">{row.month} · {monthState(status??{})}</div></th>
               {[currency(revenue.completed),currency(revenue.advance),currency(result.cost??result.totalCost),currency(result.profit),
-                percent(result.margin),count(row.model.breakEven)].map((value,i)=><td key={i} className={cell}>{value}</td>)}
+                percent(result.margin),count(simulated?row.model?.breakEven:null)].map((value,i)=><td key={i} className={cell+(i===3?" "+financeTone(result.profit):"")}>{value}</td>)}
             </tr>
             {active&&<tr><td colSpan={7} className="bg-[var(--bg-surface)] p-4"><dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {values.map(([label,value])=><div key={label}><dt className="text-slate-400">{label}</dt><dd>{value}</dd></div>)}
@@ -99,6 +112,61 @@ export default function FilmBusinessReport({filters,revision,financeMode,searchT
         })}
         {!rows.length&&<tr><td colSpan={7} className="p-6 text-center text-slate-400">Chưa có phim trong phạm vi đã chọn.</td></tr>}
       </tbody>
-    </table></div>}
+    </table></div>;
+
+  return <section className="space-y-4" aria-label="Kết quả kinh doanh">
+    {source&&<p className="text-xs text-slate-400">{simulated?'Doanh thu mô phỏng · Chi phí dự toán':'Doanh thu đã xác minh · Chi phí thực tế'} · Đối soát đến {data.asOf}</p>}
+    {(error||configError)&&<p role="alert" className="text-[#F87171]">{error||configError}</p>}
+    {loading&&<p role="status">Đang tính báo cáo…</p>}
+    {data&&<>
+      {data.officialStart&&data.period?.end<data.officialStart&&<p role="status" className="text-sm text-[#FBBF24]">
+        Kỳ kiểm thử trước khai trương. Báo cáo chính thức bắt đầu từ {data.officialStart.split('-').reverse().join('/')}.
+      </p>}
+      {simulated&&!data.operationStart&&<p role="status" className="text-sm text-[#FBBF24]">
+        Admin cần xác nhận ngày bắt đầu vận hành trong Quản lý chi phí để báo cáo tính đủ chi phí và lợi nhuận.
+      </p>}
+      {simulated&&data.operationStart&&!!data.incompleteCostMonths?.length&&<p role="status" className="text-sm text-[#FBBF24]">
+        Một số tháng thiếu chi tiết để tách chi phí vận hành khỏi khấu hao.
+      </p>}
+      <Result title={daily?'Kết quả kinh doanh ngày':yearly?'Kết quả kinh doanh năm':'Kết quả kinh doanh tháng'} values={summary}/>
+      {daily&&<Result title="Lũy kế tháng đến ngày đã chọn" values={financeBasis(data.monthToDate,source)}/>}
+      <CinemaCash cash={data.cash} section="operating" onRefresh={onRefresh} panel={panel}/>
+      <section className="space-y-3" aria-label="Hiệu quả từng phim">
+      <h3 className="font-semibold text-white">Hiệu quả từng phim</h3>
+      {!yearly&&simulated&&<Recovery estimate={data.recovery} closed={selectedMonth?.status==='CLOSED'}/>}
+      {!!profits.length&&<p className="flex flex-wrap gap-4 text-sm">
+        <span className={financeTone(gain)}>Tổng phần lời {currency(gain)}</span>
+        <span className={financeTone(loss)}>Tổng phần lỗ {currency(Math.abs(loss))}</span>
+        {loss<0&&<span className={gain+loss<0?'text-[#FBBF24]':'text-slate-300'}>Lãi các phim bù được {percent(Math.min(1,gain/-loss))} phần lỗ</span>}
+      </p>}
+      {yearly?data.monthly.map(month=><details key={month.month} className={panel}>
+        <summary className="cursor-pointer font-semibold text-white">
+          Tháng {Number(month.month.slice(5))} · {monthState(month)}
+          {month.hasData&&month.status!=='FUTURE'&&<span className={'ml-3 '+financeTone(financeBasis(month,source)?.profit)}>
+            {currency(financeBasis(month,source)?.profit)}
+          </span>}
+        </summary>
+        <div className="mt-3 space-y-3">
+          <Result title={month.status==='CURRENT'?'Kết quả lũy kế':'Kết quả tháng'} values={month.status==='FUTURE'?null:financeBasis(month,source)}/>
+          {filmTable(rows.filter(row=>row.month===month.month))}
+        </div>
+      </details>):filmTable(rows)}
+      </section>
+      <CinemaCash cash={data.cash} section="fund" onRefresh={onRefresh} panel={panel}/>
+      <details className={panel}>
+        <summary className="cursor-pointer font-semibold text-white">Quản lý chi phí · Dự toán</summary>
+        <dl className="my-3 grid gap-2 text-sm sm:grid-cols-3">
+          {[
+            ['Bản quyền lũy kế',summary?.license],['Vận hành phân bổ',summary?.allocated],
+            ['Giá vốn và phí lũy kế',summary?.variable],['Dự phòng theo dõi riêng',selectedMonth?.reserve],
+            ['Chi phí chung chưa phân bổ',summary?.common],
+            ['Chi phí chuẩn bị',summary?.preparation],
+          ].map(([label,value])=><div key={label}><dt className="text-slate-400">{label}</dt><dd>{currency(value)}</dd></div>)}
+        </dl>
+        {!editing&&<button type="button" className={field} onClick={openEditor}>Chỉnh sửa cấu hình dự toán</button>}
+        {editing&&<FilmBusinessConfigEditor config={config.config} catalog={config.catalog} onSave={save}
+          onClose={()=>setEditing(false)} panel={panel} field={field}/>}
+      </details>
+    </>}
   </section>;
 }

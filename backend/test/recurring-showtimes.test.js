@@ -235,7 +235,7 @@ test('02. Lặp lịch cả tuần (7 ngày × 2 khung giờ = 14 suất) tạo 
 });
 
 // 3. Lặp lịch ngày thường T2–T6
-test('03. Lặp lịch ngày thường T2–T6 chỉ tạo suất từ Thứ 2 đến Thứ 6', async t => {
+test('03. Lặp lịch ngày thường T2–T6 chỉ tạo suất từ Thứ 2 đến Thứ 6', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+07:00') });
   const res = await apiReq('/api/admin/showtimes/recurring/commit', {
     account: admin,
@@ -278,7 +278,7 @@ test('04. Lặp lịch cuối tuần T7–CN chỉ tạo suất Thứ 7 và Ch�
 });
 
 // 5. Lặp lịch các thứ tùy chọn (T2, T4, T6)
-test('05. Lặp lịch các thứ tùy chọn (T2, T4, T6)', async t => {
+test('05. Lặp lịch các thứ tùy chọn (T2, T4, T6)', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+07:00') });
   const res = await apiReq('/api/admin/showtimes/recurring/commit', {
     account: admin,

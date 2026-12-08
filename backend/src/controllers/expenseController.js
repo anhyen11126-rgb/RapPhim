@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import statisticsService from '../services/statisticsService.js';
 import Expense, { DIRECT_MOVIE_EXPENSE_TYPES, EXPENSE_CATEGORY_LABELS } from '../models/Expense.js';
 import PlannedExpense from '../models/PlannedExpense.js';
+import { getFilmBusinessRevision } from '../services/filmBusinessConfigService.js';
 import {
   getVietnamParts,
   parseDateFilter,
@@ -39,9 +40,10 @@ export const getExpenses = async (req, res) => {
       limit = 50,
     } = req.query;
 
-    const query = {};
+    const officialStart=(await getFilmBusinessRevision())?.model?.officialStart;
+    const query = officialStart?{date:{$gte:new Date(officialStart+'T00:00:00+07:00')}}:{};
     const period = timeRange || (month && year)
-      ? parseDateFilter({ ...req.query, timeRange: timeRange || 'by_month', customStart, customEnd, month, year })
+      ? parseDateFilter({ ...req.query, timeRange: timeRange || 'by_month', customStart, customEnd, month, year, officialStart })
       : null;
     if (period) {
       query.date = { $gte: period.start, $lte: period.end };

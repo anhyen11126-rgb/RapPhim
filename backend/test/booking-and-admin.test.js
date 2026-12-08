@@ -1456,6 +1456,12 @@ test('STAT-T01..T06 and T08: historical periods, revenue, refunds, seat scope, e
     assert.equal(roomRow[key], typeRow[key], key);
   }
   assert.equal(showtimes.items[0].bookedSeats, 1);
+  assert.deepEqual(movies.summary.seatScope,showtimes.seatScope);
+  for(const bucket of Object.values(showtimes.seatScope)){
+    assert.equal(bucket.capacity,bucket.sold+bucket.held+bucket.vacant);
+    assert.equal(bucket.vacant,bucket.closed+bucket.unopened+bucket.bookable);
+  }
+  assert.equal(movies.summary.totalAvailableSeats,overview.cinemaCapacity.periodUnsoldSeats);
   assert.equal(slot.stats.bookedCount, 1);
   assert.equal(detail.stats.bookedSeats, 1);
   assert.equal(movies.items[0].bookedSeats, 1);

@@ -56,12 +56,25 @@ export default function FilmBusinessConfigEditor({ config, catalog, onSave, onCl
       <div className="grid gap-3 sm:grid-cols-2">
         {input('Tên phiên bản',draft.version,value=>change('version',value),{maxLength:100})}
         {select('Rạp',draft.cinemaId,catalog.cinemas.map(cinema=>[cinema._id,cinema.name]),cinemaId=>
-          setDraft(current=>({...current,cinemaId,roomMonths:[],plannedSlots:[]})))}
+          setDraft(current=>({...current,cinemaId,operationStart:null,depreciationStart:null,preparationCosts:[],roomMonths:[],plannedSlots:[]})))}
+        {input('Ngày bắt đầu vận hành đã xác nhận',draft.operationStart,value=>change('operationStart',value||null),{type:'date',required:false})}
+        {input('Ngày bắt đầu khấu hao',draft.depreciationStart,value=>change('depreciationStart',value||null),{type:'date',required:false})}
         {numeric('Ghế kế hoạch toàn kỳ',draft.capacityPlan?.seats,seats=>
           change('capacityPlan',{operatingDays:draft.capacityPlan?.operatingDays??180,seats}),{min:1,step:1})}
         {numeric('Ngày vận hành giả định',draft.capacityPlan?.operatingDays,operatingDays=>
           change('capacityPlan',{seats:draft.capacityPlan?.seats??712800,operatingDays}),{min:1,max:366,step:1})}
       </div>
+      <details><summary className="cursor-pointer font-semibold">Chi phí chuẩn bị dự toán</summary>
+        <p className="mt-2 text-xs text-slate-400">Ghi theo ngày áp dụng. Nhập tại đây các khoản nằm ngoài ngân sách phòng và bản quyền.</p>
+        {(draft.preparationCosts??[]).map((item,i)=><div className={rowClass} key={i}>
+          {input('Khoản chi',item.title,title=>update('preparationCosts',i,{title}),{maxLength:150})}
+          {input('Ngày áp dụng',item.date,date=>update('preparationCosts',i,{date}),{type:'date'})}
+          {numeric('Số tiền (đ)',item.amount,amount=>update('preparationCosts',i,{amount}))}
+          {removeButton('preparationCosts',i)}
+        </div>)}
+        <button type="button" className={field} onClick={()=>change('preparationCosts',
+          [...(draft.preparationCosts??[]),{title:'',date:'',amount:0}])}>Thêm khoản chuẩn bị</button>
+      </details>
       <details open><summary className="cursor-pointer font-semibold">Tham số dự báo</summary>
         <div className="mt-2 grid gap-3 sm:grid-cols-3">
           {parameters.map(([key,label,scale])=><div key={key}>

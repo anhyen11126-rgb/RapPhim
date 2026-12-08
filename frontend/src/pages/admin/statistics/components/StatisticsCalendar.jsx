@@ -40,7 +40,7 @@ export default function StatisticsCalendar({id,mode,filters,onSelect}) {
       :monthly?{year:currentYear,month:currentMonth}:annual?{year:currentYear}:{year:currentYear,quarter});
   };
   return <div id={id} role="dialog" aria-label="Chọn thời gian báo cáo"
-    className="absolute left-2 top-full z-40 mt-2 w-[27rem] max-w-[calc(100%-1rem)] space-y-3 rounded-2xl border border-cyan-900 bg-[var(--bg-secondary)] p-3 shadow-[0_12px_36px_rgba(8,145,178,0.18)] sm:p-4">
+    className="absolute right-0 top-full z-40 mt-2 w-[27rem] max-w-[calc(200%+0.65rem)] space-y-3 rounded-2xl border border-cyan-900 bg-[var(--bg-secondary)] p-3 shadow-[0_12px_36px_rgba(8,145,178,0.18)] sm:p-4 md:left-0 md:right-auto md:max-w-[calc(300%+1.3rem)]">
     <div className="flex items-center justify-between gap-1 border-b border-slate-700 pb-2">
       <button type="button" className={nav} aria-label={annual?'Nhóm năm trước':'Năm trước'}
         disabled={!validYear(year-yearStep)} onClick={()=>setYear(year-yearStep)}>

@@ -23,7 +23,7 @@ const StatisticsHeader = ({
           Thống kê & Báo cáo
         </h1>
         <p className="text-xs text-slate-400 mt-0.5">
-          Theo dõi doanh thu, vé bán, công suất 9 phòng chiếu vật lý (792 ghế) và lợi nhuận từng bộ phim.
+          Kết quả kinh doanh và công suất chiếu.
         </p>
       </div>
 
@@ -99,7 +99,7 @@ const StatisticsHeader = ({
                 onClick={() => handleSelectExport('overview')}
                 className="w-full text-left px-3.5 py-2.5 hover:bg-[var(--bg-surface)] text-slate-200 flex items-center justify-between cursor-pointer"
               >
-                <span>Báo cáo Tổng hợp & 9 phòng</span>
+                <span>Tổng hợp vận hành theo phòng</span>
                 <span className="text-[10px] text-cyan-400 font-semibold">CSV</span>
               </button>
               <button
@@ -108,7 +108,7 @@ const StatisticsHeader = ({
                 className="w-full text-left px-3.5 py-2.5 hover:bg-[var(--bg-surface)] text-slate-200 flex items-center justify-between cursor-pointer"
               >
                 <span>Báo cáo Doanh thu, Chi phí & Lợi nhuận</span>
-                <span className="text-[10px] text-emerald-400 font-semibold">CSV</span>
+                <span className="text-[10px] text-emerald-400 font-semibold">XLSX</span>
               </button>
               <button
                 type="button"

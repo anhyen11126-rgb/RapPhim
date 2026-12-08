@@ -4,7 +4,7 @@ import statisticsApi from '../services/statisticsApi';
 import { formatCurrency, formatNumber, formatPercent } from '../utils/statisticsFormatter';
 import { SEAT_LAYOUT_CONFIG, resolveRowAisleSplitCol } from '../../../../components/seat-booking/seatLayout';
 
-const ShowtimeDetailDrawer = ({ showtimeId, onClose, onRequestDelete }) => {
+const ShowtimeDetailDrawer = ({ operationalOnly=false, showtimeId, onClose, onRequestDelete }) => {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
 
@@ -146,12 +146,12 @@ const ShowtimeDetailDrawer = ({ showtimeId, onClose, onRequestDelete }) => {
           <div className="space-y-6">
             {/* Dãy KPI tóm tắt */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="bg-[var(--bg-surface)]/60 border border-slate-700/70 p-3 rounded-xl">
+              {!operationalOnly&&<div className="bg-[var(--bg-surface)]/60 border border-slate-700/70 p-3 rounded-xl">
                 <span className="text-[11px] text-slate-400 block">{data.financialPresentation?.revenueLabel || 'Doanh thu suất'}</span>
                 <span className="text-sm sm:text-base font-bold text-emerald-400 block mt-1">
                   {formatCurrency(data.stats.totalRevenue)}
                 </span>
-              </div>
+              </div>}
               <div className="bg-[var(--bg-surface)]/60 border border-slate-700/70 p-3 rounded-xl">
                 <span className="text-[11px] text-slate-400 block">Ghế đã đặt</span>
                 <span className="text-sm sm:text-base font-bold text-white block mt-1">
@@ -169,7 +169,7 @@ const ShowtimeDetailDrawer = ({ showtimeId, onClose, onRequestDelete }) => {
                   Trống đã đóng bán: {data.stats.closedUnsoldCount} ghế
                 </span>
               </div>
-              {data.stats.holdingCount > 0 && (
+              {!operationalOnly && data.stats.holdingCount > 0 && (
                 <div className="bg-amber-500/10 border border-amber-500/30 p-3 rounded-xl">
                   <span className="text-[11px] text-amber-300 block">Đang giữ tạm (10p)</span>
                   <span className="text-sm sm:text-base font-bold text-amber-300 block mt-1">
@@ -209,7 +209,7 @@ const ShowtimeDetailDrawer = ({ showtimeId, onClose, onRequestDelete }) => {
                     return (
                       <div
                         key={s.code}
-                        title={`${s.code} (${s.type}) - ${isBooked ? 'Đã đặt' : isHolding ? 'Đang giữ tạm (10p)' : data.showtime.isBookableUpcoming ? 'Còn đặt được' : 'Trống, đã đóng bán'}`}
+                        title={`${s.code} (${s.type}) - ${isBooked ? 'Đã đặt' : isHolding ? (operationalOnly ? 'Tạm không đặt được' : 'Đang giữ tạm (10p)') : data.showtime.isBookableUpcoming ? 'Còn đặt được' : 'Trống, đã đóng bán'}`}
                         className={`w-6 h-6 sm:w-7 sm:h-7 rounded-md text-[9px] font-bold flex items-center justify-center pointer-events-none transition-all ${
                           isBooked
                             ? 'bg-red-600 text-white border border-red-500 shadow-sm shadow-red-600/30'
@@ -248,10 +248,10 @@ const ShowtimeDetailDrawer = ({ showtimeId, onClose, onRequestDelete }) => {
                   <span className="w-3 h-3 rounded bg-red-600 border border-red-500"></span>
                   <span>Đã đặt ({data.stats.bookedCount})</span>
                 </span>
-                <span className="flex items-center space-x-1.5">
+                {!operationalOnly&&<span className="flex items-center space-x-1.5">
                   <span className="w-3 h-3 rounded bg-amber-500/25 border border-amber-400/60"></span>
                   <span>Đang giữ tạm ({data.stats.holdingCount || 0})</span>
-                </span>
+                </span>}
                 <span className="flex items-center space-x-1.5">
                   <span className="w-3 h-3 rounded bg-[var(--bg-surface)] border border-slate-700 text-slate-300"></span>
                   <span>Ghế Thường trống (A-D)</span>

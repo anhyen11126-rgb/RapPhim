@@ -4,6 +4,8 @@ import Movie from '../models/Movie.js';
 import Showtime from '../models/Showtime.js';
 import MovieLicense from '../models/MovieLicense.js';
 import { businessDate } from '../services/bookingPolicy.js';
+import ExcelJS from 'exceljs';
+import { cashSource, configureCash, postCash, readCash } from '../services/cinemaCashService.js';
 
 const publicRevision = revision => revision && { revision: revision._id, model: revision.model, createdAt: revision.createdAt };
 const respond = action => async (req, res) => {
@@ -25,11 +27,159 @@ export const readFilmBusinessConfig = respond(async () => {
 export const writeFilmBusinessConfig = respond(async req =>
   publicRevision(await saveFilmBusinessRevision(req.body ?? {}, req.admin.id)));
 
-export const readFilmBusinessYear = respond(async req=>{
-  const year=Number(req.query.year);
-  if(!Number.isInteger(year)||year<1||year>9999)throw Object.assign(new Error('Năm báo cáo không hợp lệ.'),{status:400});
-  return getFilmBusinessYearReport({year,...await getYearFinanceConfiguration(year),filters:req.query});
+const cashWrite = action => respond(req=>{
+  const source=cashSource();
+  if(req.body?.source!==source)throw Object.assign(new Error('Nguồn tiền đã thay đổi. Hãy tải lại báo cáo.'),{status:409});
+  return action(req.body,req.admin.id,source);
 });
+export const writeCinemaCashConfig = cashWrite(configureCash);
+export const writeCinemaCashEntry = cashWrite(postCash);
+
+async function systemFinanceReport(filters){
+  const year=Number(filters.year);
+  if(!Number.isInteger(year)||year<1||year>9999)throw Object.assign(new Error('Năm báo cáo không hợp lệ.'),{status:400});
+  const source=cashSource();
+  const configured=await getYearFinanceConfiguration(year);
+  const timeline=filters.timeline==='true';
+  const report=await getFilmBusinessYearReport({year,...configured,filters:{...filters,timeline},respectPeriod:filters.scope==='period'});
+  const isDay=(!timeline||filters.includeCash==='true')&&filters.scope==='period'&&filters.timeRange==='custom'
+    &&filters.customStart===filters.customEnd&&report.period?.start;
+  const month=report.period?.start?.slice(0,7);
+  const monthToDate=isDay?await getFilmBusinessYearReport({year,...configured,filters:{...filters,timeRange:'custom',
+    customStart:month+'-01',customEnd:report.period.start,timeline:false},respectPeriod:true}):null;
+  const monthTarget=isDay&&source==='SIMULATED'?await getFilmBusinessYearReport({year,...configured,filters:{...filters,
+    timeRange:'by_month',month:Number(month.slice(5)),timeline:false},respectPeriod:true}):null;
+  const target=monthTarget?.monthly.find(item=>item.month===month)?.recovery;
+  const elapsed=monthToDate?.summary.model.SIMULATED;
+  const contribution=elapsed?.variable==null?null:elapsed.revenue-elapsed.variable;
+  const fixed=target?target.threshold-target.estimatedVariable:null;
+  const recovery=isDay&&target?{...target,
+    remainingRevenue:contribution==null?null:Math.max(0,fixed-contribution)/target.contributionRate,
+    progress:contribution==null||fixed<=0?null:Math.max(0,contribution/fixed),
+    projectedRevenue:report.period.start===report.asOf?target.projectedRevenue:null,
+  }:filters.timeRange==='by_month'?report.monthly.find(item=>item.hasData)?.recovery:null;
+  const cash=filters.includeCash==='true'?await readCash(report.period,source,report.asOf,report.officialStart):undefined;
+  return {...report,source,monthToDate:monthToDate?.summary??null,recovery,cash};
+}
+export const readFilmBusinessYear = respond(req=>systemFinanceReport(req.query));
+
+export async function exportFilmBusiness(req,res){
+  try{
+    const report=await systemFinanceReport({...req.query,scope:'period',includeCash:'true',timeline:'true'});
+    const simulated=report.source==='SIMULATED';
+    const metrics=item=>simulated?item?.model?.SIMULATED:item?.actual;
+    const book=new ExcelJS.Workbook();
+    const summary=book.addWorksheet('Tổng hợp');
+    const range=report.period;
+    const values=metrics(report.summary);
+    summary.addRows([
+      ['Nguồn',report.source,simulated?'Chi phí dự toán':'Chi phí thực tế'],
+      ['Kỳ báo cáo',range?.start??report.year,range?.end],
+      ['Doanh thu đã chiếu lũy kế',values?.revenue],['Chi phí lũy kế',values?.cost],
+      ['Chi phí cố định lũy kế đã xác định',values?.fixed],['Chi phí chung chưa phân bổ',values?.common],
+      ['Lợi nhuận khai thác trước khấu hao',values?.profit],['Tỷ suất lợi nhuận',values?.margin],
+      ['Ngày đối soát (Việt Nam)',report.asOf],['Mục tiêu thu hồi chi phí cố định cả kỳ',values?.target],
+      ['Doanh thu hòa vốn cuối kỳ',simulated?report.recovery?.threshold:null],
+      ['Chi phí biến đổi dự kiến tại hòa vốn',simulated?report.recovery?.estimatedVariable:null],
+      ['Doanh thu cần thêm để hòa vốn',simulated?report.recovery?.remainingRevenue:null],
+      ['Doanh thu dự kiến các suất còn lại',simulated?report.recovery?.projectedRevenue:null],
+      ['Tiến độ thu hồi chi phí',simulated?report.recovery?.progress:null],
+    ]);
+    if(report.monthToDate){
+      const elapsed=metrics(report.monthToDate);
+      summary.addRows([['Doanh thu lũy kế tháng',elapsed.revenue],['Chi phí lũy kế tháng',elapsed.cost],
+        ['Lợi nhuận khai thác trước khấu hao tháng',elapsed.profit]]);
+    }
+    summary.getColumn(2).numFmt='#,##0.00;[Red](#,##0.00)';
+    summary.getCell('B8').numFmt='0.00%';
+    summary.getCell('B15').numFmt='0.00%';
+    summary.addRows([
+      ['Ngày bắt đầu vận hành',report.operationStart??'Chưa xác nhận'],
+      ['Ngày bắt đầu báo cáo và sổ tiền chính thức',report.officialStart??'Chưa cấu hình'],
+      ['Ngày bắt đầu khấu hao',report.depreciationStart??'Chưa cấu hình'],
+      ['Chi phí chuẩn bị',values?.preparation],
+    ]);
+    const films=book.addWorksheet('Từng phim');
+    films.addRow(['Kỳ','Movie ID','Phim','Vé gộp','Combo gộp','Đã chiếu thuần','Bán trước thuần',
+      'Bản quyền lũy kế','Vận hành phân bổ lũy kế','Khấu hao tham chiếu (ngoài chi phí khai thác)','Chi phí lũy kế','Lợi nhuận khai thác trước khấu hao','Tỷ suất',
+      'Vé hòa vốn dự toán','Mục tiêu thu hồi chi phí cố định','Doanh thu hòa vốn','Chi phí biến đổi tại hòa vốn','Bản quyền dự toán trong kỳ']);
+    for(const row of report.rows){
+      const revenue=row.revenue[report.source], result=simulated?row.operatingResult.SIMULATED:row.actual;
+      films.addRow([row.month,row.movieId,row.title,revenue.completedMissingSplit?null:revenue.completedTicketRevenue,
+        revenue.completedMissingSplit?null:revenue.completedComboRevenue,revenue.completed,revenue.advance,
+        simulated?row.license:row.actual.license,simulated?row.operatingCost:null,simulated?row.depreciation:null,
+        simulated?result.totalCost:result.cost,result.profit,result.margin,simulated?row.model?.breakEven:null,simulated?row.targetFixed:null,
+        simulated?row.recovery?.threshold:null,simulated?row.recovery?.estimatedVariable:null,simulated?row.targetLicense:null]);
+    }
+    films.getColumn(13).numFmt='0.00%';
+    const months=book.addWorksheet('Theo tháng trong kỳ');
+    months.addRow(['Tháng','Doanh thu lũy kế','Chi phí lũy kế','Lợi nhuận khai thác trước khấu hao','Chi phí chung chưa phân bổ',
+      'Mục tiêu thu hồi chi phí cố định','Doanh thu hòa vốn','Chi phí biến đổi tại hòa vốn']);
+    for(const month of report.monthly){
+      if(range&&(month.month<range.start.slice(0,7)||month.month>range.end.slice(0,7)))continue;
+      const item=month.hasData&&month.status!=='FUTURE'?metrics(month):null;
+      months.addRow([month.month,item?.revenue,item?.cost,item?.profit,item?.common,metrics(month)?.target,
+        simulated?month.recovery?.threshold:null,simulated?month.recovery?.estimatedVariable:null]);
+    }
+    if(report.daily?.length){
+      const daily=book.addWorksheet('Theo ngày');
+      daily.addRow(['Ngày','Doanh thu đã ghi nhận','Chi phí','Lợi nhuận khai thác trước khấu hao','Bán trước thuần','Trạng thái']);
+      for(const day of report.daily){
+        const item=day.hasData&&day.status!=='FUTURE'?metrics(day):null;
+        daily.addRow([day.date,item?.revenue,item?.cost,item?.profit,day.advance?.[report.source],
+          day.date===report.live?.date?'Đang hoạt động':day.date>report.timelineThrough?'Chưa vào chu kỳ':'Đã chốt ngày']);
+      }
+    }
+    const trace=report.yearLive??report.live;
+    if(trace){
+      const live=book.addWorksheet(report.yearLive?'Trong tháng hiện tại':'Trong ngày hoạt động');
+      const time=new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',dateStyle:'short',timeStyle:'short'});
+      live.addRow(['Giờ Việt Nam','Doanh thu đã ghi nhận','Chi phí','Lợi nhuận khai thác trước khấu hao']);
+      live.addRows(trace.points[report.source].map(point=>[time.format(point.time),point.revenue,point.cost,point.profit]));
+    }
+    if(report.hourly&&!report.live){
+      const hours=book.addWorksheet('Theo giờ');
+      hours.addRow(['Giờ Việt Nam','Doanh thu đã ghi nhận','Chi phí','Lợi nhuận khai thác trước khấu hao']);
+      hours.addRows(report.hourly.map(row=>{
+        const values=row.hasData?metrics(row):null;
+        return [row.dateLabel,values?.revenue,values?.cost,values?.profit];
+      }));
+    }
+    const cash=book.addWorksheet('Nguồn tiền toàn rạp');
+    const totals=report.cash.totals;
+    cash.addRows([
+      ['Nguồn tiền toàn rạp',simulated?'Mô phỏng':'Thực tế'],
+      ['Kỳ báo cáo',range?.start,range?.end],
+      ['Phạm vi','Toàn rạp, theo sổ tiền đã xác nhận'],
+      ['Số dư đầu kỳ',totals?.opening],['Tiền thu',totals?.received??report.cash.ticketActivity?.received],
+      ['Tiền hoàn',totals?.refunds??report.cash.ticketActivity?.refunds],
+      ['Tổng phải chi',totals?.due],['Đã chi',totals?.paid],['Còn phải chi',totals?.remaining],
+      ['Tiền hiện có',totals?.operating],['Thiếu cần bù',totals?.shortfall],
+      ['Quỹ đầu kỳ',totals?.reserveOpening],['Bổ sung quỹ',totals?.added],['Sử dụng quỹ',totals?.used],
+      ['Quỹ còn lại',totals?.reserve],['Ngân sách dự phòng tháng',report.cash.account?.monthlyBudget],
+      [],['Kỳ','Đầu kỳ','Tiền thu','Tiền hoàn','Đã chi','Cuối kỳ','Quỹ còn lại'],
+    ]);
+    cash.addRows(report.cash.series.map(row=>[row.key,row.opening,row.received,row.refunds,row.paid,row.closing,row.reserve]));
+    const journal=book.addWorksheet('Sổ tiền toàn rạp');
+    journal.addRow(['Ngày','Loại','Số tiền','Mã giao dịch','Khoản phải chi liên quan','Diễn giải','Nguồn']);
+    const entryLabels={RECEIPT:'Thu tiền',REFUND:'Hoàn tiền',PAYABLE:'Ghi nhận phải chi',PAYMENT:'Thanh toán',
+      RESERVE_IN:'Bổ sung quỹ',RESERVE_OUT:'Sử dụng quỹ'};
+    journal.addRows(report.cash.entries.map(row=>[row.date,entryLabels[row.kind],row.amount,row.requestId,row.reference,row.note,
+      row.origin==='TICKET'?'Thanh toán / hoàn vé':'Sổ tiền Admin']));
+    if(report.cash.legacyTicketEntries)journal.addRow(['Sổ cũ có phiếu thu/hoàn chưa đối chiếu. Thu/hoàn vé tự động chưa cộng vào số dư.',
+      null,report.cash.ticketActivity.received,null,null,'Hoàn vé: '+report.cash.ticketActivity.refunds]);
+    for(const sheet of book.worksheets){
+      sheet.getRow(1).font={bold:true};
+      sheet.columns.forEach(column=>{column.width=24;});
+    }
+    res.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.attachment('Bao_Cao_Tai_Chinh.xlsx');
+    res.send(Buffer.from(await book.xlsx.writeBuffer()));
+  }catch(error){
+    const code=error.status===400||error.name==='StatisticsPeriodValidationError'?400:500;
+    res.status(code).json({message:code===400?error.message:'Không xuất được báo cáo tài chính.'});
+  }
+}
 
 const validId=id=>typeof id==='string'&&/^[a-f\d]{24}$/i.test(id);
 const validMonth=month=>typeof month==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(month);
@@ -51,7 +201,8 @@ export const readMovieLicenses = respond(async req=>{
   const edits=new Map(fees.map(fee=>[fee.month,fee.amount]));
   const months=new Set([...(movie.releaseMonths??(movie.releaseDate?[businessDate(movie.releaseDate).slice(0,7)]:[])),
     ...slots.map(at=>businessDate(at).slice(0,7)),...model.keys(),...edits.keys()]);
-  return [...months].sort().map(month=>({month,amount:edits.get(month)??model.get(month)??null,source:edits.has(month)?'MOVIE':model.has(month)?'MODEL':null}));
+  return [...months].filter(month=>!latest?.model.officialStart||month>=latest.model.officialStart.slice(0,7)).sort()
+    .map(month=>({month,amount:edits.get(month)??model.get(month)??null,source:edits.has(month)?'MOVIE':model.has(month)?'MODEL':null}));
 });
 
 export const writeMovieLicense = respond(async req=>{
