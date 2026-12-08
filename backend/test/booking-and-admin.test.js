@@ -9,6 +9,8 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import bookingRoutes from '../src/routes/bookingRoutes.js';
+import promotionRoutes from '../src/routes/promotionRoutes.js';
+import { generateChatResponse } from '../src/services/aiService.js';
 import adminRoutes from '../src/routes/adminRoutes.js';
 import authRoutes from '../src/routes/authRoutes.js';
 import movieRoutes from '../src/routes/movieRoutes.js';
@@ -98,6 +100,7 @@ test('whole calendar campaigns cover six initial months, leap years and late cle
 
 before(async () => {
   process.env.PAYMENT_MODE = 'simulated'; process.env.BOOKING_SIMULATION_ENABLED = 'true';
+  process.env.AVEN_LLM_PROVIDER = 'disabled';
   process.env.JWT_SECRET = 'isolated-node-test-secret';
   let MongoMemoryReplSet;
   try {
@@ -110,6 +113,7 @@ before(async () => {
   }
   mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
   await mongoose.connect(mongo.getUri('davenor_integration'));
+  assert.equal(mongoose.connection.name, 'davenor_integration');
   await Promise.all(Object.values(mongoose.models).map(model => model.init()));
   const password = await bcrypt.hash('isolated-test-password', 4);
   [first, second] = await User.create([
@@ -141,6 +145,7 @@ before(async () => {
     next();
   });
   app.use('/bookings', bookingRoutes);
+  app.use('/promotions', promotionRoutes);
   app.use('/auth', authRoutes);
   app.use('/admin', adminRoutes);
   app.use('/movies', movieRoutes);
@@ -456,6 +461,122 @@ async function checkout(slot, account, seatNumbers, overrides = {}, key) {
     },
   });
 }
+
+test('voucher limits serialize checkout, Admin edits and AVEN availability', async () => {
+  const code = 'LIMIT16C';
+  const create = data => request('/admin/promotions', { account: admin, method: 'POST', data: { code, title: code, discountPercent: 37, validUntil: '2099-12-31', ...data } });
+  for (const invalid of [-1, 1.5, '2', false, [], 2 ** 53]) {
+    assert.equal((await create({ usageLimit: invalid })).status, 400);
+  }
+  assert.equal((await create({ usedCount: 0 })).status, 400);
+  const created = await create({ usageLimit: 2, perUserLimit: 1 });
+  assert.equal(created.status, 201);
+  const id = created.data.id;
+  const edit = data => request('/admin/promotions/' + id + '/limits', { account: admin, method: 'PATCH', data });
+  const preview = account => request('/promotions/apply', { account, method: 'POST', data: { code, totalAmount: 100000, usedCount: 0, userId: second.id } });
+  const ask = async (message, account) => (await generateChatResponse(message, [], {}, {
+    skipLog: true, authHeader: account ? 'Bearer ' + token(account) : '',
+  })).reply;
+  const quota = 'Mã ' + code + ' còn bao nhiêu lượt?';
+  assert.match(await ask(quota), /còn 2\/2 lượt.*1 lượt mỗi tài khoản/i);
+  assert.equal((await preview()).status, 403);
+  for (let i = 0; i < 2; i++) assert.equal((await preview(first)).data.voucher.remainingUses, 2);
+  const slots = await Promise.all([makeShowtime(36), makeShowtime(37), makeShowtime(38)]);
+  const keys = slots.map(() => randomUUID());
+  const buy = (i, account) => checkout(slots[i], account, ['A1'], {
+    voucherCode: code, remainingUses: 999, usedCount: 0, perUserLimit: null, usageLimit: null,
+    discount: 999999, discountAmount: 999999, userId: second.id,
+  }, keys[i]);
+  const sameUser = await Promise.all([buy(0, first), buy(1, first)]);
+  assert.deepEqual(sameUser.map(r => r.status).sort(), [201, 409]);
+  assert.equal(sameUser.find(r => r.status === 409).data.code, 'VOUCHER_USER_LIMIT');
+  const winner = sameUser.findIndex(r => r.status === 201);
+  const issued = sameUser[winner].data.booking;
+  assert.equal(String(issued.userId), first.id);
+  assert.equal(issued.priceSnapshot.discount, Math.round(issued.priceSnapshot.tickets[0].price * 0.37));
+  assert.equal((await buy(winner, first)).data.booking.id, sameUser[winner].data.booking.id);
+  assert.equal((await preview(first)).data.code, 'VOUCHER_USER_LIMIT');
+  assert.match(await ask(quota, first), /của bạn còn dùng được 0 lượt/i);
+  assert.match(await ask(quota, second), /của bạn còn dùng được 1 lượt/i);
+  assert.equal((await preview(second)).data.voucher.remainingUses, 1);
+  assert.equal((await edit({ perUserLimit: 0 })).status, 409);
+  assert.equal((await edit({ usedCount: 8 })).status, 400);
+  assert.equal((await edit({ perUserLimit: null })).data.usedCount, 1);
+  assert.equal((await checkout(slots[winner], second, ['A1'], { voucherCode: code })).status, 409);
+  assert.equal((await preview(second)).data.voucher.usedCount, 1);
+  const last = await Promise.all([buy(1 - winner, first), buy(2, second)]);
+  assert.deepEqual(last.map(r => r.status).sort(), [201, 409]);
+  assert.equal(last.find(r => r.status === 409).data.code, 'VOUCHER_EXHAUSTED');
+  assert.equal((await preview(second)).data.code, 'VOUCHER_EXHAUSTED');
+  assert.match(await ask(quota), /đã hết lượt.*đã dùng 2 lượt/i);
+  assert.doesNotMatch(await ask('Có mã giảm 37% cho vé không?'), /LIMIT16C/);
+  assert.equal((await edit({ usageLimit: 1 })).status, 409);
+  assert.equal((await request('/bookings/' + sameUser[winner].data.booking.id + '/cancel', { method: 'POST', account: first })).status, 200);
+  assert.equal((await edit({ usageLimit: 3 })).data.remainingUses, 1);
+  assert.match(await ask(quota), /còn 1\/3 lượt/i);
+  assert.equal((await edit({ usageLimit: null })).data.usedCount, 2);
+  const adminList = await request('/admin/promotions', { account: admin });
+  assert.equal(adminList.data.find(p => p.id === id).usedCount, 2);
+});
+
+test('GĐ18 voucher authorization follows current server role and session revocation', async () => {
+  const voucher = await Promotion.create({ type: 'VOUCHER', code: 'AUTH18', usageLimit: 2, perUserLimit: 1, discountValue: '10K', expiryDate: '31/12/2099' });
+  const path = '/admin/promotions/' + voucher.id + '/limits';
+  const patch = auth => request(path, { method: 'PATCH', auth, data: { usageLimit: 0 } });
+  assert.equal((await patch(token(first))).status, 403);
+  const staff = await User.create({ name: 'Staff fixture', email: 'staff18@example.test', phone: '0900000018', password: 'fixture', role: 'STAFF' });
+  const staffToken = token(staff);
+  assert.equal((await patch(staffToken)).status, 403);
+  const oldAdminToken = token(admin);
+  await AdminUser.updateOne({ _id: admin._id }, { role: 'STAFF' });
+  try { assert.equal((await patch(oldAdminToken)).status, 403); }
+  finally { await AdminUser.updateOne({ _id: admin._id }, { role: 'ADMIN' }); }
+  const revoked = jwt.sign({ id: first.id, jti: 'revoked-fixture' }, process.env.JWT_SECRET, { expiresIn: '1h' });
+  assert.equal((await request('/auth/logout', { auth: revoked, method: 'POST' })).status, 204);
+  assert.equal((await request('/auth/me', { auth: revoked })).status, 401);
+  assert.equal((await request('/bookings/my-bookings', { auth: revoked })).status, 401);
+  assert.equal((await request('/promotions/apply', { method: 'POST', auth: revoked, data: { code: voucher.code, totalAmount: 100000 } })).status, 403);
+  assert.equal((await Promotion.findById(voucher.id)).usedCount, 0);
+});
+
+test('legacy voucher stays usable with unknown history and cannot acquire a speculative limit', async () => {
+  const code = 'OLD16C';
+  const { insertedId } = await Promotion.collection.insertOne({ code, type: 'VOUCHER', discountValue: '10K', isActive: true });
+  const sale = await checkout(await makeShowtime(30), first, ['A1'], { voucherCode: code });
+  assert.equal(sale.status, 201);
+  assert.equal(sale.data.booking.priceSnapshot.discount, 10000);
+  assert.equal((await Promotion.findById(insertedId).lean()).usedCount, undefined);
+  const edit = await request('/admin/promotions/' + insertedId + '/limits', { account: admin, method: 'PATCH', data: { perUserLimit: 2 } });
+  assert.equal(edit.data.code, 'VOUCHER_LEGACY');
+  const reset = await request('/admin/promotions/' + insertedId + '/limits', { account: admin, method: 'PATCH', data: { usedCount: 0, usageLimit: 2 } });
+  assert.equal(reset.status, 400);
+  const legacyReply = await generateChatResponse('Mã OLD16C còn bao nhiêu lượt?', [], {}, { skipLog: true });
+  assert.match(legacyReply.reply, /chưa đối soát/i);
+  assert.equal((await Promotion.findById(insertedId).lean()).usedCount, undefined);
+});
+
+test('lowering a voucher to zero competes atomically with its first redemption', async () => {
+  const code = 'ZERO16C';
+  const voucher = await Promotion.create({ type: 'VOUCHER', code, usageLimit: 1, discountValue: '10K', expiryDate: '31/12/2099' });
+  const slot = await makeShowtime(32);
+  const path = '/admin/promotions/' + voucher.id + '/limits';
+  const [sale, edit] = await Promise.all([
+    checkout(slot, first, ['A1'], { voucherCode: code }),
+    request(path, { account: admin, method: 'PATCH', data: { usageLimit: 0 } }),
+  ]);
+  const saved = await Promotion.findById(voucher.id).lean();
+  if (sale.status === 201) {
+    assert.equal(edit.status, 409);
+    assert.equal(saved.usageLimit, 1);
+    assert.equal(saved.usedCount, 1);
+  } else {
+    assert.equal(sale.data.code, 'VOUCHER_EXHAUSTED');
+    assert.equal(edit.status, 200);
+    assert.equal(saved.usageLimit, 0);
+    assert.equal(saved.usedCount, 0);
+  }
+  assert.equal(await Booking.countDocuments({ 'priceSnapshot.voucherId': voucher._id }), saved.usedCount);
+});
 
 test('global concession catalog and tracked inventory work across nine rooms', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date(Math.max(Date.now(), +new Date(movie.releaseDate))) });

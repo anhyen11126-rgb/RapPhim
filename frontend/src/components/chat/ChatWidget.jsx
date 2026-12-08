@@ -2,6 +2,8 @@ import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from
 import { useNavigate, useLocation, useMatch } from 'react-router-dom';
 import api, { invalidateStoredSession } from '../../services/api';
 
+import { createChatSession } from './chatSession';
+
 const isCskhCustomer = role => role === 'CUSTOMER' || role === 'VIP';
 
 const getStoredAuth = () => {
@@ -51,11 +53,12 @@ const createEphemeralNonce = () => {
 const AVEN_AVATAR_URL = '/aven-avatar.jpg';
 
 const DEFAULT_WELCOME_TEMPLATE =
-  "Xin chào **{name}**! Mình là **AVEN**, trợ lý AI của D'AVENOR Thanh Khê Plaza. Bạn cần mình hỗ trợ tư vấn phim, xem lịch chiếu, kiểm tra ghế trống, đặt vé hay giải đáp chính sách rạp ạ?";
+  "Chào {name}! Mình là AVEN. Mình có thể giúp gì cho bạn hôm nay?";
 
 const formatWelcomeMessage = (template, user) => {
   const displayName = user?.name ? user.name.trim() : 'bạn';
-  return String(template || DEFAULT_WELCOME_TEMPLATE).replace(/\{name\}/gi, displayName);
+  const oldDefault = /Tôi là trợ lý ảo D.AVENOR CINEMA tại Đà Nẵng|Mình là trợ lý tư vấn tại D.AVENOR Thanh Khê Plaza|Mình là \*\*AVEN AI\*\*, trợ lý AI của D.AVENOR Thanh Khê Plaza/i.test(template || '');
+  return String(oldDefault ? DEFAULT_WELCOME_TEMPLATE : template || DEFAULT_WELCOME_TEMPLATE).replace(/\{name\}/gi, displayName);
 };
 
 /**
@@ -400,8 +403,8 @@ const ChatWidget = () => {
     new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
   );
   const [botConfig, setBotConfig] = useState({
-    botName: "Trợ lý AI D'AVENOR",
-    botVersion: 'Concierge v3.0',
+    botName: "AVEN AI",
+    botVersion: '4.0',
     welcomeMessage: DEFAULT_WELCOME_TEMPLATE,
     isEnabled: true,
     quickChips: [],
@@ -420,6 +423,11 @@ const ChatWidget = () => {
 
   // Bộ nhớ tạm trong RAM cho lịch sử CSKH của khách đã đăng nhập (chỉ giữ khi widget mở)
   const [cskhMessages, setCskhMessages] = useState([]);
+  const [supportProgress, setSupportProgress] = useState(null);
+  const updateProgress = useCallback(({ status, updatedAt }) => {
+    if (status && updatedAt) setSupportProgress(prev =>
+      prev && prev.updatedAt > updatedAt ? prev : { status, updatedAt });
+  }, []);
   const [nextCursor, setNextCursor] = useState(null);
   const [hasMoreHistory, setHasMoreHistory] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
@@ -436,6 +444,9 @@ const ChatWidget = () => {
   const messagesContainerRef = useRef(null);
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
+  const [session, setSession] = useState(() => createChatSession(authToken, () => getStoredAuth().token));
+  const sessionRef = useRef(session);
+  const pendingAi = useRef(null);
   const prevAuthTokenRef = useRef(initialAuth.token);
   const prevAuthRoleRef = useRef(initialAuth.user?.role);
   const sseAbortRef = useRef(null);
@@ -533,12 +544,12 @@ const ChatWidget = () => {
   const markCskhReadNow = useCallback(async () => {
     if (!cskhReady) return;
     try {
-      await api.post('/chat/cskh/read');
-      setUnreadCount(0);
+      await session.post('/chat/cskh/read');
+      if (session.current()) setUnreadCount(0);
     } catch {
       // Bỏ qua lỗi mạng tạm thời
     }
-  }, [cskhReady]);
+  }, [session, cskhReady]);
 
   // Tải trang đầu tiên (30 tin gần nhất) của thread CSKH duy nhất thuộc khách đang đăng nhập
   const loadInitialCskhHistory = useCallback(async () => {
@@ -546,17 +557,20 @@ const ChatWidget = () => {
     try {
       setLoadingHistory(true);
       setHistoryError('');
-      const res = await api.get('/chat/cskh/messages', {
+      const res = await session.get('/chat/cskh/messages', {
         params: { limit: PAGE_LIMIT },
       });
+      if (!session.current()) return;
       const items = Array.isArray(res.data?.messages) ? res.data.messages : [];
       shouldScrollBottomRef.current = true;
-      setCskhMessages(items);
+      setCskhMessages(prev => mergeUniqueSortedMessages(prev, items));
+      updateProgress(res.data);
       setNextCursor(res.data?.next_cursor || null);
       setHasMoreHistory(Boolean(res.data?.has_more));
       setUnreadCount(0);
-      api.post('/chat/cskh/read').catch(() => {});
+      session.post('/chat/cskh/read').catch(() => {});
     } catch (err) {
+      if (!session.current()) return;
       if (err.response?.status === 401) {
         setCskhMessages([]);
         setNextCursor(null);
@@ -565,9 +579,9 @@ const ChatWidget = () => {
         setHistoryError('Không tải được lịch sử');
       }
     } finally {
-      setLoadingHistory(false);
+      if (session.current()) setLoadingHistory(false);
     }
-  }, [cskhReady]);
+  }, [session, cskhReady, updateProgress]);
 
   // Tải thêm 30 tin nhắn cũ hơn khi khách cuộn lên đầu khung chat (Cursor Pagination)
   const loadOlderCskhHistory = useCallback(async () => {
@@ -579,25 +593,27 @@ const ChatWidget = () => {
     try {
       setLoadingOlder(true);
       setHistoryError('');
-      const res = await api.get('/chat/cskh/messages', {
+      const res = await session.get('/chat/cskh/messages', {
         params: {
           before: nextCursor,
           limit: PAGE_LIMIT,
         },
       });
+      if (!session.current()) return;
       const olderItems = Array.isArray(res.data?.messages) ? res.data.messages : [];
       prependScrollRestoreRef.current = { prevScrollHeight, prevScrollTop };
       setCskhMessages((prev) => mergeUniqueSortedMessages(olderItems, prev));
       setNextCursor(res.data?.next_cursor || null);
       setHasMoreHistory(Boolean(res.data?.has_more));
     } catch (err) {
+      if (!session.current()) return;
       if (err.response?.status !== 401) {
         setHistoryError('Không tải được lịch sử');
       }
     } finally {
-      setLoadingOlder(false);
+      if (session.current()) setLoadingOlder(false);
     }
-  }, [cskhReady, hasMoreHistory, nextCursor, loadingOlder, loadingHistory]);
+  }, [session, cskhReady, hasMoreHistory, nextCursor, loadingOlder, loadingHistory]);
 
   const handleMessagesScroll = (e) => {
     if (chatMode !== 'STAFF' || !isLoggedIn) return;
@@ -619,8 +635,8 @@ const ChatWidget = () => {
     let mounted = true;
     const loadAiConfig = async () => {
       try {
-        const res = await api.get('/ai/config');
-        if (mounted && res.data) {
+        const res = await session.get('/ai/config');
+        if (mounted && session.current() && res.data) {
           setBotConfig((prev) => ({
             ...prev,
             botName: res.data.botName || prev.botName,
@@ -649,18 +665,40 @@ const ChatWidget = () => {
 
     loadAiConfig();
 
+    return () => { mounted = false; };
+  }, [session]);
+
+  useEffect(() => {
+    const startSession = token => {
+      sessionRef.current.close();
+      sessionRef.current = createChatSession(token, () => getStoredAuth().token);
+      setSession(sessionRef.current);
+    };
+    if (!sessionRef.current.current()) startSession(getStoredAuth().token);
     const handleAuthSync = (event) => {
       const nextAuth = getStoredAuth();
       const outgoingToken = prevAuthTokenRef.current;
 
       // Nếu người dùng vừa ĐĂNG XUẤT hoặc đổi tài khoản:
       // 1) Hủy ngay kết nối realtime SSE, 2) Thu hồi token cũ trên server, 3) Xóa sạch bộ nhớ chat & storage!
-      if (outgoingToken && outgoingToken !== nextAuth.token) {
+      if (outgoingToken !== nextAuth.token) {
+        startSession(nextAuth.token);
+        setLoadingOlder(false);
+        setLoadingHistory(false);
+        setSendingCskh(false);
+        setIsListening(false);
+        prependScrollRestoreRef.current = null;
+        ephemeralSseAbortRef.current?.abort();
+        pendingAi.current?.abort();
+        pendingAi.current = null;
+        setLoadingAi(false);
+        setInput('');
+        setActiveQuickReplies([]);
         if (sseAbortRef.current) {
           sseAbortRef.current.abort();
           sseAbortRef.current = null;
         }
-        if (!event.detail?.invalidated && isCskhCustomer(prevAuthRoleRef.current)) {
+        if (outgoingToken && !event.detail?.invalidated && isCskhCustomer(prevAuthRoleRef.current)) {
           fetch(`${api.defaults.baseURL}/chat/cskh/logout`, {
             method: 'POST',
             headers: { Authorization: `Bearer ${outgoingToken}` },
@@ -669,6 +707,7 @@ const ChatWidget = () => {
         }
 
         setVerifiedCskhToken('');
+        setSupportProgress(null);
         purgeLegacyChatStorage();
         setCskhMessages([]);
         setEphemeralMessages([]);
@@ -678,7 +717,7 @@ const ChatWidget = () => {
         setHistoryError('');
         setUnreadCount(0);
         setSessionContext(null);
-        setChatMode('AI');
+        // Keep the selected support channel while clearing account-specific data.
         setAiMessages([
           {
             id: 'welcome-1',
@@ -687,10 +726,6 @@ const ChatWidget = () => {
             text: formatWelcomeMessage(DEFAULT_WELCOME_TEMPLATE, nextAuth.user),
           },
         ]);
-      } else if (!outgoingToken && nextAuth.token) {
-        // Vừa đăng nhập mới -> xóa phiên tạm trước đó và tải lịch sử của tài khoản vừa đăng nhập
-        setEphemeralMessages([]);
-        ephemeralNonceRef.current = createEphemeralNonce();
       }
 
       prevAuthTokenRef.current = nextAuth.token;
@@ -701,7 +736,8 @@ const ChatWidget = () => {
     window.addEventListener('authChange', handleAuthSync);
     window.addEventListener('storage', handleAuthSync);
     return () => {
-      mounted = false;
+      sessionRef.current.close();
+      pendingAi.current?.abort();
       window.removeEventListener('authChange', handleAuthSync);
       window.removeEventListener('storage', handleAuthSync);
     };
@@ -734,8 +770,8 @@ const ChatWidget = () => {
 
     const connectAuthenticatedStream = async () => {
       try {
-        const { data } = await api.get('/chat/cskh/unread-count', { signal: abortController.signal });
-        if (cancelled || abortController.signal.aborted) return;
+        const { data } = await session.get('/chat/cskh/unread-count', { signal: abortController.signal });
+        if (!session.current() || cancelled || abortController.signal.aborted) return;
         setUnreadCount(data?.unread_count ?? 0);
         setVerifiedCskhToken(authToken);
         const response = await fetch(`${api.defaults.baseURL}/chat/cskh/stream`, {
@@ -744,10 +780,11 @@ const ChatWidget = () => {
             Accept: 'text/event-stream',
             Authorization: `Bearer ${authToken}`,
           },
-          credentials: 'include',
+          credentials: 'omit',
           signal: abortController.signal,
         });
 
+        if (!session.current() || cancelled) return;
         if (response.status === 401 || response.status === 403) {
           setVerifiedCskhToken('');
           if (response.status === 401) invalidateStoredSession(authToken);
@@ -765,7 +802,7 @@ const ChatWidget = () => {
 
         while (!cancelled) {
           const { value, done } = await reader.read();
-          if (done) break;
+          if (done || cancelled || !session.current()) break;
           buffer += decoder.decode(value, { stream: true });
 
           const blocks = buffer.split('\n\n');
@@ -793,6 +830,7 @@ const ChatWidget = () => {
                 setUnreadCount(payload.unread_count);
               }
               if (eventName === 'cskh_message') {
+                updateProgress(payload);
                 const isViewingCskh =
                   isOpenRef.current && !isMinimizedRef.current && chatModeRef.current === 'STAFF';
 
@@ -804,7 +842,7 @@ const ChatWidget = () => {
                 if (isViewingCskh) {
                   setUnreadCount(0);
                   if (payload.message?.sender_type === 'STAFF') {
-                    api.post('/chat/cskh/read').catch(() => {});
+                    session.post('/chat/cskh/read').catch(() => {});
                   }
                 } else if (typeof payload.unread_count === 'number') {
                   setUnreadCount(payload.unread_count);
@@ -816,7 +854,7 @@ const ChatWidget = () => {
           }
         }
       } catch (err) {
-        if (cancelled || abortController.signal.aborted) return;
+        if (!session.current() || cancelled || abortController.signal.aborted) return;
         if ([401, 403].includes(err.response?.status)) {
           setVerifiedCskhToken('');
           return;
@@ -835,7 +873,7 @@ const ChatWidget = () => {
         sseAbortRef.current = null;
       }
     };
-  }, [isLoggedIn, authToken]);
+  }, [session, isLoggedIn, authToken]);
 
   // Kênh Realtime tạm thời trong bộ nhớ cho khách CHƯA đăng nhập khi đang mở chế độ CSKH
   useEffect(() => {
@@ -855,6 +893,7 @@ const ChatWidget = () => {
             Accept: 'text/event-stream',
             'x-ephemeral-session': ephemeralNonceRef.current,
           },
+          credentials: 'omit',
           signal: abortController.signal,
         });
         if (!response.ok || !response.body) return;
@@ -865,7 +904,7 @@ const ChatWidget = () => {
 
         while (!cancelled) {
           const { value, done } = await reader.read();
-          if (done) break;
+          if (done || cancelled || !session.current()) break;
           buffer += decoder.decode(value, { stream: true });
 
           const blocks = buffer.split('\n\n');
@@ -881,6 +920,7 @@ const ChatWidget = () => {
             if (eventName === 'cskh_message' && dataStr) {
               try {
                 const payload = JSON.parse(dataStr);
+                updateProgress(payload);
                 if (payload.message) {
                   setEphemeralMessages((prev) => mergeUniqueSortedMessages(prev, [payload.message]));
                 }
@@ -900,14 +940,14 @@ const ChatWidget = () => {
       cancelled = true;
       abortController.abort();
     };
-  }, [isLoggedIn, isOpen, chatMode]);
+  }, [session, isLoggedIn, isOpen, chatMode]);
 
   // Chuyển sang xem lịch sử CSKH & cuộn tới tin gần nhất
   const handleOpenCskhHistory = () => {
     setChatMode('STAFF');
     shouldScrollBottomRef.current = true;
     if (cskhMessages.length > 0) {
-      setTimeout(() => scrollToBottom('smooth'), 60);
+      setTimeout(() => session.current() && scrollToBottom('smooth'), 60);
       markCskhReadNow();
     } else {
       loadInitialCskhHistory();
@@ -934,11 +974,13 @@ const ChatWidget = () => {
             .join('\n');
         }
 
-        const res = await api.post('/chat/cskh/messages', {
+        const res = await session.post('/chat/cskh/messages', {
           content: cleanText,
           ...(aiContext ? { ai_context: aiContext } : {}),
         });
 
+        if (!session.current()) return;
+        updateProgress(res.data);
         if (res.data?.message) {
           shouldScrollBottomRef.current = true;
           const incomingBatch = res.data.auto_reply
@@ -948,12 +990,14 @@ const ChatWidget = () => {
         }
       } else {
         // Chưa đăng nhập: chỉ gửi và giữ trong bộ nhớ phiên hiện tại
-        const res = await api.post(
+        const res = await session.post(
           '/chat/cskh/ephemeral/messages',
           { content: cleanText },
           { headers: { 'x-ephemeral-session': ephemeralNonceRef.current } }
         );
+        if (!session.current()) return;
         if (res.data?.message) {
+          updateProgress(res.data);
           const incomingBatch = res.data.auto_reply
             ? [res.data.message, res.data.auto_reply]
             : [res.data.message];
@@ -961,12 +1005,13 @@ const ChatWidget = () => {
         }
       }
     } catch (err) {
+      if (!session.current()) return;
       setInput(cleanText);
       if (err.response?.data?.message) {
         setHistoryError(err.response.data.message);
       }
     } finally {
-      setSendingCskh(false);
+      if (session.current()) setSendingCskh(false);
     }
   };
 
@@ -974,7 +1019,10 @@ const ChatWidget = () => {
   const handleSendAi = async (e, customText = null) => {
     if (e) e.preventDefault();
     const textToSend = customText || input.trim();
-    if (!textToSend || loadingAi) return;
+    if (!textToSend || pendingAi.current || authToken !== getStoredAuth().token) return;
+    const controller = new AbortController();
+    pendingAi.current = controller;
+    const isCurrent = () => !controller.signal.aborted && session.current();
 
     const currentTime = new Date().toLocaleTimeString('vi-VN', {
       hour: '2-digit',
@@ -993,7 +1041,7 @@ const ChatWidget = () => {
     setLoadingAi(true);
 
     try {
-      const res = await api.post('/ai/chat', {
+      const res = await session.post('/ai/chat', {
         message: textToSend,
         userName: currentUser?.name || 'Khách vãng lai',
         userEmail: currentUser?.email || '',
@@ -1011,7 +1059,8 @@ const ChatWidget = () => {
               }))
             : [],
         })),
-      });
+      }, { signal: controller.signal });
+      if (!isCurrent()) return;
 
       const botReply = res.data.reply || 'Mình đã tiếp nhận yêu cầu của bạn.';
       const movieCard = res.data.movieCard || null;
@@ -1050,6 +1099,7 @@ const ChatWidget = () => {
         },
       ]);
     } catch (err) {
+      if (!isCurrent()) return;
       const fallbackText =
         err.response?.data?.reply ||
         err.response?.data?.message ||
@@ -1067,7 +1117,10 @@ const ChatWidget = () => {
         },
       ]);
     } finally {
-      setLoadingAi(false);
+      if (pendingAi.current === controller) {
+        pendingAi.current = null;
+        if (isCurrent()) setLoadingAi(false);
+      }
     }
   };
 
@@ -1088,7 +1141,8 @@ const ChatWidget = () => {
         payload.clientKey = ephemeralNonceRef.current;
       }
 
-      const res = await api.post('/ai/feedback', payload);
+      const res = await session.post('/ai/feedback', payload);
+      if (!session.current()) return;
       if (res.data?.success) {
         setAiMessages((prev) =>
           prev.map((m) =>
@@ -1103,6 +1157,7 @@ const ChatWidget = () => {
         );
       }
     } catch {
+      if (!session.current()) return;
       setAiMessages((prev) =>
         prev.map((m) => (m.id === msg.id ? { ...m, feedbackSubmitting: false } : m))
       );
@@ -1114,6 +1169,9 @@ const ChatWidget = () => {
   }, [currentPageContext.page, botConfig.quickChips]);
 
   const handleResetAiChat = () => {
+    pendingAi.current?.abort();
+    pendingAi.current = null;
+    setLoadingAi(false);
     setSessionContext(null);
     setActiveQuickReplies(getDefaultSuggestionsForPage(currentPageContext.page, botConfig.quickChips));
     setAiMessages([
@@ -1136,6 +1194,7 @@ const ChatWidget = () => {
         ephemeralSseAbortRef.current.abort();
       }
       ephemeralNonceRef.current = createEphemeralNonce();
+      setSupportProgress(null);
       setEphemeralMessages([]);
     }
   };
@@ -1150,10 +1209,11 @@ const ChatWidget = () => {
       const recognition = new SpeechRecognition();
       recognition.lang = 'vi-VN';
       recognition.interimResults = false;
-      recognition.onstart = () => setIsListening(true);
-      recognition.onend = () => setIsListening(false);
-      recognition.onerror = () => setIsListening(false);
+      recognition.onstart = () => session.current() && setIsListening(true);
+      recognition.onend = () => session.current() && setIsListening(false);
+      recognition.onerror = () => session.current() && setIsListening(false);
       recognition.onresult = (event) => {
+        if (!session.current()) return;
         setInput(event.results[0][0].transcript);
       };
       if (!isListening) recognition.start();
@@ -1384,7 +1444,7 @@ const ChatWidget = () => {
   };
 
   // Render nội dung phản hồi của AI (chỉ cho phép điều hướng nội bộ bắt đầu bằng "/" hoặc "#live-staff-chat")
-  const renderAiMessageContent = (text, hasCards = false) => {
+  const renderAiMessageContent = (text, hasCards = false, historical = false) => {
     const linkRegex = /\[(.*?)\]\((.*?)\)/g;
     const parts = [];
     let lastIndex = 0;
@@ -1396,9 +1456,9 @@ const ChatWidget = () => {
       }
       const cleanLabel = match[1].replace(/\*\*/g, '').trim();
       const url = match[2].trim();
-      const isAllowedInternalUrl = url === '#live-staff-chat' || url.startsWith('/');
+      const isAllowedInternalUrl = url === '#live-staff-chat' || (/^\/(?![\/\\])/.test(url) && !/[\\\s]/.test(url));
 
-      if (isAllowedInternalUrl) {
+      if (isAllowedInternalUrl && !(historical && url.startsWith('/booking/'))) {
         parts.push(
           <button
             key={match.index}
@@ -1493,7 +1553,7 @@ const ChatWidget = () => {
           >
             <div className="max-w-0 opacity-0 overflow-hidden whitespace-nowrap group-hover:max-w-[185px] group-hover:opacity-100 group-hover:mr-2.5 text-right transition-all duration-300 ease-out">
               <span className="text-xs font-black text-[#F8F7FF] tracking-wide block">
-                AVEN • D&apos;AVENOR AI
+                AVEN AI
               </span>
               <span className="text-[10px] text-[#42DFFF] font-semibold block leading-tight">
                 {isLoggedIn && unreadCount > 0
@@ -1595,10 +1655,10 @@ const ChatWidget = () => {
                   <h4 className="font-extrabold text-xs sm:text-sm text-[#F8F7FF] truncate">
                     {chatMode === 'STAFF'
                       ? 'Nhân viên CSKH D\'AVENOR'
-                      : botConfig.botName || "Trợ lý AI D'AVENOR"}
+                      : "AVEN AI"}
                   </h4>
                   <span className="text-[10px] font-bold text-[#83F5FF] bg-[#20204B] border border-[#AA9BFF]/30 px-1.5 py-0.2 rounded shrink-0">
-                    {chatMode === 'STAFF' ? 'CSKH' : botConfig.botVersion || 'Concierge v3.0'}
+                    {chatMode === 'STAFF' ? ({ WAITING: 'Chờ tiếp nhận', ACTIVE: 'Đã tiếp nhận', RESOLVED: 'Đã giải quyết' }[supportProgress?.status] || 'CSKH') : 'Trực tuyến'}
                   </span>
                 </div>
                 <p className="text-[10px] text-[#BEC5E5] truncate mt-0.5">
@@ -1635,7 +1695,7 @@ const ChatWidget = () => {
                   type="button"
                   onClick={() => setChatMode('AI')}
                   className="p-1 hover:bg-[#20204B] rounded-lg border border-transparent hover:border-[#42DFFF]/40 transition-colors cursor-pointer"
-                  title="Quay lại Trợ lý AI AVEN"
+                  title="Quay lại AVEN AI"
                 >
                   <img
                     src={AVEN_AVATAR_URL}
@@ -1858,7 +1918,7 @@ const ChatWidget = () => {
                       </span>
                     </div>
 
-                    {aiMessages.map((msg) => (
+                    {aiMessages.map((msg, messageIndex) => (
                       <div
                         key={msg.id}
                         className={`flex items-start gap-2.5 ${
@@ -1869,7 +1929,7 @@ const ChatWidget = () => {
                           <div className="w-7 h-7 rounded-xl overflow-hidden bg-[#0B1026] border border-[#AA9BFF]/45 flex items-center justify-center shrink-0 shadow-sm mt-0.5">
                             <img
                               src={AVEN_AVATAR_URL}
-                              alt="AVEN"
+                              alt="AVEN AI"
                               draggable={false}
                               className="w-full h-full object-cover"
                             />
@@ -1877,6 +1937,7 @@ const ChatWidget = () => {
                         )}
 
                         {(() => {
+                          const historical = msg.sender === 'bot' && messageIndex < aiMessages.length - 1;
                           const hasBudgetRichCard = msg.richCard?.type === 'BUDGET_PLAN';
                           const cardsToRender = hasBudgetRichCard
                             ? []
@@ -1897,7 +1958,10 @@ const ChatWidget = () => {
                                     : 'bg-[#11152F] border border-[#AA9BFF]/20 text-[#F8F7FF] rounded-2xl rounded-tl-xs'
                                 }`}
                               >
-                                {hasCards && (
+                                {historical && msg.id !== 'welcome-1' && (
+                                  <small className="block mb-1">Thông tin tại thời điểm trả lời • {msg.time}</small>
+                                )}
+                                {!historical && hasCards && (
                                   <div className="flex items-center space-x-1.5 text-emerald-400 font-extrabold text-xs mb-2">
                                     <span>{cardsToRender.length > 1 ? '🎬' : '✔'}</span>
                                     <span>
@@ -1908,9 +1972,12 @@ const ChatWidget = () => {
                                   </div>
                                 )}
 
-                                {renderAiMessageContent(msg.text, hasCards)}
+                                {renderAiMessageContent(msg.text, hasCards, historical)}
+                                {!historical && (hasCards || hasBudgetRichCard || msg.text?.includes('/booking/seat/')) && (
+                                  <small className="block mt-2">Giá tạm tính. Ghế chưa được giữ. Kiểm tra lại khi chọn ghế.</small>
+                                )}
 
-                                {hasBudgetRichCard && (
+                                {!historical && hasBudgetRichCard && (
                                   <BudgetPlanRichCard
                                     richCard={msg.richCard}
                                     onNavigateBooking={(bookingLink, suggestedSeats) => {
@@ -1925,7 +1992,7 @@ const ChatWidget = () => {
                                   />
                                 )}
 
-                                {hasCards && (
+                                {!historical && hasCards && (
                                   <div className={isWideGrid ? 'grid grid-cols-2 gap-2.5 mt-3' : 'space-y-2 mt-3'}>
                                     {cardsToRender.map((card, cIdx) => {
                                       const slots =
@@ -2091,7 +2158,7 @@ const ChatWidget = () => {
                         <div className="w-7 h-7 rounded-xl overflow-hidden bg-[#0B1026] border border-[#42DFFF]/50 flex items-center justify-center shrink-0 shadow-sm">
                           <img
                             src={AVEN_AVATAR_URL}
-                            alt="AVEN"
+                            alt="AVEN AI"
                             draggable={false}
                             className="w-full h-full object-cover"
                           />
@@ -2101,7 +2168,7 @@ const ChatWidget = () => {
                           <span className="w-2 h-2 rounded-full bg-[#A855F7] animate-bounce [animation-delay:0.2s]" />
                           <span className="w-2 h-2 rounded-full bg-[#F4A5FF] animate-bounce [animation-delay:0.4s]" />
                           <span className="text-[11px] font-medium pl-1">
-                            AVEN đang tra cứu dữ liệu thời gian thực...
+                            AVEN AI đang tra cứu dữ liệu thời gian thực...
                           </span>
                         </div>
                       </div>
@@ -2179,7 +2246,7 @@ const ChatWidget = () => {
                   <span className={chatMode === 'STAFF' ? 'text-emerald-300 font-medium' : 'text-[#42DFFF] font-medium'}>
                     {chatMode === 'STAFF'
                       ? '🔒 Kết nối CSKH được mã hóa & bảo vệ theo tài khoản'
-                      : '⚡ Trả lời tức thì qua AI DeepSearch'}
+                      : 'AVEN AI'}
                   </span>
                   <span>Nhấn Enter để gửi</span>
                 </div>

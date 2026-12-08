@@ -1,4 +1,5 @@
 import express from 'express';
+import { createCskhRateLimiter, extractRequestToken, requireAuthenticatedCskhCustomer } from '../middleware/cskhChatSecurity.js';
 import {
   getFaqs,
   voteFaq,
@@ -14,15 +15,21 @@ import {
   getStaffSupportTickets,
   replyStaffSupportTicket,
 } from '../controllers/supportController.js';
-import { authenticateStaff } from '../middleware/supportAuthMiddleware.js';
+import {
+  authenticateStaff,
+} from '../middleware/supportAuthMiddleware.js';
 
 const router = express.Router();
 
 // Public FAQ & Gửi / Tra cứu phiếu hỗ trợ
 router.get('/faqs', getFaqs);
 router.post('/faqs/:id/vote', voteFaq);
-router.post('/tickets', submitSupportTicket);
-router.get('/tickets/lookup', lookupSupportTicket);
+const identifyTicketCustomer = (req, res, next) =>
+  req.get('authorization') || extractRequestToken(req)
+    ? requireAuthenticatedCskhCustomer(req, res, next)
+    : next();
+router.post('/tickets', identifyTicketCustomer, submitSupportTicket);
+router.get('/tickets/lookup', identifyTicketCustomer, createCskhRateLimiter({ windowMs: 60000, maxRequests: 60 }), lookupSupportTicket);
 
 // Cổng quản trị & phản hồi trực tiếp cho Nhân viên CSKH / Admin
 router.get('/admin/unread-summary', authenticateStaff, getStaffUnreadSummary);

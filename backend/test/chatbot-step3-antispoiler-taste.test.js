@@ -191,6 +191,7 @@ test('3. [3B Taste Profile] Ranks MOVIE_RECOMMENDATION by >=3 PAID bookings, sho
     { userName: 'Member', userEmail: 'member@example.com' },
     {
       mockContext: ctx,
+      sessionContext: {tasteOptIn: true},
       mockAuthUser: { id: USER_ID, role: 'CUSTOMER' },
       mockPaidBookings: paidBookings,
       nowDate: NOW,
@@ -212,6 +213,7 @@ test('3. [3B Taste Profile] Ranks MOVIE_RECOMMENDATION by >=3 PAID bookings, sho
     { userName: 'Member', userEmail: 'member@example.com' },
     {
       mockContext: ctx,
+      sessionContext: {tasteOptIn: true},
       mockAuthUser: { id: USER_ID, role: 'CUSTOMER' },
       mockPaidBookings: paidBookings,
       nowDate: NOW,
@@ -236,6 +238,7 @@ test('3. [3B Taste Profile] Ranks MOVIE_RECOMMENDATION by >=3 PAID bookings, sho
     { userName: 'Member', userEmail: 'member@example.com' },
     {
       mockContext: ctx,
+      sessionContext: {tasteOptIn: true},
       mockAuthUser: { id: USER_ID, role: 'CUSTOMER' },
       mockPaidBookings: romanceBookings,
       nowDate: NOW,
@@ -272,6 +275,10 @@ test('5. [3B Taste Profile] Session opt-out and opt-in work cleanly and are NOT 
   // Must NOT trigger security guard
   assert.equal(classifySecurityThreat('đừng dùng lịch sử của mình'), null);
 
+  const fresh = await generateChatResponse('gợi ý phim đang chiếu hay', [], {}, {
+    mockContext: ctx, mockAuthUser: { id: USER_ID }, mockPaidBookings: paidBookings, nowDate: NOW, skipLog: true
+  });
+  assert.equal(fresh.movieCards[0]?.title, 'Mùa Thu Hà Nội');
   // Turn 1: Opt-out
   const optOut = await generateChatResponse(
     'đừng dùng lịch sử của mình',

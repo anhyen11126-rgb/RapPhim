@@ -2,11 +2,12 @@ import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import AdminUser from '../models/AdminUser.js';
 import User from '../models/User.js';
+import { isJwtTokenRevoked } from './cskhChatSecurity.js';
 
 function authenticate(models, allowedRoles, property) {
   return async (req, res, next) => {
     const token = req.get('authorization')?.match(/^Bearer ([^\s]+)$/i)?.[1];
-    if (!token) return res.status(401).json({ message: 'Vui lòng đăng nhập.' });
+    if (!token || isJwtTokenRevoked(token)) return res.status(401).json({ message: 'Vui lòng đăng nhập.' });
     const secret = process.env.JWT_SECRET;
     if (!secret) return res.status(503).json({ message: 'Dịch vụ xác thực chưa được cấu hình.' });
 
@@ -41,7 +42,7 @@ export const authenticateCustomer = authenticate([User], ['CUSTOMER', 'VIP'], 'u
 export const optionalAuthenticateCustomer = async (req, res, next) => {
   const token = req.get('authorization')?.match(/^Bearer ([^\s]+)$/i)?.[1];
   const secret = process.env.JWT_SECRET;
-  if (!token || !secret) return next();
+  if (!token || !secret || isJwtTokenRevoked(token)) return next();
   try {
     const identity = jwt.verify(token, secret, { algorithms: ['HS256'] });
     if (!mongoose.isObjectIdOrHexString(identity?.id)) return next();

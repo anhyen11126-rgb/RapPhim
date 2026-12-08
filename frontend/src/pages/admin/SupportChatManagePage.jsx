@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useSyncExternalStore } from 'react';
 import {
   Headphones,
   Send,
@@ -225,11 +225,12 @@ const SupportChatManagePage = () => {
     async function connect() {
       const token = localStorage.getItem('token') || sessionStorage.getItem('token');
       if (!token || controller.signal.aborted) return;
+      const current = () => !controller.signal.aborted && readToken() === token;
       let terminal = false;
       try {
         const response = await fetch(api.defaults.baseURL + '/support/admin/chat/stream', {
           headers: { Accept: 'text/event-stream', Authorization: 'Bearer ' + token },
-          signal: controller.signal,
+          credentials: 'omit', signal: controller.signal,
         });
         terminal = [401, 403].includes(response.status);
         if (!response.ok || !response.body) return;
@@ -237,9 +238,9 @@ const SupportChatManagePage = () => {
         const decoder = new TextDecoder();
         let pending = '';
         try {
-          while (!controller.signal.aborted) {
+          while (current()) {
             const { value, done } = await reader.read();
-            if (done || controller.signal.aborted) break;
+            if (done || !current()) break;
             pending += decoder.decode(value, { stream: true });
             const frames = pending.split(/\r?\n\r?\n/);
             pending = frames.pop();
@@ -257,7 +258,7 @@ const SupportChatManagePage = () => {
       } catch {
         // Polling remains available during a stream outage.
       } finally {
-        if (!terminal && !controller.signal.aborted) reconnectTimer = setTimeout(connect, 3000);
+        if (!terminal && current()) reconnectTimer = setTimeout(connect, 3000);
       }
     }
 
@@ -757,7 +758,7 @@ const SupportChatManagePage = () => {
                 <div className="p-3.5 border-b border-slate-800 flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-slate-300">Danh sách phiếu hỗ trợ</span>
                   <div className="flex gap-1">
-                    {['ALL', 'PENDING', 'RESOLVED'].map((st) => (
+                    {['ALL', ...Object.keys(TICKET_STATUS_META)].map((st) => (
                       <button
                         key={st}
                         type="button"
@@ -768,7 +769,7 @@ const SupportChatManagePage = () => {
                             : 'bg-slate-950 text-slate-400'
                         }`}
                       >
-                        {st === 'ALL' ? 'Tất cả' : st === 'PENDING' ? 'Chờ xử lý' : 'Đã phản hồi'}
+                        {TICKET_STATUS_META[st]?.label || 'Tất cả'}
                       </button>
                     ))}
                   </div>
@@ -877,4 +878,16 @@ const SupportChatManagePage = () => {
   );
 };
 
-export default SupportChatManagePage;
+const readToken = () => localStorage.getItem('token') || sessionStorage.getItem('token') || '';
+const subscribe = listener => {
+  window.addEventListener('storage', listener);
+  window.addEventListener('authChange', listener);
+  return () => {
+    window.removeEventListener('storage', listener);
+    window.removeEventListener('authChange', listener);
+  };
+};
+export default function StaffSupport() {
+  const token = useSyncExternalStore(subscribe, readToken);
+  return <SupportChatManagePage key={token} />;
+}

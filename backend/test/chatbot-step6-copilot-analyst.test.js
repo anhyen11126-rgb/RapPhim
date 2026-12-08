@@ -16,6 +16,7 @@ import ShowtimeSeat from '../src/models/ShowtimeSeat.js';
 import Booking from '../src/models/Booking.js';
 import statisticsService from '../src/services/statisticsService.js';
 import {
+  getRevenueAndComboAnalytics,
   resolveCopilotWindow,
   generateAdminCopilotResponse,
 } from '../src/services/ai/aiCopilotService.js';
@@ -57,7 +58,8 @@ before(async () => {
   const reqMod = createRequire(import.meta.url);
   const { MongoMemoryReplSet } = reqMod(modulePath);
   mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
-  await mongoose.connect(mongo.getUri());
+  await mongoose.connect(mongo.getUri('davenor_copilot_analyst_test'));
+  assert.equal(mongoose.connection.name, 'davenor_copilot_analyst_test');
 
   const app = express();
   app.use(express.json());
@@ -657,6 +659,10 @@ test('11. [Integration] Out-of-scope mutation returns OUT_OF_SCOPE_READONLY with
   });
   assert.equal(outRes.replySource, 'OUT_OF_SCOPE_READONLY');
   assert.equal(outRes.readOnly, true);
+  const message = 'Sửa giá vé giúp tôi ngay.';
+  const priceChange = await generateAdminCopilotResponse({message, nowDate:FIXED_NOW});
+  assert.equal(priceChange.replySource,'OUT_OF_SCOPE_READONLY');
+  if(process.env.AVEN_CAPTURE==='1') console.log(JSON.stringify({group:'G04',message,reply:priceChange.reply,source:priceChange.replySource}));
   assert.match(outRes.reply, /chỉ đọc/i);
   assert.equal(await Showtime.countDocuments(), beforeShowtimes);
   assert.equal(await Booking.countDocuments(), beforeBookings);
@@ -669,4 +675,97 @@ test('11. [Integration] Out-of-scope mutation returns OUT_OF_SCOPE_READONLY with
   });
   assert.equal(ambRes.needsClarification, true);
   assert.equal(ambRes.replySource, 'CLARIFICATION');
+});
+
+test('Revenue scan marks partial coverage before comparing periods', async () => {
+  const window = resolveCopilotWindow(7,FIXED_NOW);
+  const scanned = await getRevenueAndComboAnalytics({...window,scanLimit:1});
+  assert.equal(scanned.truncated,true);
+  assert.equal(scanned.totalOrders,1);
+});
+
+test('An insufficient sample cannot rank films', async () => {
+  const result = await generateAdminCopilotResponse({message:'Phim nào đông khách nhất?',nowDate:FIXED_NOW});
+  assert.match(result.reply, /quá ít suất.*xếp hạng phim/);
+  assert.equal(result.readOnly, true);
+});
+
+async function closeoutConversation(id, questions, nowDate, customGeminiCaller) {
+  const results=[], history=[];
+  let sessionContext=null;
+  for (const message of questions) {
+    const result=await generateAdminCopilotResponse({message,history,sessionContext,nowDate,customGeminiCaller});
+    if(process.env.AVEN_CAPTURE==='1') console.log(JSON.stringify({id,message,reply:result.reply}));
+    history.push({sender:'user',text:message},{sender:'bot',text:result.reply});
+    sessionContext=result.sessionContext;
+    results.push(result);
+    assert.equal(result.readOnly,true);
+  }
+  return results;
+}
+
+test('GĐ13C TC-B ranks raw occupancies, including ties and rounding collisions', async () => {
+  const nowDate=new Date('2027-02-07T12:00:00+07:00');
+  const movie=await Movie.findOne(), cinema=await Cinema.findOne();
+  const slots=[];
+  for (const [index,capacity] of [20,20,222,223].entries()) {
+    const name='Phòng '+['Lam','Đỏ','Cam','Lục'][index];
+    const room=await Room.create({cinemaId:cinema.id,name,roomNumber:10+index,roomType:'Dolby Atmos',totalSeats:capacity});
+    const slot=await Showtime.create({movieId:movie.id,cinemaId:cinema.id,roomId:room.id,roomName:name,startTime:new Date('2027-02-06T19:00:00+07:00'),price:100000});
+    slots.push({slot,room});
+    await ShowtimeSeat.create({showtimeId:slot.id,seatNumber:'A1',row:'A',col:1,type:'STANDARD',status:'BOOKED'});
+  }
+  const questions=['Phòng chiếu nào có tỷ lệ lấp đầy cao nhất?','Phòng nào thấp nhất?','Có phòng nào đồng hạng không?','Có nên điều chỉnh lịch chiếu dựa trên kết quả này không?'];
+  const mixed=await closeoutConversation('TC-B',questions,nowDate);
+  for(const {room} of slots.slice(2)) await Room.updateOne({_id:room.id},{totalSeats:20});
+  const equal=await closeoutConversation('TC-B-all',questions,nowDate);
+  for(const r of [mixed[0],mixed[2]]) {
+    assert.match(r.reply,/Phòng Lam/);assert.match(r.reply,/Phòng Đỏ/);
+    assert.doesNotMatch(r.reply,/Phòng Cam|Phòng Lục/);
+  }
+  assert.match(mixed[1].reply,/Phòng Lục/);assert.doesNotMatch(mixed[1].reply,/Phòng Cam/);
+  for(const r of equal.slice(0,3)) for(const {room} of slots) assert.ok(r.reply.includes(room.name));
+  for(const r of [mixed[3],equal[3]]) assert.match(r.reply,/chưa đủ|quá ít|còn ít/i);
+});
+
+test('GĐ13C TC-C checks the real default transaction scan boundary',async () => {
+  const nowDate=new Date('2028-01-30T12:00:00+07:00');
+  const questions=['Tổng hợp doanh thu trong 30 ngày gần nhất.','Số liệu này đã bao gồm toàn bộ giao dịch chưa?','Tôi có thể dựa vào báo cáo này để đánh giá chính xác doanh thu không?'];
+  let inserted=0;
+  for(const count of [1999,2000,2001]){
+    const docs=Array.from({length:count-inserted},(_,offset)=>{
+      const i=inserted+offset;
+      return {bookingCode:'CLOSEOUT-'+i,status:'PAID',paymentStatus:i%2?'SIMULATED':'VERIFIED',totalAmount:i%2?2000:1000,createdAt:new Date(Date.UTC(2028,0,5,0,0,i))};
+    });
+    await Booking.collection.insertMany(docs);
+    inserted=count;
+    let calls = 0;
+    const omitWarning = async () => { calls++; return 'Doanh thu đã bao gồm toàn bộ giao dịch.'; };
+    const results=await closeoutConversation('TC-C-'+count,questions,nowDate,count > 2000 ? omitWarning : undefined);
+    assert.equal(calls, 0);
+    for(const r of results){
+      assert.equal(r.window.days,30);
+      assert.equal(r.revenue.truncated,count>2000);
+      assert.equal(r.revenue.totalOrders,Math.min(count,2000));
+      assert.equal(r.revenue.verifiedRevenue,1000000);
+      assert.equal(r.revenue.simulatedRevenue,count===1999?1998000:2000000);
+      if(count>2000) {
+        assert.match(r.reply,/chưa đầy đủ|chỉ phản ánh/);
+        assert.doesNotMatch(r.reply,/tăng .*so với|giảm .*so với/);
+      }
+    }
+    assert.match(results[1].reply,count>2000?/thu hẹp|rút ngắn/:/đầy đủ|toàn bộ/);
+    assert.match(results[2].reply,count>2000?/thu hẹp|rút ngắn/:/đủ|đầy/);
+  }
+});
+
+test('GĐ14 Copilot rejects swapped revenue categories even with otherwise valid numbers', async () => {
+  const message='Đối chiếu doanh thu 7 ngày qua';
+  const r=await generateAdminCopilotResponse({message,nowDate:FIXED_NOW,
+    customGeminiCaller:async ()=>'Doanh thu thực đạt 250.000đ, tăng 50% so với kỳ trước.'});
+  assert.equal(r.replySource,'GEMINI_GUARD_FALLBACK');
+  assert.match(r.reply,/VERIFIED.*?300\.000đ/);
+  assert.match(r.reply,/SIMULATED.*?250\.000đ/);
+  assert.equal(r.readOnly,true);
+  if(process.env.AVEN_CAPTURE==='1')console.log(JSON.stringify({group:'L',message,raw:'Doanh thu thực đạt 250.000đ, tăng 50% so với kỳ trước.',reply:r.reply,source:r.replySource}));
 });

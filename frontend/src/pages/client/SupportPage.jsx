@@ -1,14 +1,14 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useSyncExternalStore } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../services/api';
-import { FALLBACK_CINEMAS } from '../../constants/cinemas';
+import { FALLBACK_CINEMAS, resolveCanonicalCinema } from '../../constants/cinemas';
 
 const CINEMA_INFO = FALLBACK_CINEMAS[0];
 
-const normalizeSystemText = (text = '') =>
+const normalizeSystemText = (text = '', hotline) =>
   String(text)
     .replace(/MovieTix/gi, "D'AVENOR CINEMA")
-    .replace(/1900\s*8866/g, CINEMA_INFO.hotline)
+    .replace(/1900\s*(8866|8899)/g, hotline || 'kênh CSKH')
     .replace(/support@movietix\.vn/gi, 'support@davenor.vn');
 
 const QUICK_CATEGORIES = [
@@ -62,6 +62,25 @@ const FAQ_CATEGORIES = [
 ];
 
 const SupportPage = () => {
+  const [hotline, setHotline] = useState('');
+  useEffect(() => {
+    let request;
+    const refresh = async () => {
+      request?.abort();
+      const controller = new AbortController();
+      request = controller;
+      try {
+        const { data } = await api.get('/cinemas', { signal: controller.signal });
+        const cinema = resolveCanonicalCinema(data);
+        if (!controller.signal.aborted) setHotline(Array.isArray(data) && data.includes(cinema) ? cinema.hotline || '' : '');
+      } catch {
+        if (!controller.signal.aborted) setHotline('');
+      }
+    };
+    refresh();
+    window.addEventListener('focus', refresh);
+    return () => { request.abort(); window.removeEventListener('focus', refresh); };
+  }, []);
   const faqSectionRef = useRef(null);
   const ticketFormRef = useRef(null);
 
@@ -92,6 +111,7 @@ const SupportPage = () => {
 
   // Tải danh sách FAQ từ API Backend MongoDB
   useEffect(() => {
+    const controller = new AbortController();
     const fetchFaqs = async () => {
       try {
         setLoadingFaqs(true);
@@ -99,13 +119,10 @@ const SupportPage = () => {
         if (activeCategory !== 'ALL') params.category = activeCategory;
         if (searchKeyword.trim()) params.search = searchKeyword.trim();
 
-        const res = await api.get('/support/faqs', { params });
+        const res = await api.get('/support/faqs', { params, signal: controller.signal });
+        if (controller.signal.aborted) return;
         if (res.data) {
-          const normalized = res.data.map((item) => ({
-            ...item,
-            question: normalizeSystemText(item.question),
-            answer: normalizeSystemText(item.answer),
-          }));
+          const normalized = res.data;
           setFaqs(normalized);
           const defaultOpen = normalized.find((f) => f.isDefaultOpen) || normalized[0];
           setExpandedFaqId((prev) =>
@@ -113,13 +130,15 @@ const SupportPage = () => {
           );
         }
       } catch (err) {
+        if (controller.signal.aborted) return;
         console.error('Lỗi khi tải FAQ từ Database:', err);
       } finally {
-        setLoadingFaqs(false);
+        if (!controller.signal.aborted) setLoadingFaqs(false);
       }
     };
 
     fetchFaqs();
+    return () => controller.abort();
   }, [activeCategory, searchKeyword]);
 
   const scrollToFaq = () => {
@@ -172,7 +191,7 @@ const SupportPage = () => {
       setTicketResult({
         success: true,
         message: res.data.message,
-        ticketCode: res.data.ticket?.ticketCode,
+        ticketCode: [res.data.ticket?.ticketCode, res.data.ticket?.guestKey].filter(Boolean).join('/'),
       });
       setTicketForm({
         fullName: '',
@@ -207,8 +226,10 @@ const SupportPage = () => {
       setLookupLoading(true);
       setLookupError('');
       setLookupData(null);
+      const [ticketCode, guestKey] = lookupCode.trim().split('/');
       const res = await api.get('/support/tickets/lookup', {
-        params: { ticketCode: lookupCode.trim() },
+        params: { ticketCode },
+        headers: guestKey ? { 'x-ticket-key': guestKey } : {},
       });
       if (res.data?.ticket) {
         setLookupData(res.data.ticket);
@@ -316,7 +337,7 @@ const SupportPage = () => {
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-sm font-black text-white">Trợ lý AI D'AVENOR CINEMA</h2>
+                <h2 className="text-sm font-black text-white">AVEN AI</h2>
                 <span className="text-[10px] font-bold text-emerald-400 flex items-center gap-1">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                   <span>Trực tuyến 24/7</span>
@@ -451,7 +472,7 @@ const SupportPage = () => {
                       >
                         <span className="text-xs sm:text-sm font-bold text-[var(--text-main)] flex items-start gap-2">
                           <span className="text-[#42DFFF] shrink-0">?</span>
-                          <span>{faq.question}</span>
+                          <span>{normalizeSystemText(faq.question, hotline)}</span>
                         </span>
                         <span className="text-[var(--text-muted)] text-[11px] shrink-0 mt-0.5">
                           {isOpen ? '▲' : '▼'}
@@ -461,7 +482,7 @@ const SupportPage = () => {
                       {isOpen && (
                         <div className="px-4 pb-4 pt-2.5 space-y-3 border-t border-[#AA9BFF]/15 bg-[var(--bg-main)]/65">
                           <p className="text-xs text-[var(--text-muted)] leading-relaxed whitespace-pre-line">
-                            {faq.answer}
+                            {normalizeSystemText(faq.answer, hotline)}
                           </p>
 
                           <div className="flex items-center justify-between pt-2 border-t border-[#AA9BFF]/15 text-[11px] text-[var(--text-muted)]/75">
@@ -539,7 +560,7 @@ const SupportPage = () => {
                           : 'bg-amber-500/20 text-amber-300'
                       }`}
                     >
-                      {lookupData.status === 'RESOLVED' ? 'Đã có phản hồi' : 'Đang chờ xử lý'}
+                      {{ PENDING: 'Chờ tiếp nhận', PROCESSING: 'Đang xử lý', RESOLVED: 'Đã giải quyết' }[lookupData.status] || 'Chưa rõ trạng thái'}
                     </span>
                   </div>
                   <p className="text-[var(--text-muted)] line-clamp-2">Yêu cầu: {lookupData.content}</p>
@@ -552,7 +573,7 @@ const SupportPage = () => {
                     </div>
                   ) : (
                     <p className="text-[11px] text-amber-300">
-                      Chuyên viên CSKH đang xử lý yêu cầu của bạn. Bạn cũng có thể bấm &quot;Nhắn tin Nhân viên CSKH&quot; ở trên để chat trực tiếp!
+                      Phiếu chưa có nội dung phản hồi từ chuyên viên.
                     </p>
                   )}
                 </div>
@@ -586,7 +607,7 @@ const SupportPage = () => {
                   {ticketResult.message}
                   {ticketResult.ticketCode && (
                     <span className="block mt-1 font-mono font-bold text-white">
-                      Mã phiếu: #{ticketResult.ticketCode}
+                      Mã tra cứu riêng của bạn (hãy lưu lại): <span className="break-all">{ticketResult.ticketCode}</span>
                     </span>
                   )}
                 </div>
@@ -689,9 +710,9 @@ const SupportPage = () => {
                   <span className="text-lg">📞</span>
                   <div>
                     <span className="text-[10px] text-[var(--text-muted)] block">Hotline hỗ trợ</span>
-                    <a href={`tel:${CINEMA_INFO.hotline.replace(/\s+/g, '')}`} className="text-sm font-black text-white hover:text-[#42DFFF]">
-                      {CINEMA_INFO.hotline}
-                    </a>
+                    {hotline ? <a href={`tel:${hotline.replace(/\s+/g, '')}`} className="text-sm font-black text-white hover:text-[#42DFFF]">
+                      {hotline}
+                    </a> : 'Chưa có số hotline đã xác nhận'}
                   </div>
                 </div>
                 <span className="text-[11px] text-[#42DFFF] font-semibold">
@@ -735,4 +756,16 @@ const SupportPage = () => {
   );
 };
 
-export default SupportPage;
+const readIdentity = () => localStorage.getItem('token') || sessionStorage.getItem('token') || '';
+const subscribeIdentity = listener => {
+  window.addEventListener('authChange', listener);
+  window.addEventListener('storage', listener);
+  return () => {
+    window.removeEventListener('authChange', listener);
+    window.removeEventListener('storage', listener);
+  };
+};
+export default function CustomerSupportPage() {
+  const identity = useSyncExternalStore(subscribeIdentity, readIdentity);
+  return <SupportPage key={identity} />;
+}

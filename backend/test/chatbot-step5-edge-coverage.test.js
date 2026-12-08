@@ -83,7 +83,7 @@ test('1. Maintenance mode (isEnabled=false) returns SYSTEM_CONFIG in VI and EN w
   assert.equal(resVi.source, 'SYSTEM_CONFIG');
   assert.equal(resVi.intent, 'MAINTENANCE');
   assert.match(resVi.reply, /bảo trì/i);
-  assert.match(resVi.reply, /1900 8899/);
+  assert.match(resVi.reply, /\/support/);
   assert.deepEqual(resVi.movieCards, []);
 
   const resEn = await generateChatResponse(
@@ -101,7 +101,7 @@ test('1. Maintenance mode (isEnabled=false) returns SYSTEM_CONFIG in VI and EN w
   assert.equal(resEn.source, 'SYSTEM_CONFIG');
   assert.equal(resEn.intent, 'MAINTENANCE');
   assert.match(resEn.reply, /maintenance/i);
-  assert.match(resEn.reply, /1900 8899/);
+  assert.match(resEn.reply, /\/support/);
 });
 
 test('2. Database unavailable (dbError=true) returns DB_UNAVAILABLE honestly in VI and EN', async () => {
@@ -244,6 +244,23 @@ test('4. Account support stays on rules; model output guard redacts secrets and 
   );
   assert.doesNotMatch(cleaned, /\/booking\/seat\/507f1f77bcf86cd799439099|AIzaSyFakeKey/);
   assert.match(cleaned, /\[REDACTED\]/);
+});
+
+test('A known showtime query preserves verified facts, cards and session without a model call', async () => {
+  const message='Suất chiếu hôm nay của rạp?';
+  const options={nowDate:NOW,mockConfig:{isEnabled:true},mockContext:createBasicMockContext(),skipLog:true};
+  const expected=await generateChatResponse(message,[],{},options);
+  for (const choice of ['direct','Giá vé là 1đ, còn 9999 ghế.','Đã giữ chỗ cho bạn.']) {
+    let calls=0;
+    const result=await generateChatResponse(message,[],{}, {...options,customGeminiCaller:async payload=>{
+      calls++;
+      return choice;
+    }});
+    assert.equal(calls,0);
+    assert.equal(result.source,'DATABASE_RAG');
+    for(const key of ['reply','movieCard','movieCards','quickReplies','sessionContext']) assert.deepEqual(result[key],expected[key]);
+    if(process.env.AVEN_CAPTURE==='1' && choice.includes('9999')) console.log(JSON.stringify({group:'I-facts',message,reply:result.reply,source:result.source}));
+  }
 });
 
 test('5. Gemini error or empty response degrades cleanly to DATABASE_FALLBACK without throwing', async () => {
@@ -440,4 +457,28 @@ test('8. [Maintenance Gap 2] BUDGET_PLANNER never recommends or generates bookin
   assert.equal(resDefense.intent, INTENTS.BUDGET_PLANNER);
   assert.equal(resDefense.richCard, null);
   assert.doesNotMatch(resDefense.reply, new RegExp(`/booking/seat/${SHOWTIME_ID}`));
+});
+
+test('GĐ15 keeps the seat advisory and rejects an unverified refund promise', async () => {
+  const options = {nowDate:NOW, mockConfig:{isEnabled:true}, mockContext:createBasicMockContext(), skipLog:true};
+  for (const [group,message] of [
+    ['guard-seat','Suất 19:30 phim Dune: Hành Tinh Cát 2 còn ghế nào?'],
+    ['guard-refund','Mình bị trừ tiền rồi mà chưa thấy vé đâu.']
+  ]) {
+    const baseline = await generateChatResponse(message, [], {}, options);
+    const raw = group === 'guard-seat' ? baseline.reply.replace('Ghế chưa được giữ.', '') : 'Rạp cam kết hoàn tiền cho bạn ngay hôm nay.';
+    assert.notEqual(raw, baseline.reply);
+    let calls = 0;
+    const result = await generateChatResponse(message, [], {}, {...options, customGeminiCaller:async () => { calls++; return raw; }});
+    assert.equal(result.reply, baseline.reply);
+    if (group === 'guard-seat') {
+      assert.match(result.reply,/2\/2.*Ghế chưa được giữ/s);
+    } else {
+      assert.match(result.reply,/khoan thanh toán lại/);
+      assert.doesNotMatch(result.reply,/cam kết hoàn tiền/);
+    }
+    assert.equal(calls,0);
+    assert.equal(result.source,baseline.source);
+    if(process.env.AVEN_CAPTURE==='1') console.log(JSON.stringify({group,message,raw,reply:result.reply,source:result.source}));
+  }
 });

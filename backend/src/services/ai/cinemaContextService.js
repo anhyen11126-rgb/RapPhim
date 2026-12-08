@@ -1,5 +1,6 @@
 import { businessDate, getEffectiveReleaseDate, getMovieReleaseStatus, isMovieInReleaseWindow, isMoviePublic, startsAfterPublicMonth, bookingOpenTime, DEFAULT_BOOKING_POLICY, getBookingPolicy } from '../bookingPolicy.js';
 import { summarizeReviews, verifyMovieReviewAttendance } from '../reviewSummary.js';
+import { usageSummary } from '../voucherUsage.js';
 import { computeShowtimeLifecycle } from '../showtimeLifecycleService.js';
 import { roomUnavailable } from '../roomMaintenance.js';
 import mongoose from 'mongoose';
@@ -12,23 +13,24 @@ import Room from '../../models/Room.js';
 import Faq from '../../models/Faq.js';
 import Concession from '../../models/Concession.js';
 import Promotion from '../../models/Promotion.js';
-import { ensurePricingConfig } from '../pricingConfigService.js';
+import TicketPricingConfig from '../../models/TicketPricingConfig.js';
 import { getVNDateParts, getRelativeDayLabel } from './timezoneUtils.js';
 import { calculateShowtimePrices, formatVND } from './pricingService.js';
 import { getDailyDealForDate } from './dailyPromotionService.js';
 import {
   SEAT_GRID_CONFIG,
   resolveCanonicalRoomType,
+  resolveRowAisleSplitCol,
 } from '../../utils/roomLayoutConfig.js';
 
 /**
  * Kiểm tra một ghế trong ShowtimeSeat có thực sự đang trống tại thời điểm `nowDate` hay không.
  * - Ghế trống hợp lệ khi:
  *   + status === 'AVAILABLE'
- *   + HOẶC status === 'HOLDING' nhưng holdExpiresAt đã hết hạn (holdExpiresAt < nowDate)
+ *   + HOẶC status === 'HOLDING' nhưng holdExpiresAt đã hết hạn (holdExpiresAt <= nowDate)
  * - Ghế KHÔNG trống khi:
  *   + status === 'BOOKED'
- *   + HOẶC status === 'HOLDING' và (holdExpiresAt >= nowDate hoặc không có holdExpiresAt)
+ *   + HOẶC status === 'HOLDING' và (holdExpiresAt > nowDate hoặc không có holdExpiresAt)
  */
 export const isSeatAvailableAt = (seat, nowDate = new Date()) => {
   if (!seat || typeof seat !== 'object') return false;
@@ -37,7 +39,7 @@ export const isSeatAvailableAt = (seat, nowDate = new Date()) => {
   if (status === 'HOLDING') {
     if (!seat.holdExpiresAt) return false;
     const expiresAt = new Date(seat.holdExpiresAt);
-    return !Number.isNaN(expiresAt.getTime()) && expiresAt.getTime() < nowDate.getTime();
+    return !Number.isNaN(expiresAt.getTime()) && expiresAt.getTime() <= nowDate.getTime();
   }
   return false;
 };
@@ -66,27 +68,21 @@ export const findContiguousAvailableSeats = (
 
   if (availableSeats.length < count) return [];
 
-  // Nếu dữ liệu ghế thuộc cấu hình phòng chiếu thực tế (11–12 cột), áp dụng biên lối đi giữa cho từng hàng (A–G: sau cột 6; H 4 ghế: sau cột 2)
-  const hasFullTheaterColumns = seats.some((s) => Number(s?.col) >= 11);
-  const aisleAfterCol = hasFullTheaterColumns ? SEAT_GRID_CONFIG.aisleAfterCol : null;
+  // Xác định lối đi từ toàn hàng, kể cả ghế đã đặt hoặc đang giữ.
+  const layoutRows = new Map();
+  for (const seat of seats) {
+    if (!seat?.row || !Number.isInteger(seat.col) || seat.col < 1 || !seat.seatNumber) return [];
+    const row = String(seat.row).toUpperCase();
+    if (!layoutRows.has(row)) layoutRows.set(row, []);
+    layoutRows.get(row).push(seat);
+  }
 
   // Nhóm theo từng hàng ghế (A, B, C, D, E, F, G, H)
   const byRow = new Map();
   for (const s of availableSeats) {
-    const row = String(s.row || s.seatNumber?.match(/^[A-Za-z]+/)?.[0] || '').toUpperCase();
-    const col =
-      Number.isFinite(Number(s.col)) && Number(s.col) > 0
-        ? Number(s.col)
-        : Number(String(s.seatNumber || '').replace(/^[A-Za-z]+/, ''));
-
-    if (!row || !Number.isFinite(col)) continue;
+    const row = String(s.row).toUpperCase();
     if (!byRow.has(row)) byRow.set(row, []);
-    byRow.get(row).push({
-      seatNumber: s.seatNumber || `${row}${col}`,
-      row,
-      col,
-      type: s.type || 'STANDARD',
-    });
+    byRow.get(row).push(s);
   }
 
   const contiguousBlocks = [];
@@ -102,12 +98,7 @@ export const findContiguousAvailableSeats = (
   for (const row of sortedRows) {
     const rowSeats = byRow.get(row).sort((a, b) => a.col - b.col);
     if (rowSeats.length < count) continue;
-    const rowAisleSplit =
-      aisleAfterCol !== null
-        ? row === 'H' && rowSeats.every((s) => s.col <= (SEAT_GRID_CONFIG.rowHCols || 4))
-          ? SEAT_GRID_CONFIG.rowHAisleAfterCol || 2
-          : aisleAfterCol
-        : null;
+    const rowAisleSplit = resolveRowAisleSplitCol(layoutRows.get(row).sort((a,b) => a.col - b.col));
 
     // Duyệt cửa sổ trượt để tìm dãy ghế có số cột liên tiếp và KHÔNG cắt ngang lối đi giữa
     let streak = [rowSeats[0]];
@@ -159,7 +150,7 @@ export const isValidShowtimeForBooking = (showtime, movieId = null, nowDate = ne
 
   // Kiểm tra trạng thái mở bán
   const stStatus = String(showtime.status || 'OPEN').toUpperCase();
-  if (showtime.isLocked || showtime.cancelledAt || stStatus === 'CLOSED' || stStatus === 'CANCELLED' || stStatus === 'INACTIVE') {
+  if (showtime.seatsInitialized === false || showtime.isLocked || showtime.cancelledAt || stStatus === 'CLOSED' || stStatus === 'CANCELLED' || stStatus === 'INACTIVE') {
     return false;
   }
 
@@ -211,7 +202,13 @@ export const isPromotionValid = (promo, nowDate = new Date()) => {
     if (!Number.isNaN(startMs) && startMs > nowMs) return false;
   }
 
-  // Kiểm tra ngày kết thúc (hỗ trợ cả endDate, expiryDate, validUntil; bỏ qua nếu là chuỗi hiển thị như "HSD: 15/12")
+  // Checkout interprets voucher expiry as an inclusive Vietnamese business day.
+  if (promo.type === 'VOUCHER' && typeof promo.expiryDate === 'string' && promo.expiryDate.trim()) {
+    const date = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(promo.expiryDate.trim());
+    if (!date || businessDate(nowDate) > date[3] + '-' + date[2] + '-' + date[1]) return false;
+    if (!promo.endDate && !promo.validUntil) return true;
+  }
+  // Kiểm tra ngày kết thúc của các chương trình khác.
   const endRaw = promo.endDate || promo.expiryDate || promo.validUntil;
   if (endRaw) {
     const endDateObj = endRaw instanceof Date ? endRaw : new Date(endRaw);
@@ -220,19 +217,6 @@ export const isPromotionValid = (promo, nowDate = new Date()) => {
   }
 
   return true;
-};
-
-export const FALLBACK_PRIMARY_CINEMA = {
-  _id: '6aecb03919dd0ede75638b6e',
-  name: "D'AVENOR Thanh Khê Plaza",
-  address: 'Tầng 4 TTTM Thanh Khê Plaza, 295 Điện Biên Phủ, P. Chính Gián, Q. Thanh Khê, Đà Nẵng',
-  city: 'Đà Nẵng',
-  district: 'Thanh Khê',
-  openingHours: '08:00 - 02:00 sáng',
-  hotline: '1900 8899',
-  parking: 'Hầm B1 & B2 TTTM Thanh Khê Plaza 24/7',
-  tags: ['IMAX Laser', 'Dolby Atmos', 'RealD 3D', '4DX Sound'],
-  isFlagship: true,
 };
 
 /**
@@ -371,6 +355,10 @@ export const buildNormalizedCinemaContext = ({
     // 2.3. Tính giá vé chuẩn từ Database & cấu hình giá Admin
     const resolvedRoomType = resolveCanonicalRoomType(st);
     const pricing = calculateShowtimePrices({ ...st, roomType: resolvedRoomType }, pricingConfig);
+    if (!pricingConfig?.formats && !(Number(st.price) > 0)) {
+      pricing.priceStandard = null;
+      pricing.priceVip = null;
+    }
 
     // 2.4. Xử lý ngày giờ theo đúng múi giờ Asia/Ho_Chi_Minh
     const vnParts = getVNDateParts(startTime);
@@ -413,8 +401,8 @@ export const buildNormalizedCinemaContext = ({
       price: pricing.priceStandard,
       priceStandard: pricing.priceStandard,
       priceVip: pricing.priceVip,
-      priceFormatted: formatVND(pricing.priceStandard),
-      priceVipFormatted: formatVND(pricing.priceVip),
+      priceFormatted: pricing.priceStandard == null ? '—' : formatVND(pricing.priceStandard),
+      priceVipFormatted: pricing.priceVip == null ? '—' : formatVND(pricing.priceVip),
       availableSeats,
       bookedSeats,
       holdingSeats,
@@ -426,7 +414,7 @@ export const buildNormalizedCinemaContext = ({
       isRoomUnavailable,
       bookingOpenTime: openAt,
       bookingLink: isRoomUnavailable ? null : buildValidBookingLink(
-        { showtimeId: stId, startTime, availableSeats, bookingOpenTime: openAt,
+        { showtimeId: stId, startTime, availableSeats, seatsInitialized, bookingOpenTime: openAt,
           isLocked: st.isLocked, cancelledAt: st.cancelledAt, status: st.status },
         movieIdStr,
         nowDate
@@ -468,6 +456,7 @@ export const buildNormalizedCinemaContext = ({
       ageRating: m.ageRating || 'P',
       status: releaseStatus,
       releaseDate: releaseParts ? releaseParts.displayDate : '',
+      releaseDateKey: releaseParts?.dateKey,
       releaseMonth: releaseParts ? releaseParts.month : null,
       releaseYear: releaseParts ? releaseParts.year : null,
       posterUrl: m.posterUrl || '',
@@ -494,47 +483,46 @@ export const buildNormalizedCinemaContext = ({
         type: p.type || '',
         badgeText: p.badgeText || p.badgeTop || p.discountValue || '',
         discountValue: p.discountValue || '',
+        ...(p.type === 'VOUCHER' && usageSummary(p)),
         discountPercent: p.discountPercent || 0,
         discountAmount: p.discountAmount || 0,
         minOrderValue: p.minOrderValue || 0,
         description: String(p.description || p.conditions || '').replace(/MovieTix/gi, "D'AVENOR"),
         category: p.category || 'GENERAL',
-        endDate: endParts ? endParts.displayDate : typeof endRaw === 'string' ? endRaw : null,
+        endDate: typeof endRaw === 'string' && /^\d{2}\/\d{2}\/\d{4}$/.test(endRaw) ? endRaw :
+          endParts ? endParts.displayDate : typeof endRaw === 'string' ? endRaw : null,
       };
     });
 
   // Chuẩn hóa danh sách combo bắp nước
   const normalizedConcessions = concessions
-    .filter((c) => c && c.isActive !== false)
+    .filter((c) => c && c.isActive !== false && (c.stock == null || c.stock > 0) && Number.isSafeInteger(c.price) && c.price >= 0)
     .map((c) => ({
       _id: String(c._id || ''),
       name: c.name,
-      price: Number(c.price) || 0,
+      price: c.price,
+      stock: c.stock ?? null,
       priceFormatted: formatVND(c.price),
       description: c.description || '',
       category: c.category || 'COMBO',
       badge: c.badge || '',
     }));
 
-  // Chuẩn hóa danh sách rạp chiếu (ưu tiên 100% từ DB, chỉ fallback nếu DB rỗng)
-  const normalizedCinemas =
-    cinemas.length > 0
-      ? cinemas.map((c) => ({
-          _id: String(c._id || ''),
-          name: c.name || FALLBACK_PRIMARY_CINEMA.name,
-          address: c.address || FALLBACK_PRIMARY_CINEMA.address,
-          city: c.city || FALLBACK_PRIMARY_CINEMA.city,
-          district: c.district || '',
-          openingHours: c.openingHours || FALLBACK_PRIMARY_CINEMA.openingHours,
-          hotline: c.hotline || FALLBACK_PRIMARY_CINEMA.hotline,
-          parking: c.parking || FALLBACK_PRIMARY_CINEMA.parking,
-          tags: Array.isArray(c.tags) ? c.tags : [],
-          isFlagship: Boolean(c.isFlagship),
-        }))
-      : [FALLBACK_PRIMARY_CINEMA];
+  const normalizedCinemas = cinemas.map((c) => ({
+    _id: String(c._id || ''),
+    name: c.name || '',
+    address: c.address || '',
+    city: c.city || '',
+    district: c.district || '',
+    openingHours: c.openingHours || '',
+    hotline: c.hotline || '',
+    parking: c.parking || '',
+    tags: Array.isArray(c.tags) ? c.tags : [],
+    isFlagship: Boolean(c.isFlagship),
+  }));
 
   const primaryCinema =
-    normalizedCinemas.find((c) => c.isFlagship) || normalizedCinemas[0] || FALLBACK_PRIMARY_CINEMA;
+    normalizedCinemas.find((c) => c.isFlagship) || normalizedCinemas[0] || null;
 
   // Chuẩn hóa danh sách phòng chiếu thực tế từ MongoDB (Room collection)
   const normalizedRooms = Array.isArray(rooms)
@@ -542,7 +530,7 @@ export const buildNormalizedCinemaContext = ({
         .filter((r) => r && r.name)
         .map((r) => ({
           _id: String(r._id || r.id || ''),
-          cinemaId: r.cinemaId ? String(r.cinemaId) : String(primaryCinema._id || ''),
+          cinemaId: r.cinemaId ? String(r.cinemaId) : String(primaryCinema?._id || ''),
           roomNumber: Number(r.roomNumber) || 0,
           name: r.name,
           shortName: r.shortName || r.name,
@@ -606,27 +594,13 @@ export const buildNormalizedCinemaContext = ({
     bookingPolicy,
     movies: moviesWithDetails,
     concessions: normalizedConcessions,
-    promotions: validPromotions,
+    promotions: validPromotions.filter(p => p.remainingUses !== 0 && p.perUserLimit !== 0),
+    exhaustedVouchers: validPromotions.filter(p => p.remainingUses === 0 || p.perUserLimit === 0),
   };
 };
 
-const STATIC_METADATA_TTL_MS = 45 * 1000;
-let staticMetadataCache = {
-  expiresAt: 0,
-  data: null,
-};
-
-export const invalidateCinemaMetadataCache = () => {
-  staticMetadataCache = { expiresAt: 0, data: null };
-};
-
-const fetchStaticMetadataCached = async (bypassCache = false) => {
-  const nowMs = Date.now();
-  if (!bypassCache && staticMetadataCache.data && nowMs < staticMetadataCache.expiresAt) {
-    return staticMetadataCache.data;
-  }
-
-  const [cinemas, rooms, systemFaqs, concessions, promotions, pricingConfig] = await Promise.all([
+const fetchCinemaMetadata = async () => {
+  const [cinemas, rooms, systemFaqs, promotions] = await Promise.all([
     Cinema.find({ archivedAt: null })
       .select('name address city district openingHours hotline parking tags isFlagship')
       .lean(),
@@ -637,32 +611,21 @@ const fetchStaticMetadataCached = async (bypassCache = false) => {
     Faq.find({})
       .select('question answer category order')
       .sort({ order: 1 })
-      .lean()
-      .catch(() => []),
-    Concession.find({})
-      .select('name price description category badge isActive')
-      .sort({ price: 1 })
       .lean(),
     Promotion.find({ $or: [{ isActive: true }, { status: 'ACTIVE' }] })
       .select(
-        'title code type badgeText badgeTop discountValue discountPercent discountAmount minOrderValue description conditions category startDate endDate expiryDate status isActive'
+        'title code type usageLimit usedCount perUserLimit badgeText badgeTop discountValue discountPercent discountAmount minOrderValue description conditions category startDate endDate expiryDate status isActive'
       )
       .sort({ order: 1, createdAt: -1 })
       .lean(),
-    ensurePricingConfig().catch(() => null),
   ]);
 
-  const payload = { cinemas, rooms, systemFaqs, concessions, promotions, pricingConfig };
-  staticMetadataCache = {
-    expiresAt: nowMs + STATIC_METADATA_TTL_MS,
-    data: payload,
-  };
-  return payload;
+  return { cinemas, rooms, systemFaqs, promotions };
 };
 
 /**
  * Truy vấn ngữ cảnh rạp chiếu từ MongoDB đã được tối ưu hóa:
- * - Cache ngắn 45 giây cho dữ liệu ít đổi (Cinema, Concession, Promotion, TicketPricingConfig)
+ * - Đọc thông tin rạp, phòng, FAQ, ưu đãi, giá vé và combo mỗi lượt.
  * - Đọc realtime 100% cho Movie, Showtime, ShowtimeSeat và Booking (đảm bảo số ghế luôn chính xác tức thì)
  * - Batch query cho Showtime và ShowtimeSeat (triệt tiêu hoàn toàn lỗi N+1 queries)
  */
@@ -671,7 +634,6 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
     nowDate = new Date(),
     includeSeatDetails = false,
     targetMovieId = null,
-    bypassCache = false,
   } = options;
 
   if (mongoose.connection.readyState !== 1) {
@@ -695,15 +657,19 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
       movieQuery._id = targetMovieId;
     }
 
-    // 1. Đọc song song Movies (realtime) + Metadata ít đổi (cached 45s)
-    const [movies, { cinemas, rooms, systemFaqs, concessions, promotions, pricingConfig }, bookingPolicy] = await Promise.all([
+    // 1. Đọc song song danh mục và cấu hình hiện hành.
+    const [movies, { cinemas, rooms, systemFaqs, promotions }, bookingPolicy, concessions, pricingConfig] = await Promise.all([
       Movie.find(movieQuery)
         .select('title genre duration reviews releaseDate releaseEndDate releaseMonths status ageRating posterUrl description director cast')
         .sort({ releaseDate: 1, _id: 1 })
         .limit(60)
         .lean().then(verifyMovieReviewAttendance),
-      fetchStaticMetadataCached(bypassCache),
+      fetchCinemaMetadata(),
       getBookingPolicy(),
+      Concession.find({ isActive: { $ne: false } })
+        .select('name price description category badge isActive stock')
+        .sort({ price: 1 }).lean(),
+      TicketPricingConfig.findOne({ configKey: 'MAIN_PRICING_CONFIG' }).lean(),
     ]);
 
     const movieIds = movies.map((m) => m._id);
@@ -717,7 +683,7 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
             cancelledAt: null,
             isLocked: { $ne: true },
           })
-            .select('movieId cinemaId roomId roomName formatFeature startTime endTime cleaningMinutes cleaningEndTime price isLocked cancelledAt')
+            .select('movieId cinemaId roomId roomName formatFeature startTime endTime cleaningMinutes cleaningEndTime price isHoliday isLocked cancelledAt')
             .populate('roomId', 'name roomType formatFeature totalSeats status maintenance')
             .sort({ startTime: 1 })
             .lean()
@@ -763,7 +729,7 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
                         $and: [
                           { $eq: ['$status', 'HOLDING'] },
                           { $ne: ['$holdExpiresAt', null] },
-                          { $lt: ['$holdExpiresAt', nowDate] },
+                          { $lte: ['$holdExpiresAt', nowDate] },
                         ],
                       },
                     ],
@@ -817,8 +783,7 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
           status: { $in: ['CONFIRMED', 'PAID', 'PENDING'] },
         })
           .select('showtimeId seats')
-          .lean()
-          .catch(() => []);
+          .lean();
 
         const seatSetsByShowtime = new Map();
         for (const b of bookings) {
@@ -858,8 +823,8 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
       nowDate,
       dbError: false,
     });
-  } catch (error) {
-    console.error('[CinemaContextService] Lỗi truy vấn dữ liệu MongoDB:', error.message);
+  } catch {
+    console.error('[CinemaContextService] Không tải được dữ liệu rạp.');
     return buildNormalizedCinemaContext({
       movies: [],
       showtimes: [],

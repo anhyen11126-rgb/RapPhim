@@ -2,6 +2,8 @@ import mongoose from 'mongoose';
 
 const supportTicketSchema = new mongoose.Schema(
   {
+    ownerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    guestLookupHash: { type: String, select: false },
     ticketCode: {
       type: String,
       required: true,

@@ -55,7 +55,8 @@ before(async () => {
   const reqMod = createRequire(import.meta.url);
   const { MongoMemoryReplSet } = reqMod(modulePath);
   mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
-  await mongoose.connect(mongo.getUri());
+  await mongoose.connect(mongo.getUri('davenor_copilot_report_test'));
+  assert.equal(mongoose.connection.name, 'davenor_copilot_report_test');
 
   const app = express();
   app.use(express.json());
@@ -293,6 +294,28 @@ test('2. Revenue & Combo parity: Copilot VERIFIED/SIMULATED totals match statist
   assert.equal(copilot.revenue.verifiedRevenue, statsRevenue.metrics.verifiedRevenue);
   assert.equal(copilot.revenue.simulatedRevenue, statsRevenue.metrics.simulatedRevenue);
   assert.equal(copilot.revenue.totalComboRevenue, statsRevenue.metrics.concessionRevenue);
+});
+
+test('GĐ16B report reflects cancellation and unverified payment in the same window', async t => {
+  const nowDate = new Date();
+  const query = {message:'Đối chiếu doanh thu 7 ngày qua',days:7,nowDate};
+  const initial = await generateAdminCopilotResponse(query);
+  assert.equal(initial.revenue.totalOrders,2);
+  assert.deepEqual(initial.revenue.topCombos.map(c => c.quantity),[1,1]);
+  const verified = {bookingCode:'DVN-VER-001'};
+  const simulated = {bookingCode:'DVN-SIM-001'};
+  t.after(async () => {
+    await Booking.updateOne(verified,{status:'PAID'});
+    await Booking.updateOne(simulated,{paymentStatus:'SIMULATED'});
+  });
+  await Booking.updateOne(verified,{status:'CANCELLED'});
+  await Booking.updateOne(simulated,{paymentStatus:'LEGACY_UNVERIFIED'});
+  const next = await generateAdminCopilotResponse({...query,sessionContext:initial.sessionContext});
+  assert.equal(next.revenue.totalOrders,0);
+  assert.equal(next.revenue.verifiedRevenue,0);
+  assert.equal(next.revenue.simulatedRevenue,0);
+  assert.deepEqual(next.revenue.topCombos,[]);
+  if (process.env.AVEN_CAPTURE === '1') console.log(JSON.stringify({group:'report',before:initial.reply,after:next.reply}));
 });
 
 test('3. Occupancy reads real Room capacity (no hardcode), counts ONLY BOOKED (excludes HOLDING & CANCELLED), splits screened/upcoming, and is strictly read-only', async () => {

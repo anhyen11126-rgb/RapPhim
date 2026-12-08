@@ -7,6 +7,14 @@ export const READ_ONLY_QUESTIONS = new Set([
   INTENTS.CONCESSION_COMBO, INTENTS.PROMOTION_VOUCHER,
 ]);
 
+const CINEMA_VOCABULARY = new Set(
+  'phim movie movies film films xem watch vui hay suggest recommend ghế seat seats trống available lịch chiếu showtime showtimes giờ tonight tối giá price vé ticket tickets combo popcorn'.split(' ')
+);
+
+export function cinemaVocabularyHints(query) {
+  return (query.toLowerCase().match(/\p{L}+/gu) || []).filter(word => CINEMA_VOCABULARY.has(word)).slice(0, 24);
+}
+
 export function splitIndependentQuestions(message) {
   return message.split(/;\s*|\?\s+|\s+(?:and\s+(?=what\b|when\b|how\b|where\b)|và\s+(?=mấy\b|bao\b|khi\b|ở\b))/iu)
     .map((question) => question.trim()).filter(Boolean);

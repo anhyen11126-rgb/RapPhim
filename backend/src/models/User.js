@@ -1,5 +1,19 @@
 import mongoose from 'mongoose';
 
+// Chuẩn hóa và tự động xác định hạng hội viên theo cấp bậc điểm:
+// - Mới đăng ký / Dưới 500 điểm: STANDARD (Thành viên)
+// - Từ 500 đến 999 điểm: SILVER_TIER (Thành viên Bạc)
+// - Từ 1000 đến 1999 điểm: GOLD_TIER (Thành viên Vàng)
+// - Từ 2000 điểm trở lên: DIAMOND (Thành viên Kim Cương)
+export const resolveUserTier = (user) => {
+  if (!user || user.role === 'ADMIN') return 'ADMIN';
+  const pts = Number(user.points) || 0;
+  if (pts >= 2000) return 'DIAMOND';
+  if (pts >= 1000) return 'GOLD_TIER';
+  if (pts >= 500) return 'SILVER_TIER';
+  return 'STANDARD';
+};
+
 const userSchema = new mongoose.Schema(
   {
     name: {

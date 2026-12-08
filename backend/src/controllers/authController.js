@@ -2,24 +2,28 @@ import bcrypt from 'bcryptjs';
 import { randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
-import User from '../models/User.js';
+import User, { resolveUserTier } from '../models/User.js';
 import AdminUser from '../models/AdminUser.js';
+import { clearMatchingCskhCookie, isJwtTokenRevoked, revokeJwtToken } from '../middleware/cskhChatSecurity.js';
+import { disconnectAuthenticatedUserStreams } from '../services/supportChatEvents.js';
 import { parseAvatar } from '../services/avatarImage.js';
 import { consumeDeliveredOtp, generateAndSendEmailOtp, isOtpEmail, respondOtpSendError, verifyDeliveredOtp } from '../services/emailOtpService.js';
 
-// Chuẩn hóa và tự động xác định hạng hội viên theo cấp bậc điểm:
-// - Mới đăng ký / Dưới 500 điểm: STANDARD (Thành viên)
-// - Từ 500 đến 999 điểm: SILVER_TIER (Thành viên Bạc)
-// - Từ 1000 đến 1999 điểm: GOLD_TIER (Thành viên Vàng)
-// - Từ 2000 điểm trở lên: DIAMOND (Thành viên Kim Cương)
-export const resolveUserTier = (user) => {
-  if (!user || user.role === 'ADMIN') return 'ADMIN';
-  const pts = Number(user.points) || 0;
-  if (pts >= 2000) return 'DIAMOND';
-  if (pts >= 1000) return 'GOLD_TIER';
-  if (pts >= 500) return 'SILVER_TIER';
-  return 'STANDARD';
-};
+export { resolveUserTier };
+
+export function logout(req, res) {
+  const token = req.get('authorization')?.match(/^Bearer ([^\s]+)$/i)?.[1];
+  if (!token) return res.sendStatus(401);
+  try {
+    const identity = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+    revokeJwtToken(token, identity.exp);
+    disconnectAuthenticatedUserStreams(identity.id);
+    clearMatchingCskhCookie(req, res, token);
+    return res.sendStatus(204);
+  } catch {
+    return res.sendStatus(401);
+  }
+}
 
 // 1. Đăng ký tài khoản khách hàng mới
 export function phoneVariants(value) {
@@ -95,6 +99,7 @@ export const register = async (req, res) => {
     const token = jwt.sign(
       {
         id: newUser._id.toString(),
+        jti: randomUUID(),
         name: newUser.name,
         email: newUser.email,
         phone: newUser.phone,
@@ -183,6 +188,7 @@ export const login = async (req, res) => {
     const token = jwt.sign(
       {
         id: user._id.toString(),
+        jti: randomUUID(),
         name: user.name,
         email: user.email,
         phone: user.phone || '',
@@ -237,6 +243,7 @@ export const getMe = async (req, res) => {
     }
 
     const token = authHeader.split(' ')[1];
+    if (isJwtTokenRevoked(token)) return res.sendStatus(401);
     const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
 
     const user = await User.findById(decoded.id).select('-password');
@@ -292,7 +299,7 @@ export const updateAvatar = async (req, res) => {
       return res.status(400).json({ message: 'Vui lòng cung cấp ảnh đại diện hợp lệ.' });
     }
     const token = req.get('authorization')?.match(/^Bearer ([^\s]+)$/i)?.[1];
-    if (!token) return res.sendStatus(401);
+    if (!token || isJwtTokenRevoked(token)) return res.sendStatus(401);
 
     let identity;
     try {

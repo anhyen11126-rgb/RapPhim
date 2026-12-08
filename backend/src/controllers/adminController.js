@@ -18,6 +18,7 @@ import Cinema from '../models/Cinema.js';
 import User from '../models/User.js';
 import Concession from '../models/Concession.js';
 import Promotion from '../models/Promotion.js';
+import { voucherLimits, usageSummary, editVoucherLimits, VoucherError } from '../services/voucherUsage.js';
 import OtpVerification from '../models/OtpVerification.js';
 import AiConfig from '../models/AiConfig.js';
 import AiChatLog from '../models/AiChatLog.js';
@@ -2324,6 +2325,7 @@ export const getAdminPromotions = async (req, res) => {
       promotions.map((p) => ({
         ...p,
         ...resolvePromotionVisuals(p),
+        ...(p.type === 'VOUCHER' && usageSummary(p)),
         id: p._id.toString(),
       }))
     );
@@ -2335,8 +2337,11 @@ export const getAdminPromotions = async (req, res) => {
 export const createPromotion = async (req, res) => {
   try {
     const { title, code, discountPercent, discountAmount, description, validUntil, image, type, category } = req.body;
+    const expiry = validUntil ? new Date(validUntil) : null;
+    if (expiry && !Number.isFinite(expiry.getTime())) return res.status(400).json({message:'Ngày hết hạn không hợp lệ.'});
     const visuals = resolvePromotionVisuals({ title, image, type: type || 'VOUCHER' });
     const promo = await Promotion.create({
+      ...voucherLimits(req.body),
       type: type || 'VOUCHER',
       category: category || 'TICKET',
       title,
@@ -2350,14 +2355,26 @@ export const createPromotion = async (req, res) => {
       discountAmount: discountAmount ? parseInt(discountAmount, 10) : 0,
       description: description || '',
       conditions: description || 'Áp dụng tại D\'AVENOR Thanh Khê Plaza',
-      expiryDate: validUntil ? `HSD: ${new Date(validUntil).toLocaleDateString('vi-VN')}` : 'HSD: 31/12/2026',
-      validUntil: validUntil ? new Date(validUntil) : new Date(Date.now() + 30 * 86400000),
+      expiryDate: expiry ? businessDate(expiry).split('-').reverse().join('/') : undefined,
       image: visuals.image,
       isActive: true,
     });
     res.status(201).json({ ...promo.toObject(), id: promo._id.toString() });
   } catch (error) {
+    if (error instanceof VoucherError) return res.status(error.status).json({ code: error.code, message: error.message });
     res.status(500).json({ message: 'Lỗi tạo khuyến mãi', error: error.message });
+  }
+};
+
+export const updateVoucherLimits = async (req, res, next) => {
+  try {
+    const limits = voucherLimits(req.body);
+    if (!Object.keys(limits).length || !mongoose.isObjectIdOrHexString(req.params.id)) return res.sendStatus(400);
+    const result = await mongoose.connection.transaction(session => editVoucherLimits(req.params.id, limits, session));
+    res.json(result);
+  } catch (error) {
+    if (error instanceof VoucherError) return res.status(error.status).json({ code: error.code, message: error.message });
+    next(error);
   }
 };
 

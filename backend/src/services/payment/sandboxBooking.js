@@ -7,6 +7,7 @@ import Showtime from '../../models/Showtime.js';
 import Room from '../../models/Room.js';
 import ShowtimeSeat from '../../models/ShowtimeSeat.js';
 import PaymentIntent from '../../models/PaymentIntent.js';
+import { redeemVoucher, VoucherError } from '../voucherUsage.js';
 import PaymentRefund from '../../models/PaymentRefund.js';
 import { businessDate, isBeforeSalesWindow, isMovieInReleaseWindow } from '../bookingPolicy.js';
 import { claimConcessions, ConcessionUnavailable } from '../concessionInventory.js';
@@ -59,7 +60,7 @@ export async function replayPendingIntent({ userId, key, signature, ip }) {
 
 function pendingPaymentResponse(intent, signature, ip) {
   if (intent.signature !== signature || intent.status !== 'PENDING' || intent.expiresAt <= new Date()) {
-    throw new InventoryConflict('Yêu cầu thanh toán đã thay đổi hoặc đã hết hiệu lực.');
+    throw Object.assign(new InventoryConflict('Yêu cầu thanh toán đã thay đổi hoặc đã hết hiệu lực.'), { code: 'PAYMENT_INTENT_CONFLICT' });
   }
   return { reference: intent.reference, paymentMode: 'SANDBOX', paymentUrl: paymentUrl(intent, ip) };
 }
@@ -104,6 +105,7 @@ export async function finalizePayment(id) {
       if (outsideSalesWindow || (movie && !isMovieInReleaseWindow(movie, businessDate(slot.startTime)))
         || !(await Room.exists({ _id: ticket.roomId, status: 'ACTIVE' }).session(session))) throw new InventoryConflict();
       const combos = await claimConcessions(ticket.priceSnapshot?.combos ?? [], session);
+      await redeemVoucher(ticket, session);
       const bookingId = new mongoose.Types.ObjectId();
       const changed = await ShowtimeSeat.updateMany({
         showtimeId: ticket.showtimeId, roomId: ticket.roomId, seatNumber: { $in: intent.seatNumbers },
@@ -124,10 +126,11 @@ export async function finalizePayment(id) {
   } catch (error) {
     await mongoose.connection.transaction(async session => {
       const filter = { _id: id, status: 'PAID' };
-      if (!(error instanceof InventoryConflict || error instanceof ConcessionUnavailable)) filter.fulfillmentDeadline = { $lte: new Date() };
+      if (!(error instanceof InventoryConflict || error instanceof ConcessionUnavailable || error instanceof VoucherError)) filter.fulfillmentDeadline = { $lte: new Date() };
       const intent = await PaymentIntent.findOne(filter).session(session);
       if (!intent) return;
       intent.status = 'REFUND_REQUIRED';
+      if (error instanceof VoucherError) intent.voucherFailureMessage = error.message;
       await intent.save({ session });
       await queueRefund(intent, intent.amount, 'unissued:' + intent.reference, session);
     });

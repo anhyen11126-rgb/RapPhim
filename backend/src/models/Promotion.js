@@ -1,5 +1,13 @@
 import mongoose from 'mongoose';
 
+const countField = {
+  type: Number,
+  set(value) {
+    if (value != null && (!Number.isSafeInteger(value) || value < 0)) throw new TypeError('Hạn mức phải là số nguyên không âm.');
+    return value;
+  },
+};
+
 const promotionSchema = new mongoose.Schema(
   {
     type: {
@@ -32,6 +40,9 @@ const promotionSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    usageLimit: countField,
+    perUserLimit: countField,
+    usedCount: countField,
     discountValue: {
       type: String,
       default: '', // e.g. "GIẢM 20K", "45.000đ", "-50%", "TẶNG NƯỚC"
@@ -103,6 +114,11 @@ const promotionSchema = new mongoose.Schema(
     },
   }
 );
+
+promotionSchema.pre('validate', function () {
+  if (this.isNew && this.type === 'VOUCHER' && this.usedCount === undefined) this.usedCount = 0;
+  if (this.usageLimit != null && this.usedCount > this.usageLimit) this.invalidate('usageLimit', 'Hạn mức thấp hơn số lượt đã dùng.');
+});
 
 const Promotion = mongoose.models.Promotion || mongoose.model('Promotion', promotionSchema);
 export default Promotion;

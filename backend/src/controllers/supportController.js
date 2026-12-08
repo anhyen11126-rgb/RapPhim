@@ -1,4 +1,4 @@
-import { createHash, randomInt } from 'node:crypto';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 import mongoose from 'mongoose';
 import Faq from '../models/Faq.js';
 import SupportTicket from '../models/SupportTicket.js';
@@ -6,6 +6,7 @@ import SupportConversation from '../models/SupportConversation.js';
 import {
   registerCustomerStream,
   registerStaffStream,
+  authorizeStream,
   notifyCustomerConversation,
   notifyAllStaff,
 } from '../services/supportChatEvents.js';
@@ -134,17 +135,19 @@ export const voteFaq = async (req, res) => {
 
 export const submitSupportTicket = async (req, res) => {
   try {
-    const { fullName, contact, bookingCode, category, content } = req.body;
+    const { fullName, contact, bookingCode, category, content } = req.body || {};
 
-    if (!fullName || !contact || !content) {
+    if (![fullName, contact, content].every(value => typeof value === 'string' && value.trim()) ||
+        [bookingCode, category].some(value => value != null && typeof value !== 'string')) {
       return res.status(400).json({ message: 'Vui lòng điền đầy đủ các thông tin bắt buộc (*)' });
     }
 
-    const randomCode = Math.floor(100000 + Math.random() * 900000);
-    const ticketCode = `SPT-${randomCode}-VN`;
+    const ticketCode = `SPT-${randomInt(100000, 1000000)}-VN`;
+    const guestKey = req.user ? null : randomBytes(24).toString('hex');
 
     const ticket = await SupportTicket.create({
       ticketCode,
+      ...(guestKey ? { guestLookupHash: hashGuestToken(guestKey) } : { ownerId: req.user.id }),
       fullName: fullName.trim(),
       contact: contact.trim(),
       bookingCode: bookingCode ? bookingCode.trim() : '',
@@ -154,7 +157,7 @@ export const submitSupportTicket = async (req, res) => {
 
     notifyAllStaff('ticket_updated', {
       ticket: {
-        ...ticket.toObject(),
+        ...ticket.toObject({ transform: (_doc, fields) => { delete fields.guestLookupHash; return fields; } }),
         id: ticket._id.toString(),
       },
     });
@@ -165,6 +168,7 @@ export const submitSupportTicket = async (req, res) => {
       ticket: {
         id: ticket._id.toString(),
         ticketCode: ticket.ticketCode,
+        ...(guestKey && { guestKey }),
       },
     });
   } catch (error) {
@@ -174,14 +178,21 @@ export const submitSupportTicket = async (req, res) => {
 
 export const lookupSupportTicket = async (req, res) => {
   try {
-    const code = String(req.query.ticketCode || '').trim().toUpperCase();
+    const code = typeof req.query.ticketCode === 'string' ? req.query.ticketCode.trim().toUpperCase() : '';
     if (!code) {
       return res.status(400).json({ message: 'Vui lòng nhập mã phiếu hỗ trợ (VD: SPT-123456-VN).' });
     }
 
-    const ticket = await SupportTicket.findOne({ ticketCode: code }).lean();
+    res.set('Cache-Control', 'private, no-store');
+    const guestKey = req.get('x-ticket-key') || '';
+    const unavailable = { message: 'Không tìm thấy phiếu cho thông tin tra cứu này. Với phiếu cũ, vui lòng liên hệ CSKH.' };
+    if (!guestKey && !req.user) return res.status(404).json(unavailable);
+    const owner = guestKey
+      ? { ownerId: null, guestLookupHash: hashGuestToken(guestKey) }
+      : { ownerId: req.user.id };
+    const ticket = await SupportTicket.findOne({ ticketCode: code, ...owner }).lean();
     if (!ticket) {
-      return res.status(404).json({ message: `Không tìm thấy phiếu hỗ trợ với mã ${code}.` });
+      return res.status(404).json(unavailable);
     }
 
     res.json({
@@ -556,7 +567,7 @@ export const claimStaffConversation = async (req, res) => {
     await conv.save();
 
     const formatted = formatConversationPayload(conv);
-    notifyCustomerConversation(conv._id, 'conversation_updated', { conversation: formatted });
+    notifyCustomerConversation(conv._id, 'conversation_updated', { conversation: { ...formatted, guestSessionHash: conv.guestTokenHash } });
     notifyAllStaff('conversation_updated', { conversation: formatted });
 
     res.json({
@@ -674,7 +685,7 @@ export const updateStaffConversationStatus = async (req, res) => {
     await conv.save();
 
     const formatted = formatConversationPayload(conv);
-    notifyCustomerConversation(conv._id, 'conversation_updated', { conversation: formatted });
+    notifyCustomerConversation(conv._id, 'conversation_updated', { conversation: { ...formatted, guestSessionHash: conv.guestTokenHash } });
     notifyAllStaff('conversation_updated', { conversation: formatted });
 
     res.json({
@@ -692,15 +703,10 @@ export const streamStaffSupportChat = async (req, res) => {
   res.setHeader('Connection', 'keep-alive');
   if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
-  res.write(`event: connected\n`);
-  res.write(`data: ${JSON.stringify({ staffName: req.staff?.name || 'CSKH', ts: Date.now() })}\n\n`);
-
+  const deliver = authorizeStream(req, res);
+  if (res.writableEnded) return;
+  deliver('connected', { staffName: req.staff?.name || 'CSKH', ts: Date.now() });
   registerStaffStream(res);
-  if (req.staffTokenExpiresAt) {
-    const remainingMs = Math.max(0, req.staffTokenExpiresAt - Date.now());
-    const timer = setTimeout(() => res.end(), Math.min(2_147_483_647, remainingMs));
-    res.once('close', () => clearTimeout(timer));
-  }
 };
 
 export const getStaffSupportTickets = async (req, res) => {

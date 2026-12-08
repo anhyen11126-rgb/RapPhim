@@ -8,7 +8,6 @@ import CskhSecurityLog from '../models/CskhSecurityLog.js';
 const revokedTokenHashes = new Map();
 
 // Bộ đếm Rate Limit theo cửa sổ trượt 60 giây (mặc định 60 request/phút/user hoặc IP)
-const rateLimitBuckets = new Map();
 const customerRoles = new Set(['CUSTOMER', 'VIP']);
 
 export const hashTokenValue = (raw = '') => {
@@ -81,10 +80,7 @@ export const clearMatchingCskhCookie = (req, res, token) => {
 };
 
 export const logDeniedCskhAccess = async (req, statusCode, reason, extra = {}) => {
-  const ip =
-    (req.headers['x-forwarded-for'] || '').toString().split(',')[0].trim() ||
-    req.socket?.remoteAddress ||
-    '';
+  const ip = req.ip || req.socket?.remoteAddress || '';
   const entry = {
     statusCode,
     reason,
@@ -93,8 +89,6 @@ export const logDeniedCskhAccess = async (req, statusCode, reason, extra = {}) =
     ip,
     userId: req.user?.id || extra.userId || '',
     attemptedParams: {
-      query: Object.fromEntries(FORBIDDEN_CLIENT_KEYS.filter((key) => Object.hasOwn(req.query || {}, key))
-        .map((key) => [key, '[REDACTED]'])),
       hasForbiddenBodyKeys: extra.forbiddenKeys || [],
     },
     userAgent: String(req.get('user-agent') || '').slice(0, 250),
@@ -234,6 +228,7 @@ export const requireAuthenticatedCskhCustomer = async (req, res, next) => {
     };
     req.rawAuthToken = token;
     req.tokenExp = decoded.exp || 0;
+    req.streamRoleValid = () => User.exists({ _id: account._id, role: { $in: [...customerRoles] } });
     return next();
   } catch (err) {
     return next(err);
@@ -244,11 +239,9 @@ export const requireAuthenticatedCskhCustomer = async (req, res, next) => {
  * Rate limiter cửa sổ trượt 60 giây (mặc định tối đa 60 request / phút / user hoặc IP)
  */
 export const createCskhRateLimiter = ({ windowMs = 60000, maxRequests = 60 } = {}) => {
+  const rateLimitBuckets = new Map();
   return async (req, res, next) => {
-    const ip =
-      (req.headers['x-forwarded-for'] || '').toString().split(',')[0].trim() ||
-      req.socket?.remoteAddress ||
-      'unknown';
+    const ip = req.ip || req.socket?.remoteAddress || 'unknown';
     const key = req.user?.id ? `user:${req.user.id}` : `ip:${ip}`;
     const now = Date.now();
 

@@ -137,6 +137,7 @@ export const parseVietnameseDateFromText = (text = '', nowDate = new Date()) => 
     if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
       const target = createVNDate(year, month, day, 12, 0, 0);
       const parts = getVNDateParts(target);
+      if (parts.day !== day || parts.month !== month) return { type: 'INVALID_DATE' };
       const bounds = getVNDayBounds(parts.year, parts.month, parts.day);
       const isPastDate = parts.dateKey < nowParts.dateKey;
       return {
@@ -151,6 +152,8 @@ export const parseVietnameseDateFromText = (text = '', nowDate = new Date()) => 
       };
     }
   }
+
+  if (explicitDateMatch) return { type: 'INVALID_DATE' };
 
   // 2. Ngày kia / ngày mốt (+2 ngày)
   if (/\b(ngay\s+kia|ngay\s+mot|hom\s+kia|day\s+after\s+tomorrow)\b/i.test(noTone)) {
@@ -170,7 +173,7 @@ export const parseVietnameseDateFromText = (text = '', nowDate = new Date()) => 
   }
 
   // 3. Ngày mai / tối mai / sáng mai / chiều mai / trưa mai (+1 ngày)
-  if (/\b(ngay\s+mai|toi\s+mai|sang\s+mai|chieu\s+mai|trua\s+mai|dem\s+mai|hom\s+sau|tomorrow)\b/i.test(noTone)) {
+  if (/\b(ngay\s+mai|con\s+mai|toi\s+mai|sang\s+mai|chieu\s+mai|trua\s+mai|dem\s+mai|hom\s+sau|tomorrow)\b/i.test(noTone)) {
     const target = new Date(nowDate.getTime() + 24 * 60 * 60 * 1000);
     const parts = getVNDateParts(target);
     const bounds = getVNDayBounds(parts.year, parts.month, parts.day);

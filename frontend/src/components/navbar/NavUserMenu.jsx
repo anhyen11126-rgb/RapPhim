@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { revokeStoredSession } from '../../services/api';
 
 // Chuẩn hóa và phân cấp thứ hạng thành viên rõ ràng:
 // 1. Dưới 500 điểm: 🎫 THÀNH VIÊN (Mới đăng ký)
@@ -62,6 +63,7 @@ const NavUserMenu = ({ currentUser, setCurrentUser, onOpenAvatarModal }) => {
   }, []);
 
   const handleLogout = () => {
+    revokeStoredSession();
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     localStorage.removeItem('adminUser');
@@ -70,7 +72,7 @@ const NavUserMenu = ({ currentUser, setCurrentUser, onOpenAvatarModal }) => {
     sessionStorage.removeItem('adminUser');
     setCurrentUser(null);
     setIsDropdownOpen(false);
-    window.dispatchEvent(new Event('authChange'));
+    window.dispatchEvent(new CustomEvent('authChange', { detail: { invalidated: true } }));
     navigate('/');
   };
 

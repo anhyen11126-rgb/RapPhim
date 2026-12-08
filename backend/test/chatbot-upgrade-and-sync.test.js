@@ -370,7 +370,12 @@ test('Section 2, 3, 4 & 7: Bilingual NLU, slang/abbreviations, ordinals, mid-cha
     { _id: '673700000000000000000603', movieId: String(movie2._id), cinemaId: String(cinema._id), roomId: mockRooms[2], roomName: roomGold.name, formatFeature: 'Gold Class', startTime: createVNDate(2026, 12, 5, 21, 30, 0), price: 210000 }, // Saturday (this weekend)
     { _id: '673700000000000000000604', movieId: String(movie3._id), cinemaId: String(cinema._id), roomId: mockRooms[1], roomName: roomDolby.name, formatFeature: 'Dolby Atmos', startTime: createVNDate(2026, 12, 8, 18, 30, 0), price: 95000 }, // Next week Tuesday
   ];
-  const seatsMap = new Map([['673700000000000000000602', seatsM2]]);
+  const seatsMap = new Map(mockShowtimes.map((showtime) => [
+    showtime._id,
+    showtime._id === '673700000000000000000602'
+      ? seatsM2
+      : buildStandard88SeatTemplates().map((seat) => ({ ...seat, status: 'AVAILABLE' })),
+  ]));
   const opts = {
     nowDate: fixedNow,
     skipLog: true,

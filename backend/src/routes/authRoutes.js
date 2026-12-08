@@ -1,5 +1,5 @@
 import express from 'express';
-import { register, login, getMe, getAvatarImage, updateAvatar, resetPassword, sendEmailOtp, verifyEmailOtp } from '../controllers/authController.js';
+import { register, login, logout, getMe, getAvatarImage, updateAvatar, resetPassword, sendEmailOtp, verifyEmailOtp } from '../controllers/authController.js';
 import { completeSocialLogin, socialCallback, socialStatus, startSocialLogin } from '../controllers/socialAuthController.js';
 
 const router = express.Router();
@@ -35,6 +35,7 @@ const otpVerifyLimit = limitAuthRequests(20, 10 * 60 * 1000);
 
 router.post('/register', otpVerifyLimit, register);
 router.post('/login', loginLimit, login);
+router.post('/logout', logout);
 router.get('/me', getMe);
 router.get('/avatar/image/:account/:id/:version', getAvatarImage);
 router.put('/avatar', updateAvatar);

@@ -80,7 +80,7 @@ function issueSession(res, user, rememberMe) {
     id: user.id, name: user.name, email: user.email, phone: user.phone || '', role: user.role,
   };
   return res.json({
-    token: jwt.sign(identity, process.env.JWT_SECRET, { expiresIn: rememberMe === true ? '30d' : '8h' }),
+    token: jwt.sign(identity, process.env.JWT_SECRET, { jwtid: randomBytes(16).toString('hex'), expiresIn: rememberMe === true ? '30d' : '8h' }),
     user: { ...identity, tier: resolveUserTier(user), points: user.points ?? 0, avatar: user.avatar || '' },
   });
 }

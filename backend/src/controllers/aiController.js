@@ -1,19 +1,37 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import AiChatLog from '../models/AiChatLog.js';
 import AiFeedback from '../models/AiFeedback.js';
+import { redactAvenText } from '../services/ai/privacy.js';
 import { extractAuthenticatedUserFromHeader } from '../services/ai/bookingLookupService.js';
 import { ALLOWED_PAGE_TYPES, buildSmartSuggestions } from '../services/ai/pageContextService.js';
 import {
   generateChatResponse,
+  asksAboutOwnMembership,
   getCinemaCurrentContext,
   ensureAiConfig,
   sanitizeRawPageContext,
 } from '../services/aiService.js';
 
+// Each response has an immutable continuation, scoped to the credential that produced it.
+const continuations = new Map();
+const SESSION_TTL = 30 * 60_000;
+function rememberTurn(owner, history, message, result, identity) {
+  const now = Date.now();
+  for (const [id, entry] of continuations) {
+    if (entry.expires > now && continuations.size < 1024) break;
+    continuations.delete(id);
+  }
+  const id = randomUUID();
+  const privateLookup = ['MEMBERSHIP_LOOKUP','BOOKING_AUTH_LOOKUP','BOOKING_POLICY_CHECK','SECURITY_GUARD'].includes(result.source) || result.intent === 'PROMOTION_VOUCHER';
+  const nextHistory = privateLookup ? history : [...history, {sender:'user',text:redactAvenText(message, identity).slice(0,500)}, {sender:'bot',text:redactAvenText(result.reply, identity).slice(0,1000)}].slice(-8);
+  continuations.set(id, {owner, expires:now + SESSION_TTL, context:result.sessionContext, history:nextHistory});
+  return id;
+}
+
 export const chatWithAI = async (req, res) => {
   try {
-    const { message, history, userName, userEmail, sessionContext, pageContext } = req.body || {};
+    const { message, userName, userEmail, sessionContext, pageContext } = req.body || {};
 
     if (typeof message !== 'string' || message.trim() === '') {
       return res.status(400).json({
@@ -24,20 +42,30 @@ export const chatWithAI = async (req, res) => {
 
     const safePageContext = pageContext ? sanitizeRawPageContext(pageContext) : null;
 
+    const authHeader = req.headers.authorization || '';
+    const authUser = await extractAuthenticatedUserFromHeader(authHeader, {includeMembership:asksAboutOwnMembership(message)});
+    const guestKey = req.headers['x-aven-session'];
+    const credential = authUser ? authHeader : !authHeader && /^[a-f0-9]{48}$/.test(guestKey || '') ? guestKey : null;
+    const owner = credential ? createHash('sha256').update(credential).digest('hex') : null;
+    const candidate = continuations.get(sessionContext?.continuation);
+    const previous = owner && candidate?.owner === owner && candidate.expires > Date.now() ? candidate : null;
+    const history = previous?.history || [];
     const aiResult = await generateChatResponse(
       message,
-      Array.isArray(history) ? history : [],
+      history,
       {
         userName: userName || 'Khách vãng lai',
         userEmail: userEmail || '',
       },
       {
-        sessionContext: sessionContext && typeof sessionContext === 'object' ? sessionContext : null,
+        sessionContext: previous?.context || null,
         pageContext: safePageContext,
-        authHeader: req.headers.authorization || '',
+        authHeader,
+        authenticatedUser: authUser,
       }
     );
-    res.json(aiResult);
+    const continuation = owner ? rememberTurn(owner, history, message, aiResult, { userName, verifiedName: authUser?.name }) : null;
+    res.json({ ...aiResult, sessionContext: { ...aiResult.sessionContext, continuation } });
   } catch (error) {
     console.error('[AiController] Lỗi khi xử lý hội thoại AI:', error.name);
     res.status(500).json({
@@ -59,7 +87,8 @@ export const getAIContext = async (req, res) => {
 
 export const getPublicAiConfig = async (req, res) => {
   try {
-    const config = await ensureAiConfig();
+    const config = await ensureAiConfig({readOnly:true});
+    if (!config) return res.status(503).json({message:'Hiện chưa tải được cấu hình chatbot.'});
     const validQuickChips = Array.isArray(config.quickChips)
       ? config.quickChips
           .filter((c) => c && typeof c.label === 'string' && c.label.trim() && typeof c.query === 'string' && c.query.trim())
@@ -87,7 +116,7 @@ export const getPublicAiConfig = async (req, res) => {
 
 export const submitAiFeedback = async (req, res) => {
   try {
-    const clientIp = req.ip || req.socket?.remoteAddress || 'unknown';
+    const clientIp = req.ip || 'unknown';
     const { messageId, chatLogId, rating, page, clientKey } = req.body || {};
     const targetLogId = String(chatLogId || messageId || '').trim();
     const ratingUpper = String(rating || '').trim().toUpperCase();

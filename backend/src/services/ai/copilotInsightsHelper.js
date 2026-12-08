@@ -257,7 +257,7 @@ export const detectOutOfScopeAdminAction = (message = '', language = 'vi') => {
     };
   }
 
-  if (/\b(sua\s+gia|doi\s+gia|cap\s+nhat\s+gia|tang\s+gia|giam\s+gia\s+ve|change\s+price|update\s+pricing)\b/i.test(noTone)) {
+  if (/\b(sua\s+gia|doi\s+gia|cap\s+nhat\s+gia|tang\s+gia|giam\s+gia\s+(?:ve|tat ca|suat)|change\s+price|update\s+pricing)\b/i.test(noTone)) {
     return {
       category: 'PRICING_MUTATION',
       reply: isEn
@@ -412,7 +412,7 @@ export const buildNaturalAnalystReply = ({
     ? '\n\n*Lưu ý: Dữ liệu giai đoạn này chạm giới hạn quét tối đa nên em không đưa kết luận so sánh kỳ trước để tránh sai lệch.*'
     : '';
   const smallSampleNoteVi = lowTraffic?.isSmallSample
-    ? `\n\n*Lưu ý: Mẫu dữ liệu còn nhỏ (${totalShowtimes} suất chiếu) nên các nhận định trên chỉ mang tính tham khảo, Quản lý nên theo dõi thêm ạ.*`
+    ? `\n\n*Lưu ý: Mẫu dữ liệu còn nhỏ (${totalShowtimes} suất chiếu) nên kết quả chỉ mang tính tham khảo.*`
     : '';
   const topRoom = occupancy.byRoom?.[0] || null;
   const bottomRoom =
@@ -434,10 +434,7 @@ export const buildNaturalAnalystReply = ({
   if (intent === 'REVENUE_7D') {
     const verDelta = comparison && !comparison.truncated ? ` ${formatDeltaVi(comparison.verifiedRevenue, true)}` : '';
     const simDelta = comparison && !comparison.truncated ? ` ${formatDeltaVi(comparison.simulatedRevenue, true)}` : '';
-    const leadInsight =
-      insights.find((i) => i.id === 'ZERO_VERIFIED_REVENUE' || i.id === 'COMBO_DRIVER')?.evidence ||
-      `Tỷ trọng combo đạt **${formatVND(revenue.totalComboRevenue)}** (**${revenue.comboAttachRate || 0}%** đơn có kèm combo).`;
-    return `Dạ Quản lý, trong **${windowInfo.label}**, em ghi nhận doanh thu thực (VERIFIED) đạt **${formatVND(revenue.verifiedRevenue)}** (**${revenue.verifiedOrders || 0}** đơn)${verDelta} và doanh thu mô phỏng (SIMULATED) đạt **${formatVND(revenue.simulatedRevenue)}** (**${revenue.simulatedOrders || 0}** đơn)${simDelta}.\n• **Nhận định:** ${leadInsight}\n• **Gợi ý:** Quản lý nên theo dõi song song nguồn đơn xác minh và tiếp tục giữ các gói combo chủ lực${topCombo ? ` như **${topCombo.name}**` : ''} để kéo giá trị đơn hàng.${truncatedNoteVi}${smallSampleNoteVi}`;
+    return `Dạ Quản lý, em đã đối chiếu kỳ **${windowInfo.label}**.\n• Doanh thu đã xác minh (VERIFIED): **${formatVND(revenue.verifiedRevenue)}** từ **${revenue.verifiedOrders || 0}** đơn${verDelta}.\n• Doanh thu mô phỏng (SIMULATED): **${formatVND(revenue.simulatedRevenue)}** từ **${revenue.simulatedOrders || 0}** đơn${simDelta}.${truncatedNoteVi}${smallSampleNoteVi}`;
   }
 
   if (intent === 'OCCUPANCY_REPORT') {

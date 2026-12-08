@@ -17,6 +17,7 @@ import ShowtimeSeat from '../src/models/ShowtimeSeat.js';
 import User from '../src/models/User.js';
 import BookingPolicyConfig, { POLICY_ID } from '../src/models/BookingPolicyConfig.js';
 import PaymentIntent from '../src/models/PaymentIntent.js';
+import Promotion from '../src/models/Promotion.js';
 import PaymentRefund from '../src/models/PaymentRefund.js';
 import bookingRoutes from '../src/routes/bookingRoutes.js';
 import vnpayRoutes from '../src/routes/vnpayRoutes.js';
@@ -43,6 +44,7 @@ before(async () => {
   delete process.env.VNP_API_URL;
   mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
   await mongoose.connect(mongo.getUri('movietix_sandbox_db'));
+  assert.equal(mongoose.connection.name, 'movietix_sandbox_db');
   await Promise.all([PaymentIntent.init(), PaymentRefund.init(), Booking.init(), ShowtimeSeat.init()]);
   [user, rival] = await User.create([
     { name: 'Sandbox A', email: 'sandbox-a@example.invalid', phone: '0900000011', password: 'test-hash' },
@@ -76,11 +78,11 @@ async function createSlot(startTime = new Date(Date.now() + 2 * 86400000)) {
   })));
   return slot;
 }
-async function start(slot, account = user, key = randomUUID(), combos = []) {
+async function start(slot, account = user, key = randomUUID(), combos = [], voucherCode) {
   const response = await http(url + '/bookings/checkout', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: auth(account), 'Idempotency-Key': key },
     body: JSON.stringify({ showtimeId: slot.id, seatNumbers: ['A1'], customerName: account.name,
-      customerPhone: account.phone, paymentMethod: 'VNPAY', combos }),
+      customerPhone: account.phone, paymentMethod: 'VNPAY', combos, voucherCode }),
   });
   if (response.status !== 202) return { code: response.status };
   const { payment } = await response.json();
@@ -98,6 +100,45 @@ function callback(intent, transaction, overrides = {}) {
   return params;
 }
 const ipn = params => http(url + '/payments/vnpay/ipn?' + params).then(response => response.json());
+
+test('Sandbox voucher is consumed only once on issuance and exhausted rival enters refund queue', async () => {
+  const voucher = await Promotion.create({ type: 'VOUCHER', code: 'SBX16C', discountValue: '10K', expiryDate: '31/12/2099', usageLimit: 1 });
+  const a = await start(await createSlot(), user, randomUUID(), [], voucher.code);
+  const b = await start(await createSlot(), rival, randomUUID(), [], voucher.code);
+  assert.equal((await Promotion.findById(voucher.id)).usedCount, 0);
+  await ipn(callback(a, '1601'));
+  await ipn(callback(a, '1601'));
+  await ipn(callback(b, '1602'));
+  assert.equal((await PaymentIntent.findById(a.id)).status, 'ISSUED');
+  assert.equal((await PaymentIntent.findById(b.id)).status, 'REFUND_REQUIRED');
+  const status = await http(url + '/payments/vnpay/intents/' + b.reference, { headers: { Authorization: auth(rival) } });
+  assert.match((await status.json()).voucherFailureMessage, /hết lượt/);
+  assert.equal((await Promotion.findById(voucher.id)).usedCount, 1);
+  assert.equal(await Booking.countDocuments({ paymentIntentId: b.id }), 0);
+  assert.equal((await PaymentRefund.findOne({ intentId: b.id })).amount, b.amount);
+  await PaymentRefund.deleteMany({ intentId: b.id });
+});
+
+test('GĐ18 late verified payment after a limit edit issues no ticket and queues one refund', async t => {
+  const { editVoucherLimits } = await import('../src/services/voucherUsage.js');
+  const voucher = await Promotion.create({ type: 'VOUCHER', code: 'LATE18', discountValue: '10K', usageLimit: 1, expiryDate: '31/12/2099' });
+  const slot = await createSlot();
+  const key = randomUUID();
+  const intent = await start(slot, user, key, [], voucher.code);
+  assert.equal((await start(slot, user, key, [], voucher.code)).id, intent.id);
+  await mongoose.connection.transaction(session => editVoucherLimits(voucher.id, { usageLimit: 0 }, session));
+  t.mock.timers.setTime(+intent.expiresAt + 1000);
+  const retry = await start(slot, user, key, [], voucher.code);
+  assert.equal(retry.code, 409);
+  await Promise.all([ipn(callback(intent, '1801')), ipn(callback(intent, '1801'))]);
+  assert.equal((await PaymentIntent.findById(intent.id)).status, 'REFUND_REQUIRED');
+  const refunds = await PaymentRefund.find({ intentId: intent.id });
+  assert.equal(refunds.length, 1);
+  assert.equal(refunds[0].amount, intent.amount);
+  assert.equal(await Booking.countDocuments({ paymentIntentId: intent._id }), 0);
+  assert.equal((await Promotion.findById(voucher.id)).usedCount, 0);
+  await PaymentRefund.deleteMany({ intentId: intent.id });
+});
 
 test('Sandbox claims combo stock only after verification and refunds a paid order with no stock', async () => {
   const item = await Concession.create({ name: 'Sandbox stock fixture', price: 40000, stock: 1 });

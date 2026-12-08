@@ -68,7 +68,7 @@ const createGreetingMessage = () => ({
   id: `welcome-${Date.now()}`,
   role: 'bot',
   isWelcome: true,
-  text: 'Xin chào Quản lý! Mình là **Trợ lý AVEN**. Quản lý cần mình phân tích **doanh thu (VERIFIED / SIMULATED)**, **tỷ lệ lấp đầy phòng chiếu**, **khung giờ cháy vé / vắng khách** hay **hiệu quả combo** cứ nhắn mình nhé!',
+  text: 'Xin chào Quản lý! Mình là **AVEN AI**. Quản lý cần mình phân tích **doanh thu (VERIFIED / SIMULATED)**, **tỷ lệ lấp đầy phòng chiếu**, **khung giờ cháy vé / vắng khách** hay **hiệu quả combo** cứ nhắn mình nhé!',
   time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
 });
 
@@ -165,14 +165,14 @@ const AdminAiCopilotPanel = () => {
           ]);
         }
       } else {
-        setError(res.data?.message || 'Không thể tải dữ liệu AI Copilot.');
+        setError(res.data?.message || 'Không thể tải dữ liệu AVEN AI.');
       }
     } catch (err) {
       setError(
         err.code === 'ECONNABORTED'
           ? 'Yêu cầu tổng hợp số liệu quá thời gian chờ. Quản lý vui lòng thử lại ạ.'
           : err.response?.data?.message ||
-              'Không thể kết nối AI Copilot. Vui lòng kiểm tra quyền Admin hoặc thử lại.'
+              'Không thể kết nối AVEN AI. Vui lòng kiểm tra quyền Admin hoặc thử lại.'
       );
     } finally {
       setLoading(false);
@@ -253,13 +253,13 @@ const AdminAiCopilotPanel = () => {
           <div className="flex items-center gap-2.5 min-w-0">
             <img
               src="/aven-avatar.jpg"
-              alt="AVEN AI Copilot"
+              alt="AVEN AI"
               draggable={false}
               className="w-8 h-8 rounded-xl object-cover border border-cyan-400/50 shadow-sm shrink-0"
             />
             <div className="min-w-0">
-              <div className="text-sm font-extrabold text-white truncate">Trợ lý AVEN</div>
-              <div className="text-[11px] text-cyan-300 font-semibold">Admin Copilot • Chỉ đọc & đề xuất</div>
+              <div className="text-sm font-extrabold text-white truncate">AVEN AI</div>
+              <div className="text-[11px] text-cyan-300 font-semibold">Chỉ đọc & đề xuất</div>
             </div>
           </div>
 
@@ -365,7 +365,7 @@ const AdminAiCopilotPanel = () => {
                   <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-bounce [animation-delay:0.15s]" />
                   <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-bounce [animation-delay:0.3s]" />
                 </span>
-                <span>Trợ lý AVEN đang gõ...</span>
+                <span>AVEN AI đang gõ...</span>
               </div>
             </div>
           )}
@@ -385,7 +385,7 @@ const AdminAiCopilotPanel = () => {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Nhắn cho Trợ lý AVEN (VD: Đề xuất khung giờ cháy vé?)"
+              placeholder="Nhắn cho AVEN AI (VD: Đề xuất khung giờ cháy vé?)"
               className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-cyan-400"
             />
             <button

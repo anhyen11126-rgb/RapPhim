@@ -1,4 +1,4 @@
-import { businessDate } from '../services/bookingPolicy.js';
+import { resolveVoucher, voucherLimits, usageSummary, VoucherError } from '../services/voucherUsage.js';
 import Promotion from '../models/Promotion.js';
 
 export const resolvePromotionVisuals = (p = {}) => {
@@ -131,6 +131,7 @@ export const getPromotions = async (req, res) => {
         : null,
       vouchers: vouchers.map((v) => ({
         ...v,
+        ...usageSummary(v),
         ...resolvePromotionVisuals(v),
         id: v._id.toString(),
       })),
@@ -153,27 +154,7 @@ export const getPromotions = async (req, res) => {
 };
 
 // Kiểm tra và áp dụng mã voucher
-export const resolveVoucher = async (code, subtotal, now = new Date()) => {
-  if (typeof code !== 'string' || !code.trim() || !Number.isFinite(subtotal) || subtotal < 0) return null;
-  const voucher = await Promotion.findOne({
-    code: code.trim().toUpperCase(), type: 'VOUCHER', isActive: true,
-  }).lean();
-  if (!voucher) return null;
-
-  if (voucher.expiryDate?.trim()) {
-    const date = voucher.expiryDate.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-    if (!date || businessDate(now) > date[3] + '-' + date[2] + '-' + date[1]) return null;
-  }
-  const value = (voucher.discountValue || '').toUpperCase();
-  const percentage = value.match(/(\d+)\s*%/);
-  const thousands = value.match(/(\d+)\s*K\b/);
-  const currency = value.match(/\d{1,3}(?:[.,]\d{3})+/);
-  const amount = percentage ? Math.round(subtotal * Number(percentage[1]) / 100)
-    : thousands ? Number(thousands[1]) * 1000
-    : currency ? Number(currency[0].replace(/[.,]/g, '')) : 0;
-  if (amount <= 0) return null;
-  return { voucher, discountAmount: Math.min(subtotal, amount) };
-};
+export { resolveVoucher };
 
 export const applyVoucher = async (req, res) => {
   try {
@@ -183,7 +164,7 @@ export const applyVoucher = async (req, res) => {
       return res.status(400).json({ message: 'Vui lòng nhập mã voucher' });
     }
 
-    const applied = await resolveVoucher(code, totalAmount);
+    const applied = await resolveVoucher(code, totalAmount, new Date(), { userId: req.user?._id });
     if (!applied) {
       return res.status(404).json({ message: 'Mã voucher không hợp lệ hoặc đã hết hạn.' });
     }
@@ -197,10 +178,12 @@ export const applyVoucher = async (req, res) => {
         id: voucher._id.toString(),
         code: voucher.code,
         discountValue: voucher.discountValue,
+        ...usageSummary(voucher),
         description: voucher.description,
       },
     });
   } catch (error) {
+    if (error instanceof VoucherError) return res.status(error.status).json({ code: error.code, message: error.message });
     res.status(500).json({ message: 'Lỗi khi áp dụng voucher', error: error.message });
   }
 };
@@ -208,12 +191,14 @@ export const applyVoucher = async (req, res) => {
 // Tạo khuyến mãi mới (Admin)
 export const createPromotion = async (req, res) => {
   try {
+    voucherLimits(req.body);
     const newPromo = await Promotion.create(req.body);
     res.status(201).json({
       ...newPromo.toObject(),
       id: newPromo._id.toString(),
     });
   } catch (error) {
+    if (error instanceof VoucherError) return res.status(error.status).json({ code: error.code, message: error.message });
     res.status(500).json({ message: 'Lỗi tạo chương trình khuyến mãi', error: error.message });
   }
 };
