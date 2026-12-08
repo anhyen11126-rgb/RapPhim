@@ -43,12 +43,12 @@ const blank = () => ({ completed:0, advance:0, refunded:0, tickets:0, occupiedTi
 
 export function validateFilmBusinessModel(model) {
   const { version, cinemaId, films, roomMonths, reserves, assumptions, plannedSlots=[], capacityPlan=null,
-    operationStart=null, depreciationStart=null, preparationCosts=[] } = model || {};
+    operationStart=null, officialStart=null, depreciationStart=null, preparationCosts=[] } = model || {};
   if (typeof version !== 'string' || !version.trim() || version.length > 100 || !oid(cinemaId)
     || !Array.isArray(films) || !films.length
     || !Array.isArray(roomMonths) || !roomMonths.length
     || !Array.isArray(reserves) || !Array.isArray(plannedSlots)
-    || [operationStart,depreciationStart].some(value=>value!=null&&!validDate(value))
+    || [operationStart,officialStart,depreciationStart].some(value=>value!=null&&!validDate(value))
     || !Array.isArray(preparationCosts) || preparationCosts.some(item=>!validDate(item?.date)||!money(item.amount)
       ||typeof item.title!=='string'||!item.title.trim()||item.title.length>150)
     || (capacityPlan != null && (!Number.isSafeInteger(capacityPlan.seats) || capacityPlan.seats < 1 || capacityPlan.seats > 1e9
@@ -73,8 +73,7 @@ export function validateFilmBusinessModel(model) {
     roomKeys.add(id);
     months.add(item.month);
   }
-  if ([...months].some(m=>!roomMonths.some(r=>r.month===m))
-    || new Set(reserves.map(item=>item?.month)).size!==reserves.length
+  if (new Set(reserves.map(item=>item?.month)).size!==reserves.length
     || reserves.some(item=>!months.has(item?.month)||!money(item.amount))) fail();
   const planKeys=new Set();
   for (const slot of plannedSlots) {
@@ -84,7 +83,7 @@ export function validateFilmBusinessModel(model) {
       || !Number.isInteger(slot.minutes) || slot.minutes<1 || slot.minutes>1440) fail();
     planKeys.add(id);
   }
-  return { version, cinemaId, films, roomMonths, reserves, assumptions, plannedSlots, operationStart, depreciationStart,
+  return { version, cinemaId, films, roomMonths, reserves, assumptions, plannedSlots, operationStart, officialStart, depreciationStart,
     preparationCosts:preparationCosts.map(({date,amount,title})=>({date,amount,title:title.trim()})),
     capacityPlan: capacityPlan && { seats: capacityPlan.seats, operatingDays: capacityPlan.operatingDays } };
 }
@@ -221,7 +220,7 @@ function annualResult({annual,now,rows,model,expenses,plannedExpenses,knownMonth
     const profit=cost!=null&&status!=='FUTURE'?revenue-cost:null;
     return {revenue,cost,common,profit,margin:profit!=null&&revenue>0?profit/revenue:null};
   };
-  const monthly=annual.months.map(month=>{
+  const monthly=annual.months.filter(month=>!model.officialStart||nextMonth(month)>midnight(model.officialStart)).map(month=>{
     const films=byMonth.get(month)??[], actualItems=actual.get(month)??[], plannedItems=planned.get(month)??[];
     const actualFilms=Map.groupBy(actualItems,item=>String(item.movieId)), plannedFilms=Map.groupBy(plannedItems,item=>String(item.movieId));
     const prep=prepMonths.get(month)??[];
@@ -367,8 +366,10 @@ function annualResult({annual,now,rows,model,expenses,plannedExpenses,knownMonth
       return [source,points];
     })),
   }:null;
-  return {year:annual.year,asOf:day(now),operationStart:model.operationStart??null,depreciationStart:model.depreciationStart??null,
-    incompleteCostMonths:[...incompleteCosts],timelineThrough,period:annual.period?{start:day(new Date(from)),end:day(new Date(to-1))}:null,
+  return {year:annual.year,asOf:day(now),operationStart:model.operationStart??null,officialStart:model.officialStart??null,
+    depreciationStart:model.depreciationStart??null,
+    incompleteCostMonths:[...incompleteCosts],timelineThrough,
+    period:annual.period?{start:day(from<to?new Date(from):annual.period.start),end:day(new Date(to-1))}:null,
     rows:rows.sort((a,b)=>a.month.localeCompare(b.month)||a.title.localeCompare(b.title,'vi')),monthly,daily,live,hourly,yearLive,
     summary:{actual:summarize(item=>item.actual),model:Object.fromEntries(sources.map(source=>[source,summarize(item=>item.model[source])]))}};
 }
@@ -401,7 +402,8 @@ async function buildReport(model,filters,annual=null) {
   const modelMonths=[...new Set([...model.films,...model.roomMonths].map(item=>item.month))].sort();
   const months=annual?.months??modelMonths;
   const period=annual?.period??(!annual&&filters.wholeModel===false?parseDateFilter(filters):null);
-  const from=Math.max(monthsStart(months[0]),period?.start?+period.start:-Infinity);
+  const requestedFrom=Math.max(monthsStart(months[0]),period?.start?+period.start:-Infinity);
+  const from=Math.max(requestedFrom,model.officialStart?midnight(model.officialStart):-Infinity);
   const to=Math.min(nextMonth(months.at(-1)),period?.end?+period.end+1:Infinity);
   const accruedTo=annual?Math.min(to,midnight(day(now))+DAY_MS):to;
   const share=(month,end)=>Math.max(0,Math.min(end,nextMonth(month))-Math.max(from,monthsStart(month)))/(nextMonth(month)-monthsStart(month));
@@ -416,7 +418,8 @@ async function buildReport(model,filters,annual=null) {
   const [movies,rooms,schedule,expenses,plannedExpenses,licenseRows]=await Promise.all([
     Movie.find(annual?{}:{_id:{$in:[...filmsById.keys()]}}).select('title duration releaseMonths releaseDate releaseEndDate').lean(),
     Room.find({...(annual?{}:{_id:{$in:roomIds}}),cinemaId:model.cinemaId}).select('name roomType totalSeats').lean(),
-    Showtime.find({cinemaId:model.cinemaId,...(annual?{}:{roomId:{$in:roomIds}}),startTime:{$gte:new Date(monthsStart(months[0])),$lt:new Date(nextMonth(months.at(-1)))}})
+    Showtime.find({cinemaId:model.cinemaId,...(annual?{}:{roomId:{$in:roomIds}}),startTime:{
+      $gte:new Date(Math.max(monthsStart(months[0]),model.officialStart?midnight(model.officialStart):-Infinity)),$lt:new Date(nextMonth(months.at(-1)))}})
       .select('cinemaId movieId roomId startTime endTime cleaningMinutes cancelledAt lifecycleStatus isLocked').lean(),
     Expense.find({...expenseMatch,type:{$ne:'DEPRECIATION'},...(annual&&{date:{...expenseMatch.date,$lte:now}})})
       .select('movieId roomId amount date type').lean(),

@@ -22,7 +22,7 @@ export default function CinemaCash({cash,section,onRefresh,panel}) {
   const account=cash?.account,t=cash?.totals;
   const fund=section==='fund';
   const entries=cash?.entries?.filter(entry=>entry.kind.startsWith('RESERVE_'))??[];
-  const startConfig=()=>setForm({type:'config',start:account?.start??cinemaDate(),operating:account?.operating??'',
+  const startConfig=()=>setForm({type:'config',start:account?.start??cash?.officialStart??cinemaDate(),operating:account?.operating??'',
     reserve:account?.reserve??'',monthlyBudget:account?.monthlyBudget??'',version:account?.version??0});
   const startEntry=()=>setForm({type:'entry',requestId:crypto.randomUUID(),kind:fund?'RESERVE_IN':'PAYABLE',amount:'',note:'',reference:''});
   const set=(key,value)=>setForm(current=>({...current,[key]:value,confirmed:false}));

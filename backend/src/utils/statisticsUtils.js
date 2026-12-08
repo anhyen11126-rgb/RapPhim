@@ -106,10 +106,12 @@ export const parseDateFilter = (
 ) => {
   let now = new Date();
   let quarter;
+  let officialStart;
   if (timeRange && typeof timeRange === 'object') {
     const options = timeRange;
     ({ timeRange = 'this_month', customStart, customEnd, month, year, quarter } = options);
     now = options.now ?? now;
+    officialStart = options.officialStart;
   }
   const vn = getVietnamParts(now);
   const today = makeVietnamDate(vn.year, vn.month, vn.day);
@@ -182,19 +184,22 @@ export const parseDateFilter = (
 
   const end = new Date(+until - 1);
   const period = getVietnamParts(start);
+  const boundary=officialStart?parseCalendarDay(officialStart):null;
+  const previous=prevStart??new Date(2*+start-+until);
+  const scopedStart=boundary?new Date(Math.max(+start,+boundary)):start;
   return {
-    start,
+    start:scopedStart,
     end,
-    chartEnd: new Date(Math.max(+start, Math.min(+end, +followingDay - 1))),
+    chartEnd: boundary&&end<scopedStart?end:new Date(Math.max(+scopedStart, Math.min(+end, +followingDay - 1))),
     showtimeEnd: end,
-    prevStart: prevStart ?? new Date(2 * +start - +until),
+    prevStart: boundary?new Date(Math.max(+previous,+boundary)):previous,
     prevEnd: new Date(+start - 1),
     label,
     prevLabel,
     month: period.month,
     year: period.year,
-    hasValidPreviousPeriod: true,
-    isFirstOperatingMonth: false,
+    hasValidPreviousPeriod: !boundary||start>boundary,
+    isFirstOperatingMonth: !!boundary&&start<=boundary&&end>=boundary,
     momComparisonNote: null,
   };
 };

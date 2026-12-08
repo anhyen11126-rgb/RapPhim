@@ -2407,7 +2407,8 @@ class StatisticsService {
 
     // Báo cáo các tháng kinh doanh của năm (Asia/Ho_Chi_Minh)
     const reportYear = Number(targetYear) || getVietnamParts(start).year;
-    const yearStart = makeVietnamDate(reportYear, 1, 1, 0, 0, 0, 0);
+    const yearStart = new Date(Math.max(+makeVietnamDate(reportYear,1),filters.officialStart
+      ? +new Date(filters.officialStart+'T00:00:00+07:00') : -Infinity));
     const yearEnd = makeVietnamDate(reportYear, 12, 31, 23, 59, 59, 999);
 
     const [monthlyBookings, monthlyAllocation, monthlyShowtimes] = financeMode

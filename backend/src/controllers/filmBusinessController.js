@@ -58,7 +58,7 @@ async function systemFinanceReport(filters){
     progress:contribution==null||fixed<=0?null:Math.max(0,contribution/fixed),
     projectedRevenue:report.period.start===report.asOf?target.projectedRevenue:null,
   }:filters.timeRange==='by_month'?report.monthly.find(item=>item.hasData)?.recovery:null;
-  const cash=filters.includeCash==='true'?await readCash(report.period,source,report.asOf):undefined;
+  const cash=filters.includeCash==='true'?await readCash(report.period,source,report.asOf,report.officialStart):undefined;
   return {...report,source,monthToDate:monthToDate?.summary??null,recovery,cash};
 }
 export const readFilmBusinessYear = respond(req=>systemFinanceReport(req.query));
@@ -95,26 +95,28 @@ export async function exportFilmBusiness(req,res){
     summary.getCell('B15').numFmt='0.00%';
     summary.addRows([
       ['Ngày bắt đầu vận hành',report.operationStart??'Chưa xác nhận'],
+      ['Ngày bắt đầu báo cáo và sổ tiền chính thức',report.officialStart??'Chưa cấu hình'],
       ['Ngày bắt đầu khấu hao',report.depreciationStart??'Chưa cấu hình'],
       ['Chi phí chuẩn bị',values?.preparation],
     ]);
     const films=book.addWorksheet('Từng phim');
     films.addRow(['Kỳ','Movie ID','Phim','Vé gộp','Combo gộp','Đã chiếu thuần','Bán trước thuần',
       'Bản quyền lũy kế','Vận hành phân bổ lũy kế','Khấu hao tham chiếu (ngoài chi phí khai thác)','Chi phí lũy kế','Lợi nhuận khai thác trước khấu hao','Tỷ suất',
-      'Vé hòa vốn dự toán','Mục tiêu thu hồi chi phí cố định','Doanh thu hòa vốn','Chi phí biến đổi tại hòa vốn']);
+      'Vé hòa vốn dự toán','Mục tiêu thu hồi chi phí cố định','Doanh thu hòa vốn','Chi phí biến đổi tại hòa vốn','Bản quyền dự toán trong kỳ']);
     for(const row of report.rows){
       const revenue=row.revenue[report.source], result=simulated?row.operatingResult.SIMULATED:row.actual;
       films.addRow([row.month,row.movieId,row.title,revenue.completedMissingSplit?null:revenue.completedTicketRevenue,
         revenue.completedMissingSplit?null:revenue.completedComboRevenue,revenue.completed,revenue.advance,
         simulated?row.license:row.actual.license,simulated?row.operatingCost:null,simulated?row.depreciation:null,
         simulated?result.totalCost:result.cost,result.profit,result.margin,simulated?row.model?.breakEven:null,simulated?row.targetFixed:null,
-        simulated?row.recovery?.threshold:null,simulated?row.recovery?.estimatedVariable:null]);
+        simulated?row.recovery?.threshold:null,simulated?row.recovery?.estimatedVariable:null,simulated?row.targetLicense:null]);
     }
     films.getColumn(13).numFmt='0.00%';
     const months=book.addWorksheet('Theo tháng trong kỳ');
     months.addRow(['Tháng','Doanh thu lũy kế','Chi phí lũy kế','Lợi nhuận khai thác trước khấu hao','Chi phí chung chưa phân bổ',
       'Mục tiêu thu hồi chi phí cố định','Doanh thu hòa vốn','Chi phí biến đổi tại hòa vốn']);
     for(const month of report.monthly){
+      if(range&&(month.month<range.start.slice(0,7)||month.month>range.end.slice(0,7)))continue;
       const item=month.hasData&&month.status!=='FUTURE'?metrics(month):null;
       months.addRow([month.month,item?.revenue,item?.cost,item?.profit,item?.common,metrics(month)?.target,
         simulated?month.recovery?.threshold:null,simulated?month.recovery?.estimatedVariable:null]);
@@ -199,7 +201,8 @@ export const readMovieLicenses = respond(async req=>{
   const edits=new Map(fees.map(fee=>[fee.month,fee.amount]));
   const months=new Set([...(movie.releaseMonths??(movie.releaseDate?[businessDate(movie.releaseDate).slice(0,7)]:[])),
     ...slots.map(at=>businessDate(at).slice(0,7)),...model.keys(),...edits.keys()]);
-  return [...months].sort().map(month=>({month,amount:edits.get(month)??model.get(month)??null,source:edits.has(month)?'MOVIE':model.has(month)?'MODEL':null}));
+  return [...months].filter(month=>!latest?.model.officialStart||month>=latest.model.officialStart.slice(0,7)).sort()
+    .map(month=>({month,amount:edits.get(month)??model.get(month)??null,source:edits.has(month)?'MOVIE':model.has(month)?'MODEL':null}));
 });
 
 export const writeMovieLicense = respond(async req=>{

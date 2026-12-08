@@ -3,11 +3,12 @@ import PaymentRefund from '../models/PaymentRefund.js';
 import { businessDate } from './bookingPolicy.js';
 
 // Project each settled event from its source document. Re-reading never creates a journal entry.
-export async function ticketCashEvents(start,end,source,session){
+export async function ticketCashEvents(start,end,source,session,officialStart){
   if(start>end)return [];
   const cutoff=new Date(end+'T23:59:59.999+07:00');
   const orders=await Booking.find({paymentStatus:source,paymentMode:{$ne:'SANDBOX'},
-    status:{$in:['PAID','CANCELLED']},createdAt:{$lte:cutoff}})
+    status:{$in:['PAID','CANCELLED']},createdAt:{$lte:cutoff,
+      ...(officialStart&&{$gte:new Date(officialStart+'T00:00:00+07:00')})}})
     .select('createdAt updatedAt status totalAmount exchangeHistory refundAmount refundStatus').session(session??null).lean();
   const events=new Map();
   function add(reference,kind,amount,at,note){

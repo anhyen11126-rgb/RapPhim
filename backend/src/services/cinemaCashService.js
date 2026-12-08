@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { businessDate } from './bookingPolicy.js';
 import { ticketCashEvents } from './ticketCashService.js';
+import { getFilmBusinessRevision } from './filmBusinessConfigService.js';
 
 const accountSchema = new mongoose.Schema({
   _id: String, start: String, operating: Number, reserve: Number, monthlyBudget: Number,
@@ -26,7 +27,8 @@ const sorted = entries => entries.sort((a,b)=>a.date.localeCompare(b.date)||(a.s
 
 export async function configureCash(input,adminId,source=cashSource(),today=businessDate(new Date())) {
   const {start,operating,reserve,monthlyBudget,version,confirmed}=input;
-  if(confirmed!==true||!validDay(start)||start>today||![operating,reserve,monthlyBudget,version].every(money))
+  const officialStart=(await getFilmBusinessRevision())?.model?.officialStart;
+  if(confirmed!==true||!validDay(start)||start>today||officialStart&&start<officialStart||![operating,reserve,monthlyBudget,version].every(money))
     throw failure('Kiểm tra ngày mở sổ, số tiền và xác nhận trước khi lưu.');
   const current=await Account.findById(source).lean();
   if(!current&&version===0){
@@ -66,6 +68,8 @@ export async function postCash(input,adminId,source=cashSource(),today=businessD
     typeof requestId!=='string'||!/^[-\w]{16,80}$/.test(requestId)||!note||note.length>300||reference.length>80)
     throw failure('Kiểm tra số tiền, diễn giải và xác nhận giao dịch.');
   if(!await Account.exists({_id:source}))throw failure('Cần thiết lập số dư đầu kỳ trước khi ghi sổ.',409);
+  const officialStart=(await getFilmBusinessRevision())?.model?.officialStart;
+  if(officialStart&&today<officialStart)throw failure('Sổ tiền chính thức chưa mở.',409);
   await Entry.createIndexes();
   return mongoose.connection.transaction(async session=>{
     const prior=await Entry.findOne({source,requestId}).session(session).lean();
@@ -77,9 +81,10 @@ export async function postCash(input,adminId,source=cashSource(),today=businessD
     // Serialize changes for this source before checking balances and inserting the journal entry.
     const account=await Account.findOneAndUpdate({_id:source},{$inc:{sequence:1}},{returnDocument:'after',session}).lean();
     if(!account||today<account.start)throw failure('Cần thiết lập số dư đầu kỳ trước khi ghi sổ.',409);
-    const entries=await Entry.find({source}).session(session).sort({sequence:1}).lean();
+    const entries=await Entry.find({source,...(officialStart&&{date:{$gte:officialStart}})})
+      .session(session).sort({sequence:1}).lean();
     if(entries.at(-1)?.date>today)throw failure('Ngày ghi sổ sớm hơn giao dịch gần nhất.',409);
-    const ticketEntries=entries.some(legacyTicket)?[]:await ticketCashEvents(account.start,today,source,session);
+    const ticketEntries=entries.some(legacyTicket)?[]:await ticketCashEvents(account.start,today,source,session,officialStart);
     const state=balances(account,sorted([...entries,...ticketEntries]));
     if(kind==='PAYMENT'&&amount>(state.open.get(reference)??0))throw failure('Số chi vượt khoản còn phải trả.',409);
     if(kind==='RESERVE_IN'&&amount>state.operating)throw failure('Nguồn tiền vận hành không đủ để bổ sung quỹ.',409);
@@ -89,21 +94,21 @@ export async function postCash(input,adminId,source=cashSource(),today=businessD
   });
 }
 
-export async function readCash(period,source=cashSource(),today=businessDate(new Date())){
+export async function readCash(period,source=cashSource(),today=businessDate(new Date()),officialStart){
   const account=await Account.findById(source).lean();
-  if(!period||period.start>today)return {source,account,totals:null,entries:[],series:[],outstanding:[]};
+  if(!period||period.start>today||officialStart&&period.end<officialStart)return {source,account,officialStart,totals:null,entries:[],series:[],outstanding:[]};
   const end=period.end<today?period.end:today;
-  const ticketEntries=await ticketCashEvents(account&&account.start<period.start?account.start:period.start,end,source);
+  const ticketEntries=await ticketCashEvents(account&&account.start<period.start?account.start:period.start,end,source,null,officialStart);
   const selectedTickets=ticketEntries.filter(entry=>entry.date>=period.start);
   const ticketActivity={
     received:selectedTickets.reduce((sum,entry)=>sum+(entry.kind==='RECEIPT'?entry.amount:0),0),
     refunds:selectedTickets.reduce((sum,entry)=>sum+(entry.kind==='REFUND'?entry.amount:0),0),
   };
-  if(!account||end<account.start)return {source,account,totals:null,ticketActivity,entries:selectedTickets,series:[],outstanding:[]};
+  if(!account||end<account.start)return {source,account,officialStart,totals:null,ticketActivity,entries:selectedTickets,series:[],outstanding:[]};
   const scope={source,sequence:{$lte:account.sequence}};
   const [manual,legacy]=await Promise.all([
-    Entry.find({...scope,date:{$lte:end}}).lean(),
-    Entry.exists({...scope,kind:{$in:['RECEIPT','REFUND']}}),
+    Entry.find({...scope,date:{$lte:end,...(officialStart&&{$gte:officialStart})}}).lean(),
+    Entry.exists({...scope,...(officialStart&&{date:{$gte:officialStart}}),kind:{$in:['RECEIPT','REFUND']}}),
   ]);
   const legacyTicketEntries=Boolean(legacy);
   const entries=sorted([...manual,...(legacyTicketEntries?[]:ticketEntries.filter(entry=>entry.date>=account.start))]);
@@ -129,5 +134,5 @@ export async function readCash(period,source=cashSource(),today=businessDate(new
   }
   const outstanding=entries.filter(entry=>entry.kind==='PAYABLE'&&state.open.get(entry.requestId)>0)
     .map(entry=>({reference:entry.requestId,note:entry.note,amount:state.open.get(entry.requestId)}));
-  return {source,account,totals,ticketActivity,legacyTicketEntries,entries:inPeriod,series,outstanding};
+  return {source,account,officialStart,totals,ticketActivity,legacyTicketEntries,entries:inPeriod,series,outstanding};
 }

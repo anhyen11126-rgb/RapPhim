@@ -89,7 +89,8 @@ export default function FilmBusinessReport({filters,report,onRefresh}) {
             ['Doanh thu combo gộp',currency(revenue.completedMissingSplit?null:revenue.completedComboRevenue)],
             ['Doanh thu thuần',currency(revenue.completed)],
             ...(simulated?[
-              ['Bản quyền lũy kế',currency(row.license)],['Vận hành phân bổ lũy kế',currency(row.operatingCost)],
+              ['Bản quyền lũy kế',currency(row.license)],['Bản quyền dự toán trong kỳ',currency(row.targetLicense)],
+              ['Vận hành phân bổ lũy kế',currency(row.operatingCost)],
               ['Khấu hao tham chiếu (ngoài chi phí khai thác)',currency(row.depreciation)],['Doanh thu hòa vốn cuối kỳ',currency(row.recovery?.threshold)],
             ]:[['Bản quyền đã ghi nhận',currency(row.actual.license)]]),
             ['Chi phí biến đổi tại hòa vốn',currency(simulated?row.recovery?.estimatedVariable:null)],
@@ -118,6 +119,9 @@ export default function FilmBusinessReport({filters,report,onRefresh}) {
     {(error||configError)&&<p role="alert" className="text-[#F87171]">{error||configError}</p>}
     {loading&&<p role="status">Đang tính báo cáo…</p>}
     {data&&<>
+      {data.officialStart&&data.period?.end<data.officialStart&&<p role="status" className="text-sm text-[#FBBF24]">
+        Kỳ kiểm thử trước khai trương. Báo cáo chính thức bắt đầu từ {data.officialStart.split('-').reverse().join('/')}.
+      </p>}
       {simulated&&!data.operationStart&&<p role="status" className="text-sm text-[#FBBF24]">
         Admin cần xác nhận ngày bắt đầu vận hành trong Quản lý chi phí để báo cáo tính đủ chi phí và lợi nhuận.
       </p>}
