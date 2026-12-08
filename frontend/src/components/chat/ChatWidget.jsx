@@ -1958,7 +1958,7 @@ const ChatWidget = () => {
                                     : 'bg-[#11152F] border border-[#AA9BFF]/20 text-[#F8F7FF] rounded-2xl rounded-tl-xs'
                                 }`}
                               >
-                                {historical && msg.id !== 'welcome-1' && (
+                                {historical && (hasCards || msg.richCard) && msg.id !== 'welcome-1' && (
                                   <small className="block mb-1">Thông tin tại thời điểm trả lời • {msg.time}</small>
                                 )}
                                 {!historical && hasCards && (

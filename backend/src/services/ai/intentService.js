@@ -226,6 +226,7 @@ export const detectMessageLanguage = (message = '', fallbackLang = 'vi') => {
   }
 
   const lower = raw.toLowerCase();
+  if (/^(?:anyone (?:there|here)|are you there)[\s?!.]*$/i.test(lower)) return 'en';
   const hasStrongVietnamese =
     /\b(phim|suat|chieu|ghe|bap|nuoc|rap|hom\s+nay|toi\s+nay|ngay\s+mai|tuan\s+sau|tuan\s+toi|cuoi\s+tuan|som\s+nhat|muon\s+nhat|bao\s+nhieu|khong|duoc|cua\s+toi|xin\s+chao|cam\s+on|tam\s+biet|uu\s+dai|khuyen\s+mai|sinh\s+vien|hnay|tnay|ngmai|khum|nha|nhe|dat\s+ve|kiem\s+tra|cho\s+toi|cho\s+minh|nhan\s+vien|dien\s+thoai|mo\s+cua|dong\s+cua|nam\s+o\s+dau|o\s+dau|khac\s+nhau|co\s+gi|doi\s+lich|lich\s+xem|noi\s+dung|tom\s+tat|noi\s+ve|ket\s+phim|cuoi\s+phim|thoi\s+luong|kieu\s+gi|the\s+nao|con\s+ghe|con\s+cho|cho\s+nao\s+dep|dc\s+ko|dc\s+k|ko|bn|gia\s+ve|may\s+gio|thu\s+(?:nhat|hai|ba|tu|bon|nam|sau|bay)|chu\s+nhat)\b/i.test(
       lower
@@ -335,6 +336,7 @@ const NON_MOVIE_MAI_PHRASES_NO_TONE = [
   /\bmai\s+chieu\s+phim\b/gi,
   /\bmai\s+chieu\s+gi\b/gi,
 ];
+const SHORT_TIME_WORD = /^(mai|may|now|soon|mon|tue|wed|thu|fri|sat|sun)$/;
 
 /**
  * Tính khoảng cách Levenshtein (tối ưu cho chuỗi ngắn) để chịu lỗi chính tả nhẹ khi tìm tên phim
@@ -404,16 +406,17 @@ export const matchMovieFromText = (text = '', availableMovies = []) => {
       titleNoTone.split(/\s+/).length === 1 && titleNoTone.length <= 4;
 
     if (isShortAmbiguousTitle) {
+      const title = escapeRegex(titleNoTone);
       const explicitMovieMention = new RegExp(
-        `(?:\\bphim\\s+|["'“])${escapeRegex(titleNoTone)}\\b`,
-        'i'
-      ).test(rawNoTone);
-
-      const wordBoundaryInScrubbed = new RegExp(`\\b${escapeRegex(titleNoTone)}\\b`, 'i').test(
-        scrubbedNoTone
-      );
-
-      if (explicitMovieMention || wordBoundaryInScrubbed) {
+        '(?:\\b(?:phim|movie|film)\\s+' + title + '\\b|["\\\u0027\u201c]' + title + '["\\\u0027\u201d])', 'i'
+      ).test(scrubbedNoTone);
+      const standaloneOrSubject = new RegExp('^(?:(?:con|what about)\\s+)?' + title +
+        '(?:[!?., ]*$|\\s+(?:khi nao|chieu luc|chieu o dau|dai bao lau|co may suat|showtimes?)\\b)', 'i')
+        .test(scrubbedNoTone.trim());
+      const temporalWord = SHORT_TIME_WORD.test(titleNoTone);
+      const ordinaryMention = !temporalWord && new RegExp('\\b' + title + '\\b', 'i').test(scrubbedNoTone);
+      if (explicitMovieMention || ordinaryMention || (standaloneOrSubject &&
+          (!temporalWord || String(text).includes(fullTitle)))) {
         return movie;
       }
       continue;
@@ -1029,9 +1032,15 @@ export const extractEntities = (
 
   // 2. Ngày chiếu & Khung giờ chiếu (hỗ trợ cả tiếng Việt chuẩn lẫn viết tắt GenZ như hnay, tnay, ngmai)
   const dateMessage = /hôm qua.*hôm nay/.test(lower) ? lower.slice(lower.lastIndexOf('hôm nay')) : message;
+  const movieToken = removeVietnameseTones(matchedMovie?.title || '');
+  const titleDateFilter = SHORT_TIME_WORD.test(movieToken)
+    ? noTone.replace(new RegExp('(?:\\b(?:phim|movie|film)\\s+|["\u201c]|^(?:(?:con|what about)\\s+)?)' +
+        escapeRegex(movieToken) + '\\b', 'i'), ' ')
+    : null;
   const dateFilter =
-    parseVietnameseDateFromText(dateMessage, nowDate) || parseVietnameseDateFromText(noTone, nowDate);
-  const timeFilter = parseTimeFilterFromText(message) || parseTimeFilterFromText(noTone);
+    parseVietnameseDateFromText(titleDateFilter ?? dateMessage, nowDate) ||
+    parseVietnameseDateFromText(titleDateFilter ?? noTone, nowDate);
+  const timeFilter = parseTimeFilterFromText(titleDateFilter ?? message) || parseTimeFilterFromText(titleDateFilter ?? noTone);
 
   // 3. Định dạng chiếu (3D, IMAX, Gold Class, 2D)
   let format = null;
@@ -1354,7 +1363,7 @@ export const extractEntities = (
   let roomSubQuery = null;
   const asksShowtimeExplicitly = /\b(suat\s+chieu|lich\s+chieu|chieu\s+luc|chieu\s+may\s+gio|showtimes?|what\s+movies?\s+are\s+showing|movies?\s+showing)\b/i.test(noTone);
   if (!asksShowtimeExplicitly) {
-    const asksRoomTypesToo = /\b(nhung\s+loai\s+phong|cac\s+loai\s+phong|loai\s+phong(\s+chieu)?\s+nao|types?\s+of\s+(screening\s+)?rooms?)\b/i.test(noTone);
+    const asksRoomTypesToo = /\b((?:nhung|cac|may|bao nhieu)\s+loai\s+phong|loai\s+phong(\s+chieu)?\s+nao|types?\s+of\s+(screening\s+)?(?:rooms?|halls?|auditoriums?))\b/i.test(noTone);
     const asksTotalCount = /\b(bao\s+nhieu\s+phong|may\s+phong(\s+chieu)?|tong\s+(cong\s+|so\s+)?(bao\s+nhieu\s+|may\s+)?phong|how\s+many\s+(screening\s+)?(rooms?|screens?|halls?|auditoriums?))\b/i.test(noTone);
 
     if (
@@ -1666,6 +1675,9 @@ export const extractEntities = (
     seatLines: [...quantityText.matchAll(/\b(\d+)\s*(?:(?:ghe|ve|seats?|tickets?)\s+)?(vip(?: prime)?|thuong|regular|standard)\b/g)]
       .map(match => ({ quantity: Number(match[1]), tier: match[2].startsWith('vip') ? 'VIP' : 'STANDARD' })),
     comboQuantity,
+    roomType: /\b(imax|laser)\b/i.test(noTone) ? 'IMAX' :
+      /\bdolby(?:\s+atmos)?\b/i.test(noTone) ? 'DOLBY' :
+      /\bgold(?:\s+class)?\b/i.test(noTone) ? 'GOLD' : null,
     perPerson: /\b(moi nguoi|mot nguoi mot|per person|each)\b|\/\s*(nguoi|person)/.test(noTone),
     unclearScope: /\b(?:tong|ca nhom|total)\b.*\b(?:hay|or)\b.*\b(?:moi nguoi|per person)\b|\b(?:moi nguoi|per person)\b.*\b(?:hay|or)\b.*\b(?:tong|ca nhom|total)\b/.test(noTone),
     hasBudgetSignal: !isPurePriceInquiry && (hasExplicitBudgetKeyword || hasBudgetAmountWithContext),
@@ -1739,7 +1751,7 @@ export const assistantTopic = (message) => {
   if (/^(?:ban|aven) la .*?(?:nhan vien|nguoi that|nguoi hay|bot)|^ban (?:co phai )?la ai (?:khong|hay)/.test(q)) return 'role';
   if (/^(?:ban la ai|who are you)$/.test(q)) return 'identity';
   if (/^(?:ban (?:ten (?:la )?gi)|ten (?:cua )?ban la gi|who are you|what is your name)$/.test(q)) return 'name';
-  if (/^(?:ban (?:co the )?(?:giup|ho tro|lam) (?:duoc )?gi|what can you do)/.test(q)) return 'help';
+  if (/^(?:ban (?:co the )?(?:giup|ho tro|lam) (?:duoc )?gi|what can you (?:do|help))/.test(q)) return 'help';
   return null;
 };
 
@@ -1826,6 +1838,7 @@ export const classifyIntent = (message = '', entities = {}) => {
     /^(hi+|hello+|helo+|hlo+|hey+|yo+|alo+|2|xin\s+chao|chao(\s+(ban|bot|shop|rap|ad|admin|em|anh|chi|moi\s+nguoi|b|e|a|c|nha|ne))?|good\s+(morning|afternoon|evening)|oi|e|ey|ban\s+oi|bot\s+oi|ad\s+oi|shop\s+oi|co\s+ai\s+o\s+do\s+khong)[!.,?\s]*$/i.test(
       noTone
     );
+  const isPresenceCheck = /^(?:(?:alo+|hi|hey|chao(?: ban)?)[\s,!.]+)?(?:co ai(?: o (?:do|day))? khong|anyone (?:there|here)|are you there)[\s?!.,]*$/i.test(noTone);
   const isThanksOrBye =
     /^(cam\s+on(\s+(ban|bot|ad|admin|shop|nhieu|nha|ne|nhieu\s+nha|nhieu\s+ne)){0,3}|thank(s|\s+you)?(\s+(ad|ban|nha|ne)){0,2}|ok(e|i|ie|ela)?(\s+(cam\s+on|nha|ne|ad|ban)){0,3}|tam\s+biet(\s+(ban|ad|nha|ne)){0,2}|bye+(\s+(nha|ne))?|good\s*bye|hen\s+gap\s+lai)[!.,?\s]*$/i.test(
       noTone
@@ -1835,7 +1848,7 @@ export const classifyIntent = (message = '', entities = {}) => {
       noTone
     );
 
-  if (isGreetingOnly || isThanksOrBye || isIdentityQuestion) {
+  if (isGreetingOnly || isPresenceCheck || isThanksOrBye || isIdentityQuestion) {
     return INTENTS.GENERAL_CHAT;
   }
 

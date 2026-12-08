@@ -569,7 +569,7 @@ export const buildVerifiedDatabaseResponse = ({
       help: isEn ? 'I can help you choose a movie, find a showtime, check seats or look up your booking.' : 'Mình có thể giúp bạn chọn phim, tìm suất chiếu, xem ghế còn trống hoặc tra lại vé đã đặt. Bạn đang cần phần nào nhỉ?',
     };
     return {
-      reply: answers[assistantTopic(userMessage)] || (isEn ? 'Hi! How can I help you today?' : 'Chào bạn! Mình có thể giúp gì cho bạn hôm nay?'),
+      reply: answers[assistantTopic(userMessage)] || (isEn ? 'Hi! How can I help you today?' : 'Chào bạn! Mình là AVEN. Mình có thể giúp gì cho bạn?'),
       movieCard: null,
       movieCards: [],
       quickReplies: [],
@@ -1905,8 +1905,14 @@ export const buildVerifiedDatabaseResponse = ({
 
     // Tối đa 3–5 bộ phim phù hợp nhất, kèm đầy đủ Tên, Thể loại, Tóm tắt, Thời lượng & Lý do đề xuất
     const displayGroups = matchedWithSlots.slice(0, 5);
+    const compactList = entities.isGeneralScopeQuery && !entities.genres?.length && !entities.audienceGroup;
     const movieLines = displayGroups.map(({ movie: m, slots }, idx) => {
       const openSlots = slots.filter((s) => s.availableSeats > 0);
+      if (compactList) {
+        const next = openSlots[0];
+        return (idx + 1) + '. **' + m.title + '**' +
+          (next ? ' · ' + next.time + ' (' + getRoomDisplayGroup(next, isEn) + ')' : '');
+      }
       const synopsis = trimDescription(m.description, 170, isEn);
       if (/^(?:chào|xin chào|hi\b|hello\b)/i.test(lower) || entities.audienceGroup === 'COUPLE') {
         return m.title + ' · ' + m.genre + ' · ' + m.duration + (isEn ? ' min' : ' phút') + (openSlots[0] ? ' · ' + openSlots[0].time : '');
@@ -1956,7 +1962,9 @@ export const buildVerifiedDatabaseResponse = ({
           : ` *(Dựa trên lịch sử đặt vé của bạn: ${tasteProfile.summaryLabel})*`
         : '';
 
-    const headerTitle = isEn
+    const headerTitle = compactList
+      ? (isEn ? 'Here are a few movies you can watch:' : 'Mình gợi ý mấy phim đang chiếu này:') + '\n\n'
+      : isEn
       ? `🌟 **Recommended Movies Currently Showing at ${cinemaName}**${tasteNote}:\n\n`
       : `🌟 **Tư vấn các bộ phim đang chiếu phù hợp tại ${cinemaName}**${tasteNote}:\n\n`;
 
@@ -3264,8 +3272,8 @@ export const buildVerifiedDatabaseResponse = ({
     if (subQueries.includes('ADDRESS')) {
       sections.push(
         isEn
-          ? `📍 **Cinema Location & Contact:**\n• **Cinema:** **${cinemaName}**\n• **Address:** ${primaryCinema.address}\n• **Contact:** Hotline **${cinemaHotline}** | Email: **support@davenor.vn** (Open: **${cinemaHours}**)`
-          : `📍 **Thông tin rạp chiếu phim:**\n• **Tên rạp:** **${cinemaName}**\n• **Địa chỉ:** ${primaryCinema.address}\n• **Liên hệ:** Hotline **${cinemaHotline}** | Email: **support@davenor.vn** (Giờ mở cửa: **${cinemaHours}**)`
+          ? `📍 **Cinema Location & Contact:**\n• **Cinema:** **${cinemaName}**\n• **Address:** ${primaryCinema.address}\n• **Contact:** Hotline **${cinemaHotline}** | [Support Center](/support) (Open: **${cinemaHours}**)`
+          : `📍 **Thông tin rạp chiếu phim:**\n• **Tên rạp:** **${cinemaName}**\n• **Địa chỉ:** ${primaryCinema.address}\n• **Liên hệ:** Hotline **${cinemaHotline}** | [Trung tâm hỗ trợ](/support) (Giờ mở cửa: **${cinemaHours}**)`
       );
     }
 
@@ -3393,10 +3401,13 @@ export const buildVerifiedDatabaseResponse = ({
 
     // 9.5: Gặp / Chat với nhân viên hỗ trợ (khách chủ động yêu cầu -> luôn hiển thị nút CSKH + link /support)
     if (entities.policySubType === 'LIVE_AGENT') {
+      const hotline = cinemas.find(cinema => cinema.name === primaryCinema.name)?.hotline;
+      const options = isEn
+        ? [buildCskhButton('en'), '[Support Center](/support)', hotline && 'Hotline: ' + hotline]
+        : [buildCskhButton('vi'), '[Trung tâm Hỗ trợ](/support)', hotline && 'Hotline: ' + hotline];
       return {
-        reply: isEn
-          ? `Sure! Please click below to chat directly with **${cinemaName}** customer support staff or open [Support Center ➔](/support) *(Hotline: **${cinemaHotline}** • Email: **support@davenor.vn**)*:\n\n${buildCskhButton('en')}`
-          : `Dạ vâng! Bạn bấm nút bên dưới để trò chuyện trực tiếp với **nhân viên chăm sóc khách hàng ${cinemaName}** hoặc mở [Trung tâm Hỗ trợ ➔](/support) *(Hotline: **${cinemaHotline}** • Email: **support@davenor.vn**)*:\n\n${buildCskhButton('vi')}`,
+        reply: (isEn ? 'You can chat with our cinema staff here:' : 'Bạn có thể nhắn nhân viên rạp tại đây:') +
+          '\n\n' + options.filter(Boolean).join(' · '),
         movieCard: null,
         movieCards: [],
         quickReplies: [],
@@ -3442,8 +3453,8 @@ export const buildVerifiedDatabaseResponse = ({
 
     return {
       reply: isEn
-        ? `🎧 **${cinemaName} Customer Support:**\n• 📞 **Hotline:** **${cinemaHotline}** (${cinemaHours})\n• ✉️ **Email:** **support@davenor.vn**\n• 👉 [Open Support Center ➔](/support)`
-        : `🎧 **Chăm sóc Khách hàng ${cinemaName}:**\n• 📞 **Hotline:** **${cinemaHotline}** (${cinemaHours})\n• ✉️ **Email:** **support@davenor.vn**\n• 👉 [Mở Trung tâm Hỗ trợ & Gửi phiếu ➔](/support)`,
+        ? `🎧 **${cinemaName} Customer Support:**\n• 📞 **Hotline:** **${cinemaHotline}** (${cinemaHours})\n• 👉 [Open Support Center ➔](/support)`
+        : `🎧 **Chăm sóc Khách hàng ${cinemaName}:**\n• 📞 **Hotline:** **${cinemaHotline}** (${cinemaHours})\n• 👉 [Mở Trung tâm Hỗ trợ & Gửi phiếu ➔](/support)`,
       movieCard: null,
       movieCards: [],
       quickReplies: [],

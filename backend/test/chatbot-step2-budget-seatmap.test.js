@@ -72,13 +72,72 @@ test('Incomplete prices and unsupported tiers do not produce a quote', async () 
   assert.doesNotMatch(r.reply, /913\.579/);
 });
 
+test('Short catalogue titles stay distinct from day words in follow-up questions', () => {
+  const films = [{ _id: MOVIE_COMEDY_ID, title: 'Mai' }, { _id: MOVIE_ACTION_ID, title: 'Up' }];
+  for (const message of ['Phim Mai khi nào chiếu?', 'Mai chiếu lúc mấy giờ?', 'Còn Mai?', 'Phim "Mai"']) {
+    const parsed = extractEntities(message, films, [], NOW);
+    assert.equal(parsed.matchedMovie?.title, 'Mai');
+    assert.equal(parsed.dateFilter, null);
+  }
+  for (const message of ['Ngày mai có phim gì?', 'Còn mai?', 'Tối mai thì sao?']) {
+    const parsed = extractEntities(message, films, [], NOW);
+    assert.equal(parsed.matchedMovie, null);
+    assert.equal(parsed.dateFilter?.dateKey, '2026-12-06');
+  }
+  assert.equal(extractEntities('Phim Mai chiếu tối mai không?', films, [], NOW).dateFilter?.dateKey, '2026-12-06');
+  assert.equal(extractEntities('Movie "Up" showtimes?', films, [], NOW).matchedMovie?.title, 'Up');
+});
+
+test('A later showtime and a room change preserve the verified party, budget, film and combo', async () => {
+  const context = createMockContext();
+  const movie = context.movies.find(item => item._id === MOVIE_ACTION_ID);
+  const original = movie.showtimes[0];
+  const add = (id, time, roomType, availableSeats) => {
+    const showtimeId = '65f000000000000000000' + id;
+    movie.showtimes.push({
+      ...original, showtimeId, time, roomType, roomName: roomType,
+      startTime: '2026-12-05T' + time + ':00+07:00',
+      dayMinutes: Number(time.split(':')[0]) * 60 + Number(time.split(':')[1]),
+      format: roomType === 'IMAX Laser' ? 'IMAX' : '2D',
+      availableSeats, bookingLink: '/booking/seat/' + showtimeId,
+    });
+  };
+  add('211', '19:45', 'IMAX Laser', 1);
+  add('212', '20:15', 'Dolby Atmos', 10);
+  add('213', '21:15', 'IMAX Laser', 10);
+  const options = { nowDate: NOW, mockContext: context, skipLog: true };
+  const first = await generateChatResponse('2 người xem Dune ngân sách 300k kèm bắp nước', [], {}, options);
+  assert.equal(first.richCard?.showtime.time, '19:30');
+  const later = await generateChatResponse('Any later showtime?', [], {}, {...options,sessionContext:first.sessionContext});
+  const imax = await generateChatResponse('Can we switch to IMAX?', [], {}, {...options,sessionContext:later.sessionContext});
+  assert.equal(later.richCard?.showtime.time,'20:15');
+  assert.equal(imax.richCard?.showtime.time,'21:15');
+  for (const result of [later, imax]) {
+    assert.equal(result.richCard.headcount, 2);
+    assert.equal(result.richCard.budget, 300000);
+    assert.equal(result.richCard.combo._id, first.richCard.combo._id);
+    assert.equal(result.richCard.movie.movieId, first.richCard.movie.movieId);
+    assert.equal(result.richCard.showtime.dateKey, first.richCard.showtime.dateKey);
+    assert.ok(result.richCard.totalCost <= result.richCard.budget);
+  }
+  const limit = await generateChatResponse('Ngân sách 100k nhé', [], {}, {...options,sessionContext:imax.sessionContext});
+  assert.equal(limit.sessionContext.budgetPlan.budget,100000);
+  assert.equal(limit.sessionContext.budgetPlan.headcount,2);
+  assert.equal(limit.sessionContext.budgetPlan.comboQuantity,1);
+  assert.equal(limit.sessionContext.budgetPlan.roomType,'IMAX');
+  assert.equal(limit.richCard,null);
+});
+
 test('Budget boundaries, requested combo quantity and missing inputs', async () => {
   const ask = (query, ctx = createMockContext()) => generateChatResponse(query, [], {}, { nowDate: NOW, mockContext: ctx, skipLog: true });
   const exact = await ask('2 người ngân sách 180k tối nay');
   assert.equal(exact.richCard.totalCost, 180000);
   assert.equal(exact.richCard.remainingBudget, 0);
   assert.equal(exact.richCard.withinBudget, true);
-  assert.equal((await ask('2 người ngân sách 179k tối nay')).richCard.withinBudget, false);
+  const overLimit = await ask('2 người ngân sách 179k tối nay');
+  assert.equal(overLimit.richCard, null);
+  assert.equal(overLimit.movieCard, null);
+  assert.match(overLimit.reply, /đổi giờ.*170\.000đ/);
   const withCombo = await ask('2 người 400k tối nay kèm 2 combo');
   assert.equal(withCombo.richCard.combo.quantity, 2);
   assert.equal(withCombo.richCard.totalCost, withCombo.richCard.seats.total + withCombo.richCard.combo.price * 2);
@@ -348,7 +407,7 @@ test('4. Honest handling for over-budget, missing budget, relaxed filters, and n
   assert.equal(askBudget.richCard, null);
   assert.match(askBudget.reply.toLowerCase(), /ngân sách/);
 
-  // 4b. Over-budget (100k for 2 people) -> honest lowest option, withinBudget: false, negative remainingBudget
+  // 4b. Over-budget (100k for 2 people) shows the price gap without offering a booking.
   const overBudget = await generateChatResponse(
     '2 người ngân sách 100k tối nay',
     [],
@@ -356,9 +415,9 @@ test('4. Honest handling for over-budget, missing budget, relaxed filters, and n
     { mockContext: ctx, nowDate: NOW, skipLog: true }
   );
   assert.equal(overBudget.intent, INTENTS.BUDGET_PLANNER);
-  assert.ok(overBudget.richCard);
-  assert.equal(overBudget.richCard.withinBudget, false);
-  assert.ok(overBudget.richCard.remainingBudget < 0);
+  assert.equal(overBudget.richCard, null);
+  assert.equal(overBudget.movieCard, null);
+  assert.match(overBudget.reply, /100\.000đ/);
 
   // 4c. Relaxed genre (asks for Horror which is not showing) -> explicitly reports relaxedNotes
   const relaxed = await generateChatResponse(

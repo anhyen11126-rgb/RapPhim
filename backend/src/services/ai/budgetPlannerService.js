@@ -255,7 +255,11 @@ export const buildBudgetPlan = ({
     if (named.length > 1 || /caramel/.test(query)) {
       return { reply: isEn ? 'Please confirm each combo, quantity and flavor at checkout.' : 'Bạn xác nhận từng loại combo, số lượng và giá theo vị tại checkout nhé.', richCard: null };
     }
-    if (named.length === 1) concessions = named;
+    if (named.length === 1) {
+      concessions = named;
+    } else if (plan.comboId) {
+      concessions = concessions.filter(combo => String(combo._id) === plan.comboId);
+    }
   }
 
   // Tập phim có suất chiếu hợp lệ đang mở bán
@@ -280,6 +284,10 @@ export const buildBudgetPlan = ({
     for (const movie of targetMovies) {
       const slots = filterShowtimesByEntities(movie.showtimes || [], filterObj).filter(
         (s) => (!plan.selectedShowtimeId || s.showtimeId === plan.selectedShowtimeId) &&
+          s.showtimeId !== plan.excludeShowtimeId &&
+          (!plan.laterThan || Date.parse(s.startTime) > Date.parse(plan.laterThan)) &&
+          (!plan.afterTime || s.time > plan.afterTime) &&
+          (!plan.roomType || (s.roomType || s.roomTypeLabel || '').toUpperCase().includes(plan.roomType)) &&
           !s.isRoomUnavailable && s.bookingLink && Number(s.availableSeats) >= headcount
       );
       for (const showtime of slots) {
@@ -337,7 +345,8 @@ export const buildBudgetPlan = ({
       const intro = plan.confirmShowtimeId ? '' : alreadyOffered
         ? (isEn ? 'The option still within budget is ' : 'Phương án còn đủ ghế trong ngân sách là ')
         : (isEn ? 'If you can ' : 'Nếu bạn có thể ') + change + ', ';
-      const reply = intro + option.movie.title + ' · ' + slot + (isEn ? ' has adjacent seats ' : ' còn ghế liền nhau ') + seats + '. ' + price + '.';
+      const reply = intro + option.movie.title + ' · ' + slot + ' · ' + option.showtime.roomName +
+        (isEn ? ' has adjacent seats ' : ' còn ghế liền nhau ') + seats + '. ' + price + '.';
       alternativeReply = {reply: reply + (plan.confirmShowtimeId || alreadyOffered ? '' : isEn ? ' Would that suit you?' : ' Bạn thấy suất này có phù hợp không?'), proposedShowtimeId:option.showtime.showtimeId,richCard:null};
       if (!candidates.length || plan.confirmShowtimeId || alreadyOffered) return alternativeReply;
     }
@@ -374,22 +383,22 @@ export const buildBudgetPlan = ({
     return a.totalCost - b.totalCost;
   });
 
-  const best = candidates[0];
-  if (plan.comboQuantity && !best.combo) {
+  const eligible = candidates.filter(fitsRequest);
+  const best = plan.laterThan || plan.afterTime || (!timeSlot && !dateFilter && !plan.cheaper)
+    ? eligible.sort((a, b) => Date.parse(a.showtime.startTime) - Date.parse(b.showtime.startTime))[0]
+    : eligible[0];
+  if (!best) {
     if (alternativeReply) return alternativeReply;
+    const lowest = candidates.find(candidate => !candidate.seatPrefRelaxed && (!plan.comboQuantity || candidate.combo));
+    const detail = lowest && !lowest.withinBudget
+      ? (isEn ? ' The lowest verified total is ' : ' Tổng thấp nhất kiểm tra được là ') + formatVND(lowest.totalCost) + '.'
+      : '';
     return {
       reply: isEn
-        ? 'I could not verify a ticket and combo package within this budget. Would you like a ticket-only estimate?'
-        : 'Mình chưa xác minh được gói vé kèm combo trong ngân sách này. Bạn muốn xem phương án chỉ gồm tiền vé không?',
-      richCard: null,
+        ? 'I couldn’t find a package meeting those conditions within ' + formatVND(budget) + '.' + detail + ' Which condition would you like to change?'
+        : 'Mình chưa tìm được gói đủ điều kiện trong ngân sách ' + formatVND(budget) + '.' + detail + ' Bạn muốn đổi điều kiện nào?',
+      richCard: null, movieCard: null, movieCards: [],
     };
-  }
-  if (best.seatPrefRelaxed && seatPref) {
-    relaxedNotes.push(
-      isEn
-        ? `Switched seat tier from ${seatPref} to ${best.seatType} to better fit your budget/availability`
-        : `Nếu bạn đồng ý đổi từ ${seatPref} sang ${best.seatType}, nhóm có thể chọn cụm ghế này`
-    );
   }
 
   const miniSeatMap = buildMiniSeatMapData(best.showtime.rawSeats, best.suggestedSeats, nowDate);
@@ -421,6 +430,7 @@ export const buildBudgetPlan = ({
       showtimeId: String(best.showtime.showtimeId),
       time: best.showtime.time,
       date: best.showtime.date,
+      dateKey: best.showtime.dateKey,
       relativeDayLabel: best.showtime.relativeDayLabel || '',
       roomName: best.showtime.roomName,
       format: best.showtime.format || '2D',
@@ -460,13 +470,9 @@ export const buildBudgetPlan = ({
       ? `- 🍿 **Combo:** Not included to stay closest to your budget`
       : `- 🍿 **Combo:** Không kèm combo để tối ưu ngân sách`;
 
-  const statusLine = best.withinBudget
-    ? isEn
-      ? `✅ **Total estimate:** **${richCard.totalCostFormatted}** (within **${richCard.budgetFormatted}**, remaining **${richCard.remainingBudgetFormatted}**)`
-      : `**Tổng dự kiến:** **${richCard.totalCostFormatted}** (trong ngân sách **${richCard.budgetFormatted}**, còn dư **${richCard.remainingBudgetFormatted}**)`
-    : isEn
-      ? `⚠️ **Lowest available option:** **${richCard.totalCostFormatted}** — exceeds your **${richCard.budgetFormatted}** budget by **${richCard.remainingBudgetFormatted}**`
-      : `⚠️ **Phương án tiết kiệm nhất:** **${richCard.totalCostFormatted}** — vượt ngân sách **${richCard.budgetFormatted}** khoảng **${richCard.remainingBudgetFormatted}**`;
+  const statusLine = isEn
+    ? '**Total estimate:** ' + richCard.totalCostFormatted + ' (remaining ' + richCard.remainingBudgetFormatted + ')'
+    : '**Tổng dự kiến:** ' + richCard.totalCostFormatted + ' (còn dư ' + richCard.remainingBudgetFormatted + ')';
 
   const reply = isEn
     ? [

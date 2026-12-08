@@ -376,8 +376,9 @@ export const generateChatResponse = async (
     rawEntities.dateFilter ||= prevSession.activeDateFilter || prevSession.lastListDateFilter;
     rawEntities.timeFilter ||= prevSession.activeTimeFilter || prevSession.lastListTimeFilter;
   }
-  const previousBudget = prevSession.lastIntent === INTENTS.BUDGET_PLANNER ? prevSession.budgetPlan : null;
+  const previousBudget = prevSession.budgetPlan;
   const refersToProposal = previousBudget?.proposedShowtimeId && /(?:suất|phương án|lựa chọn) (?:đó|này)|that (?:showtime|option)/i.test(cleanMessage);
+  const asksLater = Boolean(previousBudget && /\b(muon hon|tre hon|later|after that)\b/i.test(normalizedTurn));
   const asksForAlternative = previousBudget && /(?:lựa chọn|phương án|suất|khung giờ) (?:nào )?khác|other options/i.test(cleanMessage);
   if (rawEntities.seatType && prevSession.lastIntent === INTENTS.TICKET_PRICE && /^(?:thoi |vay )?doi (?:qua|sang) ghe/.test(normalizedTurn))
     rawIntent = INTENTS.TICKET_PRICE;
@@ -385,9 +386,15 @@ export const generateChatResponse = async (
   const budgetFollowUp = previousBudget && (editsBudget || refersToProposal || asksForAlternative || /^(?:à |vậy |thế |còn |thôi |vậy còn |đổi sang |thêm |bỏ )*(?:\d+\s*(?:người|vé|k|khách)|combo|ngày mai|tối mai|ghế thường|ghế vip)(?:\s+(?:nhé|nha|ạ))?[.?!]*$/iu.test(cleanMessage));
   if (budgetFollowUp && !rawEntities.matchedMovie && !rawEntities.bookingLookupMode) rawIntent = INTENTS.BUDGET_PLANNER;
   const changingSlot = previousBudget && (rawEntities.dateFilter || rawEntities.timeFilter) &&
-    /^(?:(?:minh|toi) )?(?:con |doi |chuyen |chon |lay |suat |toi mai|ngay mai)/.test(normalizedTurn);
+    (turn.corrected || /^(?:(?:minh|toi) )?(?:con |doi |chuyen |chon |lay |suat |toi mai|ngay mai|tomorrow|tonight|how about|what about|switch|change)/.test(normalizedTurn));
   const comboEdit = previousBudget && /^(?:them|bo) (?:\d+ )?(?:combo|bap nuoc)\b/.test(normalizedTurn);
-  if (changingSlot || comboEdit) rawIntent = INTENTS.BUDGET_PLANNER;
+  const roomEdit = previousBudget && rawEntities.budgetPlan?.roomType &&
+    (/^(?:(?:thoi|vay|minh|toi|con|can we|can i|let's)\s+)*(?:doi|chuyen|chi|chon|switch|change|what about|how about)\b/.test(normalizedTurn) ||
+      /^(?:imax|dolby(?: atmos)?|gold(?: class)?)\s+(?:di|thoi|instead|please)[.?!]*$/.test(normalizedTurn));
+  const editsConditions = Boolean(previousBudget && rawIntent !== INTENTS.TICKET_PRICE && !rawEntities.unmatchedMovieTitle &&
+    /^(?:(?:van|giu nguyen|thoi|vay|minh|toi|con|just)\s+)*(?:doi|chuyen|them|bo|tang|giam|switch|change|add|remove)\b/.test(normalizedTurn) &&
+    (rawEntities.budgetPlan?.budget || rawEntities.budgetPlan?.headcount || rawEntities.matchedMovie || rawEntities.seatType));
+  if (changingSlot || comboEdit || roomEdit || asksLater || editsConditions) rawIntent = INTENTS.BUDGET_PLANNER;
   let { intent, entities } = resolveMultiTurnContext(
     query,
     rawIntent,
@@ -663,8 +670,15 @@ export const generateChatResponse = async (
   // 5d. Xử lý Lập gói xem phim theo ngân sách (Smart Budget Planner + Mini Seat Map)
   if (intent === INTENTS.BUDGET_PLANNER) {
     const plan = entities.budgetPlan;
-    if (budgetFollowUp || changingSlot || comboEdit) {
-      entities.matchedMovie ||= contextData.movies.find(m => String(m._id) === prevSession.activeMovieId);
+    const continuingPlan = Boolean(previousBudget &&
+      (budgetFollowUp || changingSlot || comboEdit || roomEdit || asksLater || editsConditions || plan.hasBudgetSignal));
+    const previousMovieId = previousBudget?.movieId || prevSession.activeMovieId;
+    const previousSlotId = previousBudget?.selectedShowtimeId || prevSession.activeShowtimeId;
+    const previousSlot = continuingPlan && contextData.movies
+      .flatMap(movie => movie.showtimes).find(slot => slot.showtimeId === previousSlotId);
+    if (continuingPlan) {
+      entities.matchedMovie ||= contextData.movies.find(m => String(m._id) === previousMovieId);
+      plan.headcount ||= previousBudget.headcount || prevSession.lastTicketQuantity;
       if (!plan.budget) {
         plan.budget = previousBudget.budget;
         plan.perPerson = previousBudget.perPerson;
@@ -672,11 +686,34 @@ export const generateChatResponse = async (
       if (!plan.genres?.length) plan.genres = previousBudget.genres || [];
       plan.date ||= previousBudget.date;
       plan.timeSlot ||= previousBudget.timeSlot;
+      plan.roomType ||= previousBudget.roomType;
+      plan.comboId = /\b(doi|bo|switch|remove)\b.*\b(combo|popcorn|bap nuoc)\b/.test(normalizedTurn)
+        ? null : previousBudget.comboId;
+      plan.laterThan = !rawEntities.dateFilter && !rawEntities.timeFilter ? previousBudget.laterThan : null;
       if (!/combo|bap nuoc|popcorn/.test(normalizedTurn)) plan.comboQuantity = previousBudget.comboQuantity;
       if (!entities.seatType) plan.seatPref = previousBudget.seatPref;
     }
+    if (asksLater) {
+      const anchor = previousSlot?.startTime || previousBudget.laterThan;
+      if (!anchor && !plan.timeSlot?.exactTime) {
+        return {
+          success: true, intent, source: 'BUDGET_PLANNER',
+          reply: activeReplyLang === 'en' ? 'Later than what time?' : 'Bạn muốn tìm suất muộn hơn mấy giờ?',
+          movieCard: null, movieCards: [], quickReplies: pageQuickReplies, sessionContext: prevSession,
+        };
+      }
+      plan.laterThan = anchor || plan.laterThan;
+      plan.afterTime = !anchor ? plan.timeSlot?.exactTime : null;
+      plan.date ||= previousSlot ? {dateKey: previousSlot.dateKey} : null;
+      if (!rawEntities.timeFilter && plan.timeSlot?.type === 'EXACT') plan.timeSlot = null;
+    }
+    if (continuingPlan && !asksLater) plan.afterTime = !rawEntities.dateFilter && !rawEntities.timeFilter ? previousBudget.afterTime : null;
+    if (asksForAlternative || (roomEdit && previousSlot && previousBudget.roomType === plan.roomType)) {
+      plan.excludeShowtimeId = previousSlotId;
+    }
     if (!plan.genres?.length) plan.genres = entities.genres;
-    if (comboEdit && !changingSlot && prevSession.activeShowtimeId) plan.selectedShowtimeId = prevSession.activeShowtimeId;
+    if (continuingPlan && !changingSlot && !asksLater && !roomEdit && !asksForAlternative &&
+        !rawEntities.matchedMovie && previousSlot) plan.selectedShowtimeId = previousSlot.showtimeId;
     const acceptsProposal = refersToProposal && /(?:chon|lay|dong y|xac nhan)\b/.test(normalizedTurn);
     if (acceptsProposal) {
       const offered = contextData.movies.flatMap(m => m.showtimes).find(st => st.showtimeId === previousBudget.proposedShowtimeId);
@@ -687,15 +724,15 @@ export const generateChatResponse = async (
       } else plan.confirmShowtimeId = previousBudget.proposedShowtimeId;
     } else if (refersToProposal) plan.confirmShowtimeId = previousBudget.proposedShowtimeId;
     plan.headcount ||= entities.ticketQuantity || prevSession.lastTicketQuantity;
-    const lostMovie = previousBudget && (budgetFollowUp || changingSlot || comboEdit) && prevSession.activeMovieId &&
-      !contextData.movies.some(movie=>String(movie._id) === prevSession.activeMovieId) && !rawEntities.matchedMovie;
+    const lostMovie = continuingPlan && previousMovieId &&
+      !contextData.movies.some(movie=>String(movie._id) === previousMovieId) && !rawEntities.matchedMovie;
     const budgetResult = lostMovie ? {
       reply:activeReplyLang === 'en' ? 'The previous movie is no longer available. Would you like a different movie?' :
         'Mình chưa thấy phim vừa chọn trong danh sách mở bán. Bạn muốn xem phim khác không?',
       richCard:null,
     } : buildBudgetPlan({
       entities,
-      userMessage: cleanMessage,
+      userMessage: query,
       previousSelection: prevSession,
       contextData,
       nowDate,
@@ -703,7 +740,7 @@ export const generateChatResponse = async (
     });
 
     const card = budgetResult.richCard;
-    if (!card && (changingSlot || comboEdit) && !refersToProposal) {
+    if (!card && (changingSlot || comboEdit || asksLater || roomEdit) && !refersToProposal && plan.headcount && plan.budget) {
       budgetResult.reply += ' Mình đang tính cho ' + plan.headcount + ' người với ' + Number(plan.budget * (plan.perPerson ? plan.headcount : 1)).toLocaleString('vi-VN') + 'đ' + (plan.comboQuantity ? ', gồm ' + plan.comboQuantity + ' combo.' : '.');
     }
     if (!card && budgetResult.proposedShowtimeId && (comboEdit || changingSlot)) {
@@ -739,7 +776,12 @@ export const generateChatResponse = async (
         activeLanguage: activeReplyLang,
         brief,
         lastIntent: INTENTS.BUDGET_PLANNER,
-        budgetPlan: {budget:plan.budget, perPerson:plan.perPerson, date:plan.date, timeSlot:plan.timeSlot,
+        budgetPlan: {budget:plan.budget, perPerson:plan.perPerson, headcount:plan.headcount,
+          date:plan.date || (card ? {dateKey:card.showtime.dateKey} : null), timeSlot:plan.timeSlot,
+          roomType:plan.roomType, laterThan:plan.laterThan, afterTime:plan.afterTime,
+          comboId:plan.comboQuantity ? card?.combo?._id || plan.comboId || null : null,
+          movieId:entities.matchedMovie?._id?.toString() || card?.movie.movieId || null,
+          selectedShowtimeId:card?.showtime.showtimeId || null,
           ticketTotal:card?.seats.total, seatCodes:card?.seats.suggested.join(','), genres:plan.genres, comboQuantity:plan.comboQuantity, seatPref:plan.seatPref, proposedShowtimeId:budgetResult.proposedShowtimeId || null},
         lastTicketQuantity: plan.headcount || null,
         lastSuggestedSeatType: budgetResult.richCard?.seats?.seatType || prevSession.lastSuggestedSeatType,
@@ -978,6 +1020,7 @@ export const generateChatResponse = async (
     lastMovieIds: [], activeMovieId:null, activeShowtimeId:null, bookingFlow:null, pageContext:safeSessionPageMeta,
   } : keepContext ? { ...prevSession, tasteOptIn: prevSession.tasteOptIn === true, activeLanguage: activeReplyLang, pageContext: safeSessionPageMeta } : {
     audienceGroup: entities.audienceGroup || null,
+    budgetPlan: prevSession.budgetPlan,
     seatSnapshot: dbVerified.seatSnapshot || null,
     lastIntent: answerIntent,
     activeLanguage: entities.language || detectedLang,
