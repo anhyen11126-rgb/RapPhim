@@ -810,6 +810,66 @@ test('10. Admin getAdminChatbotData returns aggregated feedbackStats (total, UP/
   assert.ok(ratedUpLog, 'Admin log list should expose UP rating for rated log');
 });
 
+test('AVEN phase 2 preserves movie and replaces the date on a bilingual correction', async () => {
+  const options = { nowDate: FIXED_NOW, skipLog: true };
+  const first = await generateChatResponse('Venom hnay có suat cheiu nào?', [], {}, options);
+  assert.match(first.reply, /19:30/);
+  const corrected = await generateChatResponse(
+    'Actually, tomorrow morning',
+    [],
+    {},
+    { ...options, sessionContext: first.sessionContext }
+  );
+  assert.match(corrected.reply, /10:30/);
+  assert.doesNotMatch(corrected.reply, /19:30/);
+  assert.equal(corrected.sessionContext.activeMovieId, String(movieA._id));
+  assert.notEqual(corrected.sessionContext.activeShowtimeId, String(showtimeATonight._id));
+
+  const reference = await generateChatResponse('What time is the third showtime?', [], {}, {
+    ...options, sessionContext: corrected.sessionContext,
+  });
+  assert.equal(reference.source, 'CONTEXT_CLARIFICATION');
+});
+
+test('AVEN phase 2 keeps explicit clauses for different movies and dates separate', async () => {
+  const result = await generateChatResponse(
+    'Venom ngày mai chiếu mấy giờ; Dune hôm nay chiếu mấy giờ?',
+    [],
+    {},
+    { nowDate: FIXED_NOW, skipLog: true }
+  );
+  const [venom, dune] = result.reply.split('\n\n---\n\n');
+  assert.match(venom, /Venom[\s\S]*10:30/);
+  assert.match(dune, /Dune[\s\S]*20:15/);
+  assert.doesNotMatch(venom, /20:15/);
+  assert.doesNotMatch(dune, /10:30/);
+});
+
+test('AVEN phase 2 Gemini returns routing labels only; invalid labels fall back to MongoDB rules', async () => {
+  const query = 'Compare the trade-offs between ticket prices and available seats for Venom tonight';
+  const opts = { nowDate: FIXED_NOW, skipLog: true };
+  let calls = 0;
+  const valid = await generateChatResponse(query, [], {}, {
+    ...opts,
+    customGeminiCaller: async (payload) => {
+      calls += 1;
+      assert.equal(payload.intentRouting, true);
+      assert.doesNotMatch(payload.systemInstruction, /120000|19:30|Phòng 01/);
+      return '["TICKET_PRICE","SEAT_AVAILABILITY"]';
+    },
+  });
+  assert.equal(calls, 1);
+  assert.equal(valid.source, 'GEMINI_RAG');
+  assert.match(valid.reply, /Venom/);
+  assert.match(valid.reply, /19:30/);
+  const invalid = await generateChatResponse(query, [], {}, {
+    ...opts,
+    customGeminiCaller: async () => '["BOOKING_LOOKUP","999.999.999 đ"]',
+  });
+  assert.equal(invalid.source, 'DATABASE_FALLBACK');
+  assert.doesNotMatch(invalid.reply, /999\.999\.999/);
+});
+
 test('AVEN: rotating X-Forwarded-For does not bypass the public chat limit', async () => {
   const url = baseUrl + '/api/ai/chat';
   const request = (index) => fetch(url, {

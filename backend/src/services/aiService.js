@@ -30,8 +30,11 @@ import {
   extractEntities,
   classifyIntent,
   detectSecondaryIntents,
+  normalizeGenZVietnamese,
   resolveMultiTurnContext,
+  splitTurnCorrection,
 } from './ai/intentService.js';
+import { READ_ONLY_QUESTIONS, needsSemanticRouting, parseIntentPlan, splitIndependentQuestions } from './ai/conversationPlan.js';
 import { matchFaqRule } from './ai/faqService.js';
 import {
   isSeatAvailableAt,
@@ -313,15 +316,29 @@ export const generateChatResponse = async (
     showtimeId: verifiedPageContext.showtimeId,
   };
 
-  const rawEntities = extractEntities(
-    cleanMessage,
-    contextData.movies,
-    contextData.cinemas,
-    nowDate
-  );
-  const rawIntent = classifyIntent(cleanMessage, rawEntities);
+  const turn = splitTurnCorrection(cleanMessage);
+  const entitiesFor = (question) => extractEntities(question, contextData.movies, contextData.cinemas, nowDate);
+  const questions = prevSession.bookingFlow?.active ? [turn.query] : splitIndependentQuestions(turn.query);
+  const clauses = questions.length > 1 && questions.length <= 3 ? questions.map((question) => {
+    const questionEntities = entitiesFor(question);
+    return { question, entities: questionEntities, intent: classifyIntent(question, questionEntities) };
+  }) : [];
+  const independent = clauses.length > 1 && !clauses.some(({ intent, entities }) =>
+    !READ_ONLY_QUESTIONS.has(intent) || entities.movieDetailAspect === 'SPOILER_REQUEST');
+  const query = independent ? clauses[0].question : turn.query;
+  const rawEntities = independent ? clauses[0].entities : entitiesFor(query);
+  rawEntities.correctedTurn = turn.corrected;
+  if (turn.superseded && !rawEntities.matchedMovie && !rawEntities.unmatchedMovieTitle &&
+      (rawEntities.dateFilter || rawEntities.timeFilter || rawEntities.format)) {
+    const earlierMovie = matchMovieFromText(turn.superseded, contextData.movies);
+    if (earlierMovie) {
+      rawEntities.matchedMovie = earlierMovie;
+      rawEntities.movieTitle = earlierMovie.title;
+    }
+  }
+  const rawIntent = classifyIntent(query, rawEntities);
   const { intent, entities } = resolveMultiTurnContext(
-    cleanMessage,
+    query,
     rawIntent,
     rawEntities,
     safeHistory,
@@ -345,7 +362,7 @@ export const generateChatResponse = async (
   });
 
   // 5a-0. Cho phép khách TẮT hoặc BẬT LẠI cá nhân hóa theo lịch sử đặt vé trong phiên hiện tại (không lưu DB)
-  if (detectTasteOptOut(cleanMessage)) {
+  if (detectTasteOptOut(query)) {
     const optOutReply =
       activeReplyLang === 'en'
         ? 'Got it — I have turned off recommendations based on your booking history for this session.'
@@ -380,7 +397,7 @@ export const generateChatResponse = async (
     };
   }
 
-  if (detectTasteOptIn(cleanMessage)) {
+  if (detectTasteOptIn(query)) {
     const optInReply =
       activeReplyLang === 'en'
         ? 'Got it — I have turned recommendations based on your booking history back on for this session.'
@@ -421,7 +438,7 @@ export const generateChatResponse = async (
       authUser,
       bookingCode: entities.bookingCode,
       mode: entities.bookingCode ? 'HISTORY' : 'NEAREST_UPCOMING',
-      userMessage: cleanMessage,
+      userMessage: query,
       nowDate,
       mockBookings: options.mockBookings || null,
     });
@@ -472,7 +489,7 @@ export const generateChatResponse = async (
       authUser,
       bookingCode: entities.bookingCode,
       mode: entities.bookingLookupMode || 'HISTORY',
-      userMessage: cleanMessage,
+      userMessage: query,
       nowDate,
       mockBookings: options.mockBookings || null,
     });
@@ -517,7 +534,7 @@ export const generateChatResponse = async (
   // 5c. Xử lý Quy trình đặt vé thông minh 6 bước (Mục 7)
   if (shouldHandleSmartBookingFlow({ intent, entities, sessionContext: prevSession })) {
     const flowResult = await handleSmartBookingTurn({
-      userMessage: cleanMessage,
+      userMessage: query,
       entities,
       contextData,
       sessionContext: prevSession,
@@ -608,7 +625,7 @@ export const generateChatResponse = async (
 
   // 6. Kiểm tra FAQ do Admin huấn luyện (chỉ khớp khi độ tin cậy cao và không đè lên truy vấn động)
   const matchedFaq = intent === INTENTS.BOOKING_GUIDE ? null
-    : matchFaqRule(cleanMessage, botConfig?.faqs || [], intent, entities);
+    : matchFaqRule(query, botConfig?.faqs || [], intent, entities);
   if (matchedFaq) {
     const faqMessageId = await saveChatLogSafe({
       userId: verifiedUserId,
@@ -660,31 +677,76 @@ export const generateChatResponse = async (
       : null;
 
   // 7. Xây dựng câu trả lời xác thực từ Database (hỗ trợ câu hỏi nhiều ý - Multi-intent)
-  const dbVerified = buildVerifiedDatabaseResponse({
-    userMessage: cleanMessage,
-    intent,
-    entities,
+  const unresolvedMovie = !entities.matchedMovie && (rawEntities.ordinalMovieIndex != null ||
+    /\b(?:that (?:movie|film)|(?:phim|bo phim) do)\b/i.test(normalizeGenZVietnamese(query)));
+  const unresolvedShowtime = rawEntities.ordinalShowtimeIndex != null && !entities.selectedByOrdinalShowtime;
+  if (unresolvedMovie || unresolvedShowtime) {
+    const target = unresolvedShowtime ? ['suất chiếu', 'showtime'] : ['phim', 'movie'];
+    return {
+      success: true,
+      reply: activeReplyLang === 'en'
+        ? 'Which ' + target[1] + ' do you mean? Please provide the title or screening time.'
+        : 'Bạn muốn hỏi ' + target[0] + ' nào? Cho mình xin tên phim hoặc giờ chiếu nhé.',
+      intent,
+      source: 'CONTEXT_CLARIFICATION',
+      movieCard: null,
+      movieCards: [],
+      quickReplies: pageQuickReplies,
+      sessionContext: { ...prevSession, activeLanguage: activeReplyLang },
+    };
+  }
+
+  let semanticIntents = [];
+  let semanticAttempted = false;
+  const shouldRoute = !independent && needsSemanticRouting(query, intent, entities) &&
+    (typeof options.customGeminiCaller === 'function' ||
+      Boolean(process.env.GEMINI_API_KEY?.trim() && process.env.GEMINI_API_KEY.trim() !== 'your_gemini_api_key_here'));
+  if (shouldRoute) {
+    semanticAttempted = true;
+    try {
+      const plan = await callGeminiWithGuardrails({
+        userMessage: query,
+        userInfo: { ...safeUserInfo, verifiedName: authUser?.name },
+        safeHistory,
+        intent,
+        intentRouting: true,
+        customGeminiCaller: options.customGeminiCaller,
+      });
+      semanticIntents = parseIntentPlan(plan) || [];
+    } catch (error) {
+      console.warn('[AiService] Intent routing failed:', error.name);
+    }
+  }
+
+  const answerIntent = intent === INTENTS.UNKNOWN ? semanticIntents[0] || intent : intent;
+  const renderAnswer = (question, answerType, answerEntities, includePrimaryContext = false) => buildVerifiedDatabaseResponse({
+    userMessage: question,
+    intent: answerType,
+    entities: answerEntities,
     contextData,
     userInfo: safeUserInfo,
     nowDate,
-    handoffTicket,
-    tasteProfile,
+    handoffTicket: includePrimaryContext ? handoffTicket : null,
+    tasteProfile: includePrimaryContext ? tasteProfile : null,
   });
-
-  const secondaryIntents = detectSecondaryIntents(cleanMessage, intent, entities);
-  if (secondaryIntents.length > 0 && !entities.unmatchedMovieTitle) {
+  const dbVerified = renderAnswer(query, answerIntent, entities, true);
+  const extraQuestions = independent
+    ? clauses.slice(1)
+    : [...new Set([...detectSecondaryIntents(query, answerIntent, entities), ...semanticIntents])]
+      .filter((type) => type !== answerIntent).slice(0, 2).map((type) => ({ question: query, intent: type, entities }));
+  if (extraQuestions.length > 0 && !entities.unmatchedMovieTitle) {
     const extraReplies = [];
-    for (const secIntent of secondaryIntents) {
-      const secRes = buildVerifiedDatabaseResponse({
-        userMessage: cleanMessage,
-        intent: secIntent,
-        entities,
-        contextData,
-        userInfo: safeUserInfo,
-        nowDate,
-        handoffTicket: null,
-      });
-      if (secRes?.reply && secRes.reply !== dbVerified.reply) {
+    for (const clause of extraQuestions) {
+      const refersToPrimary = independent && entities.matchedMovie && clause.entities.hasExplicitAnaphora &&
+        !clause.entities.matchedMovie && !clause.entities.unmatchedMovieTitle;
+      const clauseEntities = refersToPrimary ? {
+        ...clause.entities,
+        matchedMovie: entities.matchedMovie,
+        movieTitle: entities.matchedMovie.title,
+        dateFilter: clause.entities.dateFilter || entities.dateFilter,
+      } : clause.entities;
+      const secRes = renderAnswer(clause.question, clause.intent, clauseEntities);
+      if (secRes?.reply && secRes.reply !== dbVerified.reply && !extraReplies.includes(secRes.reply)) {
         extraReplies.push(secRes.reply);
         if ((!dbVerified.movieCards || dbVerified.movieCards.length === 0) && secRes.movieCards?.length > 0) {
           dbVerified.movieCards = secRes.movieCards;
@@ -706,7 +768,10 @@ export const generateChatResponse = async (
         ? [dbVerified.movieCard]
         : [];
 
-  const nextMovieIds =
+  const clauseMovieIds = independent ? [...new Set(clauses
+    .map((clause) => clause.entities.matchedMovie?._id)
+    .filter(Boolean).map(String))] : [];
+  const nextMovieIds = clauseMovieIds.length > 1 ? clauseMovieIds :
     Array.isArray(dbVerified.listedMovieIds) && dbVerified.listedMovieIds.length > 0
       ? dbVerified.listedMovieIds
       : resolvedMovieCards.length > 0
@@ -718,6 +783,7 @@ export const generateChatResponse = async (
   // Chỉ lưu activeMovieId / activeShowtimeId khi lượt hội thoại thực sự xoay quanh ĐÚNG 1 bộ phim cụ thể!
   // Nếu là câu hỏi chung toàn rạp (isGeneralScopeQuery) hoặc trả về danh sách nhiều phim -> reset về null để tránh nhiễm ngữ cảnh sang câu sau.
   const isSingleMovieTurn =
+    clauseMovieIds.length <= 1 &&
     !entities.isGeneralScopeQuery &&
     intent !== INTENTS.MOVIE_SEARCH &&
     intent !== INTENTS.MOVIE_RECOMMENDATION &&
@@ -745,9 +811,10 @@ export const generateChatResponse = async (
 
   const nextSessionContext = {
     activeLanguage: entities.language || detectedLang,
+    activeIntent: answerIntent,
     activeMovieId: nextActiveMovieId,
     activeCinema: entities.cinemaLocation || prevSession.activeCinema || null,
-    activeDateFilter: isSingleMovieTurn ? entities.dateFilter || prevSession.activeDateFilter || null : null,
+    activeDateFilter: isSingleMovieTurn ? entities.dateFilter || null : null,
     activeTimeFilter: isSingleMovieTurn ? entities.timeFilter || null : null,
     activeFormat: isSingleMovieTurn ? entities.format || null : null,
     activeShowtimeId: nextActiveShowtimeId,
@@ -783,98 +850,6 @@ export const generateChatResponse = async (
     pageContext: safeSessionPageMeta,
   };
 
-  // 8. Kết hợp Gemini AI khi câu hỏi mở (UNKNOWN) hoặc khi có customGeminiCaller
-  // Ngoại lệ bảo mật/anti-spoiler: KHÔNG bao giờ gọi Gemini cho yêu cầu hỏi kết phim/spoil (kể cả khi có GEMINI_API_KEY)
-  const isSpoilerRequest = entities.movieDetailAspect === 'SPOILER_REQUEST';
-  const shouldInvokeGemini =
-    !isSpoilerRequest &&
-    (typeof options.customGeminiCaller === 'function' ||
-      (intent === INTENTS.UNKNOWN &&
-        !entities.unmatchedMovieTitle &&
-        Boolean(process.env.GEMINI_API_KEY) &&
-        process.env.GEMINI_API_KEY !== 'your_gemini_api_key_here'));
-
-  if (shouldInvokeGemini) {
-    try {
-      const geminiReply = await callGeminiWithGuardrails({
-        userMessage: cleanMessage,
-        safeHistory,
-        botConfig,
-        userInfo: { ...safeUserInfo, verifiedName: authUser?.name },
-        contextData,
-        intent,
-        entities,
-        customGeminiCaller: options.customGeminiCaller,
-      });
-
-      if (geminiReply && geminiReply.trim().length > 0) {
-        const needsStaffButton =
-          intent === INTENTS.UNKNOWN &&
-          /\b(vé|đặt\s*vé|thanh\s*toán|hoàn|đổi|lỗi|sự\s*cố|tài\s*khoản|mã\s*vé|ticket|book|pay|refund|exchange|error|issue|account|support)\b/i.test(
-            cleanMessage
-          ) &&
-          !geminiReply.includes('#live-staff-chat');
-        const staffCta = needsStaffButton
-          ? detectedLang === 'en'
-            ? '\n\n[Contact Customer Support](#live-staff-chat)'
-            : '\n\n[Liên hệ Chăm sóc khách hàng](#live-staff-chat)'
-          : '';
-        const finalGeminiReply = `${geminiReply.trim()}${staffCta}`;
-
-        const gemMessageId = await saveChatLogSafe({
-          userId: verifiedUserId,
-          userName: safeUserInfo.userName,
-          userEmail: safeUserInfo.userEmail,
-          userMessage: cleanMessage,
-          botReply: finalGeminiReply,
-          intent,
-          source: 'GEMINI_RAG',
-          recommendedMovie: dbVerified.recommendedMovie || '',
-          skipLog,
-        });
-
-        return {
-          success: true,
-          messageId: gemMessageId,
-          reply: finalGeminiReply,
-          intent,
-          source: 'GEMINI_RAG',
-          movieCard: dbVerified.movieCard,
-          movieCards: resolvedMovieCards,
-          quickReplies: pageQuickReplies,
-          sessionContext: nextSessionContext,
-        };
-      }
-    } catch (geminiErr) {
-      console.warn('[AiService] Lỗi gọi Gemini, chuyển sang Database Fallback:', geminiErr.name);
-    }
-
-    const fbMessageId = await saveChatLogSafe({
-      userId: verifiedUserId,
-      userName: safeUserInfo.userName,
-      userEmail: safeUserInfo.userEmail,
-      userMessage: cleanMessage,
-      botReply: dbVerified.reply,
-      intent,
-      source: 'DATABASE_FALLBACK',
-      recommendedMovie: dbVerified.recommendedMovie || '',
-      skipLog,
-    });
-
-    return {
-      success: true,
-      messageId: fbMessageId,
-      reply: dbVerified.reply,
-      intent,
-      source: 'DATABASE_FALLBACK',
-      movieCard: dbVerified.movieCard,
-      movieCards: resolvedMovieCards,
-      quickReplies: pageQuickReplies,
-      sessionContext: nextSessionContext,
-    };
-  }
-
-  // 9. Trả về phản hồi xác thực trực tiếp từ Database
   const lengthNotice = isTooLong
     ? detectedLang === 'en'
       ? '\n\n*(Note: Your message was quite long, so the system summarized the key part for fast processing)*'
@@ -882,14 +857,15 @@ export const generateChatResponse = async (
     : '';
   const finalReply = `${dbVerified.reply}${lengthNotice}`;
 
+  const responseSource = semanticIntents.length ? 'GEMINI_RAG' : semanticAttempted ? 'DATABASE_FALLBACK' : 'DATABASE_RAG';
   const dbMessageId = await saveChatLogSafe({
     userId: verifiedUserId,
     userName: safeUserInfo.userName,
     userEmail: safeUserInfo.userEmail,
     userMessage: cleanMessage,
     botReply: finalReply,
-    intent,
-    source: 'DATABASE_RAG',
+    intent: answerIntent,
+    source: responseSource,
     recommendedMovie: dbVerified.recommendedMovie || '',
     skipLog,
   });
@@ -898,8 +874,8 @@ export const generateChatResponse = async (
     success: true,
     messageId: dbMessageId,
     reply: finalReply,
-    intent,
-    source: 'DATABASE_RAG',
+    intent: answerIntent,
+    source: responseSource,
     movieCard: dbVerified.movieCard,
     movieCards: resolvedMovieCards,
     quickReplies: pageQuickReplies,

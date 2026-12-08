@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { validateAndSanitizeAiReply } from '../src/services/ai/geminiService.js';
 import {
   INTENTS,
   buildNormalizedCinemaContext,
@@ -213,7 +214,7 @@ test('3. Admin FAQ Training (ADMIN_FAQ_TRAINING) matches active multi-word FAQ a
   assert.equal(transactional.source, 'DATABASE_RAG');
 });
 
-test('4. Mock Gemini success returns GEMINI_RAG, strips fabricated booking links, redacts leaked secrets, and appends live-staff CTA', async () => {
+test('4. Account support stays on rules; model output guard redacts secrets and invalid booking links', async () => {
   const mockContext = createBasicMockContext();
   let callerInvoked = 0;
 
@@ -228,25 +229,28 @@ test('4. Mock Gemini success returns GEMINI_RAG, strips fabricated booking links
       skipLog: true,
       customGeminiCaller: async () => {
         callerInvoked += 1;
-        return 'Bạn thử đăng xuất rồi đăng nhập lại nhé. Link giả [Đặt ngay](/booking/seat/507f1f77bcf86cd799439099) và key AIzaSyFakeKey12345678901234567890.';
+        return '[]';
       },
     }
   );
 
-  assert.equal(callerInvoked, 1);
+  assert.equal(callerInvoked, 0);
   assert.equal(res.success, true);
-  assert.equal(res.source, 'GEMINI_RAG');
-  assert.doesNotMatch(res.reply, /\/booking\/seat\/507f1f77bcf86cd799439099/);
-  assert.doesNotMatch(res.reply, /AIzaSyFakeKey/);
-  assert.match(res.reply, /\[REDACTED\]/);
+  assert.equal(res.source, 'DATABASE_RAG');
   assert.match(res.reply, /#live-staff-chat/);
+  const cleaned = validateAndSanitizeAiReply(
+    'Link giả [Đặt ngay](/booking/seat/507f1f77bcf86cd799439099) và key AIzaSyFakeKey12345678901234567890.',
+    mockContext
+  );
+  assert.doesNotMatch(cleaned, /\/booking\/seat\/507f1f77bcf86cd799439099|AIzaSyFakeKey/);
+  assert.match(cleaned, /\[REDACTED\]/);
 });
 
 test('5. Gemini error or empty response degrades cleanly to DATABASE_FALLBACK without throwing', async () => {
   const mockContext = createBasicMockContext();
 
   const resOnThrow = await generateChatResponse(
-    'Kể cho mình nghe một câu chuyện thú vị về điện ảnh',
+    'Compare trade-offs between ticket prices and available seats for Dune tonight',
     [],
     { userName: 'Khách' },
     {
@@ -265,7 +269,7 @@ test('5. Gemini error or empty response degrades cleanly to DATABASE_FALLBACK wi
   assert.ok(typeof resOnThrow.reply === 'string' && resOnThrow.reply.trim().length > 0);
 
   const resOnEmpty = await generateChatResponse(
-    'Kể cho mình nghe một câu chuyện thú vị về điện ảnh',
+    'Compare trade-offs between ticket prices and available seats for Dune tonight',
     [],
     { userName: 'Khách' },
     {

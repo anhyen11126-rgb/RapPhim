@@ -244,6 +244,10 @@ export const handleSmartBookingTurn = async ({
   }
 
   // 2. Cập nhật ngày & khung giờ xem
+  if (entities.correctedTurn && entities.timeFilter) {
+    prevFlow.showtimeId = null;
+    prevFlow.selectedSeats = [];
+  }
   if (entities.dateFilter && !entities.dateFilter.isPastDate) {
     if (prevFlow.dateKey && prevFlow.dateKey !== entities.dateFilter.dateKey) {
       prevFlow.showtimeId = null;

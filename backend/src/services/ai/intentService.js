@@ -108,6 +108,13 @@ const GENZ_REPLACEMENTS = [
   [/\bhw\b/gi, 'how'],
   [/\babt\b/gi, 'about'],
   [/\b(wht|wat)\b/gi, 'what'],
+  [/\b(show\s+tiems?|showtiems?|showtmes?|screenigns?)\b/gi, 'showtimes'],
+  [/\b(tikets?|ticktes?|ticekts?)\b/gi, 'tickets'],
+  [/\b(availble|avaliable)\b/gi, 'available'],
+  [/\b(lich\s+chieu|lich\s+cheiu|lichchieu)\b/gi, 'lich chieu'],
+  [/\b(suatchieu|suat\s+cheiu|xuat\s+chieu)\b/gi, 'suat chieu'],
+  [/\b(giave|gia\s+vee)\b/gi, 'gia ve'],
+  [/\b(ghetrong|ghe\s+trnog)\b/gi, 'ghe trong'],
   [/\b(bcz|coz)\b/gi, 'because'],
   [/\bhrs\b/gi, 'hours'],
   [/\bmins\b/gi, 'minutes'],
@@ -115,12 +122,20 @@ const GENZ_REPLACEMENTS = [
 ];
 
 export const normalizeGenZVietnamese = (str = '') => {
-  let normalized = removeVietnameseTones(str);
+  let normalized = removeVietnameseTones(String(str).normalize('NFKC'));
   for (const [pattern, replacement] of GENZ_REPLACEMENTS) {
     normalized = normalized.replace(pattern, replacement);
   }
   return normalized.replace(/\s+/g, ' ').trim();
 };
+
+export function splitTurnCorrection(message) {
+  const parts = message.split(/(?:(?:^|[,;.!?—]\s*)(?:actually|on\s+second\s+thought)|(?:^|[\s,;.!?—-])(?:à\s+không|a\s+khong|ý\s+(?:(?:mình|tôi|em)\s+)?là|y\s+(?:(?:minh|toi|em)\s+)?la|thôi\s+đổi\s+sang|thoi\s+doi\s+sang|i\s+mean|make\s+that))(?=$|[\s,;:—-])[\s,;:—-]*/iu);
+  const query = parts.at(-1)?.trim();
+  return parts.length > 1 && query
+    ? { query, superseded: parts.slice(0, -1).join(' '), corrected: true }
+    : { query: message, superseded: '', corrected: false };
+}
 
 /**
  * Thoát ký tự đặc biệt trong Regex
@@ -1982,6 +1997,7 @@ export const resolveMultiTurnContext = (
     contextRoom: null,
     resolvedFromPageContext: null,
   };
+  const changesSlot = Boolean(resolved.dateFilter || resolved.timeFilter || resolved.format || resolved.cinemaLocation);
 
   if (currentIntent === INTENTS.OUT_OF_SCOPE || currentIntent === INTENTS.GENERAL_CHAT) {
     return { intent: currentIntent, entities: resolved };
@@ -2106,11 +2122,13 @@ export const resolveMultiTurnContext = (
       if (seatPageApplicable) {
         resolved.matchedMovie = verifiedPageContext.movie;
         resolved.movieTitle = verifiedPageContext.movie.title;
-        resolved.contextShowtimeId = String(verifiedPageContext.showtime.showtimeId);
-        resolved.contextTime = verifiedPageContext.showtime.time || null;
-        resolved.contextRoom = verifiedPageContext.showtime.roomName || null;
         resolved.inheritedFromContext = true;
-        resolved.resolvedFromPageContext = 'seat-selection';
+        if (!changesSlot) {
+          resolved.contextShowtimeId = String(verifiedPageContext.showtime.showtimeId);
+          resolved.contextTime = verifiedPageContext.showtime.time || null;
+          resolved.contextRoom = verifiedPageContext.showtime.roomName || null;
+          resolved.resolvedFromPageContext = 'seat-selection';
+        }
         if (resolved.seatAdviceMode === 'AMBIGUOUS_PLACE_OR_SEAT') {
           resolved.seatAdviceMode = 'SEAT_ADVICE';
         }
@@ -2203,12 +2221,6 @@ export const resolveMultiTurnContext = (
         if (!histShowtimeId && turn.movieCard.showtimeId) {
           histShowtimeId = String(turn.movieCard.showtimeId);
         }
-        if (!histExactTime && turn.movieCard.time) {
-          histExactTime = String(turn.movieCard.time);
-        }
-        if (!histRoom && turn.movieCard.room) {
-          histRoom = String(turn.movieCard.room);
-        }
         if (!histMovie && turn.movieCard.movieId) {
           histMovie =
             availableMovies.find((m) => String(m._id) === String(turn.movieCard.movieId)) || null;
@@ -2260,6 +2272,32 @@ export const resolveMultiTurnContext = (
         }
       }
     }
+  }
+
+  const changedMovie = resolved.matchedMovie && histMovie &&
+    String(resolved.matchedMovie._id) !== String(histMovie._id);
+  if (changedMovie || resolved.unmatchedMovieTitle) {
+    histDateFilter = null;
+    histTimeFilter = null;
+    histFormat = null;
+    histCinemaLocation = null;
+    histShowtimeId = null;
+  }
+  if (histShowtimeId && !changesSlot) {
+    const slot = (histMovie?.showtimes || []).find((showtime) => String(showtime.showtimeId) === histShowtimeId);
+    histShowtimeId = slot ? histShowtimeId : null;
+    histExactTime = slot?.time || null;
+    histRoom = slot?.roomName || null;
+  } else {
+    histShowtimeId = null;
+  }
+
+  if (histMovie && (changesSlot || resolved.correctedTurn) &&
+      [INTENTS.UNKNOWN, INTENTS.SHOWTIME_SEARCH].includes(currentIntent) &&
+      [INTENTS.SHOWTIME_SEARCH, INTENTS.TICKET_PRICE, INTENTS.SEAT_AVAILABILITY].includes(sessionContext?.activeIntent) &&
+      /^(?:(?:con|the|what about|how about|and|instead)\s+)?(?:toi|ngay|sang|chieu|mai|hom|cuoi|tomorrow|tonight|today|on|at|imax|dolby|gold|\d)\b/i.test(noTone) &&
+      noTone.split(/\s+/).length <= 8) {
+    currentIntent = sessionContext.activeIntent;
   }
 
   const isFollowUpIntent = [
@@ -2327,6 +2365,7 @@ export const resolveMultiTurnContext = (
 
   if (
     !resolved.timeFilter &&
+    !changesSlot &&
     histTimeFilter &&
     [INTENTS.TICKET_PRICE, INTENTS.SEAT_AVAILABILITY, INTENTS.BOOKING_GUIDE].includes(currentIntent)
   ) {
@@ -2337,7 +2376,7 @@ export const resolveMultiTurnContext = (
   // Giải quyết tham chiếu suất chiếu theo số thứ tự ("Suất thứ ba", "Suất đầu tiên")
   if (resolved.ordinalShowtimeIndex !== null) {
     const targetMovieObj = resolved.matchedMovie || histMovie || null;
-    let candidateShowtimeIds = Array.isArray(sessionContext?.lastShowtimeIds)
+    let candidateShowtimeIds = !changesSlot && !changedMovie && Array.isArray(sessionContext?.lastShowtimeIds)
       ? sessionContext.lastShowtimeIds.map(String)
       : [];
 
@@ -2355,7 +2394,10 @@ export const resolveMultiTurnContext = (
           ? candidateShowtimeIds.length - 1
           : resolved.ordinalShowtimeIndex;
       const pickedStId = candidateShowtimeIds[stIdx];
-      if (pickedStId) {
+      const matchedSlotObj = (targetMovieObj?.showtimes || []).find(
+        (s) => String(s.showtimeId) === String(pickedStId)
+      );
+      if (matchedSlotObj) {
         resolved.contextShowtimeId = pickedStId;
         resolved.selectedByOrdinalShowtime = true;
         resolved.inheritedFromContext = true;
@@ -2363,13 +2405,8 @@ export const resolveMultiTurnContext = (
           resolved.matchedMovie = targetMovieObj;
           resolved.movieTitle = targetMovieObj.title;
         }
-        const matchedSlotObj = (resolved.matchedMovie?.showtimes || []).find(
-          (s) => String(s.showtimeId) === String(pickedStId)
-        );
-        if (matchedSlotObj) {
-          resolved.contextTime = matchedSlotObj.time;
-          resolved.contextRoom = matchedSlotObj.roomName;
-        }
+        resolved.contextTime = matchedSlotObj.time;
+        resolved.contextRoom = matchedSlotObj.roomName;
       }
     }
   }
