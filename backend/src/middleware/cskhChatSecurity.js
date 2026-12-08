@@ -89,11 +89,12 @@ export const logDeniedCskhAccess = async (req, statusCode, reason, extra = {}) =
     statusCode,
     reason,
     method: req.method || '',
-    path: req.originalUrl || req.url || '',
+    path: (req.originalUrl || req.url || '').split('?')[0],
     ip,
     userId: req.user?.id || extra.userId || '',
     attemptedParams: {
-      query: req.query || {},
+      query: Object.fromEntries(FORBIDDEN_CLIENT_KEYS.filter((key) => Object.hasOwn(req.query || {}, key))
+        .map((key) => [key, '[REDACTED]'])),
       hasForbiddenBodyKeys: extra.forbiddenKeys || [],
     },
     userAgent: String(req.get('user-agent') || '').slice(0, 250),

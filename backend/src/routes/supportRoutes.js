@@ -4,10 +4,6 @@ import {
   voteFaq,
   submitSupportTicket,
   lookupSupportTicket,
-  getCustomerSupportSession,
-  sendCustomerSupportMessage,
-  markCustomerConversationRead,
-  streamCustomerSupportChat,
   getStaffUnreadSummary,
   getStaffConversations,
   getStaffConversationDetail,
@@ -18,11 +14,7 @@ import {
   getStaffSupportTickets,
   replyStaffSupportTicket,
 } from '../controllers/supportController.js';
-import {
-  optionalAuthenticateSupportCustomer,
-  authenticateStaff,
-  authenticateStaffWithQueryToken,
-} from '../middleware/supportAuthMiddleware.js';
+import { authenticateStaff } from '../middleware/supportAuthMiddleware.js';
 
 const router = express.Router();
 
@@ -39,7 +31,7 @@ router.get('/admin/conversations/:id', authenticateStaff, getStaffConversationDe
 router.post('/admin/conversations/:id/claim', authenticateStaff, claimStaffConversation);
 router.post('/admin/conversations/:id/reply', authenticateStaff, replyStaffConversation);
 router.put('/admin/conversations/:id/status', authenticateStaff, updateStaffConversationStatus);
-router.get('/admin/chat/stream', authenticateStaffWithQueryToken, streamStaffSupportChat);
+router.get('/admin/chat/stream', authenticateStaff, streamStaffSupportChat);
 
 // Quản lý & phản hồi Phiếu hỗ trợ (/support)
 router.get('/admin/tickets', authenticateStaff, getStaffSupportTickets);

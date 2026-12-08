@@ -11,43 +11,8 @@ import {
   sanitizeRawPageContext,
 } from '../services/aiService.js';
 
-// Giới hạn tần suất gửi tin nhắn nhẹ chống spam API (tối đa 25 lượt / 60 giây mỗi IP)
-const RATE_LIMIT_WINDOW_MS = 60 * 1000;
-const RATE_LIMIT_MAX_REQUESTS = 25;
-const FEEDBACK_RATE_LIMIT_MAX = 30;
-const chatRateLimitMap = new Map();
-const feedbackRateLimitMap = new Map();
-
-const checkWindowRateLimit = (store, clientKey, maxRequests) => {
-  const now = Date.now();
-  const timestamps = (store.get(clientKey) || []).filter(
-    (ts) => now - ts < RATE_LIMIT_WINDOW_MS
-  );
-  if (timestamps.length >= maxRequests) {
-    store.set(clientKey, timestamps);
-    return true;
-  }
-  timestamps.push(now);
-  store.set(clientKey, timestamps);
-  return false;
-};
-
-const isRateLimited = (clientKey) =>
-  checkWindowRateLimit(chatRateLimitMap, clientKey, RATE_LIMIT_MAX_REQUESTS);
-
-const isFeedbackRateLimited = (clientKey) =>
-  checkWindowRateLimit(feedbackRateLimitMap, clientKey, FEEDBACK_RATE_LIMIT_MAX);
-
 export const chatWithAI = async (req, res) => {
   try {
-    const clientIp = String(req.headers['x-forwarded-for'] || req.ip || 'unknown').split(',')[0].trim();
-    if (isRateLimited(clientIp)) {
-      return res.status(429).json({
-        success: false,
-        message: 'Bạn đang gửi tin nhắn hơi nhanh, vui lòng đợi vài giây rồi thử lại nhé!',
-      });
-    }
-
     const { message, history, userName, userEmail, sessionContext, pageContext } = req.body || {};
 
     if (typeof message !== 'string' || message.trim() === '') {
@@ -74,7 +39,7 @@ export const chatWithAI = async (req, res) => {
     );
     res.json(aiResult);
   } catch (error) {
-    console.error('[AiController] Lỗi khi xử lý hội thoại AI:', error.message);
+    console.error('[AiController] Lỗi khi xử lý hội thoại AI:', error.name);
     res.status(500).json({
       success: false,
       reply: 'Hiện tại mình chưa thể tải được thông tin từ hệ thống. Bạn vui lòng thử lại sau ít phút nhé!',
@@ -122,16 +87,7 @@ export const getPublicAiConfig = async (req, res) => {
 
 export const submitAiFeedback = async (req, res) => {
   try {
-    const clientIp = String(req.headers['x-forwarded-for'] || req.ip || 'unknown')
-      .split(',')[0]
-      .trim();
-    if (isFeedbackRateLimited(clientIp)) {
-      return res.status(429).json({
-        success: false,
-        message: 'Bạn thao tác đánh giá hơi nhanh, vui lòng thử lại sau ít giây nhé!',
-      });
-    }
-
+    const clientIp = req.ip || req.socket?.remoteAddress || 'unknown';
     const { messageId, chatLogId, rating, page, clientKey } = req.body || {};
     const targetLogId = String(chatLogId || messageId || '').trim();
     const ratingUpper = String(rating || '').trim().toUpperCase();
@@ -215,7 +171,7 @@ export const submitAiFeedback = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error('[AiController] Lỗi lưu đánh giá AI Feedback:', error.message);
+    console.error('[AiController] Lỗi lưu đánh giá AI Feedback:', error.name);
     return res.status(500).json({
       success: false,
       message: 'Không thể ghi nhận đánh giá lúc này, vui lòng thử lại sau',

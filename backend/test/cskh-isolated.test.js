@@ -327,3 +327,46 @@ test('Nhóm E: SSE realtime đẩy đúng tin nhắn nhân viên cho Khách A, k
     acB.abort();
   }
 });
+
+test('Staff SSE requires a staff bearer header and delivers events over that connection', async () => {
+  const path = '/support/admin/chat/stream';
+  const token = signToken(staffAdmin);
+  assert.equal((await reqJson(path + '?token=' + encodeURIComponent(token))).status, 401);
+  assert.equal((await reqJson(path, { token: signToken(userA, { jti: 'staff-sse-role-check' }) })).status, 403);
+  assert.equal((await reqJson(path, { token: signToken(staffAdmin, {}, '-10s') })).status, 401);
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4000);
+  try {
+    const stream = await fetch(baseUrl + path, {
+      headers: { Authorization: 'Bearer ' + token },
+      signal: controller.signal,
+    });
+    assert.equal(stream.status, 200);
+    assert.match(stream.headers.get('content-type'), /text\/event-stream/);
+    const reader = stream.body.getReader();
+    const decoder = new TextDecoder();
+    let payload = '';
+    while (!payload.includes('event: connected')) {
+      const { value, done } = await reader.read();
+      assert.equal(done, false);
+      payload += decoder.decode(value, { stream: true });
+    }
+    const conv = await SupportConversation.findOne({ userId: userA._id }).lean();
+    const reply = await reqJson('/support/admin/conversations/' + conv._id + '/reply', {
+      token,
+      method: 'POST',
+      body: { text: 'STAFF_HEADER_SSE' },
+    });
+    assert.equal(reply.status, 201);
+    while (!payload.includes('STAFF_HEADER_SSE')) {
+      const { value, done } = await reader.read();
+      assert.equal(done, false);
+      payload += decoder.decode(value, { stream: true });
+    }
+    assert.match(payload, /event: conversation_updated/);
+  } finally {
+    clearTimeout(timeout);
+    controller.abort();
+  }
+});

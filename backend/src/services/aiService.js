@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import AiConfig from '../models/AiConfig.js';
 import AiChatLog from '../models/AiChatLog.js';
+import { redactAvenText } from './ai/privacy.js';
 import {
   VN_TIMEZONE,
   getVNDateParts,
@@ -114,7 +115,6 @@ const resolveVerifiedObjectId = (authUser) => {
 const saveChatLogSafe = async ({
   userId = null,
   userName,
-  userEmail,
   userMessage,
   botReply,
   intent,
@@ -124,19 +124,20 @@ const saveChatLogSafe = async ({
 }) => {
   if (skipLog || mongoose.connection.readyState !== 1) return null;
   try {
+    const privateBooking = ['BOOKING_AUTH_LOOKUP', 'BOOKING_POLICY_CHECK'].includes(source);
     const created = await AiChatLog.create({
       userId: userId || null,
-      userName: String(userName || 'Khách vãng lai').slice(0, 60),
-      userEmail: String(userEmail || '').slice(0, 100),
-      userMessage: String(userMessage || '').slice(0, MAX_USER_MESSAGE_LENGTH),
-      botReply: String(botReply || '').slice(0, 4000),
+      userName: userId ? 'Khách hàng' : 'Khách vãng lai',
+      userEmail: '',
+      userMessage: privateBooking ? '[Nội dung tra cứu vé đã ẩn]' : redactAvenText(userMessage, { userName }).slice(0, MAX_USER_MESSAGE_LENGTH),
+      botReply: privateBooking ? '[Chi tiết vé đã ẩn]' : redactAvenText(botReply, { userName }).slice(0, 4000),
       intent: String(intent || INTENTS.UNKNOWN),
       source: String(source || 'DATABASE_RAG'),
-      recommendedMovie: String(recommendedMovie || '').slice(0, 150),
+      recommendedMovie: redactAvenText(recommendedMovie).slice(0, 150),
     });
     return created?._id ? String(created._id) : null;
   } catch (err) {
-    console.warn('[AiService] Không thể lưu AiChatLog:', err.message);
+    console.warn('[AiService] Không thể lưu AiChatLog:', err.name);
     return null;
   }
 };
@@ -799,7 +800,7 @@ export const generateChatResponse = async (
         userMessage: cleanMessage,
         safeHistory,
         botConfig,
-        userInfo: safeUserInfo,
+        userInfo: { ...safeUserInfo, verifiedName: authUser?.name },
         contextData,
         intent,
         entities,
@@ -845,7 +846,7 @@ export const generateChatResponse = async (
         };
       }
     } catch (geminiErr) {
-      console.warn('[AiService] Lỗi gọi Gemini, chuyển sang Database Fallback:', geminiErr.message);
+      console.warn('[AiService] Lỗi gọi Gemini, chuyển sang Database Fallback:', geminiErr.name);
     }
 
     const fbMessageId = await saveChatLogSafe({

@@ -410,12 +410,18 @@ export const streamAuthenticatedCskh = async (req, res) => {
     .lean()
     .catch(() => null);
 
+  if (res.destroyed) return;
   res.write(`event: connected\n`);
   res.write(
     `data: ${JSON.stringify({ unread_count: Math.max(0, Number(conv?.unreadByCustomer || 0)) })}\n\n`
   );
 
   registerAuthenticatedUserStream(req.user.id, res);
+  if (req.tokenExp) {
+    const remainingMs = Math.max(0, req.tokenExp * 1000 - Date.now());
+    const timer = setTimeout(() => res.end(), Math.min(2_147_483_647, remainingMs));
+    res.once('close', () => clearTimeout(timer));
+  }
 };
 
 // ============================================================================

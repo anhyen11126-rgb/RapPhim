@@ -688,7 +688,7 @@ export const updateStaffConversationStatus = async (req, res) => {
 
 export const streamStaffSupportChat = async (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Cache-Control', 'no-store, no-transform, private');
   res.setHeader('Connection', 'keep-alive');
   if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
@@ -696,6 +696,11 @@ export const streamStaffSupportChat = async (req, res) => {
   res.write(`data: ${JSON.stringify({ staffName: req.staff?.name || 'CSKH', ts: Date.now() })}\n\n`);
 
   registerStaffStream(res);
+  if (req.staffTokenExpiresAt) {
+    const remainingMs = Math.max(0, req.staffTokenExpiresAt - Date.now());
+    const timer = setTimeout(() => res.end(), Math.min(2_147_483_647, remainingMs));
+    res.once('close', () => clearTimeout(timer));
+  }
 };
 
 export const getStaffSupportTickets = async (req, res) => {

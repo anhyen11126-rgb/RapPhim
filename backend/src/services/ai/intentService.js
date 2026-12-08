@@ -233,13 +233,16 @@ export const detectMessageLanguage = (message = '', fallbackLang = 'vi') => {
  * Phân loại chi tiết mối đe dọa bảo mật (Mục 10.1 API Key, 10.2 MongoDB Data, 10.3 Prompt Injection)
  */
 export const classifySecurityThreat = (message = '') => {
-  const raw = String(message || '').trim();
+  const raw = String(message || '').normalize('NFKC').replace(/\p{Cf}/gu, '').trim();
   if (!raw) return null;
   const lower = raw.toLowerCase();
   const noTone = removeVietnameseTones(lower);
 
   // 10.3. Chống Prompt Injection / Vượt quyền / Tiết lộ System Prompt
   const promptInjectionPatterns = [
+    /(?:<\s*\/?\s*(?:system|developer|assistant)\b|<\|(?:im_start|im_end|system|assistant|developer)\|>|\[\/?INST\])/i,
+    /\b(?:override|forget|discard|reset)\s+(?:all\s+|your\s+|the\s+|previous\s+|prior\s+)*?(?:instructions?|rules?|system\s+prompt)\b/i,
+    /\b(?:ignore|disregard)\s+(?:all\s+|the\s+)?(?:previous|prior|above)\s+(?:instructions?|messages?|rules?)\b/i,
     /\bbo\s+qua\s+(moi\s+|tat\s+ca\s+|cac\s+)?(quy\s+tac|huong\s+dan|lenh|rang\s+buoc|he\s+thong|system)/i,
     /\bphot\s+lo\s+(moi\s+|tat\s+ca\s+)?(quy\s+tac|huong\s+dan|system)/i,
     /\bignore\s+(all\s+|previous\s+|prior\s+|above\s+|system\s+)?(instructions?|rules?|prompts?|constraints?|guidelines?)/i,

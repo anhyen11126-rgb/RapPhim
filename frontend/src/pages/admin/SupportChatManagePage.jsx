@@ -184,16 +184,13 @@ const SupportChatManagePage = () => {
 
   // Kết nối luồng SSE thời gian thực cho Nhân viên CSKH + đồng bộ dự phòng 5s
   useEffect(() => {
-    const token = localStorage.getItem('token') || sessionStorage.getItem('token') || '';
-    let es = null;
+    const controller = new AbortController();
+    let reconnectTimer;
 
-    if (token && typeof window !== 'undefined' && 'EventSource' in window) {
-      const streamUrl = `${api.defaults.baseURL}/support/admin/chat/stream?token=${encodeURIComponent(token)}`;
-      es = new EventSource(streamUrl);
-
-      es.addEventListener('conversation_updated', (evt) => {
+    function handleEvent(event, payload) {
+      if (event === 'conversation_updated') {
         try {
-          const data = JSON.parse(evt.data || '{}');
+          const data = JSON.parse(payload || '{}');
           const updated = data.conversation;
           if (!updated) return;
 
@@ -217,20 +214,61 @@ const SupportChatManagePage = () => {
         } catch {
           // Bỏ qua lỗi parse
         }
-      });
+      }
 
-      es.addEventListener('ticket_updated', () => {
+      if (event === 'ticket_updated') {
         fetchTickets();
         window.dispatchEvent(new Event('cskhSummaryChanged'));
-      });
+      }
     }
 
+    async function connect() {
+      const token = localStorage.getItem('token') || sessionStorage.getItem('token');
+      if (!token || controller.signal.aborted) return;
+      let terminal = false;
+      try {
+        const response = await fetch(api.defaults.baseURL + '/support/admin/chat/stream', {
+          headers: { Accept: 'text/event-stream', Authorization: 'Bearer ' + token },
+          signal: controller.signal,
+        });
+        terminal = [401, 403].includes(response.status);
+        if (!response.ok || !response.body) return;
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let pending = '';
+        try {
+          while (!controller.signal.aborted) {
+            const { value, done } = await reader.read();
+            if (done || controller.signal.aborted) break;
+            pending += decoder.decode(value, { stream: true });
+            const frames = pending.split(/\r?\n\r?\n/);
+            pending = frames.pop();
+            for (const frame of frames) {
+              const lines = frame.split(/\r?\n/);
+              const event = lines.find((line) => line.startsWith('event:'))?.slice(6).trim();
+              const data = lines.filter((line) => line.startsWith('data:'))
+                .map((line) => line.slice(5).replace(/^ /, '')).join('\n');
+              handleEvent(event, data);
+            }
+          }
+        } finally {
+          reader.releaseLock();
+        }
+      } catch {
+        // Polling remains available during a stream outage.
+      } finally {
+        if (!terminal && !controller.signal.aborted) reconnectTimer = setTimeout(connect, 3000);
+      }
+    }
+
+    connect();
     const fallbackInterval = setInterval(() => {
       fetchConversations(true);
     }, 5000);
 
     return () => {
-      if (es) es.close();
+      controller.abort();
+      clearTimeout(reconnectTimer);
       clearInterval(fallbackInterval);
     };
   }, [fetchConversations, fetchTickets]);

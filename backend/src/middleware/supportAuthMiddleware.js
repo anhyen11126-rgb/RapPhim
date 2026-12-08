@@ -2,18 +2,12 @@ import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import AdminUser from '../models/AdminUser.js';
 import User from '../models/User.js';
+import { isJwtTokenRevoked } from './cskhChatSecurity.js';
 
-const extractToken = (req, allowQuery = false) => {
-  const bearer = req.get('authorization')?.match(/^Bearer ([^\s]+)$/i)?.[1];
-  if (bearer) return bearer;
-  if (allowQuery && typeof req.query?.token === 'string') {
-    return req.query.token.trim();
-  }
-  return '';
-};
+const extractToken = (req) => req.get('authorization')?.match(/^Bearer ([^\s]+)$/i)?.[1] || '';
 
 export const optionalAuthenticateSupportCustomer = async (req, res, next) => {
-  const token = extractToken(req, true);
+  const token = extractToken(req);
   const secret = process.env.JWT_SECRET;
   if (!token || !secret) return next();
 
@@ -29,10 +23,9 @@ export const optionalAuthenticateSupportCustomer = async (req, res, next) => {
   }
   return next();
 };
-
-const buildStaffAuth = (allowQueryToken = false) => async (req, res, next) => {
-  const token = extractToken(req, allowQueryToken);
-  if (!token) {
+export const authenticateStaff = async (req, res, next) => {
+  const token = extractToken(req);
+  if (!token || isJwtTokenRevoked(token)) {
     return res
       .status(401)
       .json({ message: 'Vui lòng đăng nhập tài khoản Nhân viên CSKH hoặc Quản trị viên.' });
@@ -57,6 +50,7 @@ const buildStaffAuth = (allowQueryToken = false) => async (req, res, next) => {
       const account = await model.findById(identity.id).select('name email phone role').lean();
       if (account && ['ADMIN', 'STAFF'].includes(account.role)) {
         req.staff = { ...account, id: String(account._id) };
+        req.staffTokenExpiresAt = identity.exp ? identity.exp * 1000 : null;
         return next();
       }
     }
@@ -65,6 +59,3 @@ const buildStaffAuth = (allowQueryToken = false) => async (req, res, next) => {
     return next(error);
   }
 };
-
-export const authenticateStaff = buildStaffAuth(false);
-export const authenticateStaffWithQueryToken = buildStaffAuth(true);

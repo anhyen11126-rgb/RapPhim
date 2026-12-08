@@ -22,6 +22,7 @@ import {
 } from '../src/services/ai/aiCopilotService.js';
 
 const modulePath = process.env.DAVENOR_TEST_MONGO_MODULE || 'mongodb-memory-server';
+const fixtureNow = new Date('2026-12-08T14:00:00+07:00');
 
 let mongo;
 let server;
@@ -112,10 +113,10 @@ before(async () => {
     duration: 120,
     ageRating: 'T13',
     status: 'NOW_SHOWING',
-    releaseDate: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000),
+    releaseDate: new Date(fixtureNow.getTime() - 5 * 24 * 60 * 60 * 1000),
   });
 
-  const now = new Date();
+  const now = fixtureNow;
   const past2h = new Date(now.getTime() - 2 * 60 * 60 * 1000);
   const future2h = new Date(now.getTime() + 2 * 60 * 60 * 1000);
 
@@ -273,7 +274,7 @@ test('1. Auth & RBAC: POST /api/ai/admin/copilot rejects unauthenticated (401) a
 });
 
 test('2. Revenue & Combo parity: Copilot VERIFIED/SIMULATED totals match statisticsService.js exactly', async () => {
-  const now = new Date();
+  const now = fixtureNow;
   const win = resolveCopilotWindow(7, now);
   const copilot = await generateAdminCopilotResponse({ message: 'Đối chiếu doanh thu 7 ngày qua', days: 7, nowDate: now });
 
@@ -298,7 +299,7 @@ test('3. Occupancy reads real Room capacity (no hardcode), counts ONLY BOOKED (e
   const beforeBookings = await Booking.countDocuments();
   const beforeShowtimes = await Showtime.countDocuments();
 
-  const copilot = await generateAdminCopilotResponse({ message: 'Tỷ lệ lấp đầy theo phòng', days: 7 });
+  const copilot = await generateAdminCopilotResponse({ message: 'Tỷ lệ lấp đầy theo phòng', days: 7, nowDate: fixtureNow });
 
   assert.equal(copilot.occupancy.totalRoomsInDb, 2);
   assert.equal(copilot.occupancy.totalShowtimes, 2); // stCancelled bị loại
@@ -332,6 +333,7 @@ test('4. Empty window produces zero division safety (no NaN) and Gemini prompt f
   await generateAdminCopilotResponse({
     message: 'Tổng quan',
     days: 7,
+    nowDate: fixtureNow,
     customGeminiCaller: async (prompt) => {
       capturedPrompt = prompt;
       return 'Nhận xét tổng hợp an toàn.';
