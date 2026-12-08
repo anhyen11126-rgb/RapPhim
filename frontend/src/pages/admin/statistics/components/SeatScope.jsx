@@ -7,6 +7,7 @@ const segments=[
   ['bookable','Còn đặt được','bg-[#34D399]'],
 ];
 const phases=[['completed','Đã chiếu'],['ongoing','Đang chiếu / dọn phòng'],['upcoming','Sắp chiếu']];
+const occupancyLabels={completed:'Lấp đầy suất hoàn tất',ongoing:'Tỷ lệ lấp đầy hiện tại',upcoming:'Tỷ lệ đặt trước'};
 
 export default function SeatScope({ scope }) {
   if(!scope)return null;
@@ -16,10 +17,10 @@ export default function SeatScope({ scope }) {
       return <article key={phase} className="space-y-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
         <h3 className="font-semibold text-white">{label}</h3>
         <p className="text-xs text-slate-300">{formatNumber(bucket.showtimes)} suất · {formatNumber(bucket.capacity)} ghế theo suất · {formatNumber(bucket.vacant)} ghế trống</p>
-        {phase!=='ongoing'&&<p className="text-xs text-cyan-200">
-          {phase==='completed'?'Lấp đầy suất hoàn tất':'Tỷ lệ đặt trước'}{' '}
+        <p className="text-xs text-cyan-200">
+          {occupancyLabels[phase]}{' '}
           {bucket.capacity&&!bucket.missingShowtimes?(bucket.sold/bucket.capacity).toLocaleString('vi-VN',{style:'percent',maximumFractionDigits:2}):'—'}
-        </p>}
+        </p>
         <div aria-hidden="true" className="flex h-2 overflow-hidden rounded bg-slate-800">
           {segments.map(([key,,color])=><span key={key} className={color}
             style={{width:`${bucket.capacity?bucket[key]/bucket.capacity*100:0}%`}}/>)}
