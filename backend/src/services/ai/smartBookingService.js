@@ -1,6 +1,5 @@
 import mongoose from 'mongoose';
 import ShowtimeSeat from '../../models/ShowtimeSeat.js';
-import SupportTicket from '../../models/SupportTicket.js';
 import { resolveVoucher } from '../../controllers/promotionController.js';
 import { checkoutMode } from '../payment/paymentMode.js';
 import { INTENTS, removeVietnameseTones } from './intentService.js';
@@ -913,45 +912,4 @@ export const handleSmartBookingTurn = async ({
     quickReplies: [],
     bookingFlow: prevFlow,
   };
-};
-
-/**
- * Tạo phiếu yêu cầu hỗ trợ thật trong MongoDB (Mục 9.5) khi khách yêu cầu kết nối nhân viên và đã xác thực tài khoản.
- * Tuyệt đối không giả vờ nhân viên đã kết nối trực tiếp khi chưa có xác nhận.
- */
-export const createSupportHandoffTicketIfPossible = async ({
-  authUser = null,
-  userMessage = '',
-  safeHistory = [],
-}) => {
-  if (!authUser || (!authUser.email && !authUser.phone) || mongoose.connection.readyState !== 1) {
-    return null;
-  }
-
-  try {
-    const randomCode = Math.floor(100000 + Math.random() * 900000);
-    const ticketCode = `SPT-${randomCode}-VN`;
-    const recentTranscript = safeHistory
-      .slice(-4)
-      .map((h) => `[${h.sender === 'user' ? 'Khách' : 'Bot'}]: ${h.text}`)
-      .concat(`[Khách]: ${userMessage}`)
-      .join('\n')
-      .slice(0, 1500);
-
-    await SupportTicket.create({
-      ticketCode,
-      fullName: authUser.name || 'Khách hàng thành viên',
-      contact: authUser.phone || authUser.email,
-      bookingCode: '',
-      category: 'Yêu cầu kết nối nhân viên từ AI Chatbot',
-      content: recentTranscript,
-    });
-
-    return {
-      ticketCode,
-      status: 'PENDING_STAFF',
-    };
-  } catch {
-    return null;
-  }
 };

@@ -1,5 +1,6 @@
 import TicketChanges from '../../components/checkout/TicketChanges';
 import TicketQr from '../../components/checkout/TicketQr';
+import { orderLabels, paymentLabels } from '../admin/bookingDisplay';
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import api from '../../services/api';
@@ -229,7 +230,7 @@ const MyTicketsPage = () => {
                               #{b.bookingCode}
                             </span>
                             <span className="text-[10px] font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded">
-                              {b.status === 'PAID' ? (b.paymentMode === 'SANDBOX' ? 'VNPAY SANDBOX' : b.paymentStatus === 'SIMULATED' ? 'MÔ PHỎNG' : 'ĐÃ XÁC MINH') : b.status}
+                              {orderLabels[b.status] || b.status} · {paymentLabels[b.paymentStatus] || 'Chưa đối soát'}
                             </span>
                           </div>
                           <h3 className="text-sm font-black text-white line-clamp-1">
@@ -357,14 +358,16 @@ const MyTicketsPage = () => {
                 <TicketChanges key={selectedBooking.id} booking={selectedBooking} onChanged={() => fetchMyBookings(true)} />
 
                 {/* Mã QR Check-in */}
-                <div className="text-center pt-2 space-y-3">
+                {selectedBooking.status === 'PAID' && ['VERIFIED', 'SIMULATED', 'SANDBOX'].includes(selectedBooking.paymentStatus) ? <div className="text-center pt-2 space-y-3">
                   <div className="inline-block p-4 bg-white rounded-2xl shadow-xl border-4 border-[#AA9BFF]/30">
                     <TicketQr token={selectedBooking.qrToken} size={160} />
                   </div>
                   <p className="text-[11px] text-[var(--text-muted)] max-w-sm mx-auto">
                     Xuất trình mã QR tại cửa phòng chiếu hoặc quầy D'AVENOR Express để vào xem phim.
                   </p>
-                </div>
+                </div> : <p className="text-center text-xs text-amber-300">
+                  {orderLabels[selectedBooking.status] || selectedBooking.status} · {paymentLabels[selectedBooking.paymentStatus] || 'Chưa đối soát'}. Mã soát vé chưa khả dụng.
+                </p>}
               </div>
             )}
           </div>

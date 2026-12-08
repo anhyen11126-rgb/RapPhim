@@ -32,16 +32,16 @@ const aiConfigSchema = new mongoose.Schema(
     },
     botName: {
       type: String,
-      default: "Trợ lý AI D'AVENOR",
+      default: "AVEN AI",
     },
     botVersion: {
       type: String,
-      default: 'Concierge v3.0',
+      default: '4.0',
     },
     welcomeMessage: {
       type: String,
       default:
-        "Xin chào **{name}**! Mình là trợ lý tư vấn tại D'AVENOR Thanh Khê Plaza. Mình có thể hỗ trợ bạn tư vấn phim, tra cứu lịch chiếu, kiểm tra ghế trống, đặt vé và giải đáp chính sách rạp.",
+        "Chào {name}! Mình là AVEN. Mình có thể giúp gì cho bạn hôm nay?",
     },
     systemPromptNote: {
       type: String,

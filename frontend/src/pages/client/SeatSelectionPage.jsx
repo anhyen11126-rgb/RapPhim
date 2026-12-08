@@ -195,6 +195,8 @@ const SeatSelectionPage = () => {
         if (!isSilent && res.data.saleStatus === 'OPEN_FOR_SALE' && Array.isArray(draftSeats)) {
           const confirmedCodes = new Set(res.data.seats.map(seat => seat.seatNumber));
           const restored = [...new Set(draftSeats)].filter(code => confirmedCodes.has(code) && !unavailableForSelect.has(code));
+          const unavailable = [...new Set(draftSeats)].filter(code => !restored.includes(code));
+          if (unavailable.length) setConflictToast(`Ghế [${unavailable.join(', ')}] không còn khả dụng. Bạn vui lòng chọn lại trên sơ đồ hiện tại.`);
           setSelectedSeats(restored);
           selectedSeatsRef.current = restored;
         }

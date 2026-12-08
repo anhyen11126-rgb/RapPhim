@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useSyncExternalStore } from 'react';
 import {
   Headphones,
   Send,
@@ -185,11 +185,37 @@ const SupportChatManagePage = () => {
   // Kết nối luồng SSE thời gian thực cho Nhân viên CSKH + đồng bộ dự phòng 5s
   useEffect(() => {
     const token = localStorage.getItem('token') || sessionStorage.getItem('token') || '';
-    let es = null;
-
-    if (token && typeof window !== 'undefined' && 'EventSource' in window) {
-      const streamUrl = `${api.defaults.baseURL}/support/admin/chat/stream?token=${encodeURIComponent(token)}`;
-      es = new EventSource(streamUrl);
+    const controller = new AbortController();
+    let retry;
+    if (token) {
+      const es = new EventTarget();
+      const current = () => !controller.signal.aborted && readToken() === token;
+      async function connect() {
+        if (!current()) return;
+        try {
+          const response = await fetch(api.defaults.baseURL + '/support/admin/chat/stream', {
+            headers: { Authorization: 'Bearer ' + token, Accept: 'text/event-stream' },
+            credentials: 'omit', signal: controller.signal,
+          });
+          if ([401, 403].includes(response.status)) return;
+          if (!response.ok) throw new Error('Stream unavailable');
+          const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+          let buffer = '';
+          while (current()) {
+            const { done, value } = await reader.read();
+            if (done || !current()) break;
+            const blocks = (buffer + value).split('\n\n');
+            buffer = blocks.pop();
+            for (const block of blocks) {
+              const name = /^event: (.+)$/m.exec(block)?.[1];
+              const data = /^data: (.+)$/m.exec(block)?.[1];
+              if (name && data) es.dispatchEvent(new MessageEvent(name, { data }));
+            }
+          }
+        } catch { /* polling remains available while disconnected */ }
+        if (current()) retry = setTimeout(connect, 3000);
+      }
+      connect();
 
       es.addEventListener('conversation_updated', (evt) => {
         try {
@@ -230,7 +256,8 @@ const SupportChatManagePage = () => {
     }, 5000);
 
     return () => {
-      if (es) es.close();
+      controller.abort();
+      clearTimeout(retry);
       clearInterval(fallbackInterval);
     };
   }, [fetchConversations, fetchTickets]);
@@ -719,7 +746,7 @@ const SupportChatManagePage = () => {
                 <div className="p-3.5 border-b border-slate-800 flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-slate-300">Danh sách phiếu hỗ trợ</span>
                   <div className="flex gap-1">
-                    {['ALL', 'PENDING', 'RESOLVED'].map((st) => (
+                    {['ALL', ...Object.keys(TICKET_STATUS_META)].map((st) => (
                       <button
                         key={st}
                         type="button"
@@ -730,7 +757,7 @@ const SupportChatManagePage = () => {
                             : 'bg-slate-950 text-slate-400'
                         }`}
                       >
-                        {st === 'ALL' ? 'Tất cả' : st === 'PENDING' ? 'Chờ xử lý' : 'Đã phản hồi'}
+                        {TICKET_STATUS_META[st]?.label || 'Tất cả'}
                       </button>
                     ))}
                   </div>
@@ -839,4 +866,16 @@ const SupportChatManagePage = () => {
   );
 };
 
-export default SupportChatManagePage;
+const readToken = () => localStorage.getItem('token') || sessionStorage.getItem('token') || '';
+const subscribe = listener => {
+  window.addEventListener('storage', listener);
+  window.addEventListener('authChange', listener);
+  return () => {
+    window.removeEventListener('storage', listener);
+    window.removeEventListener('authChange', listener);
+  };
+};
+export default function StaffSupport() {
+  const token = useSyncExternalStore(subscribe, readToken);
+  return <SupportChatManagePage key={token} />;
+}

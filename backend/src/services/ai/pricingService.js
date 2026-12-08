@@ -62,8 +62,8 @@ export const SUPPORTED_SEAT_TIERS = Object.freeze(['STANDARD', 'VIP']);
  * Tuyệt đối không hiển thị hoặc giả lập giá 0đ cho hạng ghế không tồn tại (như SWEETBOX).
  */
 export const calculateTicketQuote = (showtime, quantity = 1, seatType = 'STANDARD') => {
-  const count = Math.max(1, Math.min(50, Number(quantity) || 1));
-  const prices = calculateShowtimePrices(showtime);
+  const count = Number(quantity);
+  const prices = { priceStandard: showtime?.priceStandard, priceVip: showtime?.priceVip };
   const normalizedType = String(seatType || 'STANDARD').toUpperCase();
 
   if (!SUPPORTED_SEAT_TIERS.includes(normalizedType)) {
@@ -89,7 +89,7 @@ export const calculateTicketQuote = (showtime, quantity = 1, seatType = 'STANDAR
     seatTypeLabel = 'Ghế VIP';
   }
 
-  const hasValidPrice = Number.isFinite(unitPrice) && unitPrice > 0;
+  const hasValidPrice = Number.isSafeInteger(unitPrice) && unitPrice > 0 && Number.isSafeInteger(count) && count > 0 && Number.isSafeInteger(unitPrice * count);
   const totalPrice = hasValidPrice ? unitPrice * count : null;
 
   return {

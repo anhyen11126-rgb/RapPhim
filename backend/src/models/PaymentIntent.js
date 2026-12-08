@@ -17,6 +17,7 @@ const schema = new mongoose.Schema({
   transactionNo: String,
   nextCheckAt: Date,
   fulfillmentDeadline: Date,
+  voucherFailureMessage: String,
 }, { timestamps: true, autoCreate: false, autoIndex: false });
 schema.index({ userId: 1, requestKey: 1 }, { unique: true });
 schema.index({ status: 1, nextCheckAt: 1 });

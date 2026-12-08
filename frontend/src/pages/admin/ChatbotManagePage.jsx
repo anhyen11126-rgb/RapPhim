@@ -30,7 +30,7 @@ const INTENT_LABELS = {
 
 const VIEW_META = {
   COPILOT: {
-    badge: 'AI Copilot',
+    badge: 'Phân tích',
     subtitle: 'Trợ lý phân tích vận hành chỉ đọc • Biểu đồ & đề xuất thời gian thực',
   },
   CONFIG: {
@@ -53,8 +53,8 @@ const ChatbotManagePage = () => {
   const [saving, setSaving] = useState(false);
 
   const [config, setConfig] = useState({
-    botName: "Trợ lý AI D'AVENOR",
-    botVersion: 'Concierge v3.0',
+    botName: "AVEN AI",
+    botVersion: '4.0',
     welcomeMessage: '',
     systemPromptNote: '',
     isEnabled: true,
@@ -326,13 +326,13 @@ const ChatbotManagePage = () => {
               : 'p-5 sm:p-6 space-y-5 flex-1 overflow-y-auto'
           }
         >
-          {/* Header gọn hiện đại: AVEN AI Copilot ở trung tâm + 3 icon quản trị tích hợp ngay trên thanh công cụ */}
+          {/* Header gọn hiện đại: AVEN AI ở trung tâm + 3 icon quản trị tích hợp ngay trên thanh công cụ */}
           <div className="bg-slate-900/90 border border-slate-800 rounded-2xl px-4 py-3 shadow-lg flex flex-col xl:flex-row xl:items-center justify-between gap-3.5 shrink-0">
             <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"
                 onClick={() => setActiveTab('COPILOT')}
-                title="Về màn hình chính AI Copilot"
+                title="Về màn hình chính AVEN AI"
                 className="relative w-10 h-10 rounded-2xl overflow-hidden border border-cyan-400/50 shadow-[0_0_16px_rgba(34,211,238,0.22)] shrink-0 cursor-pointer hover:scale-105 transition-transform"
               >
                 <img
@@ -345,7 +345,7 @@ const ChatbotManagePage = () => {
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <h1 className="text-lg sm:text-xl font-black tracking-tight text-white truncate">
-                    Trợ lý AI AVEN
+                    AVEN AI
                   </h1>
                   <span className="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-400/35">
                     {currentViewMeta.badge}
@@ -362,7 +362,7 @@ const ChatbotManagePage = () => {
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {/* Nút quay lại AI Copilot khi đang mở 1 trong 3 công cụ quản trị */}
+              {/* Nút quay lại AVEN AI khi đang mở 1 trong 3 công cụ quản trị */}
               {activeTab !== 'COPILOT' && (
                 <button
                   type="button"
@@ -373,7 +373,7 @@ const ChatbotManagePage = () => {
                     <path d="M19 12H5" />
                     <path d="M12 19l-7-7 7-7" />
                   </svg>
-                  <span>AI Copilot</span>
+                  <span>AVEN AI</span>
                 </button>
               )}
 
@@ -692,7 +692,7 @@ const ChatbotManagePage = () => {
                               </td>
                               <td className="px-4 py-3.5 max-w-xs">
                                 <div className="text-xs font-semibold text-blue-300 leading-relaxed">
-                                  “{log.userMessage}”
+                                  {log.userMessage || 'Chỉ lưu thông tin lượt hỏi'}
                                 </div>
                               </td>
                               <td className="px-4 py-3.5 whitespace-nowrap">
@@ -718,7 +718,7 @@ const ChatbotManagePage = () => {
                               </td>
                               <td className="px-4 py-3.5 max-w-md">
                                 <div className="text-xs text-slate-300 line-clamp-3 whitespace-pre-line leading-relaxed">
-                                  {log.botReply}
+                                  {log.botReply || 'Không lưu nội dung trả lời'}
                                 </div>
                               </td>
                               <td className="px-4 py-3.5 text-xs text-slate-400 whitespace-nowrap">

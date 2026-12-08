@@ -44,6 +44,7 @@ router.get('/intents/:ref', authenticateCustomer, async (req, res) => {
     const refunds = await PaymentRefund.find({ intentId: intent._id }).select('status amount -_id').lean();
     res.set('Cache-Control', 'no-store');
     return res.json({ status: intent.status, paymentMode: intent.mode, refunds,
+      voucherFailureMessage: intent.voucherFailureMessage,
       bookingCode: intent.status === 'ISSUED' ? 'SBX-' + intent.reference : undefined });
   } catch {
     return res.sendStatus(503);

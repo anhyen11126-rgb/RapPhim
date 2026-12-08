@@ -8,7 +8,7 @@ import Room from '../models/Room.js';
 import Concession from '../models/Concession.js';
 import { claimConcessions, ConcessionUnavailable, releaseConcessions } from '../services/concessionInventory.js';
 import { calculatePricesFromConfig, ensurePricingConfig } from '../services/pricingConfigService.js';
-import { resolveVoucher } from './promotionController.js';
+import { resolveVoucher, redeemVoucher, VoucherError } from '../services/voucherUsage.js';
 import { bookingPolicySnapshot, businessDate, canChangeTicket, DEFAULT_BOOKING_POLICY, getBookingPolicy, isBeforeSalesWindow, isMovieInReleaseWindow, ticketChangeDeadline } from '../services/bookingPolicy.js';
 import Movie from '../models/Movie.js';
 import mongoose from 'mongoose';
@@ -100,6 +100,8 @@ async function releaseSeats(booking, session) {
 }
 
 function bookingWriteError(res, error) {
+  if (error.code === 'PAYMENT_INTENT_CONFLICT') return res.status(409).json({ success: false, code: error.code, message: error.message });
+  if (error instanceof VoucherError) return res.status(error.status).json({ success: false, code: error.code, message: error.message });
   if (error instanceof ConcessionUnavailable) {
     return res.status(409).json({ success: false, code: 'CONCESSION_UNAVAILABLE',
       message: 'Combo đã hết hàng hoặc ngừng bán. Vui lòng cập nhật lựa chọn.' });
@@ -292,9 +294,9 @@ export const checkoutBooking = async (req, res) => {
     if (!Number.isSafeInteger(subtotal) || subtotal < 0) {
       return res.status(409).json({ success: false, message: 'Chưa xác định được giá của đơn.' });
     }
-    const voucher = voucherCode ? await resolveVoucher(voucherCode, subtotal, now) : null;
+    const voucher = voucherCode ? await resolveVoucher(voucherCode, subtotal, now, { userId: req.user._id, checkLimits: sandbox }) : null;
     if (voucherCode && !voucher) {
-      return res.status(400).json({ success: false, message: 'Mã voucher không hợp lệ hoặc đã hết hạn.' });
+      return res.status(400).json({ success: false, code: 'VOUCHER_INVALID', message: 'Mã voucher không hợp lệ hoặc đã hết hạn.' });
     }
     const discount = voucher?.discountAmount ?? 0;
 
@@ -314,7 +316,7 @@ export const checkoutBooking = async (req, res) => {
       seats: normalizedSeats.join(', '),
       concessions: comboLines.map(combo => `${combo.quantity}x ${combo.name}`).join(', '),
       totalAmount: subtotal - discount,
-      priceSnapshot: { tickets: ticketLines, combos: comboLines, voucherCode: voucher?.voucher.code, discount },
+      priceSnapshot: { tickets: ticketLines, combos: comboLines, voucherCode: voucher?.voucher.code, voucherId: voucher?.voucher._id, discount },
       status: 'PAID',
       paymentMethod,
       isCheckedIn: false,
@@ -344,6 +346,7 @@ export const checkoutBooking = async (req, res) => {
       if (isBeforeSalesWindow(showtimeStart, capturedAt, currentPolicy)) throw new BookingConflict('Suất chiếu này chưa mở bán vé.');
       await assertSellableShowtime(targetShowtime, session);
       const payment = simulatePayment(ticket.totalAmount);
+      await redeemVoucher(ticket, session);
       const claimedCombos = await claimConcessions(comboLines, session);
       await claimSeats(stId, targetShowtime.roomId, normalizedSeats, tempBookingId, session);
       const priceSnapshot = { ...ticket.priceSnapshot, combos: claimedCombos };

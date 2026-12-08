@@ -19,12 +19,12 @@ const aiChatLogSchema = new mongoose.Schema(
     },
     userMessage: {
       type: String,
-      required: true,
+      default: '',
       trim: true,
     },
     botReply: {
       type: String,
-      required: true,
+      default: '',
     },
     intent: {
       type: String,

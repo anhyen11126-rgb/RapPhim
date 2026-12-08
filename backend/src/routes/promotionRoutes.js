@@ -1,5 +1,5 @@
 import express from 'express';
-import { authenticateAdmin } from '../middleware/authMiddleware.js';
+import { authenticateAdmin, optionalAuthenticateCustomer } from '../middleware/authMiddleware.js';
 import {
   getPromotions,
   applyVoucher,
@@ -9,7 +9,7 @@ import {
 const router = express.Router();
 
 router.get('/', getPromotions);
-router.post('/apply', applyVoucher);
+router.post('/apply', optionalAuthenticateCustomer, applyVoucher);
 router.post('/', authenticateAdmin, createPromotion);
 
 export default router;

@@ -1,10 +1,6 @@
-import { GoogleGenerativeAI } from '@google/generative-ai';
 import { INTENTS } from './intentService.js';
 import { buildSystemPrompt, getVietnameseWeekday } from './promptTemplate.js';
 
-const DEFAULT_GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
-const FALLBACK_GEMINI_MODEL = 'gemini-1.5-flash';
-const GEMINI_TIMEOUT_MS = 8500;
 
 /**
  * Xây dựng dữ liệu ngữ cảnh chọn lọc (Selective Context) theo đúng Intent & Entities của câu hỏi,
@@ -216,108 +212,10 @@ export const validateAndSanitizeAiReply = (rawReply = '', contextData = {}) => {
 };
 
 /**
- * Gọi Google Gemini API với `systemInstruction` chuẩn SDK, giới hạn history và timeout an toàn.
+ * Injected composer used by offline tests. Production providers select constrained IDs.
  */
-export const callGeminiWithGuardrails = async ({
-  userMessage,
-  safeHistory = [],
-  botConfig = {},
-  userInfo = {},
-  contextData = {},
-  intent = INTENTS.UNKNOWN,
-  entities = {},
-  customGeminiCaller = null,
-}) => {
-  // Hỗ trợ dependency injection cho Unit Test
-  if (typeof customGeminiCaller === 'function') {
-    const raw = await customGeminiCaller({
-      userMessage,
-      safeHistory,
-      botConfig,
-      userInfo,
-      contextData,
-      intent,
-      entities,
-    });
-    return validateAndSanitizeAiReply(raw, contextData);
-  }
-
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'your_gemini_api_key_here' || apiKey.trim() === '') {
-    return null;
-  }
-
-  const selectiveContextText = buildSelectivePromptContext(contextData, intent, entities);
-  const systemInstruction = buildSystemInstruction(
-    botConfig,
-    userInfo,
-    selectiveContextText,
-    contextData,
-    entities?.language || 'vi'
-  );
-
-  // Chuyển đổi lịch sử hội thoại sang chuẩn Gemini (tối đa 10 lượt gần nhất, đảm bảo bắt đầu bằng role 'user')
-  const formattedHistory = [];
-  for (const msg of safeHistory.slice(-10)) {
-    const role = msg.sender === 'user' ? 'user' : 'model';
-    if (formattedHistory.length === 0 && role !== 'user') {
-      continue; // Gemini startChat yêu cầu phần tử đầu tiên trong history phải là 'user'
-    }
-    // Gộp nếu 2 tin nhắn liên tiếp cùng role để tránh lỗi SDK Gemini
-    if (formattedHistory.length > 0 && formattedHistory[formattedHistory.length - 1].role === role) {
-      formattedHistory[formattedHistory.length - 1].parts[0].text += `\n${msg.text}`;
-    } else {
-      formattedHistory.push({
-        role,
-        parts: [{ text: msg.text }],
-      });
-    }
-  }
-  // Nếu phần tử cuối cùng trong history là 'user', bỏ ra để sendMessage gửi lượt mới
-  if (formattedHistory.length > 0 && formattedHistory[formattedHistory.length - 1].role === 'user') {
-    formattedHistory.pop();
-  }
-
-  const genAI = new GoogleGenerativeAI(apiKey);
-
-  const invokeModel = async (modelName) => {
-    const model = genAI.getGenerativeModel({
-      model: modelName,
-      systemInstruction,
-    });
-
-    const chat = model.startChat({
-      history: formattedHistory,
-      generationConfig: {
-        maxOutputTokens: 700,
-        temperature: 0.3, // Giảm temperature để bám sát dữ liệu thực tế, chống hallucination
-      },
-    });
-
-    const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('GEMINI_TIMEOUT')), GEMINI_TIMEOUT_MS)
-    );
-
-    const result = await Promise.race([chat.sendMessage(userMessage), timeoutPromise]);
-    return result.response.text();
-  };
-
-  try {
-    const rawReply = await invokeModel(DEFAULT_GEMINI_MODEL);
-    return validateAndSanitizeAiReply(rawReply, contextData);
-  } catch (primaryErr) {
-    // Nếu model mặc định gặp lỗi không hỗ trợ hoặc quá tải, thử fallback model ổn định
-    if (DEFAULT_GEMINI_MODEL !== FALLBACK_GEMINI_MODEL) {
-      try {
-        const fallbackReply = await invokeModel(FALLBACK_GEMINI_MODEL);
-        return validateAndSanitizeAiReply(fallbackReply, contextData);
-      } catch (secondaryErr) {
-        console.warn('[GeminiService] Fallback model cũng không khả dụng:', secondaryErr.message);
-      }
-    } else {
-      console.warn('[GeminiService] Gemini API không khả dụng:', primaryErr.message);
-    }
-    return null;
-  }
+export const callGeminiWithGuardrails = async ({ verifiedReply, intent, language, customGeminiCaller }) => {
+  if (typeof customGeminiCaller !== 'function' || !verifiedReply) return null;
+  const choice = await customGeminiCaller({intent, language, choices:['direct']});
+  return choice === 'direct' ? verifiedReply : null;
 };
-

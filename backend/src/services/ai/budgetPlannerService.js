@@ -117,6 +117,7 @@ const evaluateShowtimeCandidate = ({
   budget,
   seatPref,
   concessions,
+  comboQuantity,
   nowDate,
 }) => {
   if (showtime?.isRoomUnavailable || showtime?.bookingLink === null) return null;
@@ -144,8 +145,9 @@ const evaluateShowtimeCandidate = ({
     const suggestedSeats = blocks[0].map(normalizeSeatCode);
     const ticketTotal = quote.totalPrice;
     const remainingAfterTickets = budget - ticketTotal;
-    const combo = pickBestComboWithinRemaining(concessions, remainingAfterTickets);
-    const comboPrice = combo ? combo.price : 0;
+    const combo = comboQuantity ? pickBestComboWithinRemaining(concessions.filter(c => c.stock == null || c.stock >= comboQuantity), remainingAfterTickets / comboQuantity) : null;
+    if (combo) combo.quantity = comboQuantity;
+    const comboPrice = combo ? combo.price * combo.quantity : 0;
     const totalCost = ticketTotal + comboPrice;
     const remainingBudget = budget - totalCost;
     const withinBudget = totalCost <= budget;
@@ -194,14 +196,28 @@ const evaluateShowtimeCandidate = ({
 export const buildBudgetPlan = ({
   entities = {},
   contextData = {},
+  userMessage = '',
+  previousSelection = {},
   nowDate = new Date(),
   language = 'vi',
 }) => {
   const isEn = language === 'en';
   const plan = entities.budgetPlan || {};
-  const rawHeadcount = Number(plan.headcount || entities.ticketQuantity || 2);
-  const headcount = Math.max(1, Math.min(MAX_BUDGET_HEADCOUNT, Number.isFinite(rawHeadcount) ? rawHeadcount : 2));
-  const budget = Number.isFinite(Number(plan.budget)) && Number(plan.budget) > 0 ? Math.round(Number(plan.budget)) : null;
+  if (plan.unclearScope) {
+    return { reply: isEn ? 'Is that the total budget or the amount per person?' : 'Số tiền này là ngân sách cả nhóm hay cho mỗi người?', richCard: null };
+  }
+  const rawHeadcount = Number(plan.headcount || entities.ticketQuantity);
+  if (!Number.isInteger(rawHeadcount) || rawHeadcount < 1 || rawHeadcount > MAX_BUDGET_HEADCOUNT) {
+    return { reply: isEn ? "How many guests? I can check groups of 1–8." : "Nhóm mình có bao nhiêu người? Mình có thể kiểm tra từ 1 đến 8 người.", richCard: null };
+  }
+  const headcount = rawHeadcount;
+  let budget = Number.isFinite(Number(plan.budget)) && Number(plan.budget) > 0 ? Math.round(Number(plan.budget) * (plan.perPerson ? headcount : 1)) : null;
+  if (plan.cheaper && !budget) {
+    const movie = contextData.movies?.find(m => String(m._id) === previousSelection.activeMovieId);
+    const slot = movie?.showtimes?.find(s => s.showtimeId === previousSelection.activeShowtimeId);
+    const baseline = calculateTicketQuote(slot, headcount, previousSelection.lastSuggestedSeatType || 'STANDARD');
+    if (baseline.hasValidPrice) budget = baseline.totalPrice - 1;
+  }
   const seatPref = plan.seatPref === 'VIP' || plan.seatPref === 'STANDARD' ? plan.seatPref : null;
   const dateFilter = plan.date || entities.dateFilter || null;
   const timeSlot = plan.timeSlot || entities.timeFilter || null;
@@ -232,7 +248,15 @@ export const buildBudgetPlan = ({
   }
 
   const movies = Array.isArray(contextData.movies) ? contextData.movies : [];
-  const concessions = Array.isArray(contextData.concessions) ? contextData.concessions : [];
+  let concessions = Array.isArray(contextData.concessions) ? contextData.concessions : [];
+  if (plan.comboQuantity) {
+    const query = removeVietnameseTones(userMessage);
+    const named = concessions.filter(c => c.name && query.includes(removeVietnameseTones(c.name)));
+    if (named.length > 1 || /caramel/.test(query)) {
+      return { reply: isEn ? 'Please confirm each combo, quantity and flavor at checkout.' : 'Bạn xác nhận từng loại combo, số lượng và giá theo vị tại checkout nhé.', richCard: null };
+    }
+    if (named.length === 1) concessions = named;
+  }
 
   // Tập phim có suất chiếu hợp lệ đang mở bán
   const collectCandidates = ({ useMovie, useGenre, useDate, useTime }) => {
@@ -255,7 +279,8 @@ export const buildBudgetPlan = ({
     const evaluated = [];
     for (const movie of targetMovies) {
       const slots = filterShowtimesByEntities(movie.showtimes || [], filterObj).filter(
-        (s) => !s.isRoomUnavailable && s.bookingLink && Number(s.availableSeats) >= headcount
+        (s) => (!plan.selectedShowtimeId || s.showtimeId === plan.selectedShowtimeId) &&
+          !s.isRoomUnavailable && s.bookingLink && Number(s.availableSeats) >= headcount
       );
       for (const showtime of slots) {
         const candidate = evaluateShowtimeCandidate({
@@ -265,6 +290,7 @@ export const buildBudgetPlan = ({
           budget,
           seatPref,
           concessions,
+          comboQuantity: plan.comboQuantity || 0,
           nowDate,
         });
         if (candidate) evaluated.push(candidate);
@@ -277,40 +303,50 @@ export const buildBudgetPlan = ({
   const relaxedNotes = [];
   let candidates = collectCandidates({ useMovie: true, useGenre: true, useDate: true, useTime: true });
 
-  if (candidates.length === 0 && timeSlot) {
-    candidates = collectCandidates({ useMovie: true, useGenre: true, useDate: true, useTime: false });
-    if (candidates.length > 0) {
-      relaxedNotes.push(
-        isEn
-          ? 'Expanded time slot to other available slots on the same day'
-          : 'Đã mở rộng khung giờ sang các suất còn ghế trong cùng ngày'
-      );
-    }
+  if (!candidates.length && genres.length && plan.comboQuantity) {
+    return {reply: 'Mình chưa tìm được suất ' + genres.join(', ') + ' cho ' + headcount + ' người kèm combo trong ' + formatVND(budget) + '. Bạn muốn giữ ngân sách và xem thể loại khác, hay giữ thể loại để tìm ngày khác?', richCard:null};
   }
-
-  if (candidates.length === 0 && dateFilter) {
-    candidates = collectCandidates({ useMovie: true, useGenre: true, useDate: false, useTime: false });
-    if (candidates.length > 0) {
-      relaxedNotes.push(
-        isEn
-          ? 'Expanded date to upcoming available showtimes'
-          : 'Đã mở rộng ngày chiếu sang các suất sắp tới còn ghế'
-      );
-    }
-  }
-
   if (candidates.length === 0 && genres.length > 0 && !entities.matchedMovie) {
-    candidates = collectCandidates({ useMovie: true, useGenre: false, useDate: false, useTime: false });
+    candidates = collectCandidates({ useMovie: true, useGenre: false, useDate: true, useTime: true });
     if (candidates.length > 0) {
       relaxedNotes.push(
         isEn
           ? `Expanded genre beyond "${genres.join(', ')}" to other currently showing movies`
-          : `Đã mở rộng thể loại ngoài "${genres.join(', ')}" sang các phim đang chiếu khác`
+          : `Nếu bạn muốn mở rộng thể loại ngoài "${genres.join(', ')}", đây là lựa chọn khác`
       );
     }
   }
 
   // 2. Nếu hoàn toàn không có suất chiếu / không có đủ ghế liền phù hợp
+  let alternativeReply = null;
+  const fitsRequest = c => c.withinBudget && !c.seatPrefRelaxed && (!plan.comboQuantity || c.combo);
+  if (plan.confirmShowtimeId || (!candidates.some(fitsRequest) && (timeSlot || dateFilter))) {
+    const proposals = plan.confirmShowtimeId
+      ? collectCandidates({useMovie:true,useGenre:true,useDate:false,useTime:false}).filter(c => c.showtime.showtimeId === plan.confirmShowtimeId)
+      : [...collectCandidates({useMovie:true,useGenre:true,useDate:true,useTime:false}),
+         ...collectCandidates({useMovie:true,useGenre:true,useDate:false,useTime:true})];
+    const option = proposals.find(fitsRequest);
+    if (option) {
+      const sameDate = filterShowtimesByEntities([option.showtime], {dateFilter}).length > 0;
+      const change = sameDate ? (isEn ? 'change the time' : 'đổi giờ') : (isEn ? 'change the day' : 'đổi ngày');
+      const slot = option.showtime.time + ' (' + option.showtime.date + ')';
+      const seats = option.suggestedSeats.join(', ');
+      const combo = option.combo ? ' + ' + option.combo.quantity + ' × ' + option.combo.name + ' (' + formatVND(option.combo.price) + ')' : '';
+      const price = headcount + ' × ' + formatVND(option.unitPrice) + combo + ' = ' + formatVND(option.totalCost);
+      const alreadyOffered = previousSelection.budgetPlan?.proposedShowtimeId === option.showtime.showtimeId;
+      const intro = plan.confirmShowtimeId ? '' : alreadyOffered
+        ? (isEn ? 'The option still within budget is ' : 'Phương án còn đủ ghế trong ngân sách là ')
+        : (isEn ? 'If you can ' : 'Nếu bạn có thể ') + change + ', ';
+      const reply = intro + option.movie.title + ' · ' + slot + (isEn ? ' has adjacent seats ' : ' còn ghế liền nhau ') + seats + '. ' + price + '.';
+      alternativeReply = {reply: reply + (plan.confirmShowtimeId || alreadyOffered ? '' : isEn ? ' Would that suit you?' : ' Bạn thấy suất này có phù hợp không?'), proposedShowtimeId:option.showtime.showtimeId,richCard:null};
+      if (!candidates.length || plan.confirmShowtimeId || alreadyOffered) return alternativeReply;
+    }
+    if (plan.confirmShowtimeId) return {reply:isEn ? 'That package is no longer available within your budget.' : 'Suất đó hiện không còn đủ ghế liền nhau và combo trong ngân sách bạn đã chọn.',richCard:null};
+  }
+  if (candidates.length === 0 && (dateFilter || timeSlot)) {
+    return {reply: isEn ? 'There is no verified package matching that date and time. Would you like another time?' :
+      'Mình chưa tìm thấy suất đúng ngày và giờ bạn chọn có đủ ghế liền nhau cho ' + headcount + ' người. Bạn muốn xem khung giờ khác không?', richCard:null};
+  }
   if (candidates.length === 0) {
     return {
       reply: isEn
@@ -339,11 +375,20 @@ export const buildBudgetPlan = ({
   });
 
   const best = candidates[0];
+  if (plan.comboQuantity && !best.combo) {
+    if (alternativeReply) return alternativeReply;
+    return {
+      reply: isEn
+        ? 'I could not verify a ticket and combo package within this budget. Would you like a ticket-only estimate?'
+        : 'Mình chưa xác minh được gói vé kèm combo trong ngân sách này. Bạn muốn xem phương án chỉ gồm tiền vé không?',
+      richCard: null,
+    };
+  }
   if (best.seatPrefRelaxed && seatPref) {
     relaxedNotes.push(
       isEn
         ? `Switched seat tier from ${seatPref} to ${best.seatType} to better fit your budget/availability`
-        : `Đã chuyển hạng ghế từ ${seatPref} sang ${best.seatType} để phù hợp ngân sách/ghế trống`
+        : `Nếu bạn đồng ý đổi từ ${seatPref} sang ${best.seatType}, nhóm có thể chọn cụm ghế này`
     );
   }
 
@@ -409,8 +454,8 @@ export const buildBudgetPlan = ({
 
   const comboLine = best.combo
     ? isEn
-      ? `- 🍿 **Suggested combo:** ${best.combo.name} (${best.combo.priceFormatted}) *(selected at checkout)*`
-      : `- 🍿 **Combo gợi ý:** ${best.combo.name} (${best.combo.priceFormatted}) *(chọn ở bước thanh toán)*`
+      ? `- 🍿 **Suggested combo:** ${best.combo.quantity} × ${best.combo.name} (${best.combo.priceFormatted}) *(selected at checkout)*`
+      : `Combo: ${best.combo.quantity} × ${best.combo.name} (${best.combo.priceFormatted}) *(chọn ở bước thanh toán)*`
     : isEn
       ? `- 🍿 **Combo:** Not included to stay closest to your budget`
       : `- 🍿 **Combo:** Không kèm combo để tối ưu ngân sách`;
@@ -418,7 +463,7 @@ export const buildBudgetPlan = ({
   const statusLine = best.withinBudget
     ? isEn
       ? `✅ **Total estimate:** **${richCard.totalCostFormatted}** (within **${richCard.budgetFormatted}**, remaining **${richCard.remainingBudgetFormatted}**)`
-      : `✅ **Tổng dự kiến:** **${richCard.totalCostFormatted}** (trong ngân sách **${richCard.budgetFormatted}**, còn dư **${richCard.remainingBudgetFormatted}**)`
+      : `**Tổng dự kiến:** **${richCard.totalCostFormatted}** (trong ngân sách **${richCard.budgetFormatted}**, còn dư **${richCard.remainingBudgetFormatted}**)`
     : isEn
       ? `⚠️ **Lowest available option:** **${richCard.totalCostFormatted}** — exceeds your **${richCard.budgetFormatted}** budget by **${richCard.remainingBudgetFormatted}**`
       : `⚠️ **Phương án tiết kiệm nhất:** **${richCard.totalCostFormatted}** — vượt ngân sách **${richCard.budgetFormatted}** khoảng **${richCard.remainingBudgetFormatted}**`;
@@ -433,18 +478,20 @@ export const buildBudgetPlan = ({
         `${relaxText}\n\n*Note: ${disclaimers.join(' ')}*`,
       ].join('\n')
     : [
-        `Gợi ý gói xem phim tối ưu cho **${headcount} người** với ngân sách **${richCard.budgetFormatted}**:`,
-        `- 🎬 **Phim:** **${best.movie.title}** (${best.showtime.time} • ${best.showtime.date} • ${best.showtime.roomName})`,
-        `- 💺 **Ghế liền (${best.seatType}):** **${best.suggestedSeats.join(', ')}** (${headcount} × ${richCard.seats.unitPriceFormatted} = **${richCard.seats.totalFormatted}**)`,
-        comboLine,
+        `Với **${richCard.budgetFormatted}** cho **${headcount} người**, bạn có thể cân nhắc:`,
+        `**${best.movie.title}**${genres.length && movieMatchesGenres(best.movie, genres) ? " · " + best.movie.genre : ""} · ${best.showtime.time} ngày ${best.showtime.date}, ${best.showtime.roomName}`,
+        `Ghế liền (${best.seatType === 'STANDARD' ? 'thường' : best.seatType}): **${best.suggestedSeats.join(', ')}** (${headcount} × ${richCard.seats.unitPriceFormatted} = **${richCard.seats.totalFormatted}**)`,
+        best.combo ? comboLine : null,
         statusLine,
-        `${relaxText}\n\n*Lưu ý: ${disclaimers.join(' ')}*`,
-      ].join('\n');
+        relaxedNotes.join(' '),
+        'Ghế có thể thay đổi trước khi thanh toán.',
+      ].filter(Boolean).join('\n');
 
-  const safeCard = buildSafeMovieCard(best.movie, best.showtime, nowDate);
+  const safeCard = buildSafeMovieCard(best.showtime, best.movie, nowDate);
 
   return {
-    reply,
+    reply: alternativeReply ? reply + '\n\n' + alternativeReply.reply : reply,
+    proposedShowtimeId: alternativeReply?.proposedShowtimeId,
     richCard,
     movieCard: safeCard,
     movieCards: safeCard ? [safeCard] : [],

@@ -71,6 +71,7 @@ const bookingSchema = new mongoose.Schema(
       tickets: [{ _id: false, seatNumber: String, price: Number }],
       combos: [{ _id: false, concessionId: mongoose.Schema.Types.ObjectId, name: String, flavor: String, quantity: Number, price: Number, stockTracked: Boolean }],
       voucherCode: String,
+      voucherId: mongoose.Schema.Types.ObjectId,
       discount: Number,
     },
     paymentMethod: {
@@ -124,6 +125,7 @@ const bookingSchema = new mongoose.Schema(
   }
 );
 
+bookingSchema.index({ 'priceSnapshot.voucherId': 1, userId: 1 }, { partialFilterExpression: { 'priceSnapshot.voucherId': { $exists: true } } });
 bookingSchema.index({ showtimeId: 1, status: 1, paymentStatus: 1, createdAt: -1 });
 bookingSchema.index({ status: 1, paymentStatus: 1, createdAt: -1 });
 bookingSchema.index({ userId: 1, createdAt: -1 });

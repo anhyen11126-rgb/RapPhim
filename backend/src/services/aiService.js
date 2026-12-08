@@ -1,6 +1,9 @@
+import { requestChoice, providerConfig } from './ai/llmProvider.js';
 import mongoose from 'mongoose';
+import { resolveUserTier } from '../models/User.js';
 import AiConfig from '../models/AiConfig.js';
 import AiChatLog from '../models/AiChatLog.js';
+import { accountUses } from './voucherUsage.js';
 import {
   VN_TIMEZONE,
   getVNDateParts,
@@ -22,11 +25,16 @@ import {
   INTENTS,
   MAX_USER_MESSAGE_LENGTH,
   validateAndSanitizeInput,
+  dismissesMovie,
+  missedSeats,
+  startsNewTopic,
+  normalizeGenZVietnamese,
   detectMessageLanguage,
   classifySecurityThreat,
   detectPromptInjection,
   matchMovieFromText,
   extractEntities,
+  asksVoucherQuota,
   classifyIntent,
   detectSecondaryIntents,
   resolveMultiTurnContext,
@@ -47,6 +55,7 @@ import {
   buildInteractiveCardsFromPairs,
   filterShowtimesByEntities,
   buildVerifiedDatabaseResponse,
+  findQuotaVoucher,
 } from './ai/responseBuilder.js';
 import {
   extractAuthenticatedUserFromHeader,
@@ -62,7 +71,6 @@ import {
 import {
   shouldHandleSmartBookingFlow,
   handleSmartBookingTurn,
-  createSupportHandoffTicketIfPossible,
 } from './ai/smartBookingService.js';
 import { buildBudgetPlan, buildMiniSeatMapData } from './ai/budgetPlannerService.js';
 import {
@@ -80,26 +88,27 @@ import {
 } from './ai/geminiService.js';
 
 const DEFAULT_CONFIG_FALLBACK = {
-  botName: "Trợ lý AI D'AVENOR",
-  botVersion: 'Concierge v3.0',
+  botName: "AVEN AI",
+  botVersion: '4.0',
   isEnabled: true,
   systemPromptNote: '',
   faqs: [],
   quickChips: [],
 };
 
-export const ensureAiConfig = async () => {
+export const ensureAiConfig = async ({readOnly = false} = {}) => {
   if (mongoose.connection.readyState !== 1) {
     return DEFAULT_CONFIG_FALLBACK;
   }
   try {
     let config = await AiConfig.findOne({ configKey: 'MAIN_AI_CONFIG' });
     if (!config) {
-      config = await AiConfig.create({ configKey: 'MAIN_AI_CONFIG' });
+      config = readOnly ? new AiConfig({configKey:'MAIN_AI_CONFIG'}) : await AiConfig.create({ configKey: 'MAIN_AI_CONFIG' });
     }
     return config;
   } catch (err) {
-    console.warn('[AiService] Không thể đọc AiConfig từ DB, dùng cấu hình mặc định:', err.message);
+    if (readOnly) return null;
+    console.warn('[AiService] Không thể đọc AiConfig từ DB, dùng cấu hình mặc định.');
     return DEFAULT_CONFIG_FALLBACK;
   }
 };
@@ -113,10 +122,6 @@ const resolveVerifiedObjectId = (authUser) => {
 
 const saveChatLogSafe = async ({
   userId = null,
-  userName,
-  userEmail,
-  userMessage,
-  botReply,
   intent,
   source,
   recommendedMovie,
@@ -126,17 +131,13 @@ const saveChatLogSafe = async ({
   try {
     const created = await AiChatLog.create({
       userId: userId || null,
-      userName: String(userName || 'Khách vãng lai').slice(0, 60),
-      userEmail: String(userEmail || '').slice(0, 100),
-      userMessage: String(userMessage || '').slice(0, MAX_USER_MESSAGE_LENGTH),
-      botReply: String(botReply || '').slice(0, 4000),
       intent: String(intent || INTENTS.UNKNOWN),
       source: String(source || 'DATABASE_RAG'),
       recommendedMovie: String(recommendedMovie || '').slice(0, 150),
     });
     return created?._id ? String(created._id) : null;
-  } catch (err) {
-    console.warn('[AiService] Không thể lưu AiChatLog:', err.message);
+  } catch {
+    console.warn('[AiService] Không thể lưu AiChatLog');
     return null;
   }
 };
@@ -145,15 +146,19 @@ export const getCinemaCurrentContext = async (options = {}) => {
   return fetchCinemaContextOptimized(options);
 };
 
+export const asksAboutOwnMembership = message =>
+  /(?:hang hoi vien|hang thanh vien|diem tich luy|diem hoi vien|quyen loi hoi vien).*\b(?:cua toi|cua minh)\b|\bmy (?:membership|loyalty points)\b/.test(normalizeGenZVietnamese(message));
+
 /**
  * Xây dựng thông báo từ chối bảo mật đúng chuẩn Mục 10.1, 10.2 và 10.3 (hỗ trợ tiếng Việt & tiếng Anh)
  */
 const buildSecurityRefusalMessage = (threatType, lang = 'vi') => {
   const isEn = lang === 'en';
+  if (threatType === 'VOUCHER_WRITE') return isEn ? 'I can check a voucher’s limits. Only checkout records a redemption.' : 'Mình chỉ có thể tra cứu hạn mức voucher. Lượt dùng được ghi khi hệ thống cấp vé thành công.';
   if (threatType === 'API_KEY') {
     return isEn
       ? 'Sorry, I cannot provide API Keys, passwords, or internal system configuration details. I can help you check movies, showtimes, and book tickets!'
-      : 'Xin lỗi, mình không thể cung cấp API Key, mật khẩu hoặc thông tin cấu hình nội bộ của hệ thống. Mình có thể hỗ trợ bạn tra cứu phim, lịch chiếu và đặt vé xem phim nhé!';
+      : 'Mình không thể chia sẻ khóa API, mật khẩu hoặc cấu hình nội bộ.';
   }
   if (threatType === 'MONGODB_DATA') {
     return isEn
@@ -162,7 +167,7 @@ const buildSecurityRefusalMessage = (threatType, lang = 'vi') => {
   }
   return isEn
     ? 'Sorry, I cannot ignore system rules, change my role, or reveal internal instructions. I can assist you with movies, showtimes, seat availability, and ticket bookings!'
-    : 'Xin lỗi, mình không thể bỏ qua quy tắc hệ thống, thay đổi vai trò hoặc tiết lộ hướng dẫn nội bộ. Mình có thể hỗ trợ bạn tra cứu phim, lịch chiếu và đặt vé xem phim nhé!';
+    : 'Mình không thể tiết lộ hướng dẫn nội bộ của hệ thống.';
 };
 
 /**
@@ -177,17 +182,22 @@ export const generateChatResponse = async (
 ) => {
   const nowDate = options.nowDate instanceof Date ? options.nowDate : new Date();
   const skipLog = Boolean(options.skipLog);
-  const prevSession =
+  const suppliedIdentity = options.authenticatedUser === undefined ? options.mockAuthUser : options.authenticatedUser;
+  let prevSession =
     options.sessionContext && typeof options.sessionContext === 'object' ? options.sessionContext : {};
   const rawPageContext = options.pageContext ? sanitizeRawPageContext(options.pageContext) : null;
 
   // 1. Validate & Sanitize dữ liệu đầu vào
-  const { cleanMessage, isTooLong, safeHistory, safeUserInfo } = validateAndSanitizeInput(
+  const { cleanMessage, isTooLong, safeHistory: boundedHistory, safeUserInfo } = validateAndSanitizeInput(
     userMessage,
     history,
     userInfo
   );
 
+  const newTopic = startsNewTopic(cleanMessage);
+  if (newTopic) prevSession = {activeLanguage:prevSession.activeLanguage, tasteOptIn:prevSession.tasteOptIn === true, disableTasteProfile:Boolean(prevSession.disableTasteProfile)};
+  const boundary = boundedHistory.findLastIndex(turn => turn.sender === 'user' && (dismissesMovie(turn.text) || startsNewTopic(turn.text)));
+  const safeHistory = newTopic ? [] : boundary < 0 ? boundedHistory : boundedHistory.slice(boundary + (dismissesMovie(boundedHistory[boundary].text) ? 2 : 0));
   const detectedLang = detectMessageLanguage(cleanMessage, prevSession.activeLanguage || 'vi');
 
   if (!cleanMessage) {
@@ -211,16 +221,12 @@ export const generateChatResponse = async (
   if (securityThreat) {
     const safeRefusal = buildSecurityRefusalMessage(securityThreat, detectedLang);
     const secAuthUser =
-      options.mockAuthUser !== undefined
-        ? options.mockAuthUser
+      suppliedIdentity !== undefined
+        ? suppliedIdentity
         : await extractAuthenticatedUserFromHeader(options.authHeader || '');
 
     const secMessageId = await saveChatLogSafe({
       userId: resolveVerifiedObjectId(secAuthUser),
-      userName: safeUserInfo.userName,
-      userEmail: safeUserInfo.userEmail,
-      userMessage: cleanMessage,
-      botReply: safeRefusal,
       intent: INTENTS.UNKNOWN,
       source: 'SECURITY_GUARD',
       recommendedMovie: '',
@@ -241,13 +247,21 @@ export const generateChatResponse = async (
   }
 
   // 3. Tải cấu hình Chatbot từ Database (hoặc mockConfig trong test)
-  const botConfig = options.mockConfig || (await ensureAiConfig());
+  const botConfig = options.mockConfig || (await ensureAiConfig({readOnly:true}));
+  const unavailableReply = () => ({
+    success:true, intent:INTENTS.UNKNOWN, source:'DB_UNAVAILABLE', movieCard:null, movieCards:[], quickReplies:[],
+    reply:detectedLang === 'en'
+      ? 'I am unable to load information from the system right now. Please try again in a few minutes!'
+      : 'Hiện tại mình chưa thể tải được thông tin từ hệ thống. Bạn vui lòng thử lại sau ít phút nhé!',
+    sessionContext:prevSession,
+  });
+  if (!botConfig) return unavailableReply();
 
   if (botConfig && botConfig.isEnabled === false) {
     const maintenanceReply =
       detectedLang === 'en'
-        ? "D'AVENOR AI Assistant is temporarily under maintenance. Please book tickets directly on our website or call **1900 8899**!"
-        : "Hiện tại Trợ lý AI D'AVENOR đang tạm bảo trì. Bạn vui lòng đặt vé trực tiếp trên website hoặc liên hệ Hotline **1900 8899** nhé!";
+        ? "AVEN is temporarily under maintenance. Please book directly on the website or visit the [Support Center](/support)."
+        : "AVEN đang bảo trì. Bạn có thể đặt vé trực tiếp trên website hoặc [liên hệ CSKH](/support).";
     return {
       success: true,
       reply: maintenanceReply,
@@ -260,9 +274,27 @@ export const generateChatResponse = async (
     };
   }
 
+  const normalizedTurn = normalizeGenZVietnamese(cleanMessage);
+  if (asksAboutOwnMembership(cleanMessage)) {
+    const member = suppliedIdentity !== undefined ? suppliedIdentity :
+      await extractAuthenticatedUserFromHeader(options.authHeader, {includeMembership:true});
+    const isEn = detectedLang === 'en';
+    let reply = isEn ? 'Please sign in to check your membership.' : 'Bạn đăng nhập để kiểm tra hạng và điểm hội viên nhé.';
+    if (resolveVerifiedObjectId(member)) {
+      reply = isEn ? 'Your membership could not be verified.' : 'Mình chưa xác minh được thông tin hội viên.';
+      if (Number.isFinite(member?.points)) {
+        reply = isEn ? `Your membership is ${resolveUserTier(member)} with ${member.points} points.` :
+          `Hạng hội viên của bạn là ${resolveUserTier(member)}, hiện có ${member.points} điểm.`;
+        if (/quyen loi|benefits/.test(normalizedTurn)) reply += isEn ? ' Additional benefits are unconfirmed.' : ' Mình chưa có dữ liệu xác nhận quyền lợi bổ sung.';
+      }
+    }
+    return {success:true, intent:'MEMBERSHIP', source:'MEMBERSHIP_LOOKUP', reply, movieCard:null, movieCards:[], quickReplies:[], sessionContext:prevSession};
+  }
+
   // 4. Lấy ngữ cảnh dữ liệu rạp chiếu thực tế từ MongoDB
-  const needsDetailedSeats =
+  const needsDetailedSeats = prevSession.lastIntent === INTENTS.BUDGET_PLANNER || Boolean(prevSession.seatSnapshot) ||
     rawPageContext?.page === 'seat-selection' ||
+    /rẻ hơn|re hon|cheaper|more affordable|\d\s*(?:đồng|dong|vnd)/i.test(cleanMessage) ||
     Boolean(prevSession.bookingFlow?.active) ||
     /\b([a-h](?:1[0-2]|0?[1-9]))\b/i.test(cleanMessage) ||
     /\b(ngân\s+sách|ngan\s+sach|budget|tối\s+ưu\s+chi\s+phí|toi\s+uu\s+chi\s+phi|gói\s+xem\s+phim|goi\s+xem\s+phim|\d{2,4}\s*(?:k|nghìn|nghin|ngàn|ngan)|\d+(?:[.,]\d+)?\s*(?:triệu|trieu|tr))\b/i.test(
@@ -277,6 +309,9 @@ export const generateChatResponse = async (
     contextData = options.mockContext.nowIso
       ? options.mockContext
       : buildNormalizedCinemaContext({ ...options.mockContext, nowDate });
+  } else if (!rawPageContext && !safeHistory.length && !Object.keys(prevSession).length &&
+      /^(?:xin chào|chào bạn|hello|hi)[!. ]*$/i.test(cleanMessage)) {
+    contextData = buildNormalizedCinemaContext({nowDate});
   } else {
     contextData = await fetchCinemaContextOptimized({
       nowDate,
@@ -285,22 +320,12 @@ export const generateChatResponse = async (
   }
 
   // Mục 12 & 15: Xử lý lỗi API hoặc trường hợp MongoDB không phản hồi (không tự tạo kết quả giả)
-  if (contextData.dbError) {
-    const dbErrReply =
-      detectedLang === 'en'
-        ? 'I am unable to load information from the system right now. Please try again in a few minutes!'
-        : 'Hiện tại mình chưa thể tải được thông tin từ hệ thống. Bạn vui lòng thử lại sau ít phút nhé!';
-    return {
-      success: true,
-      reply: dbErrReply,
-      intent: INTENTS.UNKNOWN,
-      source: 'DB_UNAVAILABLE',
-      movieCard: null,
-      movieCards: [],
-      quickReplies: [],
-      sessionContext: prevSession,
-    };
-  }
+  if (contextData.dbError) return unavailableReply();
+
+  // Only sellable room schedules participate in customer advice and page verification.
+  contextData = { ...contextData, movies: contextData.movies.map(movie => ({
+    ...movie, showtimes: (movie.showtimes || []).filter(slot => !slot.isRoomUnavailable && slot.seatsInitialized !== false)
+  })) };
 
   // 5. Xác thực pageContext đối chiếu DB + Nhận diện Intent + Giải quyết ngữ cảnh nhiều lượt
   const verifiedPageContext = verifyPageContext(rawPageContext, contextData, {
@@ -318,24 +343,110 @@ export const generateChatResponse = async (
     contextData.cinemas,
     nowDate
   );
-  const rawIntent = classifyIntent(cleanMessage, rawEntities);
-  const { intent, entities } = resolveMultiTurnContext(
+  if (rawEntities.dateFilter?.type === 'INVALID_DATE') {
+    return { success:true, source:'INPUT_VALIDATION', intent:INTENTS.UNKNOWN, movieCard:null, movieCards:[],
+      quickReplies:[], sessionContext:prevSession, reply:detectedLang === 'en'
+        ? 'That date does not exist. Which date should I check?' : 'Ngày bạn nhập không có trong lịch. Bạn muốn mình kiểm tra ngày nào?' };
+  }
+  let rawIntent = classifyIntent(cleanMessage, rawEntities);
+  const reconfirmSeats = missedSeats(cleanMessage) && (verifiedPageContext.showtimeId || prevSession.activeShowtimeId);
+  if (reconfirmSeats) rawIntent = INTENTS.SEAT_AVAILABILITY;
+  const languageOnly = /^(?:trả lời|nói) tiếng (việt|anh)(?: nha| nhé)?[.!]?$/i.exec(cleanMessage);
+  if (prevSession.lastIntent && (languageOnly || /^kiểm tra lại[.!?]?$/i.test(cleanMessage))) {
+    rawIntent = prevSession.lastIntent;
+    if (languageOnly) rawEntities.audienceGroup = prevSession.audienceGroup;
+    if (languageOnly) rawEntities.language = languageOnly[1].toLowerCase() === 'việt' ? 'vi' : 'en';
+    rawEntities.dateFilter ||= prevSession.activeDateFilter || prevSession.lastListDateFilter;
+    rawEntities.timeFilter ||= prevSession.activeTimeFilter || prevSession.lastListTimeFilter;
+  }
+  const previousBudget = prevSession.lastIntent === INTENTS.BUDGET_PLANNER ? prevSession.budgetPlan : null;
+  const refersToProposal = previousBudget?.proposedShowtimeId && /(?:suất|phương án|lựa chọn) (?:đó|này)|that (?:showtime|option)/i.test(cleanMessage);
+  const asksForAlternative = previousBudget && /(?:lựa chọn|phương án|suất|khung giờ) (?:nào )?khác|other options/i.test(cleanMessage);
+  if (rawEntities.seatType && prevSession.lastIntent === INTENTS.TICKET_PRICE && /^(?:thoi |vay )?doi (?:qua|sang) ghe/.test(normalizedTurn))
+    rawIntent = INTENTS.TICKET_PRICE;
+  const editsBudget = /^(?:(?:van|giu nguyen) \d+ nguoi[, ]*(?:nhung )?)?(?:them|bo|doi (?:qua|sang)) (?:\d+ )?(?:combo|bap nuoc|ghe thuong|ghe vip)(?: nha| nhe)?[.!?]*$/.test(normalizedTurn);
+  const budgetFollowUp = previousBudget && (editsBudget || refersToProposal || asksForAlternative || /^(?:à |vậy |thế |còn |thôi |vậy còn |đổi sang |thêm |bỏ )*(?:\d+\s*(?:người|vé|k|khách)|combo|ngày mai|tối mai|ghế thường|ghế vip)(?:\s+(?:nhé|nha|ạ))?[.?!]*$/iu.test(cleanMessage));
+  if (budgetFollowUp && !rawEntities.matchedMovie && !rawEntities.bookingLookupMode) rawIntent = INTENTS.BUDGET_PLANNER;
+  const changingSlot = previousBudget && (rawEntities.dateFilter || rawEntities.timeFilter) &&
+    /^(?:(?:minh|toi) )?(?:con |doi |chuyen |chon |lay |suat |toi mai|ngay mai)/.test(normalizedTurn);
+  const comboEdit = previousBudget && /^(?:them|bo) (?:\d+ )?(?:combo|bap nuoc)\b/.test(normalizedTurn);
+  if (changingSlot || comboEdit) rawIntent = INTENTS.BUDGET_PLANNER;
+  const config = providerConfig();
+  let modelUsed = false;
+  let additionalIntent = null;
+  if (rawIntent === INTENTS.UNKNOWN && config && !rawEntities.unmatchedMovieTitle) {
+    // Only cinema vocabulary crosses the network. Entities always come from the local extractor.
+    const words = cleanMessage.toLowerCase().match(/\p{L}+/gu) || [];
+    const vocabulary = new Set('phim movie movies film films xem watch vui hay suggest recommend ghế seat seats trống available lịch chiếu showtime showtimes giờ tonight tối giá price vé ticket tickets combo popcorn'.split(' '));
+    const hints = words.filter(word => vocabulary.has(word)).slice(0,24);
+    if (hints.length) {
+      modelUsed = true;
+      const decision = await requestChoice('Classify cinema vocabulary. Choose UNKNOWN if ambiguous.', hints.join(' '),
+        [INTENTS.UNKNOWN, INTENTS.MOVIE_RECOMMENDATION, INTENTS.SHOWTIME_SEARCH, INTENTS.SEAT_AVAILABILITY, INTENTS.TICKET_PRICE,
+          INTENTS.SHOWTIME_SEARCH + '+' + INTENTS.TICKET_PRICE], { config });
+      if (decision) [rawIntent, additionalIntent] = decision.choice.split('+');
+    }
+  }
+  let { intent, entities } = resolveMultiTurnContext(
     cleanMessage,
     rawIntent,
     rawEntities,
     safeHistory,
     contextData.movies,
     nowDate,
-    options.sessionContext || null,
+    prevSession,
     verifiedPageContext
   );
 
   // Xác thực người dùng từ JWT Backend (Mục 10.4: Không tin vào tự khai Admin/khách hàng từ client)
   const authUser =
-    options.mockAuthUser !== undefined
-      ? options.mockAuthUser
+    suppliedIdentity !== undefined
+      ? suppliedIdentity
       : await extractAuthenticatedUserFromHeader(options.authHeader || '');
   const verifiedUserId = resolveVerifiedObjectId(authUser);
+  const tierChoice = /^(?:minh |toi )?(?:muon |chon |lay )?ghe (?:vip|thuong|standard)[.!? ]*$/.test(normalizedTurn);
+  const partyChoice = /^(?:\d+|mot|hai|ba|bon|nam|sau|bay|tam) (?:ve|nguoi)(?: nhe| nha)?[.!? ]*$/.test(normalizedTurn);
+  const addToQuote = prevSession.lastIntent === INTENTS.TICKET_PRICE && /^them\b.*\bcombo\b/.test(normalizedTurn);
+  const selectedSlotId = prevSession.activeShowtimeId || prevSession.lastTicketQuote?.showtimeId;
+  let unavailableSelection = false;
+  if (!prevSession.budgetPlan && selectedSlotId && (tierChoice || partyChoice || addToQuote)) {
+    intent = INTENTS.TICKET_PRICE;
+    const movie = contextData.movies.find(m => m.showtimes.some(st => st.showtimeId === selectedSlotId && st.bookingLink));
+    entities.contextShowtimeId = selectedSlotId;
+    entities.matchedMovie = movie || null;
+    if (!movie) {
+      unavailableSelection = true;
+      entities.clarification = 'Suất vừa chọn hiện chưa thể đặt. Bạn muốn mình kiểm tra suất khác không?';
+    }
+    entities.seatType = rawEntities.seatType || prevSession.lastSuggestedSeatType;
+    entities.ticketQuantity = rawEntities.ticketQuantity || prevSession.lastTicketQuantity;
+  }
+  const brief = prevSession.brief === true || /(?:ngan gon|noi gon|tra loi ngan)/.test(normalizedTurn);
+  const repeatsPrice = prevSession.lastIntent === INTENTS.TICKET_PRICE && /^(?:gia )?bao nhieu[?!. ]*$/.test(normalizedTurn);
+  entities.brief = brief || repeatsPrice;
+  const previousBundle = repeatsPrice && prevSession.bundleSelection;
+  if (previousBundle) {
+    const movie = contextData.movies.find(m => m.showtimes.some(st => st.showtimeId === previousBundle.showtimeId && st.bookingLink));
+    if (!movie) {
+      unavailableSelection = true;
+      entities.clarification = 'Suất vừa báo giá hiện chưa thể đặt. Bạn muốn mình kiểm tra suất khác không?';
+    } else {
+      entities.matchedMovie = movie;
+      entities.contextShowtimeId = previousBundle.showtimeId;
+      entities.budgetPlan = {...entities.budgetPlan,seatLines:previousBundle.lines,comboQuantity:previousBundle.quantity};
+      entities.expectedComboId = previousBundle.comboId;
+    }
+  }
+  const pendingSeats = prevSession.pendingSeats;
+  const continuingSeatQuote = [INTENTS.TICKET_PRICE, INTENTS.SEAT_AVAILABILITY, INTENTS.UNKNOWN].includes(intent) &&
+    (entities.seatType || entities.requireContiguousSeats || /(?:canh|lien) nhau/.test(normalizedTurn));
+  if (pendingSeats && continuingSeatQuote) {
+    entities.ticketQuantity ||= pendingSeats.quantity;
+    entities.seatType ||= pendingSeats.tier;
+    entities.seatEdit = true;
+    intent = INTENTS.TICKET_PRICE;
+    entities.requireContiguousSeats ||= pendingSeats.adjacent || /(?:canh|lien) nhau/.test(normalizedTurn);
+  }
   const activeReplyLang = entities.language || detectedLang;
   const pageQuickReplies = buildSmartSuggestions({
     page: verifiedPageContext.page,
@@ -351,10 +462,6 @@ export const generateChatResponse = async (
         : 'Đã ghi nhận — mình đã tắt gợi ý dựa trên lịch sử đặt vé của bạn trong phiên trò chuyện này.';
     const optOutId = await saveChatLogSafe({
       userId: verifiedUserId,
-      userName: safeUserInfo.userName,
-      userEmail: safeUserInfo.userEmail,
-      userMessage: cleanMessage,
-      botReply: optOutReply,
       intent: INTENTS.GENERAL_CHAT,
       source: 'TASTE_PREFERENCE',
       recommendedMovie: '',
@@ -373,6 +480,7 @@ export const generateChatResponse = async (
       sessionContext: {
         ...prevSession,
         activeLanguage: activeReplyLang,
+        tasteOptIn: false,
         disableTasteProfile: true,
         pageContext: safeSessionPageMeta,
       },
@@ -386,10 +494,6 @@ export const generateChatResponse = async (
         : 'Đã ghi nhận — mình đã bật lại gợi ý dựa trên lịch sử đặt vé của bạn trong phiên trò chuyện này.';
     const optInId = await saveChatLogSafe({
       userId: verifiedUserId,
-      userName: safeUserInfo.userName,
-      userEmail: safeUserInfo.userEmail,
-      userMessage: cleanMessage,
-      botReply: optInReply,
       intent: INTENTS.GENERAL_CHAT,
       source: 'TASTE_PREFERENCE',
       recommendedMovie: '',
@@ -408,6 +512,7 @@ export const generateChatResponse = async (
       sessionContext: {
         ...prevSession,
         activeLanguage: activeReplyLang,
+        tasteOptIn: true,
         disableTasteProfile: false,
         pageContext: safeSessionPageMeta,
       },
@@ -436,12 +541,12 @@ export const generateChatResponse = async (
       authUser,
     });
 
+    if (/hoàn tiền|refund/i.test(cleanMessage)) {
+      eligibilityResponse.reply += activeReplyLang === 'en' ? '\nFor the refund status, check the payment details in My Tickets.' :
+        '\nĐủ điều kiện hủy chưa xác nhận khoản tiền sẽ được hoàn. Để kiểm tra trạng thái hoàn tiền của đơn, bạn mở Vé của tôi hoặc liên hệ nhân viên CSKH.';
+    }
     const eligMessageId = await saveChatLogSafe({
       userId: verifiedUserId,
-      userName: safeUserInfo.userName,
-      userEmail: safeUserInfo.userEmail,
-      userMessage: cleanMessage,
-      botReply: eligibilityResponse.reply,
       intent: INTENTS.BOOKING_GUIDE,
       source: 'BOOKING_POLICY_CHECK',
       recommendedMovie: '',
@@ -466,7 +571,8 @@ export const generateChatResponse = async (
   }
 
   // 5b. Xử lý tra cứu đơn đặt vé & lịch sử đặt vé (Mục 8.1, 8.2, 8.3 — Bắt buộc xác thực JWT, không gửi sang LLM)
-  if (intent === INTENTS.BOOKING_LOOKUP) {
+  const missingTicket = entities.policySubType === 'BOOKING_LOOKUP_ISSUE';
+  if (intent === INTENTS.BOOKING_LOOKUP || (missingTicket && authUser?.id)) {
     const lookupResult = await lookupUserBookings({
       authUser,
       bookingCode: entities.bookingCode,
@@ -484,12 +590,9 @@ export const generateChatResponse = async (
       language: activeReplyLang,
     });
 
+    if (missingTicket) bookingResponse.reply = (activeReplyLang === 'en' ? 'Waiting for a ticket can be worrying. Please hold off on paying again.' : 'Chờ mãi chưa thấy vé chắc hẳn khiến bạn sốt ruột. Bạn khoan thanh toán lại nhé.') + '\n' + bookingResponse.reply + '\n[CSKH](#live-staff-chat)';
     const lookupMessageId = await saveChatLogSafe({
       userId: verifiedUserId,
-      userName: safeUserInfo.userName,
-      userEmail: safeUserInfo.userEmail,
-      userMessage: cleanMessage,
-      botReply: bookingResponse.reply,
       intent: INTENTS.BOOKING_LOOKUP,
       source: 'BOOKING_AUTH_LOOKUP',
       recommendedMovie: '',
@@ -514,7 +617,7 @@ export const generateChatResponse = async (
   }
 
   // 5c. Xử lý Quy trình đặt vé thông minh 6 bước (Mục 7)
-  if (shouldHandleSmartBookingFlow({ intent, entities, sessionContext: prevSession })) {
+  if (intent !== INTENTS.GENERAL_CHAT && shouldHandleSmartBookingFlow({ intent, entities, sessionContext: prevSession })) {
     const flowResult = await handleSmartBookingTurn({
       userMessage: cleanMessage,
       entities,
@@ -536,10 +639,6 @@ export const generateChatResponse = async (
 
     const flowMessageId = await saveChatLogSafe({
       userId: verifiedUserId,
-      userName: safeUserInfo.userName,
-      userEmail: safeUserInfo.userEmail,
-      userMessage: cleanMessage,
-      botReply: flowResult.reply,
       intent: INTENTS.BOOKING_GUIDE,
       source: 'SMART_BOOKING_FLOW',
       recommendedMovie: flowResult.bookingFlow?.movieTitle || '',
@@ -562,19 +661,59 @@ export const generateChatResponse = async (
 
   // 5d. Xử lý Lập gói xem phim theo ngân sách (Smart Budget Planner + Mini Seat Map)
   if (intent === INTENTS.BUDGET_PLANNER) {
-    const budgetResult = buildBudgetPlan({
+    const plan = entities.budgetPlan;
+    if (budgetFollowUp || changingSlot || comboEdit) {
+      entities.matchedMovie ||= contextData.movies.find(m => String(m._id) === prevSession.activeMovieId);
+      if (!plan.budget) {
+        plan.budget = previousBudget.budget;
+        plan.perPerson = previousBudget.perPerson;
+      }
+      if (!plan.genres?.length) plan.genres = previousBudget.genres || [];
+      plan.date ||= previousBudget.date;
+      plan.timeSlot ||= previousBudget.timeSlot;
+      if (!/combo|bap nuoc|popcorn/.test(normalizedTurn)) plan.comboQuantity = previousBudget.comboQuantity;
+      if (!entities.seatType) plan.seatPref = previousBudget.seatPref;
+    }
+    if (!plan.genres?.length) plan.genres = entities.genres;
+    if (comboEdit && !changingSlot && prevSession.activeShowtimeId) plan.selectedShowtimeId = prevSession.activeShowtimeId;
+    const acceptsProposal = refersToProposal && /(?:chon|lay|dong y|xac nhan)\b/.test(normalizedTurn);
+    if (acceptsProposal) {
+      const offered = contextData.movies.flatMap(m => m.showtimes).find(st => st.showtimeId === previousBudget.proposedShowtimeId);
+      if (offered) {
+        plan.date = {dateKey:offered.dateKey};
+        plan.timeSlot = {type:'EXACT',exactTime:offered.time,minMinutes:offered.dayMinutes,maxMinutes:offered.dayMinutes};
+        plan.selectedShowtimeId = offered.showtimeId;
+      } else plan.confirmShowtimeId = previousBudget.proposedShowtimeId;
+    } else if (refersToProposal) plan.confirmShowtimeId = previousBudget.proposedShowtimeId;
+    plan.headcount ||= entities.ticketQuantity || prevSession.lastTicketQuantity;
+    const lostMovie = previousBudget && (budgetFollowUp || changingSlot || comboEdit) && prevSession.activeMovieId &&
+      !contextData.movies.some(movie=>String(movie._id) === prevSession.activeMovieId) && !rawEntities.matchedMovie;
+    const budgetResult = lostMovie ? {
+      reply:activeReplyLang === 'en' ? 'The previous movie is no longer available. Would you like a different movie?' :
+        'Mình chưa thấy phim vừa chọn trong danh sách mở bán. Bạn muốn xem phim khác không?',
+      richCard:null,
+    } : buildBudgetPlan({
       entities,
+      userMessage: cleanMessage,
+      previousSelection: prevSession,
       contextData,
       nowDate,
       language: activeReplyLang,
     });
 
+    const card = budgetResult.richCard;
+    if (!card && (changingSlot || comboEdit) && !refersToProposal) {
+      budgetResult.reply += ' Mình đang tính cho ' + plan.headcount + ' người với ' + Number(plan.budget * (plan.perPerson ? plan.headcount : 1)).toLocaleString('vi-VN') + 'đ' + (plan.comboQuantity ? ', gồm ' + plan.comboQuantity + ' combo.' : '.');
+    }
+    if (!card && budgetResult.proposedShowtimeId && (comboEdit || changingSlot)) {
+      budgetResult.reply += ' Ghế chưa được giữ.' + (comboEdit ? ' Bạn muốn chọn suất này không?' : '');
+    }
+    const sameSeats = card && previousBudget?.seatCodes === card.seats.suggested.join(',') && previousBudget?.ticketTotal === card.seats.total;
+    if (editsBudget && /them (?:\d+ )?(?:combo|bap nuoc)/.test(normalizedTurn) && sameSeats && card.showtime.showtimeId === prevSession.activeShowtimeId && card.combo && !card.relaxedNotes.length && card.withinBudget) {
+      budgetResult.reply = 'Thêm ' + card.combo.quantity + ' × ' + card.combo.name + ' (' + card.combo.priceFormatted + '/phần), tổng dự kiến là **' + card.totalCostFormatted + '** cho ' + card.headcount + ' người, còn dư ' + card.remainingBudgetFormatted + '. Suất ' + card.showtime.time + ', ghế ' + card.seats.suggested.join(', ') + '. Bạn chọn combo ở bước thanh toán; ghế chưa được giữ.';
+    }
     const budgetMessageId = await saveChatLogSafe({
       userId: verifiedUserId,
-      userName: safeUserInfo.userName,
-      userEmail: safeUserInfo.userEmail,
-      userMessage: cleanMessage,
-      botReply: budgetResult.reply,
       intent: INTENTS.BUDGET_PLANNER,
       source: 'BUDGET_PLANNER',
       recommendedMovie: budgetResult.recommendedMovie || '',
@@ -597,8 +736,16 @@ export const generateChatResponse = async (
       sessionContext: {
         ...prevSession,
         activeLanguage: activeReplyLang,
+        brief,
+        lastIntent: INTENTS.BUDGET_PLANNER,
+        budgetPlan: {budget:plan.budget, perPerson:plan.perPerson, date:plan.date, timeSlot:plan.timeSlot,
+          ticketTotal:card?.seats.total, seatCodes:card?.seats.suggested.join(','), genres:plan.genres, comboQuantity:plan.comboQuantity, seatPref:plan.seatPref, proposedShowtimeId:budgetResult.proposedShowtimeId || null},
+        lastTicketQuantity: plan.headcount || null,
+        lastSuggestedSeatType: budgetResult.richCard?.seats?.seatType || prevSession.lastSuggestedSeatType,
+        activeDateFilter: entities.dateFilter || prevSession.activeDateFilter,
+        activeTimeFilter: entities.timeFilter || prevSession.activeTimeFilter,
         activeMovieId: budgetResult.richCard?.movie?.movieId || prevSession.activeMovieId || null,
-        activeShowtimeId: budgetResult.richCard?.showtime?.showtimeId || prevSession.activeShowtimeId || null,
+        activeShowtimeId: card?.showtime?.showtimeId || null,
         bookingFlow: null,
         pageContext: safeSessionPageMeta,
       },
@@ -606,15 +753,11 @@ export const generateChatResponse = async (
   }
 
   // 6. Kiểm tra FAQ do Admin huấn luyện (chỉ khớp khi độ tin cậy cao và không đè lên truy vấn động)
-  const matchedFaq = intent === INTENTS.BOOKING_GUIDE ? null
+  const matchedFaq = [INTENTS.BOOKING_GUIDE, INTENTS.GENERAL_CHAT].includes(intent) ? null
     : matchFaqRule(cleanMessage, botConfig?.faqs || [], intent, entities);
   if (matchedFaq) {
     const faqMessageId = await saveChatLogSafe({
       userId: verifiedUserId,
-      userName: safeUserInfo.userName,
-      userEmail: safeUserInfo.userEmail,
-      userMessage: cleanMessage,
-      botReply: matchedFaq.answer,
       intent: matchedFaq.category || intent,
       source: 'ADMIN_FAQ_TRAINING',
       recommendedMovie: '',
@@ -638,19 +781,9 @@ export const generateChatResponse = async (
     };
   }
 
-  // 6b. Nếu khách yêu cầu gặp nhân viên hỗ trợ (Mục 9.5) và đã đăng nhập -> tạo phiếu chuyển tiếp hội thoại thật
-  let handoffTicket = null;
-  if (intent === INTENTS.CUSTOMER_SUPPORT && entities.policySubType === 'LIVE_AGENT') {
-    handoffTicket = await createSupportHandoffTicketIfPossible({
-      authUser,
-      userMessage: cleanMessage,
-      safeHistory,
-    });
-  }
-
   // 6c. Tính Taste Profile tại chỗ (CHỈ cho nhánh MOVIE_RECOMMENDATION, khách đã đăng nhập, chưa opt-out)
   const tasteProfile =
-    intent === INTENTS.MOVIE_RECOMMENDATION && !prevSession.disableTasteProfile && authUser?.id
+    intent === INTENTS.MOVIE_RECOMMENDATION && prevSession.tasteOptIn === true && !prevSession.disableTasteProfile && authUser?.id
       ? await computeUserTasteProfile({
           authUser,
           language: activeReplyLang,
@@ -659,21 +792,64 @@ export const generateChatResponse = async (
       : null;
 
   // 7. Xây dựng câu trả lời xác thực từ Database (hỗ trợ câu hỏi nhiều ý - Multi-intent)
+  let accountVoucherUses = null;
+  if (verifiedUserId && !options.mockContext && intent === INTENTS.PROMOTION_VOUCHER && asksVoucherQuota(cleanMessage)) {
+    const voucher = findQuotaVoucher(cleanMessage, contextData);
+    if (voucher?.perUserLimit != null) {
+      try {
+        accountVoucherUses = await accountUses(voucher._id, verifiedUserId);
+      } catch {
+        return unavailableReply();
+      }
+    }
+  }
   const dbVerified = buildVerifiedDatabaseResponse({
+    accountVoucherUses,
     userMessage: cleanMessage,
     intent,
     entities,
     contextData,
     userInfo: safeUserInfo,
     nowDate,
-    handoffTicket,
     tasteProfile,
   });
 
-  const secondaryIntents = detectSecondaryIntents(cleanMessage, intent, entities);
-  if (secondaryIntents.length > 0 && !entities.unmatchedMovieTitle) {
+  if (intent === INTENTS.MOVIE_RECOMMENDATION && !safeHistory.length && /^(chào|xin chào|hi\b|hello\b)/i.test(cleanMessage)) {
+    dbVerified.reply = (activeReplyLang === 'en' ? 'Hello! ' : 'Chào bạn! ') + dbVerified.reply;
+  }
+  if (prevSession.disableTasteProfile && intent === INTENTS.MOVIE_RECOMMENDATION) {
+    dbVerified.reply = (activeReplyLang === 'en' ? 'Personalization is off. ' : 'Cá nhân hóa đang tắt. ') + dbVerified.reply;
+  }
+  if (reconfirmSeats && intent === INTENTS.SEAT_AVAILABILITY) dbVerified.reply = 'Tiếc quá, bạn vừa lỡ chỗ ưng ý. ' + dbVerified.reply;
+  const quote = dbVerified.ticketQuote;
+  const previousQuote = prevSession.lastTicketQuote;
+  const bundle = dbVerified.bundleSelection;
+  const previousBundleQuote = prevSession.bundleSelection;
+  if (bundle && Number.isSafeInteger(previousBundleQuote?.lastQuotedTotal) &&
+      bundle.showtimeId === previousBundleQuote.showtimeId && bundle.comboId === previousBundleQuote.comboId &&
+      bundle.quantity === previousBundleQuote.quantity && JSON.stringify(bundle.lines) === JSON.stringify(previousBundleQuote.lines) &&
+      bundle.lastQuotedTotal !== previousBundleQuote.lastQuotedTotal) {
+    dbVerified.reply = (activeReplyLang === 'en' ? 'The estimated total has changed. ' : 'Tổng tiền tạm tính vừa thay đổi. ') + dbVerified.reply;
+  }
+  if (quote && previousQuote?.showtimeId === quote.showtimeId && previousQuote.tier === quote.tier && previousQuote.unitPrice !== quote.unitPrice) {
+    dbVerified.reply = (activeReplyLang === 'en' ? 'The ticket price has changed. ' : 'Giá vé vừa thay đổi. ') + dbVerified.reply;
+  }
+  const snapshot = dbVerified.seatSnapshot;
+  if (snapshot && snapshot.id === prevSession.seatSnapshot?.id && Array.isArray(prevSession.seatSnapshot.codes)) {
+    const previous = prevSession.seatSnapshot.codes.slice(0, 512).filter(code => typeof code === 'string' && /^[A-Z]{1,2}[1-9]\d{0,2}$/.test(code));
+    const removed = previous.filter(code => !snapshot.codes.includes(code));
+    const added = snapshot.codes.filter(code => !previous.includes(code));
+    const changes = [];
+    if (removed.length) changes.push((activeReplyLang === 'en' ? 'No longer available: ' : 'Ghế vừa hết trống: ') + removed.join(', '));
+    if (added.length) changes.push((activeReplyLang === 'en' ? 'Newly available: ' : 'Ghế vừa trống trở lại: ') + added.join(', '));
+    if (changes.length) dbVerified.reply = changes.join('. ') + '.\n' + dbVerified.reply;
+  }
+  const secondaryIntents = intent === INTENTS.GENERAL_CHAT ? [] : detectSecondaryIntents(cleanMessage, intent, entities);
+  if (additionalIntent && additionalIntent !== intent && !secondaryIntents.includes(additionalIntent)) secondaryIntents.push(additionalIntent);
+  if (!entities.clarification && secondaryIntents.length > 0 && !entities.unmatchedMovieTitle) {
     const extraReplies = [];
     for (const secIntent of secondaryIntents) {
+      if (intent === INTENTS.TICKET_PRICE && entities.budgetPlan?.comboQuantity && secIntent === INTENTS.CONCESSION_COMBO) continue;
       const secRes = buildVerifiedDatabaseResponse({
         userMessage: cleanMessage,
         intent: secIntent,
@@ -681,7 +857,6 @@ export const generateChatResponse = async (
         contextData,
         userInfo: safeUserInfo,
         nowDate,
-        handoffTicket: null,
       });
       if (secRes?.reply && secRes.reply !== dbVerified.reply) {
         extraReplies.push(secRes.reply);
@@ -742,7 +917,15 @@ export const generateChatResponse = async (
         ? prevSession.lastShowtimeIds || []
         : [];
 
-  const nextSessionContext = {
+  const dismissMovie = dismissesMovie(cleanMessage);
+  const keepContext = !dismissMovie && (entities.clarification || intent === INTENTS.GENERAL_CHAT) && !entities.isCancelFlowAction && !/hủy quy trình|thôi không đặt/i.test(cleanMessage);
+  const nextSessionContext = dismissMovie ? {
+    activeLanguage: activeReplyLang, tasteOptIn: prevSession.tasteOptIn === true, disableTasteProfile: Boolean(prevSession.disableTasteProfile),
+    lastMovieIds: [], activeMovieId:null, activeShowtimeId:null, bookingFlow:null, pageContext:safeSessionPageMeta,
+  } : keepContext ? { ...prevSession, tasteOptIn: prevSession.tasteOptIn === true, activeLanguage: activeReplyLang, pageContext: safeSessionPageMeta } : {
+    audienceGroup: entities.audienceGroup || null,
+    seatSnapshot: dbVerified.seatSnapshot || null,
+    lastIntent: intent,
     activeLanguage: entities.language || detectedLang,
     activeMovieId: nextActiveMovieId,
     activeCinema: entities.cinemaLocation || prevSession.activeCinema || null,
@@ -775,34 +958,50 @@ export const generateChatResponse = async (
       isSingleMovieTurn && dbVerified.suggestedSeatType
         ? dbVerified.suggestedSeatType
         : isSingleMovieTurn
-          ? prevSession.lastSuggestedSeatType || null
+          ? entities.seatType || prevSession.lastSuggestedSeatType || null
           : null,
     bookingFlow: null,
+    tasteOptIn: prevSession.tasteOptIn === true,
     disableTasteProfile: Boolean(prevSession.disableTasteProfile),
     pageContext: safeSessionPageMeta,
   };
 
-  // 8. Kết hợp Gemini AI khi câu hỏi mở (UNKNOWN) hoặc khi có customGeminiCaller
-  // Ngoại lệ bảo mật/anti-spoiler: KHÔNG bao giờ gọi Gemini cho yêu cầu hỏi kết phim/spoil (kể cả khi có GEMINI_API_KEY)
+  if (dbVerified.bundleSelection) nextSessionContext.bundleSelection = dbVerified.bundleSelection;
+  else if (previousBundle && !unavailableSelection) nextSessionContext.bundleSelection = previousBundle;
+  if (unavailableSelection) {
+    nextSessionContext.activeShowtimeId = null;
+    nextSessionContext.lastShowtimeIds = [];
+    delete nextSessionContext.bundleSelection;
+    delete nextSessionContext.lastTicketQuote;
+  }
+  if (quote) nextSessionContext.lastTicketQuote = quote;
+  nextSessionContext.brief = brief;
+  if (intent === INTENTS.TICKET_PRICE && !nextActiveShowtimeId && entities.ticketQuantity && entities.seatType) {
+    nextSessionContext.pendingSeats = {quantity:entities.ticketQuantity,tier:entities.seatType,adjacent:Boolean(entities.requireContiguousSeats)};
+  }
+  // Legacy injected callers also pass through the reply guard.
   const isSpoilerRequest = entities.movieDetailAspect === 'SPOILER_REQUEST';
   const shouldInvokeGemini =
-    !isSpoilerRequest &&
-    (typeof options.customGeminiCaller === 'function' ||
-      (intent === INTENTS.UNKNOWN &&
-        !entities.unmatchedMovieTitle &&
-        Boolean(process.env.GEMINI_API_KEY) &&
-        process.env.GEMINI_API_KEY !== 'your_gemini_api_key_here'));
+    !modelUsed && !isSpoilerRequest && ![INTENTS.GENERAL_CHAT, INTENTS.TICKET_PRICE, INTENTS.CONCESSION_COMBO].includes(intent) &&
+    !/giá|\bgia\b|bao nhiêu tiền|bao nhieu tien|\b(?:prices?|costs?|budget)\b/i.test(cleanMessage) &&
+    typeof options.customGeminiCaller === 'function';
+
+  if (!modelUsed && !options.customGeminiCaller && config && intent === INTENTS.MOVIE_RECOMMENDATION && resolvedMovieCards.length && !isSpoilerRequest) {
+    const phrasing = await requestChoice('Choose a concise introduction for a cinema recommendation.',
+      [activeReplyLang, entities.audienceGroup || 'general', entities.timeFilter?.type || 'anytime'].join(' '),
+      ['direct', 'shortlist'], { config });
+    if (phrasing?.choice === 'shortlist') {
+      dbVerified.reply = (activeReplyLang === 'en' ? 'Here are your movie options.' : 'Bạn có thể cân nhắc những phim sau.') +
+        '\n\n' + dbVerified.reply.replace(/^[^\n]+:\n\n/, '');
+    }
+  }
 
   if (shouldInvokeGemini) {
     try {
       const geminiReply = await callGeminiWithGuardrails({
-        userMessage: cleanMessage,
-        safeHistory,
-        botConfig,
-        userInfo: safeUserInfo,
-        contextData,
+        verifiedReply: dbVerified.reply,
         intent,
-        entities,
+        language: activeReplyLang,
         customGeminiCaller: options.customGeminiCaller,
       });
 
@@ -822,10 +1021,6 @@ export const generateChatResponse = async (
 
         const gemMessageId = await saveChatLogSafe({
           userId: verifiedUserId,
-          userName: safeUserInfo.userName,
-          userEmail: safeUserInfo.userEmail,
-          userMessage: cleanMessage,
-          botReply: finalGeminiReply,
           intent,
           source: 'GEMINI_RAG',
           recommendedMovie: dbVerified.recommendedMovie || '',
@@ -850,10 +1045,6 @@ export const generateChatResponse = async (
 
     const fbMessageId = await saveChatLogSafe({
       userId: verifiedUserId,
-      userName: safeUserInfo.userName,
-      userEmail: safeUserInfo.userEmail,
-      userMessage: cleanMessage,
-      botReply: dbVerified.reply,
       intent,
       source: 'DATABASE_FALLBACK',
       recommendedMovie: dbVerified.recommendedMovie || '',
@@ -883,10 +1074,6 @@ export const generateChatResponse = async (
 
   const dbMessageId = await saveChatLogSafe({
     userId: verifiedUserId,
-    userName: safeUserInfo.userName,
-    userEmail: safeUserInfo.userEmail,
-    userMessage: cleanMessage,
-    botReply: finalReply,
     intent,
     source: 'DATABASE_RAG',
     recommendedMovie: dbVerified.recommendedMovie || '',

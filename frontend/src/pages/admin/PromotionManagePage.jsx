@@ -17,6 +17,17 @@ const PromotionManagePage = () => {
   const [promotions, setPromotions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [limits, setLimits] = useState({ usageLimit: '', perUserLimit: '' });
+  const used = editing ? editing.usedCount : 0;
+  const remaining = limits.usageLimit === '' ? 'không giới hạn'
+    : used == null ? 'chưa đối soát' : Math.max(0, Number(limits.usageLimit) - used);
+
+  const openForm = (promotion = null) => {
+    setEditing(promotion);
+    setLimits({ usageLimit: promotion?.usageLimit ?? '', perUserLimit: promotion?.perUserLimit ?? '' });
+    setIsModalOpen(true);
+  };
 
   const [formData, setFormData] = useState({
     title: '',
@@ -48,8 +59,10 @@ const PromotionManagePage = () => {
   const handleCreate = async (e) => {
     e.preventDefault();
     try {
-      await api.post('/admin/promotions', formData);
-      alert('Tạo mã khuyến mãi mới thành công!');
+      const values = Object.fromEntries(Object.entries(limits).map(([key, value]) => [key, value === '' ? null : Number(value)]));
+      if (editing) await api.patch(`/admin/promotions/${editing.id || editing._id}/limits`, values);
+      else await api.post('/admin/promotions', { ...formData, ...values });
+      alert(editing ? 'Đã cập nhật hạn mức voucher.' : 'Tạo mã khuyến mãi mới thành công!');
       setIsModalOpen(false);
       setFormData({
         title: '',
@@ -62,7 +75,7 @@ const PromotionManagePage = () => {
       });
       fetchPromotions();
     } catch (err) {
-      alert('Lỗi tạo mã: ' + (err.response?.data?.message || err.message));
+      alert(err.response?.data?.message || err.message);
     }
   };
 
@@ -96,7 +109,7 @@ const PromotionManagePage = () => {
               </p>
             </div>
             <button
-              onClick={() => setIsModalOpen(true)}
+              onClick={() => openForm()}
               className="bg-red-600 hover:bg-red-700 text-white font-bold px-4 py-2.5 rounded-xl text-xs sm:text-sm flex items-center space-x-2 transition-all shadow-lg shadow-red-600/20 cursor-pointer"
             >
               <span>➕</span>
@@ -167,10 +180,14 @@ const PromotionManagePage = () => {
                           <td className="py-3 px-4 text-center whitespace-nowrap">
                             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 whitespace-nowrap">
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"></span>
-                              <span>Đang kích hoạt</span>
+                              <span>{p.remainingUses === 0 || p.perUserLimit === 0 ? 'Hết lượt' : p.isActive ? 'Đang kích hoạt' : 'Ngừng áp dụng'}</span>
                             </span>
                           </td>
                           <td className="py-3 px-4 text-center whitespace-nowrap">
+                            {p.type === 'VOUCHER' && <div className="mb-1 text-xs">
+                              <div>Đã dùng {p.usedCount ?? 'chưa đối soát'} · Còn {p.remainingUses ?? (p.usageLimit == null ? 'không giới hạn' : 'chưa rõ')}</div>
+                              <button className="text-blue-400 underline" onClick={() => openForm(p)}>Chỉnh hạn mức</button>
+                            </div>}
                             <button
                               onClick={() => handleDelete(p.id || p._id, p.title)}
                               className="p-1.5 rounded-lg bg-red-600/20 text-red-400 hover:bg-red-600 hover:text-white transition-all text-xs cursor-pointer"
@@ -191,9 +208,9 @@ const PromotionManagePage = () => {
           {/* Modal Tạo Voucher */}
           {isModalOpen && (
             <div className="fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
-              <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full p-6 shadow-2xl text-white">
+              <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl text-white">
                 <div className="flex items-center justify-between pb-4 border-b border-slate-800 mb-4">
-                  <h3 className="text-lg font-bold text-white">Tạo Mã Voucher / Ưu Đãi Mới</h3>
+                  <h3 className="text-lg font-bold text-white">{editing ? 'Hạn mức ' + editing.code : 'Tạo Mã Voucher / Ưu Đãi Mới'}</h3>
                   <button
                     onClick={() => setIsModalOpen(false)}
                     className="text-slate-400 hover:text-white text-lg font-bold cursor-pointer"
@@ -203,6 +220,7 @@ const PromotionManagePage = () => {
                 </div>
 
                 <form onSubmit={handleCreate} className="space-y-4 text-xs">
+                  {!editing && <>
                   <div>
                     <label className="block text-slate-300 font-semibold mb-1">Tên chương trình ưu đãi *</label>
                     <input
@@ -275,6 +293,19 @@ const PromotionManagePage = () => {
                     ></textarea>
                   </div>
 
+                  </>}
+                  {Object.entries({ usageLimit: 'Tổng lượt sử dụng', perUserLimit: 'Lượt mỗi tài khoản' }).map(([key, label]) => (
+                    <div key={key} className="text-slate-300"><label htmlFor={'limit-' + key}>{label}</label>
+                      <label className="ml-3"><input type="checkbox" checked={limits[key] === ''}
+                        onChange={e => setLimits({ ...limits, [key]: e.target.checked ? '' : (editing?.[key] ?? 1) })} /> Không giới hạn</label>
+                      <input id={'limit-' + key} type="number" min={key === 'usageLimit' ? used ?? 0 : 0} step="1" placeholder="Không giới hạn" value={limits[key]}
+                        onChange={e => setLimits({ ...limits, [key]: e.target.value })}
+                        className="mt-1 w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+                    </div>
+                  ))}
+                  <p>Đã dùng {used ?? 'chưa đối soát'} · Còn {remaining}
+                    {(remaining === 0 || String(limits.perUserLimit) === '0') && ' · Hết lượt'}
+                    {used == null && ' · Cần đối soát lịch sử trước khi đặt hạn mức.'}</p>
                   <div className="flex items-center justify-end space-x-3 pt-3 border-t border-slate-800">
                     <button
                       type="button"
@@ -287,7 +318,7 @@ const PromotionManagePage = () => {
                       type="submit"
                       className="px-5 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold shadow-lg shadow-red-600/30 cursor-pointer"
                     >
-                      Kích hoạt Voucher
+                      {editing ? 'Lưu hạn mức' : 'Kích hoạt Voucher'}
                     </button>
                   </div>
                 </form>

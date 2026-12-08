@@ -28,6 +28,13 @@ export function invalidateStoredSession(token) {
   }
 }
 
+export function revokeStoredSession() {
+  const token = localStorage.getItem('token') || sessionStorage.getItem('token');
+  if (token) fetch(api.defaults.baseURL + '/auth/logout', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token }, credentials: 'include', keepalive: true,
+  }).catch(() => {});
+}
+
 const reconnecting = new Map();
 
 function waitForApi(baseURL) {

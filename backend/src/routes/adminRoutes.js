@@ -44,6 +44,7 @@ import {
   deleteConcession,
   getAdminPromotions,
   createPromotion,
+  updateVoucherLimits,
   deletePromotion,
   getAdminOtps,
   sendAdminTestOtp,
@@ -154,6 +155,7 @@ router.delete('/concessions/:id', authenticateAdmin, deleteConcession);
 // Quản lý Khuyến mãi & Voucher
 router.get('/promotions', authenticateAdmin, getAdminPromotions);
 router.post('/promotions', authenticateAdmin, createPromotion);
+router.patch('/promotions/:id/limits', authenticateAdmin, updateVoucherLimits);
 router.delete('/promotions/:id', authenticateAdmin, deletePromotion);
 
 // Quản lý Mã xác thực OTP (Database & Email)

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { avatarSrc } from '../../services/api';
+import { avatarSrc, revokeStoredSession } from '../../services/api';
 import NavAvatarModal from '../navbar/NavAvatarModal';
 
 const readStoredAdmin = () => {
@@ -33,13 +33,14 @@ const TopbarAdmin = () => {
   }, []);
 
   const handleLogout = () => {
+    revokeStoredSession();
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     localStorage.removeItem('adminUser');
     sessionStorage.removeItem('token');
     sessionStorage.removeItem('user');
     sessionStorage.removeItem('adminUser');
-    window.dispatchEvent(new Event('authChange'));
+    window.dispatchEvent(new CustomEvent('authChange', { detail: { invalidated: true } }));
     navigate('/login');
   };
 

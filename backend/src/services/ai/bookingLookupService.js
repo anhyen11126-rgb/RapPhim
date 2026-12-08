@@ -1,3 +1,4 @@
+import { isJwtTokenRevoked } from '../../middleware/cskhChatSecurity.js';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import Booking from '../../models/Booking.js';
@@ -15,14 +16,14 @@ const getJwtSecret = () => process.env.JWT_SECRET;
 
 const STATUS_LABELS_VI = {
   PAID: 'Đã thanh toán thành công ✅',
-  PENDING: 'Chưa thanh toán ⏳',
+  PENDING: 'Đơn đang chờ xác nhận thanh toán',
   CANCELLED: 'Đã hủy ❌',
   EXCHANGED: 'Đã đổi suất chiếu 🔄',
 };
 
 const STATUS_LABELS_EN = {
   PAID: 'Paid ✅',
-  PENDING: 'Unpaid / Pending ⏳',
+  PENDING: 'Order awaiting payment confirmation',
   CANCELLED: 'Cancelled ❌',
   EXCHANGED: 'Exchanged 🔄',
 };
@@ -33,13 +34,13 @@ const normalizePhone = (phone = '') => String(phone || '').replace(/[\s.-]/g, ''
  * Xác thực JWT từ Authorization header (Bearer token).
  * TUYỆT ĐỐI KHÔNG tin tưởng email/SĐT hoặc vai trò tự khai từ req.body.
  */
-export const extractAuthenticatedUserFromHeader = async (authHeader = '') => {
+export const extractAuthenticatedUserFromHeader = async (authHeader = '', {includeMembership = false} = {}) => {
   if (!authHeader || typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
     return null;
   }
 
   const token = authHeader.slice(7).trim();
-  if (!token) return null;
+  if (!token || isJwtTokenRevoked(token)) return null;
 
   const secret = getJwtSecret();
   if (!secret) return null;
@@ -49,7 +50,8 @@ export const extractAuthenticatedUserFromHeader = async (authHeader = '') => {
     const userId = decoded?.id || decoded?.userId || decoded?._id || null;
 
     if (userId && mongoose.connection.readyState === 1 && mongoose.Types.ObjectId.isValid(String(userId))) {
-      const dbUser = await User.findById(userId).select('name email phone role').lean().catch(() => null);
+      const fields = includeMembership ? 'points role' : 'name email phone role';
+      const dbUser = await User.findById(userId).select(fields).lean().catch(() => null);
       if (dbUser) {
         return {
           id: String(dbUser._id),
@@ -57,6 +59,7 @@ export const extractAuthenticatedUserFromHeader = async (authHeader = '') => {
           email: String(dbUser.email || '').toLowerCase().trim(),
           phone: normalizePhone(dbUser.phone || ''),
           role: dbUser.role || 'CUSTOMER',
+          ...(includeMembership ? {points:dbUser.points} : {}),
         };
       }
       const adminUser = await AdminUser.findById(userId).select('name email role').lean().catch(() => null);
@@ -71,17 +74,7 @@ export const extractAuthenticatedUserFromHeader = async (authHeader = '') => {
       }
     }
 
-    const fallbackEmail = String(decoded?.email || '').toLowerCase().trim();
-    const fallbackPhone = normalizePhone(decoded?.phone || '');
-    if (!userId && !fallbackEmail && !fallbackPhone) return null;
-
-    return {
-      id: userId ? String(userId) : '',
-      name: decoded?.name || 'Khách hàng',
-      email: fallbackEmail,
-      phone: fallbackPhone,
-      role: decoded?.role || 'CUSTOMER',
-    };
+    return null;
   } catch {
     return null;
   }
@@ -143,13 +136,11 @@ export const lookupUserBookings = async ({
     };
   }
 
-  if (!authUser || (!authUser.id && !authUser.email && !authUser.phone)) {
+  if (!authUser || !authUser.id) {
     return { requiresAuth: true, bookings: [], notFoundForUser: false, forbiddenOtherUser: false };
   }
 
   const userIdStr = String(authUser.id || '').trim();
-  const userEmail = String(authUser.email || '').toLowerCase().trim();
-  const userPhone = normalizePhone(authUser.phone || '');
   const requestedCode = bookingCode ? String(bookingCode).trim().toUpperCase() : null;
   const maxLimit = mode === 'LATEST' && !requestedCode ? 1 : 20;
 
@@ -158,13 +149,7 @@ export const lookupUserBookings = async ({
   if (Array.isArray(mockBookings)) {
     const owned = mockBookings.filter((b) => {
       const bUserId = b.userId ? String(b.userId).trim() : '';
-      const bEmail = String(b.customerEmail || '').toLowerCase().trim();
-      const bPhone = normalizePhone(b.customerPhone || '');
-      const belongsToUser =
-        (userIdStr && bUserId && bUserId === userIdStr) ||
-        (userEmail && bEmail === userEmail) ||
-        (userPhone && bPhone === userPhone);
-      if (!belongsToUser) return false;
+      if (!bUserId || bUserId !== userIdStr) return false;
       if (requestedCode && String(b.bookingCode || '').toUpperCase() !== requestedCode) return false;
       return true;
     });
@@ -181,24 +166,8 @@ export const lookupUserBookings = async ({
       };
     }
 
-    const ownerConditions = [];
-    if (userIdStr && mongoose.Types.ObjectId.isValid(userIdStr)) {
-      ownerConditions.push({ userId: new mongoose.Types.ObjectId(userIdStr) });
-    }
-    if (userEmail) {
-      ownerConditions.push({
-        customerEmail: new RegExp(`^${userEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'),
-      });
-    }
-    if (userPhone) {
-      ownerConditions.push({ customerPhone: userPhone });
-    }
-
-    if (ownerConditions.length === 0) {
-      return { requiresAuth: true, bookings: [], notFoundForUser: false, forbiddenOtherUser: false };
-    }
-
-    const query = { $or: ownerConditions };
+    if (!mongoose.isObjectIdOrHexString(userIdStr)) return { requiresAuth: true, bookings: [] };
+    const query = { userId: userIdStr };
     if (requestedCode) {
       query.bookingCode = new RegExp(`^${requestedCode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
     }
@@ -214,7 +183,8 @@ export const lookupUserBookings = async ({
       })
       .sort({ createdAt: -1 })
       .limit(maxLimit)
-      .lean();
+      .lean().catch(() => null);
+    if (rawBookings === null) return { requiresAuth: false, bookings: [], dbUnavailable: true };
   }
 
   const formatted = rawBookings.map((b) => {
@@ -227,14 +197,31 @@ export const lookupUserBookings = async ({
     const isPastShowtime = Boolean(startObj && !Number.isNaN(startObj.getTime()) && startObj.getTime() <= nowDate.getTime());
     const vnParts = startTime ? getVNDateParts(startTime) : null;
     const relativeLabel = startTime ? getRelativeDayLabel(startTime, nowDate) : '';
-    const statusUpper = String(b.status || 'PAID').toUpperCase();
-    const paymentStatusUpper = String(b.paymentStatus || (statusUpper === 'PAID' ? 'VERIFIED' : 'PENDING')).toUpperCase();
+    const statusUpper = String(b.status || 'PENDING').toUpperCase();
+    const paymentStatusUpper = String(b.paymentStatus || 'LEGACY_UNVERIFIED').toUpperCase();
+    const paymentLabels = {
+      VERIFIED: ['Thanh toán đã xác minh', 'Payment verified'],
+      SIMULATED: ['Thanh toán mô phỏng', 'Simulated payment'],
+      SANDBOX: ['Thanh toán thử nghiệm', 'Sandbox payment'],
+      PENDING: ['Đang chờ xác nhận thanh toán', 'Awaiting payment confirmation'],
+      FAILED: ['Thanh toán thất bại', 'Payment failed'],
+    };
+    const labels = statusUpper === 'PAID' && paymentStatusUpper !== 'VERIFIED'
+      ? paymentLabels[paymentStatusUpper] || ['Chưa xác minh thanh toán', 'Payment unverified']
+      : [STATUS_LABELS_VI[statusUpper] || statusUpper, STATUS_LABELS_EN[statusUpper] || statusUpper];
+    if (statusUpper !== 'PAID' && !(statusUpper === 'PENDING' && paymentStatusUpper === 'PENDING')) {
+      const payment = paymentLabels[paymentStatusUpper] || ['Chưa xác minh thanh toán', 'Payment unverified'];
+      labels[0] = (statusUpper === 'PENDING' ? 'Đơn đang chờ xử lý' : labels[0]) + ' · ' + payment[0];
+      labels[1] = (statusUpper === 'PENDING' ? 'Order pending' : labels[1]) + ' · ' + payment[1];
+    }
 
     let bucket = 'LATEST_ACTIVE';
     if (statusUpper === 'CANCELLED') {
       bucket = 'CANCELLED';
-    } else if (statusUpper === 'PENDING' || paymentStatusUpper === 'UNPAID' || paymentStatusUpper === 'FAILED') {
-      bucket = 'UNPAID';
+    } else if (statusUpper === 'EXCHANGED') {
+      bucket = 'EXCHANGED';
+    } else if (statusUpper === 'PENDING' || (statusUpper === 'PAID' && !['VERIFIED','SIMULATED','SANDBOX'].includes(paymentStatusUpper))) {
+      bucket = 'PAYMENT_REVIEW';
     } else if (isPastShowtime || b.isCheckedIn) {
       bucket = 'PAST_WATCHED';
     }
@@ -253,8 +240,8 @@ export const lookupUserBookings = async ({
       totalAmountFormatted: formatVND(b.totalAmount || 0),
       status: statusUpper,
       paymentStatus: paymentStatusUpper,
-      statusLabelVi: STATUS_LABELS_VI[statusUpper] || statusUpper,
-      statusLabelEn: STATUS_LABELS_EN[statusUpper] || statusUpper,
+      statusLabelVi: labels[0],
+      statusLabelEn: labels[1],
       paymentMethod: b.paymentMethod || '',
       isCheckedIn: Boolean(b.isCheckedIn),
       isPastShowtime,
@@ -299,7 +286,7 @@ export const buildBookingLookupReply = ({
   language = 'vi',
 }) => {
   const isEn = language === 'en';
-  const cinemaHotline = primaryCinema?.hotline || '1900 8899';
+  const cinemaHotline = primaryCinema?.hotline || (isEn ? 'unconfirmed' : 'chưa xác minh');
 
   // 8.3. Chặn xem vé của người khác
   if (lookupResult.forbiddenOtherUser) {
@@ -353,7 +340,7 @@ export const buildBookingLookupReply = ({
   // 8.1b. Khi ở trang Vé của tôi hỏi "vé này" (NEAREST_UPCOMING)
   if (lookupResult.mode === 'NEAREST_UPCOMING' && !bookingCode && Array.isArray(lookupResult.bookings) && lookupResult.bookings.length > 0) {
     const picked = pickNearestUpcomingBooking(lookupResult.bookings);
-    if (picked) {
+    if (picked?.bucket === 'LATEST_ACTIVE') {
       return {
         reply: isEn
           ? `🎟️ **Your upcoming ticket (${authUser?.name || 'Account'}):**\n\n${formatSingleTicketBlock(picked, 'en')}\n\n👉 [View My Tickets & QR Code ➔](/my-tickets)`
@@ -422,20 +409,25 @@ export const buildBookingLookupReply = ({
   // 8.2. Xem lịch sử đặt vé: Phân biệt rõ 4 nhóm (Vé mới nhất / Vé đã xem / Vé đã hủy / Vé chưa thanh toán)
   const newestActive = lookupResult.bookings.filter((b) => b.bucket === 'LATEST_ACTIVE');
   const pastWatched = lookupResult.bookings.filter((b) => b.bucket === 'PAST_WATCHED');
-  const unpaid = lookupResult.bookings.filter((b) => b.bucket === 'UNPAID');
+  const paymentReview = lookupResult.bookings.filter((b) => b.bucket === 'PAYMENT_REVIEW');
   const cancelled = lookupResult.bookings.filter((b) => b.bucket === 'CANCELLED');
 
   const sections = [];
+  const exchanged = lookupResult.bookings.filter(b => b.bucket === 'EXCHANGED');
+  if (exchanged.length) {
+    const title = isEn ? '**Exchanged bookings:**' : '**Đơn đã đổi suất:**';
+    sections.push(title + '\n' + exchanged.map((b,i) => formatSingleTicketBlock(b, language, (i+1)+'. ')).join('\n\n'));
+  }
   if (newestActive.length > 0) {
     const title = isEn ? '🟢 **Latest / Upcoming Tickets:**' : '🟢 **Vé mới nhất / Sắp xem:**';
     sections.push(
       `${title}\n${newestActive.map((b, i) => formatSingleTicketBlock(b, language, `${i + 1}. `)).join('\n\n')}`
     );
   }
-  if (unpaid.length > 0) {
-    const title = isEn ? '⏳ **Unpaid Tickets:**' : '⏳ **Vé chưa thanh toán:**';
+  if (paymentReview.length > 0) {
+    const title = isEn ? '⏳ **Payment status to review:**' : '⏳ **Đơn cần đối chiếu thanh toán:**';
     sections.push(
-      `${title}\n${unpaid.map((b, i) => formatSingleTicketBlock(b, language, `${i + 1}. `)).join('\n\n')}`
+      `${title}\n${paymentReview.map((b, i) => formatSingleTicketBlock(b, language, `${i + 1}. `)).join('\n\n')}`
     );
   }
   if (pastWatched.length > 0) {
@@ -471,7 +463,7 @@ export const pickNearestUpcomingBooking = (bookings = [], nowDate = new Date()) 
   const nowMs = nowDate.getTime();
   const upcomingActive = bookings
     .filter((b) => {
-      if (b.status !== 'PAID' || b.isCheckedIn) return false;
+      if (b.bucket !== 'LATEST_ACTIVE' || b.status !== 'PAID' || b.isCheckedIn) return false;
       if (!b.startTimeIso) return !b.isPastShowtime;
       const stMs = new Date(b.startTimeIso).getTime();
       return !Number.isNaN(stMs) && stMs > nowMs;
@@ -510,7 +502,7 @@ export const buildTicketEligibilityReply = ({
   authUser = null,
 }) => {
   const isEn = language === 'en';
-  const cinemaHotline = primaryCinema?.hotline || '1900 8899';
+  const cinemaHotline = primaryCinema?.hotline || (isEn ? 'unconfirmed' : 'chưa xác minh');
   const sysCancelHours = Number.isFinite(Number(defaultPolicy?.cancelCutoffHours))
     ? Number(defaultPolicy.cancelCutoffHours)
     : DEFAULT_BOOKING_POLICY.cancelCutoffHours;

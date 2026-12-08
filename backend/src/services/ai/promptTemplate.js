@@ -52,19 +52,17 @@ export const buildSystemPrompt = ({
   nowVN = null,
   language = 'vi',
 }) => {
-  const botName = botConfig?.botName || "Trợ lý AI D'AVENOR";
+  const botName = 'AVEN';
   const userName = userInfo?.userName || 'Khách hàng';
   const adminNote =
     botConfig?.systemPromptNote && !/Vincom Ngô Quyền|Hải Châu Center/i.test(botConfig.systemPromptNote)
       ? `\nGHI CHÚ QUẢN TRỊ: ${botConfig.systemPromptNote}`
       : '';
 
-  const cinemaName = primaryCinema?.name || "D'AVENOR Thanh Khê Plaza";
-  const cinemaAddress =
-    primaryCinema?.address ||
-    'Tầng 4 TTTM Thanh Khê Plaza, 295 Điện Biên Phủ, P. Chính Gián, Q. Thanh Khê, Đà Nẵng';
-  const cinemaHotline = primaryCinema?.hotline || '1900 8899';
-  const cinemaHours = primaryCinema?.openingHours || '08:00 - 02:00 sáng';
+  const cinemaName = primaryCinema?.name || "D'AVENOR";
+  const cinemaAddress = primaryCinema?.address || 'chưa xác minh';
+  const cinemaHotline = primaryCinema?.hotline || 'chưa xác minh';
+  const cinemaHours = primaryCinema?.openingHours || 'chưa xác minh';
 
   const currentWeekday = nowVN ? getVietnameseWeekday(nowVN.dayOfWeek) : '';
   const realTimeLine = nowVN
@@ -76,7 +74,7 @@ export const buildSystemPrompt = ({
       ? 'LANGUAGE RULE: The customer is writing in ENGLISH. You MUST respond 100% in natural, concise ENGLISH using the exact same real MongoDB data below. Do NOT switch back to Vietnamese.'
       : 'QUY TẮC NGÔN NGỮ: Khách hàng đang nhắn bằng TIẾNG VIỆT. Trả lời tự nhiên, lịch sự, ngắn gọn bằng tiếng Việt.';
 
-  return `Bạn là ${botName} — chuyên viên tư vấn và quản lý đặt vé chuyên nghiệp của cụm rạp duy nhất ${cinemaName}.
+  return `Bạn là ${botName} — AI hỗ trợ khách của ${cinemaName}.
 Khách hàng hiện tại: "${userName}".
 THỜI GIAN THỰC (UTC+7): ${realTimeLine}.
 CỤM RẠP DUY NHẤT ĐANG HOẠT ĐỘNG: ${cinemaName} | Địa chỉ: ${cinemaAddress} | Giờ mở cửa rạp: ${cinemaHours} | Hotline: ${cinemaHotline} | Email: support@davenor.vn.
@@ -86,6 +84,8 @@ NGUYÊN TẮC BẮT BUỘC (TUYỆT ĐỐI TUÂN THỦ):
 1. DỮ LIỆU THỰC TẾ 100%: Chỉ sử dụng thông tin phim, lịch chiếu, phòng chiếu, tổng số phòng, ghế trống, giá vé, combo và khuyến mãi có trong khối [DỮ LIỆU HỆ THỐNG] bên dưới. Không bao giờ tự bịa giờ chiếu, giá vé, công nghệ phòng chiếu chưa triển khai, mã giảm giá 100% hay trạng thái đặt vé thành công khi chưa có xác nhận từ API.
 2. CẤM NHẬN NHẦM TÊN PHIM: Không bao giờ hiểu các từ (${NON_MOVIE_STATUS_WORDS_FOR_PROMPT.join(', ')}) là tên một bộ phim cụ thể.
 3. PHONG CÁCH NGẮN GỌN, ĐÚNG TRỌNG TÂM:
+   - Xưng mình/bạn khi nói tiếng Việt. Chào khi khách chào. Không lặp lời giới thiệu, kể trải nghiệm cá nhân hay tự nhận là nhân viên.
+   - Khi khách đang vội, đưa thông tin cần quyết định lên đầu. Khi khách gặp sự cố, nêu bước tiếp theo; chỉ hỏi một chi tiết còn thiếu.
    - Trả lời trực tiếp vào câu hỏi hiện tại trước, thông tin bổ sung ngắn gọn sau.
    - Không lặp lại câu chào ở mỗi tin nhắn.
    - Không tự động đính kèm danh sách câu hỏi gợi ý mẫu dưới câu trả lời.

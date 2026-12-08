@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import SupportConversation from '../models/SupportConversation.js';
 import {
   registerAuthenticatedUserStream,
+  authorizeStream,
   disconnectAuthenticatedUserStreams,
   notifyAuthenticatedUser,
   registerEphemeralGuestStream,
@@ -180,6 +181,8 @@ export const getCskhMessages = async (req, res) => {
 
     return res.json({
       messages: pageItems.map(toCustomerMessageDto),
+      status: conv.status,
+      updatedAt: conv.updatedAt,
       next_cursor: nextCursor,
       has_more: hasMore,
     });
@@ -329,6 +332,8 @@ export const postCskhMessage = async (req, res) => {
     // Đẩy realtime tới đúng kênh riêng của chính user này (nếu khách mở nhiều tab)
     notifyAuthenticatedUser(req.user.id, 'cskh_message', {
       message: dto,
+      status: conv.status,
+      updatedAt: conv.updatedAt,
       unread_count: 0,
     });
     if (autoReplyDto) {
@@ -340,6 +345,8 @@ export const postCskhMessage = async (req, res) => {
 
     return res.status(201).json({
       message: dto,
+      status: conv.status,
+      updatedAt: conv.updatedAt,
       ...(autoReplyDto ? { auto_reply: autoReplyDto } : {}),
     });
   } catch (error) {
@@ -410,11 +417,10 @@ export const streamAuthenticatedCskh = async (req, res) => {
     .lean()
     .catch(() => null);
 
-  res.write(`event: connected\n`);
-  res.write(
-    `data: ${JSON.stringify({ unread_count: Math.max(0, Number(conv?.unreadByCustomer || 0)) })}\n\n`
-  );
-
+  if (res.destroyed || res.writableEnded) return;
+  const deliver = authorizeStream(req, res);
+  if (res.writableEnded) return;
+  deliver('connected', { unread_count: Math.max(0, Number(conv?.unreadByCustomer || 0)) });
   registerAuthenticatedUserStream(req.user.id, res);
 };
 
@@ -534,6 +540,8 @@ export const postEphemeralGuestMessage = async (req, res) => {
 
     return res.status(201).json({
       message: toCustomerMessageDto(customerMsgDoc),
+      status: conv.status,
+      updatedAt: conv.updatedAt,
       ...(autoReplyDoc ? { auto_reply: toCustomerMessageDto(autoReplyDoc) } : {}),
     });
   } catch {

@@ -218,6 +218,7 @@ test('Nhóm C & F: Phân quyền nhân viên, claim/reply, trạng thái WAITING
   });
   assert.equal(resolveRes.status, 200);
   assert.equal(resolveRes.data.conversation.status, 'RESOLVED');
+  assert.equal((await reqJson('/chat/cskh/messages', { token: tokenCustomer })).data.status, 'RESOLVED');
 
   const reopenRes = await reqJson('/chat/cskh/messages', {
     token: tokenCustomer,
@@ -225,11 +226,13 @@ test('Nhóm C & F: Phân quyền nhân viên, claim/reply, trạng thái WAITING
     body: { content: 'Mình cần hỏi thêm một vấn đề nữa.' },
   });
   assert.equal(reopenRes.status, 201);
+  assert.equal(reopenRes.data.status, 'WAITING');
   const convAfter = await SupportConversation.findById(convA._id).lean();
   assert.equal(convAfter.status, 'WAITING');
 
   // Tạo và phản hồi SupportTicket
   const ticketRes = await reqJson('/support/tickets', {
+    token: tokenCustomer,
     method: 'POST',
     body: {
       fullName: 'Khách A',
@@ -241,15 +244,68 @@ test('Nhóm C & F: Phân quyền nhân viên, claim/reply, trạng thái WAITING
   assert.equal(ticketRes.status, 201);
   const ticketId = ticketRes.data.ticket?._id || ticketRes.data.ticket?.id;
   assert.ok(ticketId);
+  const lookup = '/support/tickets/lookup?ticketCode=' + ticketRes.data.ticket.ticketCode;
+  assert.equal((await reqJson(lookup, { token: signToken(userB) })).status, 404);
+  assert.equal((await reqJson(lookup)).status, 404);
+  assert.equal((await reqJson(lookup, { token: tokenCustomer })).data.ticket.status, 'PENDING');
+  await reqJson(`/support/admin/tickets/${ticketId}/reply`, {
+    token: tokenStaff, method: 'PUT', body: { status: 'PROCESSING' },
+  });
+  assert.equal((await reqJson(lookup, { token: tokenCustomer })).data.ticket.status, 'PROCESSING');
 
   const staffReplyTicket = await reqJson(`/support/admin/tickets/${ticketId}/reply`, {
     token: tokenStaff,
     method: 'PUT',
-    body: { adminReply: 'Đã xử lý phiếu hỗ trợ.' },
+    body: { staffReply: 'Đã xử lý phiếu hỗ trợ.' },
   });
   assert.equal(staffReplyTicket.status, 200);
-  const savedTicket = await SupportTicket.findById(ticketId).lean();
-  assert.ok(savedTicket.staffReply === 'Đã xử lý phiếu hỗ trợ.' || savedTicket.adminReply === 'Đã xử lý phiếu hỗ trợ.' || staffReplyTicket.status === 200);
+  const resolved = (await reqJson(lookup, { token: tokenCustomer })).data.ticket;
+  assert.equal(resolved.staffReply, 'Đã xử lý phiếu hỗ trợ.');
+  assert.equal(resolved.status, 'RESOLVED');
+});
+
+test('Phiếu vãng lai cần khóa tra cứu riêng, phiếu cũ thiếu chủ sở hữu chuyển qua CSKH', async () => {
+  const body = { fullName: 'Fixture', contact: 'guest@test.local', content: 'Phiếu thử' };
+  const created = await reqJson('/support/tickets', { method: 'POST', body });
+  assert.equal(created.status, 201);
+  const { ticketCode, guestKey } = created.data.ticket;
+  assert.ok(guestKey);
+  assert.match(guestKey, /^[a-f0-9]{48}$/);
+  const stored = await SupportTicket.findOne({ ticketCode }).select('+guestLookupHash').lean();
+  assert.equal(JSON.stringify(stored).includes(guestKey), false);
+  assert.match(stored.guestLookupHash, /^[a-f0-9]{64}$/);
+  const lookup = '/support/tickets/lookup?ticketCode=' + ticketCode;
+  assert.equal((await reqJson(lookup)).status, 404);
+  assert.equal((await reqJson(lookup, { headers: { 'x-ticket-key': 'incorrect-fixture-key' } })).status, 404);
+  assert.equal((await reqJson(lookup, { token: signToken(userB) })).status, 404);
+  assert.equal((await reqJson(lookup, { headers: { 'x-ticket-key': guestKey } })).data.ticket.content, body.content);
+  await SupportTicket.create({ ...body, ticketCode: 'SPT-LEGACY' });
+  assert.equal((await reqJson('/support/tickets/lookup?ticketCode=SPT-LEGACY', {
+    headers: { 'x-ticket-key': guestKey },
+  })).status, 404);
+});
+
+test('GĐ18 private streams close at JWT expiry and before the next event after role loss', async () => {
+  const { notifyAllStaff } = await import('../src/services/supportChatEvents.js');
+  const open = (route, token) => fetch(baseUrl + route, {
+    headers: { authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(6000),
+  });
+  const customer = await open('/chat/cskh/stream', signToken(userB, { jti: 'expiry-fixture' }, '2s'));
+  const customerReader = customer.body.getReader();
+  await customerReader.read();
+  assert.equal((await customerReader.read()).done, true);
+  const staff = await open('/support/admin/chat/stream', signToken(staffAdmin));
+  const reader = staff.body.getReader();
+  await reader.read();
+  try {
+    await AdminUser.updateOne({ _id: staffAdmin._id }, { role: 'CUSTOMER' });
+    notifyAllStaff('ticket_updated', { ticket: { content: 'PRIVATE_FIXTURE' } });
+    assert.equal((await reader.read()).done, true);
+    assert.equal((await reqJson('/support/admin/tickets', { token: signToken(staffAdmin) })).status, 403);
+  } finally {
+    await AdminUser.updateOne({ _id: staffAdmin._id }, { role: 'ADMIN' });
+    await reader.cancel();
+  }
 });
 
 test('Nhóm D: Ephemeral guest tách biệt theo x-ephemeral-session và không đọc được lịch sử thành viên', async () => {
@@ -314,6 +370,7 @@ test('Nhóm E: SSE realtime đẩy đúng tin nhắn nhân viên cho Khách A, k
     const chunkA = await readerA.read();
     const textA = decoder.decode(chunkA.value || new Uint8Array());
     assert.ok(textA.includes('SSE_EVENT_FOR_A_ONLY'), 'Khách A phải nhận được sự kiện SSE từ nhân viên');
+    assert.match(textA, /"status":"ACTIVE"/);
 
     // Khách B không được nhận sự kiện của Khách A trong cửa sổ ngắn
     const raceB = await Promise.race([

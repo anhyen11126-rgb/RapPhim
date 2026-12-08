@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { calculatePricesFromConfig } from '../src/services/pricingConfigService.js';
+import { buildVerifiedDatabaseResponse } from '../src/services/ai/responseBuilder.js';
 import {
   INTENTS,
   extractEntities,
@@ -15,6 +17,93 @@ const SHOWTIME_EVENING_ID = '65f000000000000000000201';
 const SHOWTIME_VIP_ID = '65f000000000000000000202';
 const MOVIE_ACTION_ID = '65f000000000000000000101';
 const MOVIE_COMEDY_ID = '65f000000000000000000102';
+
+for (const [roomType, key] of [['Dolby Atmos','2D'], ['IMAX Laser','IMAX'], ['Gold Class','GOLD_CLASS']]) {
+  test('Checkout parity with a custom tier matrix: ' + roomType, () => {
+    const movie = { _id: MOVIE_ACTION_ID, title: 'Audit', releaseDate: NOW, status: 'NOW_SHOWING' };
+    const slot = { _id: SHOWTIME_EVENING_ID, movieId: movie._id, roomType, startTime: new Date('2026-12-05T19:30:00+07:00'), price: 88000 };
+    const config = { formats: { [key]: { weekend: { goldenHour: { standard: 88000, vip: 138000 } } } } };
+    for (const price of [88000, 93000]) {
+      slot.price = price;
+      const standard = calculatePricesFromConfig(slot, config);
+      assert.equal(standard.priceVip, price + 50000);
+      const ctx = buildNormalizedCinemaContext({ movies: [movie], showtimes: [slot], pricingConfig: config, nowDate: NOW });
+      for (const [tier, n, expected] of [['STANDARD',1,price], ['VIP',1,price+50000], ['VIP',2,2*(price+50000)], ['STANDARD',4,4*price]]) {
+        assert.equal(calculateTicketQuote(ctx.movies[0].showtimes[0], n, tier).totalPrice, expected);
+      }
+    }
+  });
+}
+
+test('Mixed seats and named combos use the current snapshot, with no inferred discount', () => {
+  const ctx = createMockContext();
+  const movie = ctx.movies[0];
+  const slot = movie.showtimes[0];
+  const query = 'Dune 1 ghế thường và 2 ghế VIP cộng 2 Combo Solo Bắp Nước tổng bao nhiêu?';
+  const entities = extractEntities(query, ctx.movies, ctx.cinemas, NOW);
+  assert.equal(classifyIntent(query, entities), INTENTS.TICKET_PRICE);
+  for (const price of [40000, 51000]) {
+    ctx.concessions[0].price = price;
+    const result = buildVerifiedDatabaseResponse({ userMessage: query, intent: INTENTS.TICKET_PRICE, entities: { ...entities, matchedMovie: movie, contextShowtimeId: slot.showtimeId }, contextData: ctx, nowDate: NOW });
+    assert.ok(result.reply.includes((90000 + 2 * 110000 + 2 * price).toLocaleString('vi-VN')));
+  }
+});
+
+test('Budget totals and per-person amounts use only requested items', async () => {
+  for (const amount of ['300k', '300 nghìn', '300.000 đồng', '0,3 triệu']) {
+    for (const [scope, expected] of [['',300000], [' mỗi người',600000]]) {
+      const r = await generateChatResponse('Hai người ngân sách ' + amount + scope + ' tối nay', [], {}, { nowDate: NOW, mockContext: createMockContext(), skipLog: true });
+      assert.equal(r.richCard?.budget, expected);
+      assert.equal(r.richCard.headcount, 2);
+      assert.equal(r.richCard.combo, null);
+      assert.equal(r.richCard.totalCost, r.richCard.seats.total);
+    }
+  }
+});
+
+test('Incomplete prices and unsupported tiers do not produce a quote', async () => {
+  for (const priceVip of [null, -1, NaN, undefined]) {
+    assert.equal(calculateTicketQuote({ priceStandard: 88000, priceVip }, 2, 'VIP').totalPrice, null);
+  }
+  assert.equal(calculateTicketQuote({}, 1, 'SWEETBOX').hasValidPrice, false);
+  let calls = 0;
+  const r = await generateChatResponse('Giá vé IMAX bao nhiêu?', [], {}, { nowDate: NOW, mockContext: createMockContext(), skipLog: true, customGeminiCaller: () => { calls++; return '913.579đ'; } });
+  assert.equal(calls, 0);
+  assert.doesNotMatch(r.reply, /913\.579/);
+});
+
+test('Budget boundaries, requested combo quantity and missing inputs', async () => {
+  const ask = (query, ctx = createMockContext()) => generateChatResponse(query, [], {}, { nowDate: NOW, mockContext: ctx, skipLog: true });
+  const exact = await ask('2 người ngân sách 180k tối nay');
+  assert.equal(exact.richCard.totalCost, 180000);
+  assert.equal(exact.richCard.remainingBudget, 0);
+  assert.equal(exact.richCard.withinBudget, true);
+  assert.equal((await ask('2 người ngân sách 179k tối nay')).richCard.withinBudget, false);
+  const withCombo = await ask('2 người 400k tối nay kèm 2 combo');
+  assert.equal(withCombo.richCard.combo.quantity, 2);
+  assert.equal(withCombo.richCard.totalCost, withCombo.richCard.seats.total + withCombo.richCard.combo.price * 2);
+  assert.equal((await ask('2 người 400k tối nay kèm combo', createMockContext({ concessions: [] }))).richCard, null);
+  assert.equal((await ask('2 người ngân sách 300k tổng hay mỗi người')).richCard, null);
+  assert.equal((await ask('Ngân sách 300k muốn xem phim')).richCard, null);
+  const one = await ask('2 người 500k tối nay kèm 1 Combo Solo Bắp Nước');
+  assert.equal(one.richCard.combo.name, 'Combo Solo Bắp Nước');
+  assert.equal(one.richCard.totalCost, one.richCard.seats.total + 65000);
+});
+
+test('A follow-up upgrade uses current tier prices and the original party size', async () => {
+  const ctx = createMockContext();
+  const options = { nowDate: NOW, mockContext: ctx, skipLog: true };
+  const first = await generateChatResponse('2 người ngân sách 300k tối nay ghế thường', [], {}, options);
+  const slot = ctx.movies.flatMap(m => m.showtimes).find(s => s.showtimeId === first.sessionContext.activeShowtimeId);
+  slot.priceVip = slot.priceStandard + 35000;
+  const upgraded = await generateChatResponse('Đổi sang ghế VIP thì thêm bao nhiêu?', [], {}, { ...options, sessionContext: first.sessionContext });
+  assert.equal(upgraded.intent, INTENTS.TICKET_PRICE);
+  assert.match(upgraded.reply, /70\.000đ/);
+  const cheaper = await generateChatResponse('Có lựa chọn nào rẻ hơn không?', [], {}, { ...options, sessionContext: upgraded.sessionContext });
+  assert.equal(cheaper.intent, INTENTS.BUDGET_PLANNER);
+  assert.ok(cheaper.richCard?.withinBudget);
+  assert.ok(cheaper.richCard.totalCost < 2 * slot.priceVip);
+});
 
 const buildSampleSeats = ({ booked = ['F1', 'F2'], holding = ['F3'] } = {}) => {
   const bookedSet = new Set(booked);
@@ -313,4 +402,14 @@ test('5. Security guard still blocks Prompt Injection even when combined with bu
   );
   assert.equal(res.source, 'SECURITY_GUARD');
   assert.equal(res.richCard ?? null, null);
+});
+
+test('Changing the party size keeps the session budget and showtime constraints', async () => {
+  const options = {nowDate:NOW, mockContext:createMockContext(), skipLog:true};
+  const first = await generateChatResponse('2 người ngân sách 300k tối nay', [], {}, options);
+  const next = await generateChatResponse('À 3 người', [], {}, {...options, sessionContext:first.sessionContext});
+  assert.equal(next.intent, INTENTS.BUDGET_PLANNER);
+  assert.equal(next.sessionContext.lastTicketQuantity, 3);
+  assert.equal(next.sessionContext.budgetPlan.budget, 300000);
+  assert.deepEqual(next.sessionContext.budgetPlan.timeSlot, first.sessionContext.budgetPlan.timeSlot);
 });

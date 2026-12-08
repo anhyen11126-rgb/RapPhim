@@ -5,6 +5,8 @@
  * - Phía Khách chưa đăng nhập (chỉ trong phiên bộ nhớ hiện tại): nhận phản hồi trực tiếp qua kênh phiên tạm (`ephemeralGuestStreams`).
  */
 
+import { isJwtTokenRevoked } from '../middleware/cskhChatSecurity.js';
+
 // Map userId (từ JWT đã xác thực) -> Set<res>
 const authenticatedUserStreams = new Map();
 
@@ -13,8 +15,32 @@ const ephemeralGuestStreams = new Map();
 
 // Set<res> cho toàn bộ nhân viên CSKH / Admin đang mở trang trực
 const staffStreams = new Set();
+const authorizedStreams = new WeakMap();
 
-const safeWriteSse = (res, eventName, payload) => {
+// Serialize delivery for each private stream. A role change while the connection
+// is idle must take effect before the next message is written.
+export function authorizeStream(req, res) {
+  const token = req.rawAuthToken;
+  const expires = req.tokenExp ? req.tokenExp * 1000 : Infinity;
+  const valid = () => !res.destroyed && !res.writableEnded && Date.now() < expires && !isJwtTokenRevoked(token);
+  let pending = Promise.resolve();
+  authorizedStreams.set(res, (name, payload) => {
+    pending = pending.then(async () => {
+      if (!valid() || !await req.streamRoleValid() || !valid()) { res.end(); return; }
+      writeEvent(res, name, payload);
+    }).catch(() => res.end());
+  });
+  let timer;
+  function scheduleExpiry() {
+    if (expires <= Date.now()) res.end();
+    else if (Number.isFinite(expires)) timer = setTimeout(scheduleExpiry, Math.min(expires - Date.now(), 2147483647));
+  }
+  scheduleExpiry();
+  res.once('close', () => clearTimeout(timer));
+  return authorizedStreams.get(res);
+}
+
+const writeEvent = (res, eventName, payload) => {
   try {
     res.write(`event: ${eventName}\n`);
     res.write(`data: ${JSON.stringify(payload)}\n\n`);
@@ -22,6 +48,13 @@ const safeWriteSse = (res, eventName, payload) => {
   } catch {
     return false;
   }
+};
+
+const safeWriteSse = (res, eventName, payload) => {
+  const deliver = authorizedStreams.get(res);
+  if (!deliver) return writeEvent(res, eventName, payload);
+  deliver(eventName, payload);
+  return true;
 };
 
 const attachStreamToMap = (targetMap, key, res) => {
@@ -63,7 +96,7 @@ export const disconnectAuthenticatedUserStreams = (userId) => {
   if (!group) return;
   for (const res of group) {
     try {
-      safeWriteSse(res, 'session_revoked', { reason: 'LOGGED_OUT' });
+      writeEvent(res, 'session_revoked', { reason: 'LOGGED_OUT' });
       res.end();
     } catch {
       // ignore
@@ -127,6 +160,8 @@ export const notifyCustomerConversation = (conversationId, eventName, payload) =
       : null;
 
   const safeEventPayload = {
+    status: conv.status,
+    updatedAt: conv.updatedAt,
     unread_count: Number(conv.unreadByCustomer || 0),
     message: sanitizedLatestMessage,
   };

@@ -55,14 +55,15 @@ const CheckoutPage = () => {
         }
         const refund = data.refunds?.[0]?.status;
         const messages = {
-          REFUNDED: 'Ghế không còn khả dụng. VNPay đã xác nhận hoàn tiền thử nghiệm.',
+          REFUNDED: 'VNPay đã xác nhận hoàn tiền thử nghiệm.',
           REFUND_FAILED: 'VNPay từ chối hoàn tiền thử nghiệm. Vui lòng liên hệ hỗ trợ.',
           CANCELLED: 'Bạn đã hủy giao dịch.',
           FAILED: 'Thanh toán thất bại.',
         };
-        setPriceSyncNotice(messages[refund] || messages[data.status] || (data.status === 'REFUND_REQUIRED'
+        const notice = messages[refund] || messages[data.status] || (data.status === 'REFUND_REQUIRED'
           ? 'Không thể cấp vé. Đang xử lý hoàn tiền VNPay Sandbox.'
-          : 'Đang xác minh thanh toán VNPay Sandbox.'));
+          : 'Đang xác minh thanh toán VNPay Sandbox.');
+        setPriceSyncNotice([data.voucherFailureMessage, notice].filter(Boolean).join(' '));
         complete = ['REFUNDED', 'REFUND_FAILED'].includes(refund) || ['FAILED', 'CANCELLED'].includes(data.status);
       } catch (error) {
         if (!controller.signal.aborted) {
@@ -142,6 +143,7 @@ const CheckoutPage = () => {
   const [voucherCode, setVoucherCode] = useState('');
   const [isVoucherApplied, setIsVoucherApplied] = useState(false);
   const [discountAmount, setDiscountAmount] = useState(0);
+  const voucherPreview = useRef(null);
 
   // Phương thức thanh toán
   const [paymentMethod, setPaymentMethod] = useState('VNPAY');
@@ -235,6 +237,11 @@ const CheckoutPage = () => {
 
   // Tổng tiền trước giảm
   const subtotal = seatTotal + comboTotal;
+  useEffect(() => {
+    setDiscountAmount(0);
+    setIsVoucherApplied(false);
+    return () => voucherPreview.current?.abort();
+  }, [voucherCode, subtotal]);
   // Tổng thanh toán cuối cùng
   const grandTotal = Math.max(0, subtotal - (isVoucherApplied ? discountAmount : 0));
 
@@ -243,11 +250,15 @@ const CheckoutPage = () => {
       alert('Vui lòng nhập mã voucher giảm giá!');
       return;
     }
+    voucherPreview.current?.abort();
+    const controller = new AbortController();
+    voucherPreview.current = controller;
     try {
       const res = await api.post('/promotions/apply', {
         code: voucherCode.trim(),
         totalAmount: subtotal,
-      });
+      }, { signal: controller.signal });
+      if (controller.signal.aborted) return;
       if (res.data?.success) {
         setIsVoucherApplied(true);
         setDiscountAmount(res.data.discountAmount ?? 0);
@@ -260,6 +271,9 @@ const CheckoutPage = () => {
         alert(res.data?.message || 'Mã giảm giá không hợp lệ');
       }
     } catch (err) {
+      if (controller.signal.aborted) return;
+      setIsVoucherApplied(false);
+      setDiscountAmount(0);
       alert(err?.response?.data?.message || 'Mã voucher không hợp lệ hoặc đã hết hạn!');
     }
   };
@@ -326,7 +340,11 @@ const CheckoutPage = () => {
 
         // Nếu ghế bị xung đột do khách khác vừa mua trước (HTTP 409 Conflict)
         // Đưa khách quay lại trang chọn ghế để cập nhật lại sơ đồ ghế mới nhất
-        if (apiErr.response?.data?.code === 'CONCESSION_UNAVAILABLE') {
+        if (apiErr.response?.data?.code?.startsWith('VOUCHER_')) {
+          voucherPreview.current?.abort();
+          setIsVoucherApplied(false);
+          setDiscountAmount(0);
+        } else if (apiErr.response?.data?.code === 'CONCESSION_UNAVAILABLE') {
           refreshCatalog();
         } else if (apiErr.response?.status === 409) {
           goBackToSeats();
