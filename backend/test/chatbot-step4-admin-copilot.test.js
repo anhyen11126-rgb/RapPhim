@@ -14,6 +14,10 @@ import Movie from '../src/models/Movie.js';
 import Room from '../src/models/Room.js';
 import Showtime from '../src/models/Showtime.js';
 import ShowtimeSeat from '../src/models/ShowtimeSeat.js';
+import SupportConversation from '../src/models/SupportConversation.js';
+import SupportTicket from '../src/models/SupportTicket.js';
+import ShowtimeRoomTransfer from '../src/models/ShowtimeRoomTransfer.js';
+import ShowtimeIncidentCase from '../src/models/ShowtimeIncidentCase.js';
 import User from '../src/models/User.js';
 import statisticsService from '../src/services/statisticsService.js';
 import {
@@ -22,7 +26,7 @@ import {
 } from '../src/services/ai/aiCopilotService.js';
 
 const modulePath = process.env.DAVENOR_TEST_MONGO_MODULE || 'mongodb-memory-server';
-const fixtureNow = new Date('2026-12-08T14:00:00+07:00');
+const fixtureNow = new Date();
 
 let mongo;
 let server;
@@ -118,15 +122,17 @@ before(async () => {
   });
 
   const now = fixtureNow;
-  const past2h = new Date(now.getTime() - 2 * 60 * 60 * 1000);
+  const completedStart = new Date(now.getTime() - 3 * 60 * 60 * 1000);
   const future2h = new Date(now.getTime() + 2 * 60 * 60 * 1000);
+  const vnDay = resolveCopilotWindow(1, now);
+  const futureStart = new Date(Math.min(+future2h, +vnDay.endDate));
 
   stScreened = await Showtime.create({
     movieId: movie._id,
     cinemaId: cinema._id,
     roomId: roomA._id,
     roomName: roomA.name,
-    startTime: past2h,
+    startTime: completedStart,
     price: 100000,
     lifecycleStatus: 'COMPLETED',
   });
@@ -136,7 +142,7 @@ before(async () => {
     cinemaId: cinema._id,
     roomId: roomB._id,
     roomName: roomB.name,
-    startTime: future2h,
+    startTime: futureStart,
     price: 90000,
     lifecycleStatus: 'UPCOMING',
   });
@@ -171,6 +177,7 @@ before(async () => {
   // 1 đơn VERIFIED (2 vé x 100k + 1 combo 70k = 270k)
   await Booking.create({
     bookingCode: 'DVN-VER-001',
+    createdAt: fixtureNow,
     userId: customerAccount._id,
     movieId: movie._id,
     roomId: roomA._id,
@@ -196,6 +203,7 @@ before(async () => {
   // 1 đơn SIMULATED (2 vé x 90k + 1 combo 110k = 290k)
   await Booking.create({
     bookingCode: 'DVN-SIM-001',
+    createdAt: fixtureNow,
     userId: customerAccount._id,
     movieId: movie._id,
     roomId: roomB._id,
@@ -441,4 +449,30 @@ test('6. [Maintenance Gap 3] Copilot occupancy excludes unsellable upcoming show
     await Showtime.deleteMany({ _id: { $in: [stMaint._id, stSched._id] } });
     await Room.deleteMany({ _id: { $in: [maintRoom._id, scheduledRoom._id] } });
   }
+});
+
+test('Admin operation advice stays read-only, uses the existing DB records, and omits customer details', async () => {
+  await SupportConversation.create({ conversationCode: 'CHAT-COPILOT-001', customerName: 'Private Test Contact', status: 'WAITING' });
+  await SupportTicket.create({ ticketCode: 'TEST-COPILOT-001', fullName: 'Private Test Contact',
+    contact: 'private@test.invalid', content: 'Private message' });
+  const models = [Booking, Room, Showtime, ShowtimeSeat, ShowtimeRoomTransfer, ShowtimeIncidentCase, SupportConversation, SupportTicket];
+  const snapshot = () => Promise.all(models.map(model => model.find().sort('_id').lean()));
+  const before = await snapshot();
+  const ask = message => generateAdminCopilotResponse({ message, nowDate: fixtureNow });
+  for (const [query, expected] of [
+    ['Danh mục phim đang chiếu', /1 phim[\s\S]*Phim Thử Nghiệm Copilot/],
+    ['Lịch chiếu hôm nay', /Phim Thử Nghiệm Copilot.*UPCOMING/],
+    ['Kiểm tra đơn vé DVN-VER-001', /DVN-VER-001: PAID.*VERIFIED/],
+    ['Hàng chờ CSKH', /Chờ nhân viên: 1[\s\S]*Chờ xử lý: 1/],
+    ['Sự cố phòng 2', /1 suất ảnh hưởng, 1 suất được bảo vệ/],
+    ['Tài chính: doanh thu và lợi nhuận', /Mô phỏng[\s\S]*Xác minh[\s\S]*Chưa đủ dữ liệu chi phí/],
+  ]) {
+    const reply = await ask(query);
+    assert.equal(reply.replySource, 'BUSINESS_DATA', query);
+    assert.match(reply.reply, expected, query);
+    assert.doesNotMatch(reply.reply, /0909123456|@test\.|Private Test Contact|Private message/);
+  }
+  const refused = await ask('Xác nhận chuyển phòng cho suất đã bán');
+  assert.equal(refused.replySource, 'OUT_OF_SCOPE_READONLY');
+  assert.deepEqual(await snapshot(), before);
 });

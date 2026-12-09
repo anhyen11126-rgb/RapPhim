@@ -20,6 +20,7 @@ import {
   buildFollowUpSuggestions,
   buildNaturalAnalystReply,
 } from './copilotInsightsHelper.js';
+import { readAdminOperations } from './adminOperationsService.js';
 import { verifyCopilotNumbers } from './copilotNumberGuard.js';
 
 export const COPILOT_INTENTS = Object.freeze({
@@ -179,7 +180,7 @@ const resolveCopilotBookingSplit = (booking) => {
  * 1. Đọc & tổng hợp tỷ lệ lấp đầy theo phòng và dòng phòng từ dữ liệu Room + Showtime + ShowtimeSeat thật.
  * - Chỉ tính suất không bị hủy (`cancelledAt: null`, `lifecycleStatus !== 'CANCELLED'`).
  * - Chỉ ghế `status: 'BOOKED'` mới tính đã bán (`HOLDING` không tính).
- * - Tách rõ suất đã chiếu (`startTime <= nowDate`) và sắp chiếu (`startTime > nowDate`).
+ * - Tách suất đã dọn phòng xong, đang chiếu/dọn phòng và sắp chiếu.
  */
 export const getRoomOccupancyAnalytics = async ({ startDate, endDate, nowDate = new Date() }) => {
   const [rooms, rawShowtimes] = await Promise.all([
@@ -191,7 +192,7 @@ export const getRoomOccupancyAnalytics = async ({ startDate, endDate, nowDate = 
     })
       .sort({ startTime: -1 })
       .limit(MAX_SHOWTIMES_SCAN + 1)
-      .select('_id roomId roomName startTime endTime cleaningMinutes cleaningEndTime')
+      .select('_id roomId roomName startTime endTime movieDuration cleaningMinutes cleaningEndTime lifecycleStatus')
       .lean(),
   ]);
 
@@ -225,6 +226,7 @@ export const getRoomOccupancyAnalytics = async ({ startDate, endDate, nowDate = 
   let screenedShowtimes = 0;
   let screenedSellable = 0;
   let screenedBooked = 0;
+  const inProgress = { showtimesCount: 0, sellableSeats: 0, bookedSeats: 0 };
   let upcomingShowtimes = 0;
   let upcomingSellable = 0;
   let upcomingBooked = 0;
@@ -237,14 +239,14 @@ export const getRoomOccupancyAnalytics = async ({ startDate, endDate, nowDate = 
     const roomType = sanitizeDataLabel(roomDoc?.roomType || 'Khác');
     const capacity = Number(roomDoc?.totalSeats) > 0 ? Number(roomDoc.totalSeats) : 0;
     const booked = Math.min(capacity || Number.MAX_SAFE_INTEGER, bookedByShowtime.get(String(st._id)) || 0);
-    const isScreened = new Date(st.startTime).getTime() <= nowDate.getTime();
+    const lifecycle = computeShowtimeLifecycle(st, nowDate);
 
     // Không tính suất sắp chiếu chưa có ghế BOOKED nằm trong phòng bảo trì (hoặc cửa sổ bảo trì) vào mẫu số lấp đầy
     if (
-      !isScreened &&
+      lifecycle.lifecycleStatus === 'UPCOMING' &&
       booked === 0 &&
       roomDoc &&
-      roomUnavailable(roomDoc, st.startTime, computeShowtimeLifecycle(st, nowDate).cleaningEndTime)
+      roomUnavailable(roomDoc, st.startTime, lifecycle.cleaningEndTime)
     ) {
       continue;
     }
@@ -253,14 +255,18 @@ export const getRoomOccupancyAnalytics = async ({ startDate, endDate, nowDate = 
     totalSellableSeats += capacity;
     totalBookedSeats += booked;
 
-    if (isScreened) {
+    if (lifecycle.isCompleted) {
       screenedShowtimes += 1;
       screenedSellable += capacity;
       screenedBooked += booked;
-    } else {
+    } else if (lifecycle.lifecycleStatus === 'UPCOMING') {
       upcomingShowtimes += 1;
       upcomingSellable += capacity;
       upcomingBooked += booked;
+    } else {
+      inProgress.showtimesCount += 1;
+      inProgress.sellableSeats += capacity;
+      inProgress.bookedSeats += booked;
     }
 
     if (!byRoomMap.has(roomKey)) {
@@ -330,6 +336,7 @@ export const getRoomOccupancyAnalytics = async ({ startDate, endDate, nowDate = 
       bookedSeats: screenedBooked,
       occupancyRate: safePct(screenedBooked, screenedSellable),
     },
+    inProgress: { ...inProgress, occupancyRate: safePct(inProgress.bookedSeats, inProgress.sellableSeats) },
     upcoming: {
       showtimesCount: upcomingShowtimes,
       sellableSeats: upcomingSellable,
@@ -583,7 +590,7 @@ export const generateAdminCopilotResponse = async ({
       formatted: occupancy.totalShowtimes > 0 ? `${occupancy.overallOccupancyRate}%` : isEn ? 'No data' : 'Chưa có dữ liệu',
       subtext: isEn
         ? `Screened: ${occupancy.screened.occupancyRate}% • Upcoming: ${occupancy.upcoming.occupancyRate}%`
-        : `Đã chiếu: ${occupancy.screened.occupancyRate}% • Sắp chiếu: ${occupancy.upcoming.occupancyRate}%`,
+        : `Đã chiếu: ${occupancy.screened.occupancyRate}% • Đang chiếu/dọn: ${occupancy.inProgress.occupancyRate}% • Sắp chiếu: ${occupancy.upcoming.occupancyRate}%`,
       tone: 'cyan',
     },
     {
@@ -599,12 +606,21 @@ export const generateAdminCopilotResponse = async ({
   ];
 
   // Kiểm tra yêu cầu ngoài quyền (chỉ đọc) hoặc câu hỏi quá mơ hồ trước khi dựng câu trả lời phân tích
-  const outOfScope = detectOutOfScopeAdminAction(cleanMessage, language);
+  const outOfScope = detectOutOfScopeAdminAction(cleanMessage, language) ||
+    (/\b(?:xac nhan|thuc hien|ap dung|confirm|apply|execute)\s+(?:huy|doi|hoan|cap nhat|xoa|them|gui|tiep nhan|cancel|refund|change|delete|send)\b/i
+      .test(removeVietnameseTones(cleanMessage)) ? {
+        reply: isEn ? 'AVEN only prepares recommendations. Review and confirm the action in its Admin screen.' :
+          'AVEN chỉ đọc và chuẩn bị phương án. Mở mục quản trị tương ứng để kiểm tra và xác nhận thao tác.',
+      } : null);
   let replySource = 'RULE_BASED';
   let needsClarification = false;
   let summaryText = '';
 
-  if (outOfScope) {
+  const operationsReply = !outOfScope && await readAdminOperations({ message: cleanMessage, window: windowInfo, now: nowDate });
+  if (operationsReply) {
+    summaryText = operationsReply;
+    replySource = 'BUSINESS_DATA';
+  } else if (outOfScope) {
     summaryText = outOfScope.reply;
     replySource = 'OUT_OF_SCOPE_READONLY';
   } else if (lowTraffic.isSmallSample && /(?:phim|movie|film).*(?:đông|vắng|cao nhất|thấp nhất|bán chạy|popular|busiest)/i.test(cleanMessage)) {
@@ -752,6 +768,7 @@ export const generateAdminCopilotResponse = async ({
       overallOccupancyRate: occupancy.overallOccupancyRate,
       screened: occupancy.screened,
       upcoming: occupancy.upcoming,
+      inProgress: occupancy.inProgress,
       byRoom: occupancy.byRoom,
       byRoomType: occupancy.byRoomType,
       byTimeBucket: occupancy.byTimeBucket,
@@ -763,7 +780,7 @@ export const generateAdminCopilotResponse = async ({
     isSmallSample: lowTraffic.isSmallSample,
     actionPreviews: lowTraffic.actionPreviews,
     sessionContext: {
-      lastIntent: needsClarification || outOfScope ? safeSession.lastIntent : intent,
+      lastIntent: needsClarification || outOfScope || operationsReply ? safeSession.lastIntent : intent,
       lastWindowDays: [7, 14, 30].includes(windowInfo.days) ? windowInfo.days : safeSession.lastWindowDays,
     },
   };

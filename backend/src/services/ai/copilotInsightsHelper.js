@@ -425,9 +425,16 @@ export const buildNaturalAnalystReply = ({
     activeBuckets.length > 0 ? [...activeBuckets].sort((a, b) => b.occupancyRate - a.occupancyRate)[0] : null;
   const lowestBucket = lowTraffic?.lowBuckets?.[0] || null;
 
+  const occupancyText = group => group?.sellableSeats > 0
+    ? `**${group.occupancyRate}%**`
+    : isEn ? 'no capacity data' : 'chưa có dữ liệu';
+  const screenedDelta = occupancy.screened?.sellableSeats > 0 && comparison && !comparison.truncated
+    ? ` ${formatDeltaVi(comparison.screenedOccupancyRate, false, ' điểm %')}`
+    : '';
+
   if (isEn) {
     const revLine = `Verified **${formatVND(revenue.verifiedRevenue)}** (${revenue.verifiedOrders || 0} orders) | Simulated **${formatVND(revenue.simulatedRevenue)}** (${revenue.simulatedOrders || 0} orders)`;
-    const occLine = `Occupancy **${occupancy.overallOccupancyRate || 0}%** across **${totalShowtimes}** showtimes (screened **${occupancy.screened?.occupancyRate || 0}%**, upcoming **${occupancy.upcoming?.occupancyRate || 0}%**)`;
+    const occLine = `Occupancy **${occupancy.overallOccupancyRate || 0}%** across **${totalShowtimes}** showtimes (screened ${occupancyText(occupancy.screened)}, in progress/cleaning ${occupancyText(occupancy.inProgress)}, upcoming ${occupancyText(occupancy.upcoming)})`;
     return `Hi Manager, for **${windowInfo.label}**:\n• ${revLine}.\n• ${occLine}.\n• Combo revenue: **${formatVND(revenue.totalComboRevenue)}** (**${revenue.comboAttachRate || 0}%** attach rate).`;
   }
 
@@ -438,17 +445,13 @@ export const buildNaturalAnalystReply = ({
   }
 
   if (intent === 'OCCUPANCY_REPORT') {
-    const screenedDelta =
-      comparison && !comparison.truncated
-        ? ` ${formatDeltaVi(comparison.screenedOccupancyRate, false, ' điểm %')}`
-        : '';
     const roomCompare =
       topRoom && bottomRoom
         ? `Phòng dẫn đầu là **${topRoom.roomName}** (**${topRoom.occupancyRate}%**), thấp nhất là **${bottomRoom.roomName}** (**${bottomRoom.occupancyRate}%**).`
         : topRoom
           ? `Phòng dẫn đầu là **${topRoom.roomName}** (**${topRoom.occupancyRate}%**).`
           : '';
-    return `Dạ Quản lý, em tổng hợp tỷ lệ lấp đầy chung trong **${windowInfo.label}** đạt **${occupancy.overallOccupancyRate || 0}%** trên **${totalShowtimes}** suất (đã chiếu **${occupancy.screened?.occupancyRate || 0}%**${screenedDelta} so cùng cơ sở suất đã chiếu; sắp chiếu **${occupancy.upcoming?.occupancyRate || 0}%**).\n• **Nhận định:** ${roomCompare || 'Tỷ lệ ghế BOOKED được tính trên đúng sức chứa vật lý từng phòng.'}\n• **Gợi ý:** Quản lý có thể cân nhắc ưu tiên phim hút khách cho nhóm phòng có tỷ lệ lấp đầy cao và rà soát khung giờ của phòng thấp nhất.${truncatedNoteVi}${smallSampleNoteVi}`;
+    return `Dạ Quản lý, em tổng hợp tỷ lệ lấp đầy chung trong **${windowInfo.label}** đạt **${occupancy.overallOccupancyRate || 0}%** trên **${totalShowtimes}** suất (đã chiếu ${occupancyText(occupancy.screened)}${screenedDelta}; đang chiếu/dọn phòng ${occupancyText(occupancy.inProgress)}; sắp chiếu ${occupancyText(occupancy.upcoming)}).\n• **Nhận định:** ${roomCompare || 'Tỷ lệ ghế BOOKED được tính trên đúng sức chứa vật lý từng phòng.'}\n• **Gợi ý:** Quản lý có thể cân nhắc ưu tiên phim hút khách cho nhóm phòng có tỷ lệ lấp đầy cao và rà soát khung giờ của phòng thấp nhất.${truncatedNoteVi}${smallSampleNoteVi}`;
   }
 
   if (intent === 'COMBO_PERFORMANCE') {
@@ -470,12 +473,8 @@ export const buildNaturalAnalystReply = ({
   }
 
   // OVERVIEW_BRIEFING
-  const screenedDelta =
-    comparison && !comparison.truncated
-      ? ` ${formatDeltaVi(comparison.screenedOccupancyRate, false, ' điểm %')}`
-      : '';
   const topInsightLine = insights[0]?.evidence
     ? `\n• **Điểm đáng chú ý:** ${insights[0].evidence}`
     : '';
-  return `Dạ Quản lý, tóm tắt vận hành **${windowInfo.label}**: doanh thu thực (VERIFIED) **${formatVND(revenue.verifiedRevenue)}** (**${revenue.verifiedOrders || 0}** đơn), mô phỏng (SIMULATED) **${formatVND(revenue.simulatedRevenue)}** (**${revenue.simulatedOrders || 0}** đơn); lấp đầy chung **${occupancy.overallOccupancyRate || 0}%** (suất đã chiếu **${occupancy.screened?.occupancyRate || 0}%**${screenedDelta}); combo **${formatVND(revenue.totalComboRevenue)}** (**${revenue.comboAttachRate || 0}%** đơn).${topInsightLine}\n• **Gợi ý:** Quản lý muốn em đi sâu vào doanh thu, phòng chiếu hay khung giờ nào cứ nhắn em nhé!${truncatedNoteVi}${smallSampleNoteVi}`;
+  return `Dạ Quản lý, tóm tắt vận hành **${windowInfo.label}**: doanh thu thực (VERIFIED) **${formatVND(revenue.verifiedRevenue)}** (**${revenue.verifiedOrders || 0}** đơn), mô phỏng (SIMULATED) **${formatVND(revenue.simulatedRevenue)}** (**${revenue.simulatedOrders || 0}** đơn); lấp đầy chung **${occupancy.overallOccupancyRate || 0}%** (suất đã chiếu ${occupancyText(occupancy.screened)}${screenedDelta}); combo **${formatVND(revenue.totalComboRevenue)}** (**${revenue.comboAttachRate || 0}%** đơn).${topInsightLine}\n• **Gợi ý:** Quản lý muốn em đi sâu vào doanh thu, phòng chiếu hay khung giờ nào cứ nhắn em nhé!${truncatedNoteVi}${smallSampleNoteVi}`;
 };
