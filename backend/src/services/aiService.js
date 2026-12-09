@@ -1331,6 +1331,8 @@ const generateChatResponseInternal = async (
   if (!entities.clarification && extraQuestions.length > 0 && !entities.unmatchedMovieTitle) {
     const extraReplies = [];
     for (const clause of extraQuestions) {
+      if (explicitVisitDetails && answerIntent === INTENTS.MOVIE_RECOMMENDATION &&
+          clause.intent === INTENTS.SHOWTIME_SEARCH && dbVerified.movieCards?.length) continue;
       if (answerIntent === INTENTS.TICKET_PRICE && entities.budgetPlan?.comboQuantity && clause.intent === INTENTS.CONCESSION_COMBO) continue;
       const refersToPrimary = independent && entities.matchedMovie && clause.entities.hasExplicitAnaphora &&
         !clause.entities.matchedMovie && !clause.entities.unmatchedMovieTitle;

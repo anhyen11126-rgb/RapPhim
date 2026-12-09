@@ -158,7 +158,8 @@ test('Grounded semantic facts retain the whole party, coordinated ages and the l
     assert.equal(changes.party, 4);
     assert.deepEqual(changes.childAges, [6, 8, 11]);
     assert.equal(changes.date.dateKey, '2026-12-11');
-    assert.deepEqual(changes.time, { type: 'PERIOD', minMinutes: 1110, maxMinutes: 1170 });
+    assert.deepEqual(changes.time, { type: 'PERIOD', minMinutes: 1110, maxMinutes: 1170,
+      label: 'khoảng 19:00', labelEn: 'around 19:00' });
   }
   assert.equal(readVisitLanguage('Phim Mai phát hành khi nào?', now).date, null);
   assert.equal(readVisitLanguage('Hai anh em có 400k.', now).party, 2);

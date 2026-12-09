@@ -45,8 +45,9 @@ export function readVisitLanguage(message, nowDate = new Date()) {
 function makeTime(minutes, approximate) {
   const clock = [Math.floor(minutes / 60), minutes % 60].map(n => String(n).padStart(2, '0')).join(':');
   return approximate
-    ? { type: 'PERIOD', minMinutes: Math.max(0, minutes - 30), maxMinutes: Math.min(1439, minutes + 30) }
-    : { type: 'EXACT', exactTime: clock, minMinutes: minutes, maxMinutes: minutes };
+    ? { type: 'PERIOD', minMinutes: Math.max(0, minutes - 30), maxMinutes: Math.min(1439, minutes + 30),
+      label: `khoảng ${clock}`, labelEn: `around ${clock}` }
+    : { type: 'EXACT', exactTime: clock, minMinutes: minutes, maxMinutes: minutes, label: clock, labelEn: clock };
 }
 
 function dateFromOffset(offset, nowDate) {
