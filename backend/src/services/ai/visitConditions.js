@@ -1,4 +1,5 @@
 import { INTENTS, normalizeGenZVietnamese, removeVietnameseTones } from './intentService.js';
+import { getVNDateParts, parseVietnameseDateFromText } from './timezoneUtils.js';
 
 const ageMinimums = { P: 0, T11: 11, T13: 13, T16: 16, T18: 18 };
 export const allowedRatings = age => Number.isInteger(age)
@@ -10,27 +11,80 @@ export function moviePermittedForAge(movie, age) {
   return allowedRatings(age).includes(String(rating).toUpperCase());
 }
 
-export function readVisitChanges({ message, parsed, parse, semantic, visit, intent }) {
+const numbers = { mot: 1, hai: 2, ba: 3, bon: 4, tu: 4, nam: 5, sau: 6, bay: 7, tam: 8,
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };
+const quantity = '(?:[1-8]|' + Object.keys(numbers).join('|') + ')';
+const asCount = value => numbers[value] || Number(value);
+const kin = '(?:anh em|chi em|em be|dua em|dua tre|chau|con|em|ban|siblings?|children|kids?|friends?)';
+
+export function readVisitLanguage(message, nowDate = new Date()) {
+  const text = normalizeGenZVietnamese(message);
+  const relationship = new RegExp('\\b(?:minh|toi|i)\\s+(?:dan|dua|di cung|di voi|am bringing|will bring|am taking|with)\\s+(' +
+    quantity + ')\\s+(?:(?:of my|my)\\s+)?' + kin + '\\b').exec(text);
+  const collective = new RegExp('(?:^|[,.;!?]\\s*|\\b(?:ca|chung minh|chung toi)\\s+)(' +
+    quantity + ')\\s+(?:anh em|chi em|of us)\\b').exec(text);
+  const total = relationship ? asCount(relationship[1]) + 1 : collective ? asCount(collective[1]) : null;
+  const ages = [...text.matchAll(/\b(\d{1,2}(?:\s*(?:,|va|and|&)\s*\d{1,2})*)(?:\s+|-)(?:tuoi|years?[- ]old)\b/g)]
+    .flatMap(match => match[1].match(/\d+/g).map(Number)).filter(age => age <= 17);
+  const relativeTomorrow = /(?:^|[,.;!?]\s*)mai\s+(?:(?:tam|khoang|luc|vao|do)\s+)?(?:\d{1,2}(?::\d{2}|\s*(?:gio|h)\b)|(?:sang|trua|chieu|toi)\b)/.test(text);
+  const date = relativeTomorrow ? parseVietnameseDateFromText('ngày mai', nowDate) : null;
+  const clock = /\b(?:(tam|khoang|around|about)\s+)?(\d{1,2})(?::(\d{2})|\s*(?:gio|h)\s*(\d{2})?)\s*(sang|trua|chieu|toi|dem|am|pm)?\b/.exec(text);
+  let time = null;
+  if (clock && (clock[5] || Number(clock[2]) > 12)) {
+    const hour = Number(clock[2]);
+    const minute = Number(clock[3] || clock[4] || 0);
+    const period = clock[5];
+    const pm = ['trua', 'chieu', 'toi', 'dem', 'pm'].includes(period);
+    const localHour = hour <= 12 && period ? hour % 12 + (pm ? 12 : 0) : hour;
+    if (hour <= 23 && minute <= 59) time = makeTime(localHour * 60 + minute, Boolean(clock[1]));
+  }
+  return { party: total > 0 && total <= 8 ? total : undefined, childAges: ages.length ? ages : undefined,
+    date, time, relativeTomorrow };
+}
+
+function makeTime(minutes, approximate) {
+  const clock = [Math.floor(minutes / 60), minutes % 60].map(n => String(n).padStart(2, '0')).join(':');
+  return approximate
+    ? { type: 'PERIOD', minMinutes: Math.max(0, minutes - 30), maxMinutes: Math.min(1439, minutes + 30) }
+    : { type: 'EXACT', exactTime: clock, minMinutes: minutes, maxMinutes: minutes };
+}
+
+function dateFromOffset(offset, nowDate) {
+  const labels = ['hôm nay', 'ngày mai', 'ngày kia'];
+  if (labels[offset]) return parseVietnameseDateFromText(labels[offset], nowDate);
+  const date = getVNDateParts(new Date(nowDate.getTime() + offset * 86400000));
+  return date ? parseVietnameseDateFromText(date.displayDate, nowDate) : null;
+}
+
+export function readVisitChanges({ message, parsed, parse, semantic, visit, intent, nowDate = new Date() }) {
   const text = normalizeGenZVietnamese(message);
   const plan = semantic?.evidence || {};
   const active = Boolean(visit?.party || visit?.plan || visit?.movieId);
   const budgetTurn = intent === INTENTS.BUDGET_PLANNER;
   const hasExplicitEdit = semantic?.operation === 'revise' || budgetTurn;
   const changes = {};
+  const language = readVisitLanguage(message, nowDate);
+  const facts = semantic?.visitFacts || {};
   const ageText = removeVietnameseTones(plan.age || message);
   const ages = [...ageText.matchAll(/\b(\d{1,2})(?:\s+|-)(?:tuoi|years?[- ]old)\b/g)]
     .map(match => Number(match[1])).filter(age => age <= 17);
-  if (ages.length) changes.childAge = Math.min(...ages);
+  const childAges = [...new Set([...(language.childAges || []), ...(facts.childAges || []), ...ages])].sort((a, b) => a - b);
+  if (childAges.length) {
+    changes.childAges = childAges;
+    changes.childAge = childAges[0];
+  }
   const countClause = text.split(/[,;.!?]/).reverse().find(part =>
     /\b(?:con|chi con|chi|now|remaining|down to|only)\s+(?:la\s+)?\d+\s+(?:nguoi|khach|dua|ve|people|guests|of us)\b/.test(part));
   const counted = countClause ? parse(countClause).budgetPlan.headcount : null;
   const evidenceCount = plan.party ? parse(plan.party).budgetPlan.headcount : null;
-  if (counted || evidenceCount || (!visit?.party && parsed.ticketQuantity)) {
+  if (language.party || facts.partyTotal) {
+    changes.party = language.party || facts.partyTotal;
+  } else if (counted || evidenceCount || (!visit?.party && parsed.ticketQuantity)) {
     const relative = !counted && evidenceCount && visit?.party && ['add', 'remove'].includes(semantic?.partyChange);
     const count = relative ? visit.party + (semantic.partyChange === 'add' ? evidenceCount : -evidenceCount) :
       counted || evidenceCount || parsed.ticketQuantity;
     if (Number.isInteger(count) && count > 0 && count <= 8) changes.party = count;
-  } else if (budgetTurn && parsed.budgetPlan.headcount) changes.party = parsed.budgetPlan.headcount;
+  } else if (budgetTurn && parsed.ticketQuantity) changes.party = parsed.ticketQuantity;
   if (parsed.requireContiguousSeats || plan.seats ||
       /\b(?:cung (?:mot )?hang|same row|sit together|seats? together)\b/.test(text)) {
     changes.adjacent = !/\b(?:khong can|khong nhat thiet|need not|no need|does not have to)\b/.test(text);
@@ -48,7 +102,10 @@ export function readVisitChanges({ message, parsed, parse, semantic, visit, inte
     else if (budgetTurn || plan.combo || hasExplicitEdit) changes.comboQuantity = parsed.budgetPlan.comboQuantity || 1;
   }
   for (const field of semantic?.clear || []) {
-    if (field === 'age') changes.childAge = null;
+    if (field === 'age') {
+      changes.childAge = null;
+      changes.childAges = null;
+    }
     if (field === 'seats') changes.adjacent = null;
     if (field === 'tier') changes.tier = null;
     if (field === 'date') changes.date = null;
@@ -56,8 +113,15 @@ export function readVisitChanges({ message, parsed, parse, semantic, visit, inte
     if (field === 'budget') changes.budget = null;
     if (field === 'room') changes.room = null;
   }
-  if (!Object.hasOwn(changes, 'date') && parsed.dateFilter) changes.date = parsed.dateFilter;
-  if (!Object.hasOwn(changes, 'time') && parsed.timeFilter) changes.time = parsed.timeFilter;
+  if (!Object.hasOwn(changes, 'date')) {
+    const date = language.date || (facts.dayOffset !== undefined ? dateFromOffset(facts.dayOffset, nowDate) : parsed.dateFilter);
+    if (date) changes.date = date;
+  }
+  if (!Object.hasOwn(changes, 'time')) {
+    if (language.time) changes.time = language.time;
+    else if (facts.clockMinutes !== undefined) changes.time = makeTime(facts.clockMinutes, facts.approximateTime);
+    else if (parsed.timeFilter) changes.time = parsed.timeFilter;
+  }
   if (parsed.budgetPlan.budget) changes.budget = parsed.budgetPlan.budget;
   if (parsed.budgetPlan.roomType && (budgetTurn || hasExplicitEdit)) changes.room = parsed.budgetPlan.roomType;
   return changes;

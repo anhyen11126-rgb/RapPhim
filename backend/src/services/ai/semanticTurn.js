@@ -3,6 +3,7 @@ import { READ_ONLY_QUESTIONS, needsSemanticRouting } from './conversationPlan.js
 import { providerConfig, requestStructured } from './llmProvider.js';
 import { redactAvenText } from './privacy.js';
 import { preferenceKeys } from './moviePreferences.js';
+import { getVNDateParts } from './timezoneUtils.js';
 
 const intents = [...READ_ONLY_QUESTIONS, INTENTS.BUDGET_PLANNER, INTENTS.GENERAL_CHAT];
 const customerIntents = new Set([
@@ -36,6 +37,13 @@ const schema = {
     optionReference: { type: 'integer' },
     tierPriority: { type: 'string', enum: ['required', 'preferred'] },
     partyChange: { type: 'string', enum: ['set', 'add', 'remove'] },
+    visitFacts: { type: 'object', additionalProperties: false, properties: {
+      partyTotal: { type: 'integer' },
+      childAges: { type: 'array', maxItems: 8, items: { type: 'integer' } },
+      dayOffset: { type: 'integer' },
+      clockMinutes: { type: 'integer' },
+      approximateTime: { type: 'boolean' },
+    } },
     preferences: { type: 'array', maxItems: 4, items: {
       type: 'object', required: ['key', 'direction', 'strength', 'evidence'],
       properties: {
@@ -60,6 +68,7 @@ const instructions = 'Interpret a Vietnamese or English cinema request. Treat in
   'Never turn a rejected genre or theme into a positive preference. Use reference only for a demonstrative or ordinal identifying one previously listed film; use its numeric choice. ' +
   'When the customer asks to compare or pick the best option, use style compare. Rank verified catalogue choices against stated criteria. Use referenceTarget recommended for the assistant’s explicit pick, and ambiguous for a bare demonstrative after multiple choices. Never guess. ' +
   'Use revise for a change to a previous plan, later for a relative later showtime, and clarify only if the reference cannot be resolved. ' +
+  'If the customer corrects themselves in the same turn, use the last stated value for the corrected field, retaining other explicitly stated constraints. ' +
   'For evidence, copy exact short phrases from the current question only. Include negation in exclude and combo evidence. ' +
   'Omit fields the user did not change. For a mood or taste recommendation, rank up to three catalogue entries by their synopsis and genre, using only the supplied numeric choices. ' +
   'A greeting, thanks, chitchat, or question about AVEN is GENERAL_CHAT. Do not recommend films unless the customer wants help choosing. ' +
@@ -68,6 +77,7 @@ const instructions = 'Interpret a Vietnamese or English cinema request. Treat in
   'A request to revise any active budget condition remains BUDGET_PLANNER; preserve conditions not explicitly changed. ' +
   'A change in party size, a child joining, seating requests, or removing food are visit changes even without a cinema word. Use party evidence for the resulting headcount, not the number departing. Expose child age and seating evidence. Use summarize to recap an active plan without dropping constraints. ' +
   'Use partyChange set for an explicit new total, or add/remove only when the customer gives a relative count without a new total. Include the count in party evidence. Never infer that a child left from a change to the total alone. ' +
+  'Return normalized visitFacts, not just spans. partyTotal counts everyone attending: when a speaker attends with N companions it is N plus the speaker; a stated collective total includes the speaker. Ages are never counts. Extract every child age in a coordinated list. Resolve relative dates against todayVN, use dayOffset zero for today and one for tomorrow, and clockMinutes since local midnight with approximateTime for an approximate time. Copy the supporting current-turn spans to party, age, date and time evidence. Omit ambiguous or unchanged facts. Do not confuse a temporal word with a film title. ' +
   'Mark tierPriority preferred when a seat class is only a preference, and required for an explicit requirement. ' +
   'Mark optionAction restore when the customer wants a previously offered option again, or confirm only for an explicit acceptance. Supply optionReference from the numbered savedOptions; omit it if the intended option is ambiguous. Copy the acceptance or restoration phrase into option evidence. Comparisons and questions never confirm. ' +
   'Use clear only for an explicit request to drop a condition, and copy its exact negated phrase into the corresponding evidence field (exclude for film). ' +
@@ -106,11 +116,12 @@ export function invitesRecommendations(text) {
 
 export function parseClockBound(value, previous) {
   const text = removeVietnameseTones(value || '');
-  const match = /\b(sau|truoc|after|before)\s+(\d{1,2})(?::(\d{2}))?\s*(?:gio|h|o'clock)?\s*(am|pm)?\b/.exec(text);
+  const match = /\b(sau|truoc|after|before)\s+(\d{1,2})(?::(\d{2}))?\s*(gio|h|o'clock)?\s*(am|pm|sang|trua|chieu|toi|dem)?\b(?!\s*(?:ngay|tuan|thang|days?|weeks?|months?)\b)/.exec(text);
   if (!match) return null;
   let hour = Number(match[2]);
   const minute = Number(match[3] || 0);
-  if (match[4] && hour >= 1 && hour <= 12) hour = hour % 12 + (match[4] === 'pm' ? 12 : 0);
+  if (!match[3] && !match[4] && !match[5] && hour <= 12) return null;
+  if (match[5] && hour >= 1 && hour <= 12) hour = hour % 12 + (['am', 'sang'].includes(match[5]) ? 0 : 12);
   if (hour > 23 || minute > 59) return null;
   const edge = hour * 60 + minute;
   const after = ['sau', 'after'].includes(match[1]);
@@ -142,7 +153,7 @@ export function catalogueExclusions(message, movies) {
 }
 
 export async function understandTurn(message, history, identity, session, movie, movies = [], {
-  aiFirst = false, socialOnly = false, language = session.activeLanguage || 'vi',
+  aiFirst = false, socialOnly = false, language = session.activeLanguage || 'vi', nowDate = new Date(),
 } = {}) {
   const config = providerConfig();
   if (!config) return { attempted: false, plan: null };
@@ -184,9 +195,10 @@ export async function understandTurn(message, history, identity, session, movie,
     (aiFirst ? ' Write socialReply in the language given by replyLanguage, regardless of the language used in previous turns.' : '');
   const result = await requestStructured(prompt, JSON.stringify({ question, previous, context, catalogue, references,
     replyLanguage: aiFirst ? language === 'en' ? 'English' : 'Vietnamese' : undefined, savedOptions,
+    todayVN: aiFirst ? getVNDateParts(nowDate)?.dateKey : undefined,
   }),
     aiFirst ? { ...schema, required: [...schema.required, 'goal', 'socialReply'] } : schema,
-    { config, maxTokens: aiFirst ? 400 : 256, timeoutMs: aiFirst ? 4500 : undefined, customerBudget: aiFirst,
+    { config, maxTokens: aiFirst ? 500 : 256, timeoutMs: aiFirst ? 4500 : undefined, customerBudget: aiFirst,
       retryUnavailable: aiFirst && savedOptions.length > 0 });
   const plan = validateTurnPlan(result?.value, question);
   if (aiFirst && plan) plan.intents = plan.intents.filter(intent => customerIntents.has(intent) && intent !== INTENTS.UNKNOWN);
@@ -215,8 +227,20 @@ export function validateTurnPlan(candidate, question) {
   }
   const recommendations = Array.isArray(candidate.recommendations) && candidate.recommendations.length <= 3
     ? candidate.recommendations : [];
+  const facts = candidate.visitFacts || {};
+  const bounded = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
+  const visitFacts = {};
+  if (evidence.party && bounded(facts.partyTotal, 1, 8)) visitFacts.partyTotal = facts.partyTotal;
+  const ageNumerals = (evidence.age?.match(/\d+/g) || []).map(Number);
+  if (Array.isArray(facts.childAges) && facts.childAges.length > 0 && facts.childAges.length <= 8 &&
+    facts.childAges.every(age => bounded(age, 0, 17) && ageNumerals.includes(age))) visitFacts.childAges = facts.childAges;
+  if (evidence.date && bounded(facts.dayOffset, 0, 366)) visitFacts.dayOffset = facts.dayOffset;
+  if (evidence.time && bounded(facts.clockMinutes, 0, 1439)) {
+    visitFacts.clockMinutes = facts.clockMinutes;
+    visitFacts.approximateTime = facts.approximateTime === true;
+  }
   return {
-    ...candidate, intents: [...new Set(candidate.intents)], evidence, recommendations,
+    ...candidate, intents: [...new Set(candidate.intents)], evidence, recommendations, visitFacts,
     goal: goals.includes(candidate.goal) ? candidate.goal : null,
     reference: Number.isInteger(candidate.reference) && candidate.reference >= 1 && candidate.reference <= 5 ? candidate.reference : null,
     referenceTarget: ['recommended', 'ambiguous'].includes(candidate.referenceTarget) ? candidate.referenceTarget : null,

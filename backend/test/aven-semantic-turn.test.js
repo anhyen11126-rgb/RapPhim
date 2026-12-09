@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyTurnEvidence, parseClockBound, validateTurnPlan } from '../src/services/ai/semanticTurn.js';
 import { finishVisitTurn, mergeBudgetConstraints, mergeVisitConditions, resolveMovieConversation, restoreConversation, restoreVisitSession, snapshotConversation } from '../src/services/ai/conversationState.js';
-import { moviePermittedForAge, readVisitChanges } from '../src/services/ai/visitConditions.js';
+import { moviePermittedForAge, readVisitChanges, readVisitLanguage } from '../src/services/ai/visitConditions.js';
 import { fallbackMoviePreferences, fitsFallbackMood, matchesGenre, violatesMoviePreference } from '../src/services/ai/moviePreferences.js';
 import { buildMovieComparison, comparisonMovies, referToRecommendation } from '../src/services/ai/movieComparison.js';
 import { extractEntities } from '../src/services/ai/intentService.js';
@@ -143,4 +143,25 @@ test('Visit changes retain a child and a cost ceiling while changing headcount a
   assert.equal(moviePermittedForAge({ verifiedAgeRating: 'T13' }, next.childAge), false);
   assert.equal(moviePermittedForAge({ verifiedAgeRating: null, ageRating: 'P' }, next.childAge), false);
   assert.equal(moviePermittedForAge({ verifiedAgeRating: 'P' }, next.childAge), true);
+});
+
+test('Grounded semantic facts retain the whole party, coordinated ages and the local visit date', () => {
+  const now = new Date('2026-12-09T18:00:00Z'); // Already 10 December in Vietnam.
+  const query = 'Mai khoảng 7 giờ tối, mình dẫn ba đứa em 6, 8 và 11 tuổi.';
+  const parse = text => extractEntities(text, [{ _id: 'mai', title: 'Mai' }], [], now);
+  const candidate = { ...plan({ party: 'mình dẫn ba đứa em', date: 'Mai', time: 'khoảng 7 giờ tối',
+    age: '6, 8 và 11 tuổi' }), visitFacts: { partyTotal: 4, childAges: [6, 8, 11], dayOffset: 1,
+    clockMinutes: 1140, approximateTime: true } };
+  for (const semantic of [validateTurnPlan(candidate, query), null]) {
+    const changes = readVisitChanges({ message: query, parsed: parse(query), parse, semantic,
+      intent: 'MOVIE_RECOMMENDATION', nowDate: now });
+    assert.equal(changes.party, 4);
+    assert.deepEqual(changes.childAges, [6, 8, 11]);
+    assert.equal(changes.date.dateKey, '2026-12-11');
+    assert.deepEqual(changes.time, { type: 'PERIOD', minMinutes: 1110, maxMinutes: 1170 });
+  }
+  assert.equal(readVisitLanguage('Phim Mai phát hành khi nào?', now).date, null);
+  assert.equal(readVisitLanguage('Hai anh em có 400k.', now).party, 2);
+  const unknown = 'Gia đình mình có ngân sách 600k.';
+  assert.equal(readVisitChanges({ message: unknown, parsed: parse(unknown), parse, intent: 'BUDGET_PLANNER' }).party, undefined);
 });
