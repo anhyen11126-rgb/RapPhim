@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyTurnEvidence, validateTurnPlan } from '../src/services/ai/semanticTurn.js';
-import { mergeBudgetConstraints, resolveMovieConversation, restoreConversation, snapshotConversation } from '../src/services/ai/conversationState.js';
+import { applyTurnEvidence, parseClockBound, validateTurnPlan } from '../src/services/ai/semanticTurn.js';
+import { finishVisitTurn, mergeBudgetConstraints, resolveMovieConversation, restoreConversation, restoreVisitSession, snapshotConversation } from '../src/services/ai/conversationState.js';
 import { fallbackMoviePreferences, fitsFallbackMood, matchesGenre, violatesMoviePreference } from '../src/services/ai/moviePreferences.js';
 import { buildMovieComparison, comparisonMovies, referToRecommendation } from '../src/services/ai/movieComparison.js';
 import { extractEntities } from '../src/services/ai/intentService.js';
@@ -103,4 +103,25 @@ test('A comparison retains its verified winner and asks when several films share
     { ambiguous: true });
   assert.equal(referToRecommendation('Phim bạn đề xuất chiếu lúc nào?', null, result).movieId, 'a');
   assert.deepEqual(referToRecommendation('Phim Blue Sky thì sao?', null, result, movies[0]), {});
+});
+
+test('The visit survives unrelated intents and reselects a refreshed option without changing chronological order', () => {
+  const starting = { visit: { movieId: 'film', party: 2, adjacent: true, conversation: { preferences: [{ key: 'music' }] },
+    time: parseClockBound('after 7 pm'), plan: { headcount: 2, budget: 300000, comboQuantity: 1 },
+    activeOptionId: 'latest', options: [{ showtimeId: 'earlier', movieId: 'film' }, { showtimeId: 'latest', movieId: 'film' }] } };
+  const unrelated = finishVisitTurn(starting, { intent: 'MOVIE_DETAIL', sessionContext: { activeMovieId: 'other' } }).sessionContext;
+  assert.equal(unrelated.visit.movieId, 'film');
+  assert.equal(unrelated.visit.party, 2);
+  assert.equal(unrelated.visit.adjacent, true);
+  assert.equal(unrelated.visit.time.minMinutes, 1141);
+  assert.equal(unrelated.movieConversation.preferences[0].key, 'music');
+  assert.equal(unrelated.budgetPlan.selectedShowtimeId, 'latest');
+  const checked = finishVisitTurn(unrelated, { intent: 'BUDGET_PLANNER',
+    sessionContext: { budgetPlan: unrelated.budgetPlan },
+    richCard: { withinBudget: true, bookingLink: '/booking/seat/earlier', movie: { movieId: 'film' },
+      showtime: { showtimeId: 'earlier' } },
+  }, { confirm: true }).sessionContext;
+  assert.deepEqual(checked.visit.options.map(option => option.showtimeId), ['earlier', 'latest']);
+  assert.equal(checked.visit.confirmedOptionId, 'earlier');
+  assert.equal(restoreVisitSession(restoreConversation(snapshotConversation(checked))).budgetPlan.selectedShowtimeId, 'earlier');
 });

@@ -33,6 +33,70 @@ export function restoreConversation(snapshot) {
   return structuredClone(snapshot.state);
 }
 
+// The visit is authoritative. Legacy fields are projections for the existing
+// lookup, pricing and booking handlers while they share the same continuation.
+export function restoreVisitSession(session = {}) {
+  const visit = session.visit;
+  if (!visit) return session;
+  const selected = visit.options.find(option => option.showtimeId === visit.activeOptionId);
+  return {
+    ...session,
+    movieConversation: { ...session.movieConversation, ...visit.conversation },
+    budgetPlan: visit.plan ? { ...visit.plan, selectedShowtimeId: selected?.showtimeId || null } : undefined,
+    lastTicketQuantity: visit.party || session.lastTicketQuantity,
+    activeMovieId: session.activeMovieId || visit.movieId,
+    activeDateFilter: visit.date || session.activeDateFilter,
+    activeTimeFilter: visit.time || session.activeTimeFilter,
+  };
+}
+
+export function finishVisitTurn(previous, result, command = {}) {
+  const before = command.reset ? {} : previous;
+  const prior = before.visit || {};
+  const next = result.sessionContext || {};
+  const card = result.richCard;
+  const trustedPlan = result.intent === 'BUDGET_PLANNER' ? next.budgetPlan : null;
+  const oldOptions = prior.options || [];
+  const offered = card?.withinBudget && !card?.relaxedNotes?.length && card?.bookingLink && card?.showtime?.showtimeId ? {
+    showtimeId: card.showtime.showtimeId,
+    movieId: card.movie.movieId,
+    movieTitle: card.movie.title,
+    time: card.showtime.time,
+    dateKey: card.showtime.dateKey,
+    room: card.showtime.roomName,
+    roomType: trustedPlan?.roomType || null,
+    comboId: card.combo?._id ? String(card.combo._id) : null,
+  } : null;
+  const options = offered ? oldOptions.some(option => option.showtimeId === offered.showtimeId)
+    ? oldOptions.map(option => option.showtimeId === offered.showtimeId ? offered : option)
+    : [...oldOptions, offered].slice(-8) : oldOptions;
+  const explicitMovie = command.movieId || null;
+  const party = trustedPlan?.headcount || command.party || prior.party || before.lastTicketQuantity || null;
+  const plan = trustedPlan ? { ...trustedPlan } : (prior.plan || before.budgetPlan) ?
+    { ...(prior.plan || before.budgetPlan), ...(command.party ? { headcount: command.party } : {}),
+      ...(command.date ? { date: command.date } : {}), ...(command.time ? { timeSlot: command.time } : {}),
+      ...(explicitMovie ? { movieId: explicitMovie } : {}) } : null;
+  if (plan) delete plan.selectedShowtimeId;
+  const pickedMovie = result.intent === 'MOVIE_RECOMMENDATION' ? next.movieConversation?.recommendation?.movieId : null;
+  const movieId = trustedPlan?.movieId || explicitMovie || offered?.movieId || pickedMovie || prior.movieId || before.activeMovieId || null;
+  const priorOption = options.find(option => option.showtimeId === prior.activeOptionId);
+  const revised = command.party && command.party !== prior.party ||
+    command.date && JSON.stringify(command.date) !== JSON.stringify(prior.date) ||
+    command.time && JSON.stringify(command.time) !== JSON.stringify(prior.time) ||
+    trustedPlan && ['roomType', 'budget', 'perPerson', 'comboQuantity', 'comboId'].some(key => trustedPlan[key] !== prior.plan?.[key]);
+  const activeOptionId = offered?.showtimeId || (!revised && priorOption?.movieId === movieId ? prior.activeOptionId : null);
+  const visit = {
+    conversation: next.movieConversation || prior.conversation || before.movieConversation || {},
+    movieId, party, plan, options, activeOptionId,
+    adjacent: command.adjacent ?? prior.adjacent,
+    date: command.date || prior.date,
+    time: command.time || prior.time,
+    confirmedOptionId: offered && command.confirm ? offered.showtimeId :
+      activeOptionId === prior.confirmedOptionId ? prior.confirmedOptionId : null,
+  };
+  return { ...result, sessionContext: restoreVisitSession({ ...next, visit }) };
+}
+
 // A revision starts with the previous constraints. A new value is applied only
 // when the current turn supplies it. Explicit removals are applied afterwards.
 export function mergeBudgetConstraints(plan, previous, { comboChanged, cleared }) {
@@ -41,6 +105,7 @@ export function mergeBudgetConstraints(plan, previous, { comboChanged, cleared }
     headcount: plan.headcount || previous.headcount,
     budget: plan.budget || previous.budget,
     perPerson: plan.budget ? plan.perPerson : previous.perPerson,
+    budgetExclusive: plan.budget ? plan.budgetExclusive : previous.budgetExclusive,
     date: plan.date || previous.date,
     timeSlot: plan.timeSlot || previous.timeSlot,
     roomType: plan.roomType || previous.roomType,

@@ -296,7 +296,7 @@ export const buildBudgetPlan = ({
           movie,
           showtime,
           headcount,
-          budget,
+          budget: plan.budgetExclusive ? budget - 1 : budget,
           seatPref,
           concessions,
           comboQuantity: plan.comboQuantity || 0,
@@ -329,6 +329,10 @@ export const buildBudgetPlan = ({
   // 2. Nếu hoàn toàn không có suất chiếu / không có đủ ghế liền phù hợp
   let alternativeReply = null;
   const fitsRequest = c => c.withinBudget && !c.seatPrefRelaxed && (!plan.comboQuantity || c.combo);
+  if (plan.requireExactOption && !candidates.some(fitsRequest)) {
+    return { reply: isEn ? 'That option no longer meets your requirements.' :
+      'Phương án đó hiện không còn đáp ứng đủ điều kiện bạn đã chọn.', richCard: null };
+  }
   if (plan.confirmShowtimeId || (!candidates.some(fitsRequest) && (timeSlot || dateFilter))) {
     const proposals = plan.confirmShowtimeId
       ? collectCandidates({useMovie:true,useGenre:true,useDate:false,useTime:false}).filter(c => c.showtime.showtimeId === plan.confirmShowtimeId)

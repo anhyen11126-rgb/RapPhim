@@ -2,7 +2,7 @@ import { removeVietnameseTones } from './intentService.js';
 import { violatesMoviePreference } from './moviePreferences.js';
 
 export function asksMovieComparison(text) {
-  return /\b(so sanh|tot nhat|hop hon|phu hop nhat|nen chon|nen xem|compare|best (?:pick|fit|choice|option)|which (?:one|movie|film) (?:would|is better))\b/.test(removeVietnameseTones(text));
+  return /\b(so sanh|tot nhat|hop hon|phu hop nhat|nen chon|nen xem|chon (?:mot|bo nao|phim nao)|compare|pick one|best (?:pick|fit|choice|option)|which (?:one|movie|film) (?:would|is better))\b/.test(removeVietnameseTones(text));
 }
 
 export function comparisonMovies(text, movies, previousIds = []) {
@@ -42,7 +42,7 @@ export function referToRecommendation(text, plan, previous, explicitMovie, focus
 export function buildMovieComparison({ movies, preferences, rankedIds, language, shortest }) {
   const en = language === 'en';
   const candidates = movies.slice(0, 4);
-  if (candidates.length < 2) return null;
+  if (!candidates.length) return null;
   const qualified = candidates.filter(movie => !violatesMoviePreference(movie, preferences));
   const timed = qualified.filter(movie => Number(movie.duration) > 0)
     .sort((a, b) => Number(a.duration) - Number(b.duration));
@@ -56,14 +56,14 @@ export function buildMovieComparison({ movies, preferences, rankedIds, language,
   if (!winner) return { reply: rows.join('\n') + '\n\n' + (en ? 'I don’t have enough information to pick one for you.' :
     'Mình chưa có đủ dữ liệu để chọn một phim phù hợp cho bạn.'), candidateIds: candidates.map(movie => String(movie._id)) };
   const tied = timed.filter(movie => Number(movie.duration) === Number(winner.duration)).length > 1;
-  const reason = shortest || (!ranked.length && qualified.length > 1)
+  const reason = shortest && candidates.length > 1 || (!ranked.length && qualified.length > 1)
     ? tied ? en ? 'it is among the shortest eligible options' : 'phim thuộc nhóm có thời lượng ngắn nhất trong các lựa chọn phù hợp'
       : en ? 'it has the shortest listed runtime among the eligible options' : 'phim có thời lượng ngắn nhất trong các lựa chọn phù hợp'
     : qualified.length === 1
       ? en ? 'it is the only option that passes the filters we can check' : 'đây là lựa chọn duy nhất qua các điều kiện mình kiểm tra được'
       : en ? 'its synopsis is the closest match to the preferences you gave' : 'tóm tắt phim sát nhất với sở thích bạn đã nêu';
   const pick = en ? `I’d pick **${winner.title}** because ${reason}.` : `Mình chọn **${winner.title}** vì ${reason}.`;
-  const synopsis = !shortest && ranked.length && qualified.length > 1 ? winner.description?.trim().slice(0, 150) : '';
+  const synopsis = !shortest && (ranked.length || candidates.length === 1) ? winner.description?.trim().slice(0, 150) : '';
   return { movieId: String(winner._id), candidateIds: candidates.map(movie => String(movie._id)),
     reply: rows.join('\n') + '\n\n' + pick + (synopsis ? '\n' + synopsis : '') };
 }
