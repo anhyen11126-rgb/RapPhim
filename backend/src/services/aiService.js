@@ -389,6 +389,31 @@ const generateChatResponseInternal = async (
     completeEntities.movieTitle = null;
   }
   const completeIntent = classifyIntent(turn.query, completeEntities);
+  if (options.aiFirst && !prevSession.bookingFlow?.active && !completeEntities.bookingLookupMode &&
+      !completeEntities.ticketChangeType) {
+    const hasFocusedVisit = Boolean(prevSession.visit?.movieId || prevSession.activeMovieId ||
+      prevSession.activeShowtimeId || completeEntities.matchedMovie || verifiedPageContext.movieId);
+    const hasOption = hasFocusedVisit || Boolean(prevSession.visit?.options?.length || prevSession.lastMovieIds?.length);
+    const priceRequest = /\b(?:gia(?:\s+cua)?|tinh(?:\s+thu)?\s+tong|cost|total|price)\b/.test(normalizedTurn);
+    const ticketReference = /\b(?:ve|tickets?|ca nhom|for (?:us|the group))\b/.test(normalizedTurn);
+    const editReference = /\b(?:doi|thay|switch|change|restore)\b.*\b(?:do|luc nay|con lai|previous|earlier|other (?:one|option))\b/.test(normalizedTurn);
+    const closing = /^(?:good night|take care|bye|goodbye|tam biet|hen gap lai)\b/.test(normalizedTurn);
+    const deniedCinema = /\b(?:not looking for|not interested|khong muon|chua muon)\b/.test(normalizedTurn);
+    let clarification;
+    if (closing && (!cinemaMentioned || deniedCinema)) {
+      clarification = detectedLang === 'en' ? 'Good night. Take care!' : 'Chúc bạn buổi tối vui vẻ. Hẹn gặp lại nhé!';
+    } else if (!hasOption && editReference && !completeEntities.unmatchedMovieTitle) {
+      clarification = detectedLang === 'en' ? 'Which option would you like to change?' : 'Bạn muốn đổi phương án nào?';
+    } else if (!hasFocusedVisit && !prevSession.visit?.conditions?.consultation?.date && !completeEntities.dateFilter &&
+      priceRequest && ticketReference) {
+      const quoteForGroup = /\b(?:tong|ca nhom|total|group)\b/.test(normalizedTurn);
+      clarification = detectedLang === 'en'
+        ? quoteForGroup ? 'Which showtime and how many people should I include?' : 'Which film or showtime would you like a price for?'
+        : quoteForGroup ? 'Bạn muốn tính cho suất nào và bao nhiêu người?' : 'Bạn muốn xem giá vé cho phim hoặc suất nào?';
+    }
+    if (clarification) return {success:true, source:'CONTEXT_CLARIFICATION', intent:INTENTS.GENERAL_CHAT,
+      reply:clarification, movieCard:null, movieCards:[], quickReplies:[], sessionContext:prevSession};
+  }
   const aiFirst = Boolean(options.aiFirst && !options.customGeminiCaller &&
     useCustomerInterpreter(completeIntent, completeEntities, prevSession) &&
     !detectTasteOptIn(turn.query) && !detectTasteOptOut(turn.query));

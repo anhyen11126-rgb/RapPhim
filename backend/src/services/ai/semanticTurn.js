@@ -116,7 +116,8 @@ function conversationalVoice(value) {
 
 export function hasCinemaRequest(text) {
   const phrase = removeVietnameseTones(text);
-  return /\b(phim|rap|suat|chieu|ve|ghe|combo|bap nuoc|imax|dolby|cinema|movies?|films?|showtimes?|screenings?|tickets?|seats?|popcorn)\b/.test(phrase);
+  return /\b(phim|rap|suat|ghe|combo|bap nuoc|imax|dolby|cinema|movies?|films?|showtimes?|screenings?|tickets?|seats?|popcorn)\b/.test(phrase) ||
+    /\b(?:(?:dat|mua|doi|huy|hoan|gia|ma|tra cuu|ban|con|het)\s+ve|ve\s+(?:xem|da dat|da mua|cua minh)|(?:lich|dang|sap|phong)\s+chieu)\b/.test(phrase);
 }
 
 export function invitesRecommendations(text) {
