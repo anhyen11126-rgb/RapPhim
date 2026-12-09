@@ -260,6 +260,7 @@ export const buildNormalizedCinemaContext = ({
 
   // Nhóm các suất chiếu hợp lệ (chưa qua giờ chiếu) theo movieId
   const showtimesByMovieId = new Map();
+  const durations = new Map(movies.map(movie => [String(movie._id), movie.duration]));
 
   for (const st of showtimes) {
     if (!st || !st.movieId || !st.startTime) continue;
@@ -374,7 +375,8 @@ export const buildNormalizedCinemaContext = ({
       (st.roomId && typeof st.roomId === 'object' ? st.roomId : null) ||
       roomMap.get(String(st.roomId || '')) ||
       null;
-    const slotLifecycle = computeShowtimeLifecycle(st, nowDate);
+    const duration = st.movieDuration ?? durations.get(movieIdStr);
+    const slotLifecycle = computeShowtimeLifecycle({ ...st, movieDuration: duration }, nowDate);
     const isRoomUnavailable = Boolean(
       roomDoc && roomUnavailable(roomDoc, startTime, slotLifecycle.cleaningEndTime)
     );
@@ -389,6 +391,7 @@ export const buildNormalizedCinemaContext = ({
       dateKey: vnParts ? vnParts.dateKey : '',
       relativeDayLabel,
       startTime: startTime.toISOString(),
+      endMinutes: !st.endTime && !(Number.isFinite(duration) && duration > 0) ? null : Math.floor((+slotLifecycle.endTime - startTime.getTime()) / 60000) + (vnParts ? vnParts.hour * 60 + vnParts.minute : 0),
       hour: vnParts ? vnParts.hour : 0,
       minute: vnParts ? vnParts.minute : 0,
       dayMinutes: vnParts ? vnParts.hour * 60 + vnParts.minute : 0,
@@ -454,6 +457,8 @@ export const buildNormalizedCinemaContext = ({
       title: m.title,
       genre: m.genre || 'Đang cập nhật',
       duration: m.duration || 120,
+      verifiedDuration: Number.isFinite(m.duration) && m.duration > 0 ? m.duration : null,
+      language: m.language || '',
       rating,
       verifiedRatingCount,
       ageRating: m.ageRating || 'P',
@@ -664,7 +669,7 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
     // 1. Đọc song song danh mục và cấu hình hiện hành.
     const [movies, { cinemas, rooms, systemFaqs, promotions }, bookingPolicy, concessions, pricingConfig] = await Promise.all([
       Movie.find(movieQuery)
-        .select('title genre duration reviews releaseDate releaseEndDate releaseMonths status ageRating posterUrl description director cast')
+        .select('title genre duration language reviews releaseDate releaseEndDate releaseMonths status ageRating posterUrl description director cast')
         .sort({ releaseDate: 1, _id: 1 })
         .limit(60)
         .lean().then(verifyMovieReviewAttendance),
@@ -688,7 +693,7 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
             isLocked: { $ne: true },
             lifecycleStatus: { $ne: 'CANCELLED' },
           })
-            .select('movieId cinemaId roomId roomName formatFeature startTime endTime cleaningMinutes cleaningEndTime price isHoliday isLocked cancelledAt lifecycleStatus')
+            .select('movieId cinemaId roomId roomName formatFeature startTime endTime cleaningMinutes cleaningEndTime price isHoliday isLocked cancelledAt lifecycleStatus movieDuration')
             .populate('roomId', 'name roomType formatFeature totalSeats status maintenance')
             .sort({ startTime: 1 })
             .lean()

@@ -1,3 +1,4 @@
+import { resolveVisitQuery } from './ai/visitQueryService.js';
 import { providerConfig } from './ai/llmProvider.js';
 import { applyTurnEvidence, catalogueExclusions, explainVerifiedAdvice, hasCinemaRequest, invitesRecommendations, parseClockBound,
   shouldUnderstandTurn, understandTurn,
@@ -326,7 +327,7 @@ const generateChatResponseInternal = async (
     !rawPageContext?.movieId && !rawPageContext?.showtimeId &&
     !asksMovieComparison(cleanMessage) && !explicitVisitDetails &&
     [INTENTS.UNKNOWN, INTENTS.GENERAL_CHAT].includes(localIntent);
-  const needsDetailedSeats = /\b(?:ghe|seats?|cung hang|giua man hinh|goc nhin|cho ngoi)\b/.test(normalizedTurn) || Boolean(prevSession.visit?.plan || prevSession.visit?.adjacent) ||
+  const needsDetailedSeats = /\b(?:ghe|seats?|cung hang|giua man hinh|goc nhin|cho ngoi|combo|bap|popcorn|ngan sach)\b/.test(normalizedTurn) || Boolean(prevSession.visit?.plan || prevSession.visit?.adjacent) ||
     prevSession.lastIntent === INTENTS.BUDGET_PLANNER || Boolean(prevSession.seatSnapshot) ||
     rawPageContext?.page === 'seat-selection' ||
     /rẻ hơn|re hon|cheaper|more affordable|\d\s*(?:đồng|dong|vnd)/i.test(cleanMessage) ||
@@ -432,6 +433,32 @@ const generateChatResponseInternal = async (
   }) : {};
   const clockBound = options.aiFirst && (parseClockBound(query) || parseClockBound(semantic.plan?.evidence.time, visit?.time));
   if (clockBound) changes.time = clockBound;
+  if (options.aiFirst && !options.customGeminiCaller && !rawEntities.bookingLookupMode &&
+      !rawEntities.ticketChangeType && !prevSession.bookingFlow?.active &&
+      !detectTasteOptIn(cleanMessage) && !detectTasteOptOut(cleanMessage)) {
+    const queryChanges = readVisitChanges({ message: turn.query, parsed: completeEntities,
+      parse: entitiesFor, semantic: semantic.plan, visit, intent: completeIntent, nowDate });
+    const answer = resolveVisitQuery({ message: turn.query, parsed: completeEntities, previous: visit,
+      changes: queryChanges, context: contextData, now: nowDate, semantic: semantic.plan });
+    if (answer) {
+      const { scope, ...payload } = answer;
+      if (scope && options.visitCommand) {
+        options.visitCommand.conditions = { ...queryChanges, consultation: scope,
+          ...(scope.party && { party: scope.party }), ...(scope.date && { date: scope.date }),
+          ...(scope.time && { time: scope.time }) };
+        if (scope.movieId) options.visitCommand.movieId = scope.movieId;
+      }
+      const messageId = await saveChatLogSafe({ userId: resolveVerifiedObjectId(suppliedIdentity),
+        intent: payload.intent, source: 'DATABASE_RAG', recommendedMovie: '', skipLog });
+      console.info('[AVEN decision]', {
+        path: 'verifiedVisitQuery', intent: payload.intent,
+        understanding: semantic.plan ? 'semantic' : semantic.attempted ? 'fallback' : 'local',
+      });
+      return { success:true, source:'DATABASE_RAG', ...payload, messageId,
+        quickReplies:[], sessionContext: { ...prevSession, lastIntent:payload.intent,
+          ...(scope?.showtimeId && { activeShowtimeId:scope.showtimeId }) } };
+    }
+  }
   const sideLookup = visit?.movieId && rawEntities.matchedMovie &&
     String(rawEntities.matchedMovie._id) !== visit.movieId && rawIntent === INTENTS.MOVIE_DETAIL &&
     semantic.plan?.operation !== 'revise';
