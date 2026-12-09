@@ -454,6 +454,7 @@ export const buildNormalizedCinemaContext = ({
       rating,
       verifiedRatingCount,
       ageRating: m.ageRating || 'P',
+      verifiedAgeRating: m.ageRating || null,
       status: releaseStatus,
       releaseDate: releaseParts ? releaseParts.displayDate : '',
       releaseDateKey: releaseParts?.dateKey,

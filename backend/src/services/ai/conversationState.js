@@ -45,9 +45,22 @@ export function restoreVisitSession(session = {}) {
     budgetPlan: visit.plan ? { ...visit.plan, selectedShowtimeId: selected?.showtimeId || null } : undefined,
     lastTicketQuantity: visit.party || session.lastTicketQuantity,
     activeMovieId: session.activeMovieId || visit.movieId,
-    activeDateFilter: visit.date || session.activeDateFilter,
-    activeTimeFilter: visit.time || session.activeTimeFilter,
+    activeDateFilter: Object.hasOwn(visit.conditions || {}, 'date') ? visit.conditions.date : visit.date || session.activeDateFilter,
+    activeTimeFilter: Object.hasOwn(visit.conditions || {}, 'time') ? visit.conditions.time : visit.time || session.activeTimeFilter,
   };
+}
+
+export function mergeVisitConditions(visit, patch = {}) {
+  const state = visit?.conditions || {
+    party: visit?.party, childAge: visit?.childAge, date: visit?.date, time: visit?.time,
+    adjacent: visit?.adjacent, budget: visit?.plan?.budget, comboQuantity: visit?.plan?.comboQuantity,
+    room: visit?.plan?.roomType, tier: visit?.tier,
+  };
+  const result = { ...state };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value !== undefined) result[key] = value;
+  }
+  return result;
 }
 
 export function finishVisitTurn(previous, result, command = {}) {
@@ -56,6 +69,7 @@ export function finishVisitTurn(previous, result, command = {}) {
   const next = result.sessionContext || {};
   const card = result.richCard;
   const trustedPlan = result.intent === 'BUDGET_PLANNER' ? next.budgetPlan : null;
+  const conditions = mergeVisitConditions(prior, command.conditions);
   const oldOptions = prior.options || [];
   const offered = card?.withinBudget && !card?.relaxedNotes?.length && card?.bookingLink && card?.showtime?.showtimeId ? {
     showtimeId: card.showtime.showtimeId,
@@ -71,7 +85,7 @@ export function finishVisitTurn(previous, result, command = {}) {
     ? oldOptions.map(option => option.showtimeId === offered.showtimeId ? offered : option)
     : [...oldOptions, offered].slice(-8) : oldOptions;
   const explicitMovie = command.movieId || null;
-  const party = trustedPlan?.headcount || command.party || prior.party || before.lastTicketQuantity || null;
+  const party = trustedPlan?.headcount || conditions.party || command.party || prior.party || before.lastTicketQuantity || null;
   const plan = trustedPlan ? { ...trustedPlan } : (prior.plan || before.budgetPlan) ?
     { ...(prior.plan || before.budgetPlan), ...(command.party ? { headcount: command.party } : {}),
       ...(command.date ? { date: command.date } : {}), ...(command.time ? { timeSlot: command.time } : {}),
@@ -80,7 +94,9 @@ export function finishVisitTurn(previous, result, command = {}) {
   const pickedMovie = result.intent === 'MOVIE_RECOMMENDATION' ? next.movieConversation?.recommendation?.movieId : null;
   const movieId = trustedPlan?.movieId || explicitMovie || offered?.movieId || pickedMovie || prior.movieId || before.activeMovieId || null;
   const priorOption = options.find(option => option.showtimeId === prior.activeOptionId);
-  const revised = command.party && command.party !== prior.party ||
+  const revised = command.conditions && Object.keys(command.conditions).some(key =>
+    JSON.stringify(conditions[key]) !== JSON.stringify(mergeVisitConditions(prior)[key])) ||
+    command.party && command.party !== prior.party ||
     command.date && JSON.stringify(command.date) !== JSON.stringify(prior.date) ||
     command.time && JSON.stringify(command.time) !== JSON.stringify(prior.time) ||
     trustedPlan && ['roomType', 'budget', 'perPerson', 'comboQuantity', 'comboId'].some(key => trustedPlan[key] !== prior.plan?.[key]);
@@ -88,9 +104,12 @@ export function finishVisitTurn(previous, result, command = {}) {
   const visit = {
     conversation: next.movieConversation || prior.conversation || before.movieConversation || {},
     movieId, party, plan, options, activeOptionId,
-    adjacent: command.adjacent ?? prior.adjacent,
-    date: command.date || prior.date,
-    time: command.time || prior.time,
+    conditions: { ...conditions, party, budget: trustedPlan ? trustedPlan.budget : conditions.budget,
+      comboQuantity: trustedPlan ? trustedPlan.comboQuantity : conditions.comboQuantity,
+      room: trustedPlan ? trustedPlan.roomType : conditions.room },
+    adjacent: Object.hasOwn(conditions, 'adjacent') ? conditions.adjacent : command.adjacent ?? prior.adjacent,
+    date: Object.hasOwn(conditions, 'date') ? conditions.date : command.date || prior.date,
+    time: Object.hasOwn(conditions, 'time') ? conditions.time : command.time || prior.time,
     confirmedOptionId: offered && command.confirm ? offered.showtimeId :
       activeOptionId === prior.confirmedOptionId ? prior.confirmedOptionId : null,
   };

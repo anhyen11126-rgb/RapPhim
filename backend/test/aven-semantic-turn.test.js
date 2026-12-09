@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyTurnEvidence, parseClockBound, validateTurnPlan } from '../src/services/ai/semanticTurn.js';
-import { finishVisitTurn, mergeBudgetConstraints, resolveMovieConversation, restoreConversation, restoreVisitSession, snapshotConversation } from '../src/services/ai/conversationState.js';
+import { finishVisitTurn, mergeBudgetConstraints, mergeVisitConditions, resolveMovieConversation, restoreConversation, restoreVisitSession, snapshotConversation } from '../src/services/ai/conversationState.js';
+import { moviePermittedForAge, readVisitChanges } from '../src/services/ai/visitConditions.js';
 import { fallbackMoviePreferences, fitsFallbackMood, matchesGenre, violatesMoviePreference } from '../src/services/ai/moviePreferences.js';
 import { buildMovieComparison, comparisonMovies, referToRecommendation } from '../src/services/ai/movieComparison.js';
 import { extractEntities } from '../src/services/ai/intentService.js';
@@ -124,4 +125,22 @@ test('The visit survives unrelated intents and reselects a refreshed option with
   assert.deepEqual(checked.visit.options.map(option => option.showtimeId), ['earlier', 'latest']);
   assert.equal(checked.visit.confirmedOptionId, 'earlier');
   assert.equal(restoreVisitSession(restoreConversation(snapshotConversation(checked))).budgetPlan.selectedShowtimeId, 'earlier');
+});
+
+test('Visit changes retain a child and a cost ceiling while changing headcount and clearing concessions', () => {
+  const prior = { party: 4, conditions: { party: 4, childAge: 8, budget: 500000, comboQuantity: 1,
+    adjacent: true, date: { dateKey: '2026-12-10' } }, plan: { budget: 500000 } };
+  const pick = message => readVisitChanges({ message, parsed: read(message), parse: read, visit: prior, intent: 'UNKNOWN' });
+  assert.equal(pick('Một người bận rồi, chỉ còn 3 khách.').party, 3);
+  const next = mergeVisitConditions(prior, { ...pick('Còn 3 khách.'), ...pick('Bỏ combo, ưu tiên ghế VIP.') });
+  assert.equal(next.party, 3);
+  assert.equal(next.childAge, 8);
+  assert.equal(next.budget, 500000);
+  assert.equal(next.comboQuantity, 0);
+  assert.deepEqual(next.tier, { value: 'VIP', strength: 'preferred' });
+  assert.equal(next.adjacent, true);
+  assert.equal(mergeVisitConditions({ conditions: next }, { date: null }).date, null);
+  assert.equal(moviePermittedForAge({ verifiedAgeRating: 'T13' }, next.childAge), false);
+  assert.equal(moviePermittedForAge({ verifiedAgeRating: null, ageRating: 'P' }, next.childAge), false);
+  assert.equal(moviePermittedForAge({ verifiedAgeRating: 'P' }, next.childAge), true);
 });

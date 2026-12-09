@@ -176,9 +176,9 @@ const evaluateShowtimeCandidate = ({
     if (a.withinBudget !== b.withinBudget) return a.withinBudget ? -1 : 1;
     if (a.withinBudget && b.withinBudget) {
       // Ưu tiên đúng hạng ghế khách chọn
-      if (a.seatPrefRelaxed !== b.seatPrefRelaxed) return a.seatPrefRelaxed ? 1 : -1;
       // Ưu tiên có kèm combo trong ngân sách
       if (Boolean(a.combo) !== Boolean(b.combo)) return a.combo ? -1 : 1;
+      if (a.seatPrefRelaxed !== b.seatPrefRelaxed) return a.seatPrefRelaxed ? 1 : -1;
       // Ưu tiên tận dụng tốt ngân sách (tiền dư nhỏ hơn nhưng >= 0)
       return a.remainingBudget - b.remainingBudget;
     }
@@ -328,12 +328,12 @@ export const buildBudgetPlan = ({
 
   // 2. Nếu hoàn toàn không có suất chiếu / không có đủ ghế liền phù hợp
   let alternativeReply = null;
-  const fitsRequest = c => c.withinBudget && !c.seatPrefRelaxed && (!plan.comboQuantity || c.combo);
+  const fitsRequest = c => c.withinBudget && (plan.seatPreferred || !c.seatPrefRelaxed) && (!plan.comboQuantity || c.combo);
   if (plan.requireExactOption && !candidates.some(fitsRequest)) {
     return { reply: isEn ? 'That option no longer meets your requirements.' :
       'Phương án đó hiện không còn đáp ứng đủ điều kiện bạn đã chọn.', richCard: null };
   }
-  if (plan.confirmShowtimeId || (!candidates.some(fitsRequest) && (timeSlot || dateFilter))) {
+  if (plan.confirmShowtimeId || (!plan.noScheduleRelaxation && !candidates.some(fitsRequest) && (timeSlot || dateFilter))) {
     const proposals = plan.confirmShowtimeId
       ? collectCandidates({useMovie:true,useGenre:true,useDate:false,useTime:false}).filter(c => c.showtime.showtimeId === plan.confirmShowtimeId)
       : [...collectCandidates({useMovie:true,useGenre:true,useDate:true,useTime:false}),
@@ -358,6 +358,13 @@ export const buildBudgetPlan = ({
     if (plan.confirmShowtimeId) return {reply:isEn ? 'That package is no longer available within your budget.' : 'Suất đó hiện không còn đủ ghế liền nhau và combo trong ngân sách bạn đã chọn.',richCard:null};
   }
   if (candidates.length === 0 && (dateFilter || timeSlot)) {
+    const hasListedSlot = movies.some(movie => (!entities.matchedMovie || String(movie._id) === String(entities.matchedMovie._id)) &&
+      filterShowtimesByEntities(movie.showtimes || [], { dateFilter, timeFilter: timeSlot }).some(slot => slot.bookingLink));
+    if (plan.noScheduleRelaxation && !hasListedSlot) {
+      const label = dateFilter?.displayDate || dateFilter?.dateKey?.split('-').reverse().join('/');
+      return { reply: isEn ? `I couldn’t verify an eligible screening${label ? ' on ' + label : ''} in your requested time window.` :
+        `Mình chưa thấy suất mở bán phù hợp${label ? ' vào ngày ' + label : ''} trong khung giờ bạn chọn.`, richCard: null };
+    }
     return {reply: isEn ? 'There is no verified package matching that date and time. Would you like another time?' :
       'Mình chưa tìm thấy suất đúng ngày và giờ bạn chọn có đủ ghế liền nhau cho ' + headcount + ' người. Bạn muốn xem khung giờ khác không?', richCard:null};
   }
@@ -500,8 +507,12 @@ export const buildBudgetPlan = ({
 
   const safeCard = buildSafeMovieCard(best.showtime, best.movie, nowDate);
 
+  const preferenceNote = plan.seatPreferred && best.seatPrefRelaxed
+    ? isEn ? 'The preferred seat tier is unavailable within your requirements. This estimate uses another tier.' :
+      'Hạng ghế ưu tiên chưa đáp ứng đủ điều kiện, nên phương án này dùng hạng ghế khác.'
+    : '';
   return {
-    reply: alternativeReply ? reply + '\n\n' + alternativeReply.reply : reply,
+    reply: [reply, preferenceNote, alternativeReply?.reply].filter(Boolean).join('\n\n'),
     proposedShowtimeId: alternativeReply?.proposedShowtimeId,
     richCard,
     movieCard: safeCard,
