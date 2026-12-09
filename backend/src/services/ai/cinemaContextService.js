@@ -150,7 +150,7 @@ export const isValidShowtimeForBooking = (showtime, movieId = null, nowDate = ne
 
   // Kiểm tra trạng thái mở bán
   const stStatus = String(showtime.status || 'OPEN').toUpperCase();
-  if (showtime.seatsInitialized === false || showtime.isLocked || showtime.cancelledAt || stStatus === 'CLOSED' || stStatus === 'CANCELLED' || stStatus === 'INACTIVE') {
+  if ((showtime.saleStatus && showtime.saleStatus !== 'OPEN_FOR_SALE') || showtime.seatsInitialized === false || showtime.isLocked || showtime.cancelledAt || stStatus === 'CLOSED' || stStatus === 'CANCELLED' || stStatus === 'INACTIVE') {
     return false;
   }
 
@@ -272,7 +272,7 @@ export const buildNormalizedCinemaContext = ({
 
     // Kiểm tra trạng thái mở bán của suất chiếu
     const stStatus = String(st.status || 'OPEN').toUpperCase();
-    if (st.isLocked || stStatus === 'CLOSED' || stStatus === 'CANCELLED') continue;
+    if (st.cancelledAt || st.lifecycleStatus === 'CANCELLED' || st.isLocked || stStatus === 'CLOSED' || stStatus === 'CANCELLED') continue;
 
     const stId = String(st._id || st.showtimeId || '');
     const movieIdStr = String(st.movieId?._id || st.movieId);
@@ -378,6 +378,8 @@ export const buildNormalizedCinemaContext = ({
     const isRoomUnavailable = Boolean(
       roomDoc && roomUnavailable(roomDoc, startTime, slotLifecycle.cleaningEndTime)
     );
+    const saleStatus = isRoomUnavailable || seatsInitialized === false ? 'LOCKED' :
+      nowDate < openAt ? 'COMING_SOON' : 'OPEN_FOR_SALE';
     const normalizedShowtime = {
       showtimeId: stId,
       movieId: movieIdStr,
@@ -412,9 +414,10 @@ export const buildNormalizedCinemaContext = ({
       rawSeats,
       isSoldOut: availableSeats === 0,
       isRoomUnavailable,
+      saleStatus,
       bookingOpenTime: openAt,
       bookingLink: isRoomUnavailable ? null : buildValidBookingLink(
-        { showtimeId: stId, startTime, availableSeats, seatsInitialized, bookingOpenTime: openAt,
+        { showtimeId: stId, startTime, availableSeats, seatsInitialized, saleStatus, bookingOpenTime: openAt,
           isLocked: st.isLocked, cancelledAt: st.cancelledAt, status: st.status },
         movieIdStr,
         nowDate
@@ -683,8 +686,9 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
             startTime: { $gt: nowDate },
             cancelledAt: null,
             isLocked: { $ne: true },
+            lifecycleStatus: { $ne: 'CANCELLED' },
           })
-            .select('movieId cinemaId roomId roomName formatFeature startTime endTime cleaningMinutes cleaningEndTime price isHoliday isLocked cancelledAt')
+            .select('movieId cinemaId roomId roomName formatFeature startTime endTime cleaningMinutes cleaningEndTime price isHoliday isLocked cancelledAt lifecycleStatus')
             .populate('roomId', 'name roomType formatFeature totalSeats status maintenance')
             .sort({ startTime: 1 })
             .lean()

@@ -410,6 +410,10 @@ const generateChatResponseInternal = async (
   }
   let rawIntent = classifyIntent(query, rawEntities);
   const visit = prevSession.visit;
+  if (aiFirst && (visit?.movieId || prevSession.activeMovieId) && rawIntent !== INTENTS.BUDGET_PLANNER &&
+      /\b(?:suat|showtime|screening)\s+(?:chieu\s+)?(?:ke tiep|tiep theo|gan nhat|muon nhat|som nhat)\b|\bnext (?:showtime|screening)\b/.test(normalizedTurn)) {
+    rawIntent = INTENTS.SHOWTIME_SEARCH;
+  }
   const knownVisitLookup = Boolean(options.aiFirst && visit?.movieId && !visit.plan &&
     ((rawIntent === INTENTS.SHOWTIME_SEARCH && (rawEntities.dateFilter || rawEntities.timeFilter || parseClockBound(query))) ||
       (rawIntent === INTENTS.SEAT_AVAILABILITY && rawEntities.requireContiguousSeats && rawEntities.ticketQuantity)));
@@ -429,7 +433,7 @@ const generateChatResponseInternal = async (
   const clockBound = options.aiFirst && (parseClockBound(query) || parseClockBound(semantic.plan?.evidence.time, visit?.time));
   if (clockBound) changes.time = clockBound;
   const sideLookup = visit?.movieId && rawEntities.matchedMovie &&
-    String(rawEntities.matchedMovie._id) !== visit.movieId && rawIntent !== INTENTS.BUDGET_PLANNER &&
+    String(rawEntities.matchedMovie._id) !== visit.movieId && rawIntent === INTENTS.MOVIE_DETAIL &&
     semantic.plan?.operation !== 'revise';
   const proposedConditions = mergeVisitConditions(visit, sideLookup ? {} : changes);
   const alternativeRequest = Boolean(visit?.plan &&
@@ -554,11 +558,13 @@ const generateChatResponseInternal = async (
       sessionContext: { ...prevSession, movieConversation, activeLanguage: detectedLang },
     };
   }
+  const operationalIntent = aiFirst && (visit?.movieId || prevSession.activeMovieId) &&
+    [INTENTS.SHOWTIME_SEARCH, INTENTS.SHOWTIME_3D, INTENTS.SEAT_AVAILABILITY, INTENTS.TICKET_PRICE].includes(rawIntent) ? rawIntent : null;
   if (semantic.plan?.intents.length) {
     const verifiedIntent = aiFirst && explicitBudget ? INTENTS.BUDGET_PLANNER :
       sideLookup ? rawIntent :
-      reference.movieId && [INTENTS.SHOWTIME_SEARCH, INTENTS.MOVIE_DETAIL, INTENTS.TICKET_PRICE, INTENTS.SEAT_AVAILABILITY].includes(rawIntent) ? rawIntent :
-      movieConversation?.goal === 'choose_movie' && aiFirst ? INTENTS.MOVIE_RECOMMENDATION : semantic.plan.intents[0];
+      operationalIntent || (reference.movieId && [INTENTS.SHOWTIME_SEARCH, INTENTS.MOVIE_DETAIL, INTENTS.TICKET_PRICE, INTENTS.SEAT_AVAILABILITY].includes(rawIntent) ? rawIntent :
+      movieConversation?.goal === 'choose_movie' && aiFirst ? INTENTS.MOVIE_RECOMMENDATION : semantic.plan.intents[0]);
     if (aiFirst && !needsDetailedSeats && !options.mockContext && verifiedIntent === INTENTS.BUDGET_PLANNER) {
       const detailed = await fetchCinemaContextOptimized({ nowDate, includeSeatDetails: true });
       if (detailed.dbError) return unavailableReply();
@@ -671,6 +677,7 @@ const generateChatResponseInternal = async (
     rawEntities.budgetPlan.headcount = proposedConditions.party;
     rawEntities.requireContiguousSeats = Boolean(proposedConditions.adjacent);
   }
+  if (operationalIntent && rawIntent !== INTENTS.BUDGET_PLANNER) rawIntent = operationalIntent;
   let { intent, entities } = resolveMultiTurnContext(
     query,
     rawIntent,
@@ -681,7 +688,34 @@ const generateChatResponseInternal = async (
     prevSession,
     verifiedPageContext
   );
-  if (reference.showtimeId && entities.matchedMovie?.showtimes?.some(slot =>
+  const scopedLookupIntents = [INTENTS.SHOWTIME_SEARCH, INTENTS.SHOWTIME_3D, INTENTS.SEAT_AVAILABILITY, INTENTS.TICKET_PRICE];
+  if (aiFirst && !independent && !entities.bookingLookupMode && !entities.ticketChangeType &&
+      (scopedLookupIntents.includes(intent) || scopedLookupIntents.includes(rawIntent))) {
+    if (scopedLookupIntents.includes(rawIntent) && !scopedLookupIntents.includes(intent)) intent = rawIntent;
+    const scopedMovieId = rawEntities.matchedMovie?._id || reference.movieId || visit?.movieId || prevSession.activeMovieId;
+    if (scopedMovieId && !rawEntities.unmatchedMovieTitle && !dismissesMovie(query)) {
+      const movie = contextData.movies.find(item => String(item._id) === String(scopedMovieId));
+      if (movie) {
+        entities.matchedMovie = movie;
+        entities.movieTitle = movie.title;
+        entities.unmatchedMovieTitle = null;
+        entities.isGeneralScopeQuery = false;
+      }
+    }
+    const scope = sideLookup ? changes : proposedConditions;
+    if (Object.hasOwn(scope, 'date')) entities.dateFilter = scope.date;
+    if (Object.hasOwn(scope, 'time')) entities.timeFilter = scope.time;
+    if (scope.party) entities.ticketQuantity = scope.party;
+    if (Object.hasOwn(scope, 'adjacent')) entities.requireContiguousSeats = Boolean(scope.adjacent);
+    if (scope.tier?.strength === 'required') entities.seatType = scope.tier.value;
+    const target = entities.matchedMovie;
+    if (entities.contextShowtimeId && target && !filterShowtimesByEntities(target.showtimes, entities)
+      .some(slot => slot.bookingLink && slot.showtimeId === entities.contextShowtimeId)) {
+      entities.contextShowtimeId = null;
+    }
+    if (options.visitCommand && !sideLookup && target) options.visitCommand.movieId = String(target._id);
+  }
+  if (reference.showtimeId && filterShowtimesByEntities(entities.matchedMovie?.showtimes, entities).some(slot =>
     slot.showtimeId === reference.showtimeId && slot.bookingLink)) {
     entities.contextShowtimeId = reference.showtimeId;
   }
@@ -1344,13 +1378,14 @@ const generateChatResponseInternal = async (
       if (explicitVisitDetails && answerIntent === INTENTS.MOVIE_RECOMMENDATION &&
           clause.intent === INTENTS.SHOWTIME_SEARCH && dbVerified.movieCards?.length) continue;
       if (answerIntent === INTENTS.TICKET_PRICE && entities.budgetPlan?.comboQuantity && clause.intent === INTENTS.CONCESSION_COMBO) continue;
-      const refersToPrimary = independent && entities.matchedMovie && clause.entities.hasExplicitAnaphora &&
+      const refersToPrimary = entities.matchedMovie && (independent ? clause.entities.hasExplicitAnaphora : aiFirst && scopedLookupIntents.includes(clause.intent)) &&
         !clause.entities.matchedMovie && !clause.entities.unmatchedMovieTitle;
       const clauseEntities = refersToPrimary ? {
         ...clause.entities,
         matchedMovie: entities.matchedMovie,
         movieTitle: entities.matchedMovie.title,
-        dateFilter: clause.entities.dateFilter || entities.dateFilter,
+        dateFilter: independent ? clause.entities.dateFilter || entities.dateFilter : entities.dateFilter,
+        timeFilter: independent ? clause.entities.timeFilter || entities.timeFilter : entities.timeFilter,
       } : clause.entities;
       const secRes = renderAnswer(clause.question, clause.intent, clauseEntities);
       if (secRes?.reply && secRes.reply !== dbVerified.reply && !extraReplies.includes(secRes.reply)) {

@@ -91,7 +91,7 @@ export function finishVisitTurn(previous, result, command = {}) {
       ...(command.date ? { date: command.date } : {}), ...(command.time ? { timeSlot: command.time } : {}),
       ...(explicitMovie ? { movieId: explicitMovie } : {}) } : null;
   if (plan) delete plan.selectedShowtimeId;
-  const pickedMovie = result.intent === 'MOVIE_RECOMMENDATION' ? next.movieConversation?.recommendation?.movieId : null;
+  const pickedMovie = result.intent === 'MOVIE_RECOMMENDATION' ? (next.movieConversation?.recommendation?.movieId || (next.lastMovieIds?.length === 1 ? next.lastMovieIds[0] : null)) : null;
   const movieId = trustedPlan?.movieId || explicitMovie || offered?.movieId || pickedMovie || prior.movieId || before.activeMovieId || null;
   const priorOption = options.find(option => option.showtimeId === prior.activeOptionId);
   const revised = command.conditions && Object.keys(command.conditions).some(key =>

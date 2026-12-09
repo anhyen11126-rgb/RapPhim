@@ -7,7 +7,6 @@ import {
   isValidShowtimeForBooking,
   isSeatAvailableAt,
 } from './cinemaContextService.js';
-import { SEAT_GRID_CONFIG } from '../../utils/roomLayoutConfig.js';
 import { rankCandidatesByTaste } from './tasteProfileService.js';
 import { fitsFallbackMood, matchesGenre, violatesMoviePreference } from './moviePreferences.js';
 
@@ -34,16 +33,29 @@ const formatPriceRange = (arr = []) => {
 const hasValidPrice = (v) => Number.isFinite(Number(v)) && Number(v) > 0;
 
 /**
- * Chấm điểm vị trí ghế theo sơ đồ phòng chiếu thực tế (SEAT_GRID_CONFIG): hàng trung tâm + cột giữa được ưu tiên.
+ * Chấm điểm vị trí ghế theo sơ đồ phòng chiếu thực tế của suất chiếu: ưu tiên khu vực giữa phòng.
  */
-const scoreSeatPosition = (seat = {}) => {
-  const code = String(seat.seatNumber || '').toUpperCase();
-  const row = String(seat.row || code.match(/^[A-Z]+/)?.[0] || '').toUpperCase();
-  const col = Number(seat.col) > 0 ? Number(seat.col) : Number(code.replace(/^[A-Z]+/, ''));
-  const rowCols = SEAT_GRID_CONFIG.rowColsMap?.[row] || SEAT_GRID_CONFIG.colsPerRow;
-  const center = (rowCols + 1) / 2;
-  const base = SEAT_GRID_CONFIG.rowBaseScores?.[row] ?? 50;
-  return base - Math.abs((Number.isFinite(col) ? col : center) - center) * 4;
+const seatPositionScores = seats => {
+  const rows = new Map();
+  for (const seat of seats) {
+    const row = String(seat.row || '').toUpperCase();
+    const col = Number(seat.col);
+    if (!row || !Number.isFinite(col) || col < 1) continue;
+    const entries = rows.get(row) || [];
+    entries.push({ seat, col });
+    rows.set(row, entries);
+  }
+  const rowOrder = [...rows.keys()].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  const interior = (rowOrder.length - 1) * 0.65;
+  const allColumns = seats.map(seat => Number(seat.col)).filter(col => Number.isFinite(col) && col > 0);
+  const overallCenter = allColumns.length ? (Math.min(...allColumns) + Math.max(...allColumns)) / 2 : 0;
+  return new Map(rowOrder.flatMap((row, index) => {
+    const entries = rows.get(row);
+    const columns = entries.map(entry => entry.col);
+    const center = columns.length > 1 ? (Math.min(...columns) + Math.max(...columns)) / 2 : overallCenter;
+    return entries.map(({ seat, col }) => [String(seat.seatNumber).toUpperCase(),
+      -(Math.abs(index - interior) * 2 + Math.abs(col - center))]);
+  }));
 };
 
 /**
@@ -858,7 +870,7 @@ export const buildVerifiedDatabaseResponse = ({
       let targetPair = null;
       if (entities.contextShowtimeId) {
         for (const m of movies) {
-          const st = (m.showtimes || []).find((s) => String(s.showtimeId) === String(entities.contextShowtimeId));
+          const st = (m.showtimes || []).find((s) => s.bookingLink && String(s.showtimeId) === String(entities.contextShowtimeId));
           if (st) {
             targetPair = { movie: m, showtime: st };
             break;
@@ -868,7 +880,7 @@ export const buildVerifiedDatabaseResponse = ({
       let movieSlots = [];
       if (!targetPair && entities.matchedMovie) {
         movieSlots = filterShowtimesByEntities(entities.matchedMovie.showtimes || [], entities).filter(
-          (s) => s.availableSeats > 0
+          (s) => s.bookingLink && s.availableSeats > 0
         );
         if (movieSlots.length === 1) targetPair = { movie: entities.matchedMovie, showtime: movieSlots[0] };
       }
@@ -907,7 +919,8 @@ export const buildVerifiedDatabaseResponse = ({
         }
 
         const reqQty = entities.ticketQuantity || 1;
-        const scoreMap = new Map(raw.map((s) => [String(s.seatNumber).toUpperCase(), scoreSeatPosition(s)]));
+        const scoreMap = seatPositionScores(raw);
+        const score = code => scoreMap.get(String(code).toUpperCase()) ?? -Infinity;
         let suggestions = [];
         let firstPickedSeats = [];
         if (reqQty >= 2) {
@@ -915,7 +928,7 @@ export const buildVerifiedDatabaseResponse = ({
             .map((block) => ({
               block,
               label: block.join(', '),
-              score: block.reduce((sum, c) => sum + (scoreMap.get(String(c).toUpperCase()) || 0), 0) / block.length,
+              score: block.reduce((sum, c) => sum + score(c), 0) / block.length,
             }))
             .sort((a, b) => b.score - a.score);
           firstPickedSeats = blocks[0]?.block || [];
@@ -924,7 +937,7 @@ export const buildVerifiedDatabaseResponse = ({
           const topSeats = raw
             .filter((s) => isSeatAvailableAt(s, nowDate))
             .filter((s) => !entities.seatType || String(s.type || '').toUpperCase() === entities.seatType)
-            .sort((a, b) => scoreSeatPosition(b) - scoreSeatPosition(a))
+            .sort((a, b) => score(b.seatNumber) - score(a.seatNumber))
             .slice(0, 5);
           firstPickedSeats = topSeats[0] ? [String(topSeats[0].seatNumber).toUpperCase()] : [];
           suggestions = topSeats.map((s) => String(s.seatNumber).toUpperCase());
@@ -948,25 +961,12 @@ export const buildVerifiedDatabaseResponse = ({
         const suggestedSeatType =
           firstPickedSeats.length > 0 ? seatTypeLookup.get(String(firstPickedSeats[0]).toUpperCase()) || 'STANDARD' : null;
 
-        const freeCenterRows = [
-          ...new Set(
-            raw
-              .filter((s) => isSeatAvailableAt(s, nowDate))
-              .map((s) => String(s.row || String(s.seatNumber || '')[0] || '').toUpperCase())
-              .filter((r) => ['D', 'E', 'F', 'G'].includes(r))
-          ),
-        ].sort();
-        const freeRowLine =
-          freeCenterRows.length > 0
-            ? isEn
-              ? `\n• **Recommended center rows still open:** Row **${freeCenterRows.join(', ')}**`
-              : `\n• **Hàng ghế trung tâm đang còn chỗ trống:** Hàng **${freeCenterRows.join(', ')}**`
-            : '';
-
+        const recommendedRow = raw.find(seat => String(seat.seatNumber).toUpperCase() === firstPickedSeats[0])?.row;
+        const rowLabel = recommendedRow ? (isEn ? `\nRow **${recommendedRow}**` : `\nHàng **${recommendedRow}**`) : '';
         return {
           reply: isEn
-            ? `💺 **Best available seats for ${slotLabel}:** **${suggestions.join('** | **')}**${freeRowLine}\n(based on the real seat map — booked and held seats are excluded)\n\n${tip}${linkPart}`
-            : `💺 **Ghế đẹp còn trống cho ${slotLabel}:** **${suggestions.join('** | **')}**${freeRowLine}\n(dựa trên sơ đồ ghế thực tế, đã loại ghế đã đặt và ghế đang được giữ)\n\n${tip}${linkPart}`,
+            ? `💺 **Best available seats for ${slotLabel}:** **${suggestions.join('** | **')}**${rowLabel}\n(based on the real seat map — booked and held seats are excluded, with priority toward the middle columns)${linkPart}`
+            : `💺 **Ghế đẹp còn trống cho ${slotLabel}:** **${suggestions.join('** | **')}**${rowLabel}\n(dựa trên sơ đồ ghế thực tế, đã loại ghế đã đặt và ghế đang được giữ, ưu tiên các cột giữa)${linkPart}`,
           movieCard: buildSafeMovieCard(showtime, movie, nowDate),
           movieCards: [],
           quickReplies: [],
@@ -2831,7 +2831,6 @@ export const buildVerifiedDatabaseResponse = ({
       const filtered = filterShowtimesByEntities(targetMovie.showtimes || [], entities);
       targetShowtime =
         filtered.find((s) => s.availableSeats > 0) ||
-        (targetMovie.showtimes || []).find((s) => s.availableSeats > 0) ||
         filtered[0] ||
         null;
     }

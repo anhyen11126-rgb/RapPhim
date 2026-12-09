@@ -115,7 +115,7 @@ export function readVisitChanges({ message, parsed, parse, semantic, visit, inte
     if (field === 'room') changes.room = null;
   }
   if (!Object.hasOwn(changes, 'date')) {
-    const date = language.date || (facts.dayOffset !== undefined ? dateFromOffset(facts.dayOffset, nowDate) : parsed.dateFilter);
+    const date = language.date || parsed.dateFilter || (facts.dayOffset !== undefined ? dateFromOffset(facts.dayOffset, nowDate) : null);
     if (date) changes.date = date;
   }
   if (!Object.hasOwn(changes, 'time')) {

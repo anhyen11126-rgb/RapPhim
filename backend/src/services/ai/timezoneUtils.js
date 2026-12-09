@@ -312,7 +312,7 @@ export const parseVietnameseDateFromText = (text = '', nowDate = new Date()) => 
       { dow: 3, label: 'Thứ 4', labelEn: 'Wednesday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:thu\s*(?:4|tu)|t4|wednesday|wed)\b/i },
       { dow: 4, label: 'Thứ 5', labelEn: 'Thursday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:thu\s*(?:5|nam)|t5|thursday|thu)\b/i },
       { dow: 5, label: 'Thứ 6', labelEn: 'Friday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:thu\s*(?:6|sau)|t6|friday|fri)\b/i },
-      { dow: 6, label: 'Thứ 7', labelEn: 'Saturday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:thu\s*(?:7|bay)|t7|saturday|sat)\b/i },
+      { dow: 6, label: 'Thứ 7', labelEn: 'Saturday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:thu\s*(?:7|bay)|t7|saturday|(?:on|this|next)\s+sat)\b/i },
       { dow: 0, label: 'Chủ Nhật', labelEn: 'Sunday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:chu\s*nhat|cn|sunday|sun)\b/i },
     ];
     // Chỉ khớp "thứ 2/3/4/5" bằng chữ nếu có giới từ thời gian hoặc dạng viết tắt t2..t7/English/Chủ Nhật/Thứ 6/7
@@ -483,7 +483,7 @@ export const parseTimeFilterFromText = (text = '') => {
       labelEn: 'late night (from 22:00)',
     };
   }
-  if (/\b(buoi\s+toi|toi\s+nay|toi\s+mai|tonight|2nite|this\s+evening|tomorrow\s+night|tomorrow\s+evening|in\s+the\s+evening)\b/i.test(noTone)) {
+  if (/\b(buoi\s+toi|toi\s+(?:hom\s+)?nay|toi\s+(?:ngay\s+)?mai|tonight|2nite|this\s+evening|tomorrow\s+night|tomorrow\s+evening|in\s+the\s+evening)\b/i.test(noTone)) {
     return {
       type: 'PERIOD',
       period: 'EVENING',
