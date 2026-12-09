@@ -1776,7 +1776,8 @@ export const buildVerifiedDatabaseResponse = ({
     }
 
     // Lọc theo đối tượng đi xem (gia đình / người yêu / bạn bè) nếu chưa chỉ định thể loại cụ thể
-    if (entities.audienceGroup && (!entities.genres || entities.genres.length === 0)) {
+    const semanticRank = entities.recommendedMovieIds || [];
+    if (!semanticRank.length && entities.audienceGroup && (!entities.genres || entities.genres.length === 0)) {
       const preferredGenreTokens =
         entities.audienceGroup === 'FAMILY'
           ? ['gia dinh', 'hoat hinh', 'hai', 'phieu luu']
@@ -1791,7 +1792,6 @@ export const buildVerifiedDatabaseResponse = ({
         }
         return preferredGenreTokens.some((tok) => gNoTone.includes(tok));
       });
-      if (!audienceMatched.length && entities.audienceGroup === 'COUPLE') return { reply: isEn ? 'I couldn’t find a romance or comedy currently showing. Would you like to look at another genre together?' : 'Mình chưa thấy phim tình cảm hay hài đang chiếu. Hai bạn có muốn xem thử thể loại khác không?' };
       if (audienceMatched.length > 0) {
         candidates = audienceMatched;
       }
@@ -1905,10 +1905,18 @@ export const buildVerifiedDatabaseResponse = ({
     }
 
     // Tối đa 3–5 bộ phim phù hợp nhất, kèm đầy đủ Tên, Thể loại, Tóm tắt, Thời lượng & Lý do đề xuất
-    const displayGroups = matchedWithSlots.slice(0, 5);
-    const compactList = entities.brief || (entities.isGeneralScopeQuery && !entities.genres?.length && !entities.audienceGroup);
+    const semanticGroups = semanticRank.flatMap(id => matchedWithSlots.filter(group => String(group.movie._id) === id));
+    const displayGroups = (!entities.durationSort && semanticGroups.length ? semanticGroups : matchedWithSlots).slice(0, 5);
+    const usesSemanticOrder = semanticGroups.length > 0 && !entities.durationSort;
+    const compactList = usesSemanticOrder || entities.brief ||
+      (entities.isGeneralScopeQuery && !entities.genres?.length && !entities.audienceGroup);
     const movieLines = displayGroups.map(({ movie: m, slots }, idx) => {
       const openSlots = slots.filter((s) => s.availableSeats > 0);
+      if (usesSemanticOrder) {
+        const next = openSlots[0];
+        return (idx + 1) + '. **' + m.title + '** — ' + trimDescription(m.description, 155, isEn) +
+          (next ? ' · ' + next.time + ' (' + getRoomDisplayGroup(next, isEn) + ')' : '');
+      }
       if (compactList) {
         const next = openSlots[0];
         return (idx + 1) + '. **' + m.title + '**' +
@@ -1964,7 +1972,8 @@ export const buildVerifiedDatabaseResponse = ({
         : '';
 
     const headerTitle = compactList
-      ? (isEn ? 'Here are a few movies you can watch:' : 'Mình gợi ý mấy phim đang chiếu này:') + '\n\n'
+      ? (isEn ? 'Here are a few movies you can watch' : 'Mình gợi ý mấy phim đang chiếu này') +
+        (usesSemanticOrder ? '' : tasteNote) + ':\n\n'
       : isEn
       ? `🌟 **Recommended Movies Currently Showing at ${cinemaName}**${tasteNote}:\n\n`
       : `🌟 **Tư vấn các bộ phim đang chiếu phù hợp tại ${cinemaName}**${tasteNote}:\n\n`;

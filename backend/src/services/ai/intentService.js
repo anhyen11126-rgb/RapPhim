@@ -387,6 +387,13 @@ export const matchMovieFromText = (text = '', availableMovies = []) => {
     (a, b) => String(b.title || '').length - String(a.title || '').length
   );
 
+  // A complete title takes precedence over an alias from a different film.
+  const exactTitle = sortedMovies.find(movie => {
+    const title = normalizeAlphaNum(movie.title || '');
+    return title && title === normalizeAlphaNum(rawNoTone);
+  });
+  if (exactTitle && !SHORT_TIME_WORD.test(removeVietnameseTones(exactTitle.title))) return exactTitle;
+
   // Vòng 1: Khớp chính xác (không dấu, ranh giới từ — gồm tên đầy đủ, phân đoạn tách theo : - – & và từ khóa đặc trưng)
   for (const movie of sortedMovies) {
     const fullTitle = String(movie.title || '').trim();

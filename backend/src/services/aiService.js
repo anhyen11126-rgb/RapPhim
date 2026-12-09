@@ -370,7 +370,8 @@ export const generateChatResponse = async (
   const semantic = !independent && !options.customGeminiCaller &&
     shouldUnderstandTurn(query, rawIntent, rawEntities, prevSession)
     ? await understandTurn(query, safeHistory, { ...safeUserInfo, verifiedName: suppliedIdentity?.name },
-      prevSession, contextData.movies.find(movie => String(movie._id) === prevSession.activeMovieId))
+      prevSession, contextData.movies.find(movie => String(movie._id) === prevSession.activeMovieId),
+      rawEntities.matchedMovie ? [] : contextData.movies)
     : { attempted: false, plan: null };
   if (semantic.plan?.intents.length) {
     applyTurnEvidence(rawEntities, semantic.plan, entitiesFor, contextData.movies);
@@ -409,7 +410,7 @@ export const generateChatResponse = async (
     (turn.corrected || /^(?:(?:minh|toi) )?(?:con |doi |chuyen |chon |lay |suat |toi mai|ngay mai|tomorrow|tonight|how about|what about|switch|change)/.test(normalizedTurn));
   const comboEdit = previousBudget && /^(?:them|bo) (?:\d+ )?(?:combo|bap nuoc)\b/.test(normalizedTurn);
   const roomEdit = previousBudget && rawEntities.budgetPlan?.roomType &&
-    (/^(?:(?:thoi|vay|minh|toi|con|can we|can i|let's)\s+)*(?:doi|chuyen|chi|chon|switch|change|what about|how about)\b/.test(normalizedTurn) ||
+    (/^(?:(?:neu|thoi|vay|minh|toi|con|can we|can i|let's)\s+)*(?:doi|chuyen|chi|chon|switch|change|what about|how about)\b/.test(normalizedTurn) ||
       /^(?:imax|dolby(?: atmos)?|gold(?: class)?)\s+(?:di|thoi|instead|please)[.?!]*$/.test(normalizedTurn));
   const editsConditions = Boolean(previousBudget && rawIntent !== INTENTS.TICKET_PRICE && !rawEntities.unmatchedMovieTitle &&
     /^(?:(?:van|giu nguyen|thoi|vay|minh|toi|con|just)\s+)*(?:doi|chuyen|them|bo|tang|giam|switch|change|add|remove)\b/.test(normalizedTurn) &&
