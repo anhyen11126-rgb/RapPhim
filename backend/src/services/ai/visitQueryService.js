@@ -54,7 +54,7 @@ function findSeatGroup(slot, party, tier, preference, allowNear, now) {
 }
 
 /** Resolve constrained customer queries against one session scope and verified inventory. */
-export function resolveVisitQuery({message, parsed, previous, changes, context, now, semantic, intent}) {
+export function resolveVisitQuery({message, parsed, previous, changes, context, now, semantic, intent, language}) {
   const t=normalizeGenZVietnamese(message);
   const old=previous?.conditions?.consultation;
   const capabilities=/\b(?:giup (?:duoc )?(?:nhung )?gi|co the lam gi|what can you (?:do|help))\b/.test(t);
@@ -183,7 +183,15 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const description=[scope.date?.label,scope.time?.label,scope.genres?.join('/'),scope.format,scope.dubbed?'lồng tiếng':null,
     scope.requiresSubtitles?'phụ đề chưa xác minh':null,
     scope.endBefore!=null?'kết thúc trước '+displayClock(scope.endBefore):null].filter(Boolean).join(' · ');
-  const noMatch='Chưa có suất mở bán đáp ứng đồng thời các điều kiện'+(description?' ('+description+')':'')+'.';
+  const englishDescription=[scope.date?.labelEn || scope.date?.displayDate,
+    scope.time?.labelEn || (Number.isInteger(scope.time?.minMinutes) && Number.isInteger(scope.time?.maxMinutes)
+      ? displayClock(scope.time.minMinutes)+'–'+displayClock(scope.time.maxMinutes) : null),
+    scope.genres?.join('/'),scope.format,scope.dubbed?'dubbed':null,
+    scope.requiresSubtitles?'subtitles unverified':null,
+    scope.endBefore!=null?'ending before '+displayClock(scope.endBefore):null].filter(Boolean).join(' · ');
+  const noMatch=language==='en'
+    ? 'No showtimes on sale match all the requirements'+(englishDescription?' ('+englishDescription+')':'')+'.'
+    : 'Chưa có suất mở bán đáp ứng đồng thời các điều kiện'+(description?' ('+description+')':'')+'.';
   if(formatUnavailable){
     return result('Chưa có suất chiếu phim '+explicitFormat+' phù hợp. '+(maps&&formatBackup.length
       ? 'Bạn có thể chọn một suất 2D bên dưới để xem sơ đồ và bấm **Xem góc nhìn 3D** sau khi chọn vị trí xem. Góc nhìn phòng 3D là mô phỏng, độc lập với định dạng phim.'
@@ -231,7 +239,8 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     scope.showtimeId=best.slot.showtimeId;
     return result(`${best.movie.title} lúc ${best.slot.time} (${best.slot.date}) · ${best.slot.roomName}: ${count} ghế ${best.group.codes.join(', ')} ${best.group.near?'gần nhau, không phải cụm liền kề':'cùng hàng và không cắt lối đi'}${best.group.aisle?' · cạnh lối đi':''}. Xem sơ đồ 2D bên dưới hoặc dùng nút **Xem góc nhìn 3D**. Ghế chỉ được gợi ý.`,INTENTS.SEAT_AVAILABILITY,[best],best.group);
   }
-  if(!matching.length)return result(noMatch+(scope.genres?.length?' Bạn có muốn nới thể loại hoặc đổi giờ không?':''));
+  if(!matching.length)return result(noMatch+(scope.genres?.length
+    ? language==='en'?' Would you like to change the genre or time?':' Bạn có muốn nới thể loại hoặc đổi giờ không?' : ''));
   if(summary && (selected || matching.length===1)){
     const {movie,slot}=selected||matching[0];
     return result([movie.title, slot.time+' ('+slot.date+')', slot.roomName, scope.party && scope.party+' người'].filter(Boolean).join(' · '),

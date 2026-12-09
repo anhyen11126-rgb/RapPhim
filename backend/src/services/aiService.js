@@ -465,7 +465,7 @@ const generateChatResponseInternal = async (
     const queryChanges = readVisitChanges({ message: turn.query, parsed: completeEntities,
       parse: entitiesFor, semantic: semantic.plan, visit, intent: completeIntent, nowDate });
     const answer = resolveVisitQuery({ message: turn.query, parsed: completeEntities, previous: visit,
-      changes: queryChanges, context: contextData, now: nowDate, semantic: semantic.plan, intent: completeIntent });
+      changes: queryChanges, context: contextData, now: nowDate, semantic: semantic.plan, intent: completeIntent, language: detectedLang });
     if (answer) {
       const { scope, ...payload } = answer;
       if (scope && options.visitCommand) {
