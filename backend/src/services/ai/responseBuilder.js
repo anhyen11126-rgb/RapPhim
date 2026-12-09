@@ -431,7 +431,7 @@ export const buildVerifiedDatabaseResponse = ({
     const field = /dao dien/.test(question) ? movie.director : /dien vien/.test(question) ? movie.cast?.join(', ') : /gioi han tuoi/.test(question) ? movie.ageRating : movie.duration && movie.duration + ' phút';
     return { reply: field ? movie.title + ' — ' + field + '.' : 'Mình chưa có thông tin này cho ' + movie.title + '.' };
   }
-  if (intent === INTENTS.MOVIE_RECOMMENDATION && /chill chill|nhe nhang/.test(question)) {
+  if (intent === INTENTS.MOVIE_RECOMMENDATION && !entities.moviePreferences?.length && /chill chill|nhe nhang/.test(question)) {
     const gentle = movies.filter(m => m.status === 'NOW_SHOWING' && /hai|tinh cam|gia dinh/.test(removeVietnameseTones(m.genre)));
     return { reply: gentle.length ? 'Nếu muốn xem nhẹ nhàng, bạn thử ' + gentle.slice(0, 2).map(m => m.title + ' (' + m.genre + ')').join(' hoặc ') + ' nhé.' : 'Mình chưa thấy phim hài hay tình cảm trong lịch hiện tại. Bạn có muốn xem lịch sắp tới không?' };
   }

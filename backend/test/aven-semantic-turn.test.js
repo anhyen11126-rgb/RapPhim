@@ -169,3 +169,8 @@ test('Grounded semantic facts retain the whole party, coordinated ages and the l
   const unknown = 'Gia đình mình có ngân sách 600k.';
   assert.equal(readVisitChanges({ message: unknown, parsed: parse(unknown), parse, intent: 'BUDGET_PLANNER' }).party, undefined);
 });
+
+test('Comparative clock bounds retain strict ranges in Vietnamese and English', () => {
+  assert.equal(parseClockBound('tre hon 19 gio').minMinutes, 1141);
+  assert.equal(parseClockBound('earlier than 7:30 pm').maxMinutes, 1169);
+});

@@ -116,7 +116,7 @@ export function invitesRecommendations(text) {
 
 export function parseClockBound(value, previous) {
   const text = removeVietnameseTones(value || '');
-  const match = /\b(sau|truoc|after|before)\s+(\d{1,2})(?::(\d{2}))?\s*(gio|h|o'clock)?\s*(am|pm|sang|trua|chieu|toi|dem)?\b(?!\s*(?:ngay|tuan|thang|days?|weeks?|months?)\b)/.exec(text);
+  const match = /\b(sau|muon hon|tre hon|later than|truoc|som hon|earlier than|after|before)\s+(\d{1,2})(?::(\d{2}))?\s*(gio|h|o'clock)?\s*(am|pm|sang|trua|chieu|toi|dem)?\b(?!\s*(?:ngay|tuan|thang|days?|weeks?|months?)\b)/.exec(text);
   if (!match) return null;
   let hour = Number(match[2]);
   const minute = Number(match[3] || 0);
@@ -124,7 +124,7 @@ export function parseClockBound(value, previous) {
   if (match[5] && hour >= 1 && hour <= 12) hour = hour % 12 + (['am', 'sang'].includes(match[5]) ? 0 : 12);
   if (hour > 23 || minute > 59) return null;
   const edge = hour * 60 + minute;
-  const after = ['sau', 'after'].includes(match[1]);
+  const after = ['sau', 'muon hon', 'tre hon', 'later than', 'after'].includes(match[1]);
   return { type: 'PERIOD',
     minMinutes: Math.max(previous?.minMinutes ?? 0, after ? edge + 1 : 0),
     maxMinutes: Math.min(previous?.maxMinutes ?? 1439, after ? 1439 : edge - 1),

@@ -4,7 +4,7 @@ import { applyTurnEvidence, catalogueExclusions, explainVerifiedAdvice, hasCinem
   useCustomerInterpreter } from './ai/semanticTurn.js';
 import { finishVisitTurn, mergeBudgetConstraints, mergeVisitConditions, resolveMovieConversation, restoreVisitSession } from './ai/conversationState.js';
 import { allowedRatings, moviePermittedForAge, readVisitChanges, readVisitLanguage } from './ai/visitConditions.js';
-import { fallbackMoviePreferences, matchesGenre } from './ai/moviePreferences.js';
+import { fallbackMoviePreferences, violatesMoviePreference } from './ai/moviePreferences.js';
 import { asksMovieComparison, buildMovieComparison, comparisonMovies, referToRecommendation } from './ai/movieComparison.js';
 import mongoose from 'mongoose';
 import { resolveUserTier } from '../models/User.js';
@@ -426,7 +426,7 @@ const generateChatResponseInternal = async (
   const changes = options.aiFirst ? readVisitChanges({
     message: query, parsed: rawEntities, parse: entitiesFor, semantic: semantic.plan, visit, intent: rawIntent, nowDate,
   }) : {};
-  const clockBound = options.aiFirst && parseClockBound(semantic.plan?.evidence.time || query, visit?.time);
+  const clockBound = options.aiFirst && (parseClockBound(query) || parseClockBound(semantic.plan?.evidence.time, visit?.time));
   if (clockBound) changes.time = clockBound;
   const sideLookup = visit?.movieId && rawEntities.matchedMovie &&
     String(rawEntities.matchedMovie._id) !== visit.movieId && rawIntent !== INTENTS.BUDGET_PLANNER &&
@@ -750,7 +750,7 @@ const generateChatResponseInternal = async (
     } else {
       const avoided = movieConversation.preferences.filter(preference => preference.direction === 'avoid');
       entities.genres = (entities.genres || []).filter(genre =>
-        !avoided.some(preference => matchesGenre({ genre }, preference.key)));
+        !violatesMoviePreference({ genre }, avoided));
       entities.fallbackMood = movieConversation.preferences.some(preference =>
         preference.key === 'uplifting' && preference.direction === 'prefer');
     }
@@ -1048,7 +1048,11 @@ const generateChatResponseInternal = async (
       }
       plan.noScheduleRelaxation = Boolean(plan.date || plan.timeSlot);
     }
-    if (asksLater) {
+    if (asksLater && clockBound) {
+      plan.timeSlot = clockBound;
+      plan.laterThan = null;
+      plan.afterTime = null;
+    } else if (asksLater) {
       const anchor = previousSlot?.startTime || previousBudget.laterThan;
       if (!anchor && !plan.timeSlot?.exactTime) {
         return {

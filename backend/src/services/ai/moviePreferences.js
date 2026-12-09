@@ -24,10 +24,10 @@ export function matchesGenre(movie, requested) {
     removeVietnameseTones(movie.genre || '').includes(removeVietnameseTones(requested));
 }
 
-const uplifting = /\b(vui ve|vui tuoi|lac quan|yeu doi|thu gian|thoai mai|feel good|uplifting|cheerful|lighthearted|relaxing)\b/;
+const uplifting = /\b(vui ve|vui tuoi|lac quan|yeu doi|thu gian|thoai mai|nhe nhang|feel good|uplifting|cheerful|lighthearted|relaxing)\b/;
 const themeSignals = {
   uplifting,
-  music: /\b(am nhac|nhac kich|bai hat|music|musical|songs?)\b/,
+  music: /\b(am nhac|nhieu nhac|nhac kich|bai hat|music|musical|songs?)\b/,
   violence: /\b(bao luc|danh nhau|chien dau|violence|violent|fight(?:ing)?|battle|combat)\b/,
   friendship: /\b(tinh ban|ban be|friendship|friends?)\b/,
 };
@@ -35,7 +35,7 @@ const themeSignals = {
 export function fallbackMoviePreferences(message) {
   const text = removeVietnameseTones(message);
   return text.split(/[,.;!?]|\b(?:nhung|but)\b/).flatMap(clause => {
-    const negated = /\b(?:khong(?: thich| muon| xem)?|tranh|bo qua|no|without|avoid|not|don'?t like)\s+(.+)/.exec(clause);
+    const negated = /\b(?:khong(?: thich| muon| xem)?|tranh|han che|bo qua|no|without|avoid|not|don'?t like)\s+(.+)/.exec(clause);
     const themeText = negated?.[1] || clause;
     const themes = Object.entries(themeSignals).filter(([, pattern]) => pattern.test(themeText))
       .map(([key]) => ({ key, direction: negated ? 'avoid' : 'prefer', strength: 'normal' }));
