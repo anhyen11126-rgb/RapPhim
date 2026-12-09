@@ -1,3 +1,4 @@
+import { localizeCatalogSynopsis } from './ai/catalogSynopsis.js';
 import { resolveVisitQuery } from './ai/visitQueryService.js';
 import { providerConfig } from './ai/llmProvider.js';
 import { applyTurnEvidence, catalogueExclusions, explainVerifiedAdvice, hasCinemaRequest, invitesRecommendations, parseClockBound,
@@ -1401,17 +1402,27 @@ const generateChatResponseInternal = async (
     }
   }
   const answerIntent = intent === INTENTS.UNKNOWN ? semanticIntents[0] || intent : intent;
-  const renderAnswer = (question, answerType, answerEntities, includePrimaryContext = false) => buildVerifiedDatabaseResponse({
-    accountVoucherUses,
-    userMessage: question,
-    intent: answerType,
-    entities: answerEntities,
-    contextData,
-    userInfo: safeUserInfo,
-    nowDate,
-    tasteProfile: includePrimaryContext ? tasteProfile : null,
-  });
-  const dbVerified = renderAnswer(query, answerIntent, entities, true);
+  let synopsisTranslation = false;
+  let synopsisProviderAvailable = !options.mockContext && !options.customGeminiCaller &&
+    (!semantic.attempted || semantic.calls === 1);
+  const renderAnswer = async (question, answerType, answerEntities, includePrimaryContext = false) => {
+    let localizedSynopsis;
+    if (options.aiFirst && answerType === INTENTS.MOVIE_DETAIL && answerEntities.movieDetailAspect === 'PLOT' &&
+        answerEntities.matchedMovie?.description) {
+      const verifiedSynopsis = await localizeCatalogSynopsis(answerEntities.matchedMovie.description, activeReplyLang, {
+        allowProvider: synopsisProviderAvailable,
+      });
+      synopsisProviderAvailable = false;
+      synopsisTranslation ||= verifiedSynopsis.translated;
+      localizedSynopsis = verifiedSynopsis.text;
+    }
+    return buildVerifiedDatabaseResponse({
+      accountVoucherUses, userMessage: question, intent: answerType,
+      entities: answerEntities, contextData, userInfo: safeUserInfo, nowDate, localizedSynopsis,
+      tasteProfile: includePrimaryContext ? tasteProfile : null,
+    });
+  };
+  const dbVerified = await renderAnswer(query, answerIntent, entities, true);
   if (aiFirst) console.info('[AVEN decision]', {
     stage: 'execute', goal: movieConversation.goal, intent: answerIntent,
     candidates: dbVerified.movieCards?.length || 0, recommendationPreferences: entities.moviePreferences?.length || 0,
@@ -1468,7 +1479,7 @@ const generateChatResponseInternal = async (
         dateFilter: independent ? clause.entities.dateFilter || entities.dateFilter : entities.dateFilter,
         timeFilter: independent ? clause.entities.timeFilter || entities.timeFilter : entities.timeFilter,
       } : clause.entities;
-      const secRes = renderAnswer(clause.question, clause.intent, clauseEntities);
+      const secRes = await renderAnswer(clause.question, clause.intent, clauseEntities);
       if (secRes?.reply && secRes.reply !== dbVerified.reply && !extraReplies.includes(secRes.reply)) {
         extraReplies.push(secRes.reply);
         if ((!dbVerified.movieCards || dbVerified.movieCards.length === 0) && secRes.movieCards?.length > 0) {
@@ -1618,7 +1629,7 @@ const generateChatResponseInternal = async (
     }
   }
   const finalReply = `${dbVerified.reply}${lengthNotice}`;
-  const responseSource = semanticIntents.length ? 'GEMINI_RAG' : semanticAttempted ? 'DATABASE_FALLBACK' : 'DATABASE_RAG';
+  const responseSource = synopsisTranslation || semanticIntents.length ? 'GEMINI_RAG' : semanticAttempted ? 'DATABASE_FALLBACK' : 'DATABASE_RAG';
   const dbMessageId = await saveChatLogSafe({
     userId: verifiedUserId,
     intent: answerIntent,

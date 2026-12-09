@@ -219,6 +219,10 @@ export const validateAndSanitizeInput = (rawMessage, rawHistory = [], rawUserInf
 export const detectMessageLanguage = (message = '', fallbackLang = 'vi') => {
   const raw = String(message || '').trim();
   if (!raw) return fallbackLang || 'vi';
+  const languageRequest = removeVietnameseTones(raw).matchAll(
+    /\b(?:tra loi|phan hoi|viet|tom tat|answer|reply|respond|write|summari[sz]e)\s+(?:[\p{L}\p{N}'’-]+\s+){0,7}?(?:bang|in)\s+(english|vietnamese|tieng anh|tieng viet)\b/gu);
+  const lastRequestedLanguage = [...languageRequest].at(-1)?.[1];
+  if (lastRequestedLanguage) return /english|tieng anh/.test(lastRequestedLanguage) ? 'en' : 'vi';
   // An English request can contain a Vietnamese film title.
   if (/^(?:is there|do you have|can (?:you|i) (?:find|check|see|watch)|what (?:is|are)|when (?:is|does|will))\b/i.test(raw) &&
     (!/[àáạảãâăđêôơưếệổộ]/i.test(raw) || /\b(?:film|movie|showtime|screening|catalogue|catalog)\b/i.test(raw))) return 'en';

@@ -404,6 +404,7 @@ export const buildVerifiedDatabaseResponse = ({
   nowDate = new Date(),
   tasteProfile = null,
   accountVoucherUses = null,
+  localizedSynopsis,
 }) => {
   const {
     movies = [],
@@ -2145,7 +2146,9 @@ export const buildVerifiedDatabaseResponse = ({
 
     // 6e. Hỏi riêng NỘI DUNG / TÓM TẮT ("Phim này nói về gì?", "Tóm tắt", "no spoil") -> CHỈ dùng description công khai trong DB
     if (aspect === 'PLOT') {
-      const desc =
+      const desc = localizedSynopsis !== undefined ? localizedSynopsis || (isEn
+        ? 'An English version of the official synopsis is temporarily unavailable.'
+        : 'Hiện chưa thể cung cấp bản tiếng Việt của mô tả chính thức.') :
         m.description && String(m.description).trim()
           ? String(m.description).trim()
           : isEn
