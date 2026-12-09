@@ -1010,7 +1010,8 @@ const generateChatResponseInternal = async (
       for (const [key, target] of [['party','headcount'], ['budget','budget'], ['date','date'], ['time','timeSlot'],
         ['room','roomType'], ['comboQuantity','comboQuantity']]) {
         if (Object.hasOwn(changes, key)) plan[target] = changes[key];
-        else if (plan[target] == null && Object.hasOwn(proposedConditions, key)) plan[target] = proposedConditions[key];
+        else if (plan[target] == null && !(selectedOption && key === 'room') &&
+          Object.hasOwn(proposedConditions, key)) plan[target] = proposedConditions[key];
       }
       if (Object.hasOwn(changes, 'date') && !changes.date) entities.dateFilter = null;
       if (Object.hasOwn(changes, 'time') && !changes.time) entities.timeFilter = null;
