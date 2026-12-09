@@ -14,6 +14,8 @@ const SeatGrid = ({
   onSeatSweep,
   onToggleRow,
   selectableSeats,
+  compact = false,
+  suggestedSeats = [],
 }) => {
   const isGold = roomType === 'GOLD';
   const isAtmos = roomType === 'ATMOS';
@@ -35,7 +37,7 @@ const SeatGrid = ({
 
   function beginSweep(event) {
     suppressClick.current = false;
-    if (event.pointerType !== 'mouse' || event.button !== 0 || !event.isPrimary) return;
+    if (!onSeatSweep || event.pointerType !== 'mouse' || event.button !== 0 || !event.isPrimary) return;
     const grid = event.currentTarget;
     const code = hitSeat(grid, event.target);
     if (!selectableSeats.has(code)) return;
@@ -82,6 +84,7 @@ const SeatGrid = ({
   }
 
   function rowControl(label, codes) {
+    if (compact) return <span className="text-[10px] font-bold text-slate-400">{label}</span>;
     const available = codes.filter(code => selectableSeats.has(code));
     const fullySelected = available.length > 0 && available.every(code => selectedSeats.includes(code));
     return (
@@ -91,7 +94,28 @@ const SeatGrid = ({
     );
   }
 
-  const renderSeat = ({ id, seatNumber, col, type }) => (
+  const renderSeat = ({ id, seatNumber, col, type }) => {
+    if (compact) {
+      const booked = bookedSeats.includes(seatNumber);
+      const available = selectableSeats.has(seatNumber);
+      const selected = selectedSeats.includes(seatNumber);
+      const suggested = available && suggestedSeats.includes(seatNumber);
+      const category = type === 'VIP' ? 'VIP PRIME' : type === 'SWEETBOX' ? 'Ghế đôi' : 'Thường';
+      const state = booked ? 'Đã bán' : !available ? 'Không khả dụng' : selected ? 'Đang chọn' : suggested ? 'AVEN đề xuất' : 'Còn trống';
+      const style = booked ? 'border-rose-500/50 bg-rose-950/60 text-rose-200 line-through' :
+        !available ? 'border-slate-700 bg-slate-900 text-slate-500' :
+        selected ? 'border-cyan-100 bg-cyan-300 text-slate-950' :
+        suggested ? 'border-cyan-300 bg-cyan-400/20 text-cyan-100 shadow-[0_0_7px_#22d3ee80]' :
+        type === 'STANDARD' ? 'border-slate-500/70 bg-slate-800 text-slate-100' :
+          'border-violet-400/70 bg-violet-950 text-violet-100';
+      return <button key={id} type="button" data-seat-code={seatNumber} aria-pressed={selected}
+        aria-label={seatNumber + ' · ' + category + ' · ' + state}
+        disabled={!available} onClick={() => onSeatClick(seatNumber)}
+        className={'size-6 shrink-0 rounded border text-[9px] font-bold focus-visible:outline-2 focus-visible:outline-cyan-300 ' + style}>
+        {seatNumber}
+      </button>;
+    }
+    return (
     <div key={id} data-seat-code={seatNumber} data-selected={selectedSeats.includes(seatNumber)} className={!isImax && type === 'SWEETBOX' ? 'flex min-w-11 justify-center rounded-md border border-purple-400/30' : undefined}>
       <Seat seatId={seatNumber} number={col}
         isBooked={bookedSeats.includes(seatNumber)}
@@ -102,13 +126,15 @@ const SeatGrid = ({
         onClick={onSeatClick}
       />
     </div>
-  );
+    );
+  };
 
   return (
     <div className="w-full max-w-[760px] mx-auto flex flex-col items-center select-none">
       {/* ==================================================================== */}
       {/* 1. TIÊU ĐỀ PHÒNG CHIẾU NHỎ GỌN & CÂN ĐỐI (NHƯ ẢNH 3)                 */}
       {/* ==================================================================== */}
+      {!compact && <>
       <div className="text-center pt-1 pb-3">
         {isGold ? (
           <div>
@@ -272,23 +298,25 @@ const SeatGrid = ({
 
 
 
+      </>}
+      {compact && <div className="mb-2 w-3/4 border-t border-cyan-300/80 pt-1 text-center text-[10px] text-cyan-100">Màn hình</div>}
       {rows.length ? (
         <div className="w-full overflow-x-auto pb-2" aria-label="Sơ đồ ghế"
           onPointerDown={beginSweep} onPointerMove={sweepSeats} onPointerUp={endSweep}
           onPointerCancel={endSweep} onLostPointerCapture={endSweep} onClickCapture={suppressSweptSeatClick}>
-          <div className="mx-auto w-max min-w-[540px] space-y-2">
+          <div className={compact ? 'mx-auto w-max space-y-1' : 'mx-auto w-max min-w-[540px] space-y-2'}>
             {rows.map(({ label, crossAisle, left, right }) => (
               <React.Fragment key={label}>
                 {crossAisle && (
-                  <div className={`my-3 rounded-lg border py-2 text-center text-xs font-bold ${dividerStyle}`}>
+                  <div className={`${compact ? "my-1 border-t text-[9px]" : "my-3 rounded-lg border py-2 text-xs"} text-center font-bold ${dividerStyle}`}>
                     VIP PRIME
                   </div>
                 )}
-                <div className="grid grid-cols-[1.25rem_1fr_2.5rem_1fr_1.25rem] items-center gap-2 text-center">
+                <div className={compact ? 'grid grid-cols-[0.65rem_1fr_1.25rem_1fr_0.65rem] items-center gap-0.5 text-center' : 'grid grid-cols-[1.25rem_1fr_2.5rem_1fr_1.25rem] items-center gap-2 text-center'}>
                   {rowControl(label, [...left, ...right].map(seat => seat.seatNumber))}
-                  <div className="flex min-w-[216px] justify-end gap-1">{left.map(renderSeat)}</div>
-                  <div className="text-[8px] font-bold text-slate-400">AISLE</div>
-                  <div className="flex min-w-[216px] justify-start gap-1">{right.map(renderSeat)}</div>
+                  <div className={compact ? 'flex justify-end gap-0.5' : 'flex min-w-[216px] justify-end gap-1'}>{left.map(renderSeat)}</div>
+                  <div className="text-[8px] font-bold text-slate-400" aria-label="Lối đi giữa">{compact ? "│" : "AISLE"}</div>
+                  <div className={compact ? 'flex justify-start gap-0.5' : 'flex min-w-[216px] justify-start gap-1'}>{right.map(renderSeat)}</div>
                   {rowControl(label, [...left, ...right].map(seat => seat.seatNumber))}
                 </div>
               </React.Fragment>

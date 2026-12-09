@@ -326,7 +326,7 @@ const generateChatResponseInternal = async (
     !rawPageContext?.movieId && !rawPageContext?.showtimeId &&
     !asksMovieComparison(cleanMessage) && !explicitVisitDetails &&
     [INTENTS.UNKNOWN, INTENTS.GENERAL_CHAT].includes(localIntent);
-  const needsDetailedSeats = Boolean(prevSession.visit?.plan || prevSession.visit?.adjacent) ||
+  const needsDetailedSeats = /\b(?:ghe|seats?)\b/.test(normalizedTurn) || Boolean(prevSession.visit?.plan || prevSession.visit?.adjacent) ||
     prevSession.lastIntent === INTENTS.BUDGET_PLANNER || Boolean(prevSession.seatSnapshot) ||
     rawPageContext?.page === 'seat-selection' ||
     /rẻ hơn|re hon|cheaper|more affordable|\d\s*(?:đồng|dong|vnd)/i.test(cleanMessage) ||
@@ -558,7 +558,8 @@ const generateChatResponseInternal = async (
       sessionContext: { ...prevSession, movieConversation, activeLanguage: detectedLang },
     };
   }
-  const operationalIntent = aiFirst && (visit?.movieId || prevSession.activeMovieId) &&
+  const operationalIntent = aiFirst && (visit?.movieId || prevSession.activeMovieId ||
+    (rawEntities.matchedMovie && rawEntities.seatAdviceMode)) &&
     [INTENTS.SHOWTIME_SEARCH, INTENTS.SHOWTIME_3D, INTENTS.SEAT_AVAILABILITY, INTENTS.TICKET_PRICE].includes(rawIntent) ? rawIntent : null;
   if (semantic.plan?.intents.length) {
     const verifiedIntent = aiFirst && explicitBudget ? INTENTS.BUDGET_PLANNER :
@@ -1555,6 +1556,9 @@ const generateChatResponseInternal = async (
     movieCard: dbVerified.movieCard,
     movieCards: resolvedMovieCards,
     quickReplies: pageQuickReplies,
+    ...(dbVerified.movieCard?.showtimeId && dbVerified.suggestedSeats?.length ? {
+      seatSuggestion: { showtimeId: dbVerified.movieCard.showtimeId, codes: dbVerified.suggestedSeats },
+    } : {}),
     sessionContext: nextSessionContext,
   };
 };
