@@ -417,6 +417,8 @@ const generateChatResponseInternal = async (
   const changes = options.aiFirst ? readVisitChanges({
     message: query, parsed: rawEntities, parse: entitiesFor, semantic: semantic.plan, visit, intent: rawIntent,
   }) : {};
+  const clockBound = options.aiFirst && parseClockBound(semantic.plan?.evidence.time || query, visit?.time);
+  if (clockBound) changes.time = clockBound;
   const sideLookup = visit?.movieId && rawEntities.matchedMovie &&
     String(rawEntities.matchedMovie._id) !== visit.movieId && rawIntent !== INTENTS.BUDGET_PLANNER &&
     semantic.plan?.operation !== 'revise';
@@ -572,8 +574,7 @@ const generateChatResponseInternal = async (
   if (options.visitCommand && [INTENTS.SEAT_AVAILABILITY, INTENTS.SHOWTIME_SEARCH,
     INTENTS.SHOWTIME_3D, INTENTS.BUDGET_PLANNER, INTENTS.TICKET_PRICE, INTENTS.MOVIE_DETAIL].includes(rawIntent)) {
     const command = options.visitCommand;
-    const bound = parseClockBound(semantic.plan?.evidence.time || query, visit?.time);
-    if (bound) rawEntities.timeFilter = rawEntities.budgetPlan.timeSlot = bound;
+    if (clockBound) rawEntities.timeFilter = rawEntities.budgetPlan.timeSlot = clockBound;
     const explicitMovieId = rawEntities.matchedMovie?._id?.toString();
     if (!sideLookup) {
       command.party = proposedConditions.party || rawEntities.budgetPlan.headcount || rawEntities.ticketQuantity;
