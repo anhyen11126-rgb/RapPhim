@@ -219,6 +219,9 @@ export const validateAndSanitizeInput = (rawMessage, rawHistory = [], rawUserInf
 export const detectMessageLanguage = (message = '', fallbackLang = 'vi') => {
   const raw = String(message || '').trim();
   if (!raw) return fallbackLang || 'vi';
+  // An English request can contain a Vietnamese film title.
+  if (/^(?:is there|do you have|can (?:you|i) (?:find|check|see|watch)|what (?:is|are)|when (?:is|does|will))\b/i.test(raw) &&
+    (!/[àáạảãâăđêôơưếệổộ]/i.test(raw) || /\b(?:film|movie|showtime|screening|catalogue|catalog)\b/i.test(raw))) return 'en';
 
   // Có dấu tiếng Việt -> chắc chắn là tiếng Việt
   if (/[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(raw)) {
@@ -1425,7 +1428,7 @@ export const extractEntities = (
   ) {
     movieDetailAspect = 'RELEASE_DATE';
   } else if (
-    /\b(no\s+spoil|khong\s+spoil|dung\s+spoil|tranh\s+spoil|spoiler[\s-]*free|without\s+spoilers?)\b/i.test(noTone)
+    /\b((?:no|khong|dung|tranh)\s+spoil(?:er(?:s)?|ing)?|spoiler[\s-]*free|without\s+spoilers?)\b/i.test(noTone)
   ) {
     movieDetailAspect = 'PLOT';
   } else if (

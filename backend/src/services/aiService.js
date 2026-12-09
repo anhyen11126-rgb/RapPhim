@@ -575,9 +575,13 @@ const generateChatResponseInternal = async (
   }
   if (aiFirst && !explicitVisitDetails && !activeRevision && !selectedOption && !explicitBudget && ['talk', 'consider_visit'].includes(movieConversation.goal) &&
       !reference.movieId && !lookup) {
-    const considered = movieConversation.goal === 'consider_visit';
+    const considered = movieConversation.goal === 'consider_visit' && cinemaMentioned &&
+      !/\b(?:chua muon|khong muon|khong can|not (?:looking|interested)|don'?t want)\b/.test(normalizedTurn);
     const socialCopy = semantic.plan?.socialReply;
     const acceptedCopy = socialCopy && (considered || !hasCinemaRequest(socialCopy));
+    const emotionalTurn = !cinemaMentioned &&
+      /\b(?:met|chan|buon|stress|ap luc|tam su|noi chuyen|muon nghi|rough|tired|sad|overwhelmed|talk)\b/.test(normalizedTurn);
+    const wish = !cinemaMentioned && /\b(?:chuc|good night|take care)\b/.test(normalizedTurn);
     console.info('[AVEN decision]', {
       stage: 'social_copy', goal: movieConversation.goal,
       outcome: acceptedCopy ? 'accepted' : socialCopy ? 'out_of_scope' : 'unavailable',
@@ -587,9 +591,11 @@ const generateChatResponseInternal = async (
       reply: acceptedCopy ? socialCopy : (considered
         ? detectedLang === 'en' ? 'A movie sounds nice. Want help choosing something for the mood you’re in?' :
           'Đi xem phim cũng hay đó. Bạn có muốn mình gợi ý một bộ hợp tâm trạng không?'
-        : socialCopy || (safeHistory.length && rawIntent === INTENTS.UNKNOWN)
+        : wish ? detectedLang === 'en' ? 'Take care. I hope the rest of your day goes well.' :
+          'Chúc bạn có một buổi tối vui vẻ và thư thái nhé.'
+        : emotionalTurn || socialCopy || (safeHistory.length && rawIntent === INTENTS.UNKNOWN)
           ? detectedLang === 'en' ? 'I’m listening. Feel free to share whatever is on your mind.' :
-          'Mình đang nghe đây. Bạn cứ chia sẻ nếu thấy thoải mái nhé.'
+          'Mình đang nghe đây. Bạn muốn trò chuyện một chút hay nghỉ cho thoải mái cũng được.'
         : buildVerifiedDatabaseResponse({
         userMessage: query, intent: INTENTS.GENERAL_CHAT, entities: { ...rawEntities, language: detectedLang,
           matchedMovie: null, unmatchedMovieTitle: null },
