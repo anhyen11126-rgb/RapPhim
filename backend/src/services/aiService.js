@@ -3,7 +3,7 @@ import { applyTurnEvidence, catalogueExclusions, explainVerifiedAdvice, hasCinem
   shouldUnderstandTurn, understandTurn,
   useCustomerInterpreter } from './ai/semanticTurn.js';
 import { mergeBudgetConstraints, resolveMovieConversation } from './ai/conversationState.js';
-import { fallbackGenreExclusions, matchesGenre } from './ai/moviePreferences.js';
+import { fallbackMoviePreferences, matchesGenre } from './ai/moviePreferences.js';
 import { asksMovieComparison, buildMovieComparison, comparisonMovies, referToRecommendation } from './ai/movieComparison.js';
 import mongoose from 'mongoose';
 import { resolveUserTier } from '../models/User.js';
@@ -403,7 +403,7 @@ export const generateChatResponse = async (
   const movieConversation = aiFirst ? resolveMovieConversation(priorMovieConversation, semantic.plan, {
     cinema: cinemaMentioned, invitation: recommendationRequested, lookup, hasBudget: explicitBudget,
     ruleRecommendation: rawIntent === INTENTS.MOVIE_RECOMMENDATION,
-    fallbackPreferences: semantic.plan ? [] : fallbackGenreExclusions(query),
+    fallbackPreferences: semantic.plan ? [] : fallbackMoviePreferences(query),
   }) : priorMovieConversation;
   if (aiFirst) prevSession = { ...prevSession, movieConversation };
   const movieComparison = aiFirst && !explicitBudget &&
@@ -627,6 +627,8 @@ export const generateChatResponse = async (
       const avoided = movieConversation.preferences.filter(preference => preference.direction === 'avoid');
       entities.genres = (entities.genres || []).filter(genre =>
         !avoided.some(preference => matchesGenre({ genre }, preference.key)));
+      entities.fallbackMood = movieConversation.preferences.some(preference =>
+        preference.key === 'uplifting' && preference.direction === 'prefer');
     }
   }
   const pageQuickReplies = buildSmartSuggestions({

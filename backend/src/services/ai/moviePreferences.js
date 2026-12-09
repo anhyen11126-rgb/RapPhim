@@ -24,13 +24,23 @@ export function matchesGenre(movie, requested) {
     removeVietnameseTones(movie.genre || '').includes(removeVietnameseTones(requested));
 }
 
-export function fallbackGenreExclusions(message) {
+const uplifting = /\b(vui ve|vui tuoi|lac quan|yeu doi|feel good|uplifting|cheerful|lighthearted)\b/;
+
+export function fallbackMoviePreferences(message) {
   const text = removeVietnameseTones(message);
-  return text.split(/[,.;!?]|\b(?:nhung|but)\b/).flatMap(clause => {
+  const exclusions = text.split(/[,.;!?]|\b(?:nhung|but)\b/).flatMap(clause => {
     const negated = /\b(?:khong(?: thich| muon| xem)?|tranh|bo qua|no|without|avoid|not|don'?t like)\s+(.+)/.exec(clause);
     if (!negated) return [];
     return canonicalGenres(negated[1]).map(key => ({ key, direction: 'avoid', strength: 'normal' }));
   });
+  if (uplifting.test(text)) exclusions.push({ key: 'uplifting', direction: 'prefer', strength: 'normal' });
+  return exclusions;
+}
+
+export function fitsFallbackMood(movie) {
+  if (violatesMoviePreference(movie, [{ key: 'intensity', direction: 'avoid', strength: 'normal' }])) return false;
+  return canonicalGenres(movie.genre).some(genre => ['adventure', 'animation', 'comedy', 'family', 'musical'].includes(genre)) ||
+    uplifting.test(removeVietnameseTones(movie.description || ''));
 }
 
 export function reduceMoviePreferences(previous = [], updates = []) {

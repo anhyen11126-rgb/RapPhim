@@ -9,7 +9,7 @@ import {
 } from './cinemaContextService.js';
 import { SEAT_GRID_CONFIG } from '../../utils/roomLayoutConfig.js';
 import { rankCandidatesByTaste } from './tasteProfileService.js';
-import { matchesGenre, violatesMoviePreference } from './moviePreferences.js';
+import { fitsFallbackMood, matchesGenre, violatesMoviePreference } from './moviePreferences.js';
 
 /**
  * Nút chuyển tiếp CSKH dùng chung (mở khung chat nhân viên hiện có qua #live-staff-chat), nhãn theo ngôn ngữ khách.
@@ -1769,6 +1769,7 @@ export const buildVerifiedDatabaseResponse = ({
       !entities.excludedMovieIds?.includes(String(m._id)) &&
       !entities.excludedGenres?.some(g => matchesGenre(m, g)) &&
       !violatesMoviePreference(m, entities.moviePreferences));
+    if (entities.fallbackMood) candidates = candidates.filter(fitsFallbackMood);
 
     // Lọc nghiêm ngặt theo độ tuổi nếu có (VD: trẻ 6 tuổi -> CHỈ được xem phim P)
     if (Array.isArray(entities.allowedAgeRatings) && entities.allowedAgeRatings.length > 0) {

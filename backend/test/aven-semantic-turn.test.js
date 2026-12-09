@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyTurnEvidence, validateTurnPlan } from '../src/services/ai/semanticTurn.js';
 import { mergeBudgetConstraints, resolveMovieConversation, restoreConversation, snapshotConversation } from '../src/services/ai/conversationState.js';
-import { fallbackGenreExclusions, matchesGenre, violatesMoviePreference } from '../src/services/ai/moviePreferences.js';
+import { fallbackMoviePreferences, fitsFallbackMood, matchesGenre, violatesMoviePreference } from '../src/services/ai/moviePreferences.js';
 import { buildMovieComparison, comparisonMovies, referToRecommendation } from '../src/services/ai/movieComparison.js';
 import { extractEntities } from '../src/services/ai/intentService.js';
 
@@ -79,10 +79,13 @@ test('A general outing cannot start discovery and a later preference revises an 
 
   const fallback = resolveMovieConversation({ goal: 'talk' }, null, {
     ...signals, invitation: true, ruleRecommendation: true,
-    fallbackPreferences: fallbackGenreExclusions('Something adventurous, but no horror.'),
+    fallbackPreferences: fallbackMoviePreferences('Something adventurous, but no horror.'),
   });
   assert.equal(fallback.goal, 'choose_movie');
   assert.equal(violatesMoviePreference({ genre: 'Kinh dị' }, fallback.preferences), true);
+  assert.equal(fallbackMoviePreferences('A lighthearted movie').some(preference => preference.key === 'uplifting'), true);
+  assert.equal(fitsFallbackMood({ genre: 'Adventure', description: 'A violent battle.' }), false);
+  assert.equal(fitsFallbackMood({ genre: 'Phiêu lưu', description: 'A journey with a friend.' }), true);
 });
 
 test('A comparison retains its verified winner and asks when several films share a bare reference', () => {
