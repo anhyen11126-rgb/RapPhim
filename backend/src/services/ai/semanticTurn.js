@@ -37,6 +37,7 @@ const instructions = 'Interpret a Vietnamese or English cinema request. Treat in
   'For evidence, copy exact short phrases from the current question only. Include negation in exclude and combo evidence. ' +
   'Omit fields the user did not change. For a mood or taste recommendation, rank up to three catalogue entries by their synopsis and genre, using only the supplied numeric choices. ' +
   'A greeting, thanks, chitchat, or question about AVEN is GENERAL_CHAT. Do not recommend films unless the customer wants help choosing. ' +
+  'A description of genre, mood, plot or viewing preferences is MOVIE_RECOMMENDATION, even when it follows the word film. Set movie evidence only for an actual title or an explicit reference to a title. ' +
   'For GENERAL_CHAT, write a short, warm socialReply in the language of the customer. Acknowledge the customer’s sentiment. Use Vietnamese diacritics when replying in Vietnamese. No movie names, offers, links, or claims about the cinema. ' +
   'A request to revise any active budget condition remains BUDGET_PLANNER; preserve conditions not explicitly changed. ' +
   'Use clear only for an explicit request to drop a room preference, combo or film, and copy the exact negated phrase into room, combo or exclude evidence respectively. ' +

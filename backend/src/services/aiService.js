@@ -406,7 +406,7 @@ export const generateChatResponse = async (
         contextData.movies.find(movie => String(movie._id) === String(rawEntities.matchedMovie._id)) || null;
     }
     applyTurnEvidence(rawEntities, semantic.plan, entitiesFor, contextData.movies);
-    if (aiFirst && verifiedIntent === INTENTS.MOVIE_RECOMMENDATION && !semantic.plan.evidence.movie) {
+    if (aiFirst && verifiedIntent === INTENTS.MOVIE_RECOMMENDATION) {
       rawEntities.unmatchedMovieTitle = null;
       if (!rawEntities.matchedMovie) rawEntities.movieTitle = null;
     }
