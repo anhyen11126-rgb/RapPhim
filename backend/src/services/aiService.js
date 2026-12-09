@@ -322,7 +322,7 @@ const generateChatResponseInternal = async (
   const priorMovieConversation = prevSession.movieConversation;
   const localIntent = options.aiFirst &&
     classifyIntent(cleanMessage, extractEntities(cleanMessage, [], [], nowDate));
-  const socialContextOnly = options.aiFirst && !prevSession.bookingFlow?.active && (!cinemaMentioned || !recommendationRequested) && !priorMovieConversation?.selectionGoal &&
+  const socialTurn = options.aiFirst && !prevSession.bookingFlow?.active && !cinemaMentioned && !priorMovieConversation?.selectionGoal &&
     priorMovieConversation?.goal !== 'consider_visit' && !prevSession.budgetPlan &&
     !rawPageContext?.movieId && !rawPageContext?.showtimeId &&
     !asksMovieComparison(cleanMessage) && !explicitVisitDetails &&
@@ -345,8 +345,8 @@ const generateChatResponseInternal = async (
     contextData = options.mockContext.nowIso
       ? options.mockContext
       : buildNormalizedCinemaContext({ ...options.mockContext, nowDate });
-  } else if (socialContextOnly || (!rawPageContext && !safeHistory.length && !Object.keys(prevSession).length &&
-      /^(?:xin chào|chào bạn|hello|hi)[!. ]*$/i.test(cleanMessage))) {
+  } else if (!rawPageContext && !safeHistory.length && !Object.keys(prevSession).length &&
+      /^(?:xin chào|chào bạn|hello|hi)[!. ]*$/i.test(cleanMessage)) {
     contextData = buildNormalizedCinemaContext({nowDate});
   } else {
     contextData = await fetchCinemaContextOptimized({
@@ -424,7 +424,8 @@ const generateChatResponseInternal = async (
     ? await understandTurn(aiFirst && turn.corrected ? cleanMessage : query, safeHistory, { ...safeUserInfo, verifiedName: suppliedIdentity?.name },
       prevSession, contextData.movies.find(movie => String(movie._id) === prevSession.activeMovieId),
       rawEntities.matchedMovie ? [] : contextData.movies,
-      { aiFirst, socialOnly: socialContextOnly && !cinemaMentioned, language: detectedLang, nowDate })
+      { aiFirst, socialOnly: socialTurn && !rawEntities.matchedMovie && !rawEntities.unmatchedMovieTitle,
+        language: detectedLang, nowDate })
     : { attempted: false, plan: null };
   if (aiFirst && !semantic.plan?.intents.length) independent = independentlyParsed;
   const explicitBudget = rawIntent === INTENTS.BUDGET_PLANNER && rawEntities.budgetPlan?.hasBudgetSignal;
@@ -439,7 +440,7 @@ const generateChatResponseInternal = async (
     const queryChanges = readVisitChanges({ message: turn.query, parsed: completeEntities,
       parse: entitiesFor, semantic: semantic.plan, visit, intent: completeIntent, nowDate });
     const answer = resolveVisitQuery({ message: turn.query, parsed: completeEntities, previous: visit,
-      changes: queryChanges, context: contextData, now: nowDate, semantic: semantic.plan });
+      changes: queryChanges, context: contextData, now: nowDate, semantic: semantic.plan, intent: completeIntent });
     if (answer) {
       const { scope, ...payload } = answer;
       if (scope && options.visitCommand) {
@@ -483,7 +484,7 @@ const generateChatResponseInternal = async (
   }
   const fallbackPreferences = semantic.plan ? [] : fallbackMoviePreferences(query);
   const aMoviePreference = semantic.plan?.preferences?.length || fallbackPreferences.length;
-  const lookup = Boolean(rawEntities.matchedMovie || rawEntities.dateFilter || rawEntities.timeFilter ||
+  const lookup = Boolean(rawEntities.matchedMovie || rawEntities.unmatchedMovieTitle || rawEntities.dateFilter || rawEntities.timeFilter ||
     (rawIntent !== INTENTS.UNKNOWN && rawIntent !== INTENTS.GENERAL_CHAT &&
       rawIntent !== INTENTS.MOVIE_RECOMMENDATION && !rawEntities.unmatchedMovieTitle));
   const movieConversation = aiFirst ? resolveMovieConversation(priorMovieConversation, semantic.plan, {
@@ -545,10 +546,11 @@ const generateChatResponseInternal = async (
   if (movieComparison) {
     const movies = comparisonMovies(query, contextData.movies, prevSession.lastMovieIds)
       .filter(movie => moviePermittedForAge(movie, proposedConditions.childAge));
-    const shortest = /\b(ngan nhat|it ton thoi gian nhat|shortest|least time)\b/.test(normalizedTurn);
+    const shortest = /\b(ngan nhat|ngan hon|it ton thoi gian nhat|shortest|shorter|least time)\b/.test(normalizedTurn);
+    const longest = /\b(dai hon|lau hon|dai nhat|lau nhat|longer|longest)\b/.test(normalizedTurn);
     const comparison = buildMovieComparison({
       movies, preferences: movieConversation.preferences, rankedIds: semantic.plan?.recommendedMovieIds,
-      language: detectedLang, shortest,
+      language: detectedLang, shortest, longest,
     });
     const recommendation = comparison?.movieId ? { movieId: comparison.movieId, candidateIds: comparison.candidateIds } : null;
     return {
@@ -572,7 +574,7 @@ const generateChatResponseInternal = async (
     }
   }
   if (aiFirst && !explicitVisitDetails && !activeRevision && !selectedOption && !explicitBudget && ['talk', 'consider_visit'].includes(movieConversation.goal) &&
-      !reference.movieId && (!lookup || semantic.plan?.intents[0] === INTENTS.GENERAL_CHAT)) {
+      !reference.movieId && !lookup) {
     const considered = movieConversation.goal === 'consider_visit';
     const socialCopy = semantic.plan?.socialReply;
     const acceptedCopy = socialCopy && (considered || !hasCinemaRequest(socialCopy));

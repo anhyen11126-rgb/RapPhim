@@ -2,7 +2,7 @@ import { removeVietnameseTones } from './intentService.js';
 import { violatesMoviePreference } from './moviePreferences.js';
 
 export function asksMovieComparison(text) {
-  return /\b(so sanh|tot nhat|hop hon|phu hop nhat|nen chon|nen xem|chon (?:mot|bo nao|phim nao)|compare|pick one|best (?:pick|fit|choice|option)|which (?:one|movie|film) (?:would|is better))\b/.test(removeVietnameseTones(text));
+  return /\b(so sanh|tot nhat|hop hon|phu hop nhat|nen chon|nen xem|chon (?:mot|bo nao|phim nao)|(?:bo|phim) nao (?:chieu )?(?:dai|lau|ngan) hon|compare|pick one|best (?:pick|fit|choice|option)|which (?:one|movie|film) (?:would|is better|is longer|is shorter|runs longer|runs shorter))\b/.test(removeVietnameseTones(text));
 }
 
 export function comparisonMovies(text, movies, previousIds = []) {
@@ -39,7 +39,7 @@ export function referToRecommendation(text, plan, previous, explicitMovie, focus
   return {};
 }
 
-export function buildMovieComparison({ movies, preferences, rankedIds, language, shortest }) {
+export function buildMovieComparison({ movies, preferences, rankedIds, language, shortest, longest }) {
   const en = language === 'en';
   const candidates = movies.slice(0, 4);
   if (!candidates.length) return null;
@@ -48,7 +48,7 @@ export function buildMovieComparison({ movies, preferences, rankedIds, language,
     .sort((a, b) => Number(a.duration) - Number(b.duration));
   const ranked = preferences?.length ? (rankedIds || []).flatMap(id =>
     qualified.filter(movie => String(movie._id) === id)) : [];
-  const winner = shortest ? timed[0] : qualified.length === 1 ? qualified[0] : ranked[0] || timed[0];
+  const winner = longest ? timed.at(-1) : shortest ? timed[0] : qualified.length === 1 ? qualified[0] : ranked[0] || timed[0];
   const rows = candidates.map(movie => {
     const details = [movie.genre, Number(movie.duration) > 0 && `${movie.duration} ${en ? 'min' : 'phút'}`].filter(Boolean);
     return `• **${movie.title}**${details.length ? ' · ' + details.join(' · ') : ''}`;
@@ -56,7 +56,9 @@ export function buildMovieComparison({ movies, preferences, rankedIds, language,
   if (!winner) return { reply: rows.join('\n') + '\n\n' + (en ? 'I don’t have enough information to pick one for you.' :
     'Mình chưa có đủ dữ liệu để chọn một phim phù hợp cho bạn.'), candidateIds: candidates.map(movie => String(movie._id)) };
   const tied = timed.filter(movie => Number(movie.duration) === Number(winner.duration)).length > 1;
-  const reason = shortest && candidates.length > 1 || (!ranked.length && qualified.length > 1)
+  const reason = longest && timed.length > 1
+    ? en ? 'it has the longest listed runtime among these options' : 'phim có thời lượng dài nhất trong các lựa chọn này'
+    : shortest && candidates.length > 1 || (!ranked.length && qualified.length > 1)
     ? tied ? en ? 'it is among the shortest eligible options' : 'phim thuộc nhóm có thời lượng ngắn nhất trong các lựa chọn phù hợp'
       : en ? 'it has the shortest listed runtime among the eligible options' : 'phim có thời lượng ngắn nhất trong các lựa chọn phù hợp'
     : qualified.length === 1

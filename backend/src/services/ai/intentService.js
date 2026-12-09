@@ -965,6 +965,7 @@ export const extractUnmatchedMovieQuery = (text = '', matchedMovie = null) => {
   const quotedMatch = clean.match(/phim\s*["'“]([^"'”]{2,40})["'”]/i);
   const rawMatch =
     quotedMatch ||
+    clean.match(/\b(?:movie|film)\s+(?:called|named|titled)\s+["“']?([^"”?!.,]{2,60}?)(?=\s+(?:in (?:your|the) (?:catalogue|catalog|cinema)|at (?:your|the) (?:cinema|theater)|available|on sale)\b|["”?!.,]|$)/iu) ||
     clean.match(
       /(?:^|\s)phim\s+([A-Za-zÀ-ỹ0-9][A-Za-zÀ-ỹ0-9\s:\-']{1,35}?)(?:\s+(?:có|còn|đang|sắp|chiếu|lúc|vào|trong|theo|từ|đến|cho|của|tại|tối|chiều|sáng|trưa|hôm|ngày|cuối|thứ|suất|lịch|giá|ở|không|nào|mấy|bao\s+nhiêu|dài|thời\s+lượng|nội\s+dung|đạo\s+diễn|diễn\s+viên|hay|là|nói|kể|về)|[?!.,]|$)/i
     );
@@ -1380,7 +1381,7 @@ export const extractEntities = (
       )
     ) {
       roomSubQuery = /imax|dolby|gold|2d|3d|phong/.test(noTone) ? 'COMPARE' : null;
-    } else if (/\b(gold\s*class\s+(co\s+gi|la\s+gi|dac\s+biet|nhu\s+the\s+nao)|phong\s+gold\s*class\s+(co\s+gi|la\s+gi|dac\s+biet)|what\s+(is|makes)\s+gold\s*class|gold\s*class\s+features?)\b/i.test(noTone)) {
+    } else if (/\b(gold\s*class\s+(co\s+gi|la\s+gi|dac\s+biet|nhu\s+the\s+nao)|phong\s+(?:hang sang|cao cap)|phong\s+gold\s*class\s+(co\s+gi|la\s+gi|dac\s+biet)|what\s+(is|makes)\s+gold\s*class|gold\s*class\s+features?)\b/i.test(noTone)) {
       roomSubQuery = 'GOLD_CLASS';
     } else if (/\b(imax(\s+laser)?\s+(co\s+gi|la\s+gi|dac\s+biet|nhu\s+the\s+nao)|phong\s+imax(\s+laser)?\s+(co\s+gi|la\s+gi|dac\s+biet)|what\s+(is|makes)\s+imax)\b/i.test(noTone)) {
       roomSubQuery = 'IMAX_DETAIL';
@@ -1406,6 +1407,8 @@ export const extractEntities = (
   let movieDetailAspect = null;
   if (/\b(thoi\s+luong|dai\s+bao\s+nhieu|bao\s+nhieu\s+phut|may\s+phut|may\s+tieng|how\s+long|duration|runtime|running\s+time)\b/i.test(noTone)) {
     movieDetailAspect = 'DURATION';
+  } else if (matchedMovie && /\b(?:the loai|genre)\b/.test(noTone)) {
+    movieDetailAspect = 'GENRE';
   } else if (
     /\b(may\s+tuoi|bao\s+nhieu\s+tuoi|do\s+tuoi|phan\s+loai(\s+do)?\s+tuoi|gioi\s+han\s+tuoi|xem\s+duoc\s+khong|age\s+rating|old\s+enough)\b/i.test(
       noTone

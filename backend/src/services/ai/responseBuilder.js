@@ -2028,6 +2028,13 @@ export const buildVerifiedDatabaseResponse = ({
     const aspect = entities.movieDetailAspect;
 
     // 6a. Hỏi riêng THỜI LƯỢNG phim ("Phim Dune dài bao nhiêu phút?")
+    if (aspect === 'GENRE') {
+      const genre = m.genre?.trim();
+      return { reply: genre ? `**${m.title}** · ${isEn ? 'Genre' : 'Thể loại'}: ${genre}.`
+        : isEn ? 'The catalogue does not specify a genre for this film.' : 'Danh mục chưa có thể loại của phim này.',
+        movieCard: null, movieCards: [], quickReplies: [] };
+    }
+
     if (aspect === 'DURATION') {
       const hrs = Math.floor((Number(m.duration) || 0) / 60);
       const mins = (Number(m.duration) || 0) % 60;
