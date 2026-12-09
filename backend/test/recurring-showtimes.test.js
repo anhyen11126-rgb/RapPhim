@@ -606,7 +606,8 @@ test('16. Preview là 100% READ-ONLY: không tạo Showtime, ShowtimeSeat hoặc
 });
 
 // 17. Commit với skipConflicts = false khi có 1 suất trùng -> không tạo suất nào
-test('17. Commit với skipConflicts = false khi có 1 suất trùng -> rollback 100%, không tạo suất nào', async () => {
+test('17. Commit với skipConflicts = false khi có 1 suất trùng -> rollback 100%, không tạo suất nào', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+07:00') });
   // Existing showtime on 2026-12-10 at 18:00
   await apiReq('/api/admin/showtimes', {
     account: admin,
@@ -643,7 +644,8 @@ test('17. Commit với skipConflicts = false khi có 1 suất trùng -> rollback
 });
 
 // 18. Commit với skipConflicts = true khi có 1 suất trùng -> tạo các suất hợp lệ, bỏ qua đúng 1 suất trùng
-test('18. Commit với skipConflicts = true khi có 1 suất trùng -> tạo các suất hợp lệ, bỏ qua đúng 1 suất trùng', async () => {
+test('18. Commit với skipConflicts = true khi có 1 suất trùng -> tạo các suất hợp lệ, bỏ qua đúng 1 suất trùng', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+07:00') });
   await apiReq('/api/admin/showtimes', {
     account: admin,
     method: 'POST',
