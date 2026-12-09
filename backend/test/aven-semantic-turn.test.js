@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyTurnEvidence, validateTurnPlan } from '../src/services/ai/semanticTurn.js';
-import { mergeBudgetConstraints, restoreConversation, snapshotConversation } from '../src/services/ai/conversationState.js';
+import { mergeBudgetConstraints, resolveMovieConversation, restoreConversation, snapshotConversation } from '../src/services/ai/conversationState.js';
+import { matchesGenre, violatesMoviePreference } from '../src/services/ai/moviePreferences.js';
 import { extractEntities } from '../src/services/ai/intentService.js';
 
 const movies = [{ _id: '1', title: 'Mufasa' }, { _id: '2', title: 'Moana 2' }];
@@ -53,4 +54,25 @@ test('A social response cannot attach links or numerical offers', () => {
   assert.equal(validateTurnPlan({ ...social, socialReply: 'Mình ở đây, bạn cứ chia sẻ nhé.' }, question).socialReply,
     'Mình ở đây, bạn cứ chia sẻ nhé.');
   assert.equal(validateTurnPlan({ ...social, socialReply: '[Vé 50k](/booking)' }, question).socialReply, null);
+});
+
+test('A general outing cannot start discovery and a later preference revises an active selection', () => {
+  const signals = { cinema: false, invitation: false, lookup: false, hasBudget: false };
+  const guess = { goal: 'choose_movie', preferences: [] };
+  assert.equal(resolveMovieConversation(null, guess, signals).goal, 'talk');
+  const deciding = resolveMovieConversation(null, guess, { ...signals, cinema: true });
+  assert.equal(deciding.goal, 'consider_visit');
+  const choosing = resolveMovieConversation(deciding, guess, { ...signals, invitation: true });
+  assert.equal(choosing.goal, 'choose_movie');
+
+  const candidate = { ...plan({}), goal: 'choose_movie', preferences: [
+    { key: 'violence', direction: 'avoid', strength: 'normal', evidence: 'should be light on fighting' },
+    { key: 'romance', direction: 'prefer', strength: 'strict', evidence: 'must be romantic' },
+  ] };
+  const valid = validateTurnPlan(candidate, 'Something that should be light on fighting.');
+  const refined = resolveMovieConversation(choosing, valid, signals);
+  assert.deepEqual(refined.preferences, [{ key: 'violence', direction: 'avoid', strength: 'normal' }]);
+  assert.equal(violatesMoviePreference({ genre: 'Action' }, refined.preferences), true);
+  assert.equal(matchesGenre({ genre: 'Horror, Action' }, 'hành động'), true);
+  assert.equal(violatesMoviePreference({ genre: 'Adventure' }, refined.preferences), false);
 });

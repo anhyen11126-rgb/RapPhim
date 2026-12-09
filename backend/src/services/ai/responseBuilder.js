@@ -9,6 +9,7 @@ import {
 } from './cinemaContextService.js';
 import { SEAT_GRID_CONFIG } from '../../utils/roomLayoutConfig.js';
 import { rankCandidatesByTaste } from './tasteProfileService.js';
+import { matchesGenre, violatesMoviePreference } from './moviePreferences.js';
 
 /**
  * Nút chuyển tiếp CSKH dùng chung (mở khung chat nhân viên hiện có qua #live-staff-chat), nhãn theo ngôn ngữ khách.
@@ -1766,7 +1767,8 @@ export const buildVerifiedDatabaseResponse = ({
   if (intent === INTENTS.MOVIE_RECOMMENDATION) {
     let candidates = movies.filter((m) => m.status === 'NOW_SHOWING' &&
       !entities.excludedMovieIds?.includes(String(m._id)) &&
-      !entities.excludedGenres?.some(g => removeVietnameseTones(m.genre).includes(removeVietnameseTones(g))));
+      !entities.excludedGenres?.some(g => matchesGenre(m, g)) &&
+      !violatesMoviePreference(m, entities.moviePreferences));
 
     // Lọc nghiêm ngặt theo độ tuổi nếu có (VD: trẻ 6 tuổi -> CHỈ được xem phim P)
     if (Array.isArray(entities.allowedAgeRatings) && entities.allowedAgeRatings.length > 0) {
@@ -1799,10 +1801,7 @@ export const buildVerifiedDatabaseResponse = ({
 
     // Lọc theo thể loại nếu người dùng yêu cầu
     if (Array.isArray(entities.genres) && entities.genres.length > 0) {
-      const genreFiltered = candidates.filter((m) => {
-        const gNoTone = removeVietnameseTones(m.genre || '');
-        return entities.genres.some((reqG) => gNoTone.includes(removeVietnameseTones(reqG)));
-      });
+      const genreFiltered = candidates.filter(m => entities.genres.some(genre => matchesGenre(m, genre)));
       if (genreFiltered.length > 0) {
         candidates = genreFiltered;
       } else {
@@ -1908,7 +1907,7 @@ export const buildVerifiedDatabaseResponse = ({
     const semanticGroups = semanticRank.flatMap(id => matchedWithSlots.filter(group => String(group.movie._id) === id));
     const displayGroups = (!entities.durationSort && semanticGroups.length ? semanticGroups : matchedWithSlots).slice(0, 5);
     const usesSemanticOrder = semanticGroups.length > 0 && !entities.durationSort;
-    const compactList = usesSemanticOrder || entities.brief ||
+    const compactList = Boolean(entities.moviePreferences) || usesSemanticOrder || entities.brief ||
       (entities.isGeneralScopeQuery && !entities.genres?.length && !entities.audienceGroup);
     const movieLines = displayGroups.map(({ movie: m, slots }, idx) => {
       const openSlots = slots.filter((s) => s.availableSeats > 0);
@@ -1978,8 +1977,12 @@ export const buildVerifiedDatabaseResponse = ({
       ? `🌟 **Recommended Movies Currently Showing at ${cinemaName}**${tasteNote}:\n\n`
       : `🌟 **Tư vấn các bộ phim đang chiếu phù hợp tại ${cinemaName}**${tasteNote}:\n\n`;
 
+    const contentCaveat = entities.moviePreferences?.some(({ key, direction }) => key === 'violence' && direction === 'avoid')
+      ? isEn ? '\n\nThese suggestions are based on the synopsis. I can’t verify how much fighting each film contains.' :
+        '\n\nMình dựa vào nội dung tóm tắt. Rạp chưa có dữ liệu để xác nhận mức độ cảnh đánh nhau của từng phim.'
+      : '';
     return {
-      reply: (/^(?:chào|xin chào|hi\b|hello\b)/i.test(lower) ? '' : headerTitle) + movieLines.join('\n\n'),
+      reply: (/^(?:chào|xin chào|hi\b|hello\b)/i.test(lower) ? '' : headerTitle) + movieLines.join('\n\n') + contentCaveat,
       movieCard: firstOpenSlot
         ? buildSafeMovieCard(firstOpenSlot, firstGroupWithOpenSlot.movie, nowDate)
         : null,

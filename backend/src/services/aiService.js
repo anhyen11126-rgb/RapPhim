@@ -1,7 +1,8 @@
 import { providerConfig } from './ai/llmProvider.js';
-import { applyTurnEvidence, catalogueExclusions, explainVerifiedAdvice, shouldUnderstandTurn, understandTurn,
+import { applyTurnEvidence, catalogueExclusions, explainVerifiedAdvice, hasCinemaRequest, invitesRecommendations,
+  shouldUnderstandTurn, understandTurn,
   useCustomerInterpreter } from './ai/semanticTurn.js';
-import { mergeBudgetConstraints } from './ai/conversationState.js';
+import { mergeBudgetConstraints, resolveMovieConversation } from './ai/conversationState.js';
 import mongoose from 'mongoose';
 import { resolveUserTier } from '../models/User.js';
 import AiConfig from '../models/AiConfig.js';
@@ -298,6 +299,15 @@ export const generateChatResponse = async (
   }
 
   // 4. Lấy ngữ cảnh dữ liệu rạp chiếu thực tế từ MongoDB
+  const cinemaMentioned = hasCinemaRequest(cleanMessage);
+  const recommendationRequested = invitesRecommendations(cleanMessage);
+  const priorMovieConversation = prevSession.movieConversation;
+  const localIntent = options.aiFirst &&
+    classifyIntent(cleanMessage, extractEntities(cleanMessage, [], [], nowDate));
+  const socialContextOnly = options.aiFirst && (!cinemaMentioned || !recommendationRequested) && !priorMovieConversation?.selectionGoal &&
+    priorMovieConversation?.goal !== 'consider_visit' && !prevSession.budgetPlan &&
+    !rawPageContext?.movieId && !rawPageContext?.showtimeId &&
+    [INTENTS.UNKNOWN, INTENTS.GENERAL_CHAT].includes(localIntent);
   const needsDetailedSeats = prevSession.lastIntent === INTENTS.BUDGET_PLANNER || Boolean(prevSession.seatSnapshot) ||
     rawPageContext?.page === 'seat-selection' ||
     /rẻ hơn|re hon|cheaper|more affordable|\d\s*(?:đồng|dong|vnd)/i.test(cleanMessage) ||
@@ -315,8 +325,8 @@ export const generateChatResponse = async (
     contextData = options.mockContext.nowIso
       ? options.mockContext
       : buildNormalizedCinemaContext({ ...options.mockContext, nowDate });
-  } else if (!rawPageContext && !safeHistory.length && !Object.keys(prevSession).length &&
-      /^(?:xin chào|chào bạn|hello|hi)[!. ]*$/i.test(cleanMessage)) {
+  } else if (socialContextOnly || (!rawPageContext && !safeHistory.length && !Object.keys(prevSession).length &&
+      /^(?:xin chào|chào bạn|hello|hi)[!. ]*$/i.test(cleanMessage))) {
     contextData = buildNormalizedCinemaContext({nowDate});
   } else {
     contextData = await fetchCinemaContextOptimized({
@@ -379,23 +389,51 @@ export const generateChatResponse = async (
     (aiFirst || shouldUnderstandTurn(query, rawIntent, rawEntities, prevSession))
     ? await understandTurn(query, safeHistory, { ...safeUserInfo, verifiedName: suppliedIdentity?.name },
       prevSession, contextData.movies.find(movie => String(movie._id) === prevSession.activeMovieId),
-      rawEntities.matchedMovie ? [] : contextData.movies, { aiFirst })
+      rawEntities.matchedMovie ? [] : contextData.movies,
+      { aiFirst, socialOnly: socialContextOnly && !cinemaMentioned, language: detectedLang })
     : { attempted: false, plan: null };
   if (aiFirst && !semantic.plan?.intents.length) independent = independentlyParsed;
   const explicitBudget = rawIntent === INTENTS.BUDGET_PLANNER && rawEntities.budgetPlan?.hasBudgetSignal;
-  if (aiFirst && !explicitBudget && semantic.plan?.intents[0] === INTENTS.GENERAL_CHAT) {
+  const lookup = Boolean(rawEntities.matchedMovie || rawEntities.dateFilter || rawEntities.timeFilter ||
+    (rawIntent !== INTENTS.UNKNOWN && rawIntent !== INTENTS.GENERAL_CHAT &&
+      rawIntent !== INTENTS.MOVIE_RECOMMENDATION && !rawEntities.unmatchedMovieTitle));
+  const movieConversation = aiFirst ? resolveMovieConversation(priorMovieConversation, semantic.plan, {
+    cinema: cinemaMentioned, invitation: recommendationRequested, lookup, hasBudget: explicitBudget,
+  }) : priorMovieConversation;
+  if (aiFirst) prevSession = { ...prevSession, movieConversation };
+  if (aiFirst) console.info('[AVEN decision]', {
+    stage: 'interpret', goal: movieConversation.goal, ruleIntent: rawIntent, modelIntent: semantic.plan?.intents[0] || null,
+    preferences: movieConversation.preferences, outcome: semantic.plan ? 'validated' : 'fallback',
+  });
+  if (aiFirst && !explicitBudget && ['talk', 'consider_visit'].includes(movieConversation.goal) &&
+      (!lookup || semantic.plan?.intents[0] === INTENTS.GENERAL_CHAT)) {
+    const considered = movieConversation.goal === 'consider_visit';
+    const socialCopy = semantic.plan?.socialReply;
+    const acceptedCopy = socialCopy && (considered || !hasCinemaRequest(socialCopy));
+    console.info('[AVEN decision]', {
+      stage: 'social_copy', goal: movieConversation.goal,
+      outcome: acceptedCopy ? 'accepted' : socialCopy ? 'out_of_scope' : 'unavailable',
+    });
     return {
-      success: true, source: 'GEMINI_SOCIAL', intent: INTENTS.GENERAL_CHAT,
-      reply: semantic.plan.socialReply || buildVerifiedDatabaseResponse({
+      success: true, source: acceptedCopy ? 'GEMINI_SOCIAL' : 'DATABASE_FALLBACK', intent: INTENTS.GENERAL_CHAT,
+      reply: acceptedCopy ? socialCopy : (considered
+        ? detectedLang === 'en' ? 'A movie sounds nice. Want help choosing something for the mood you’re in?' :
+          'Đi xem phim cũng hay đó. Bạn có muốn mình gợi ý một bộ hợp tâm trạng không?'
+        : socialCopy || (safeHistory.length && rawIntent === INTENTS.UNKNOWN)
+          ? detectedLang === 'en' ? 'I’m listening. Feel free to share whatever is on your mind.' :
+          'Mình đang nghe đây. Bạn cứ chia sẻ nếu thấy thoải mái nhé.'
+        : buildVerifiedDatabaseResponse({
         userMessage: query, intent: INTENTS.GENERAL_CHAT, entities: { ...rawEntities, language: detectedLang,
           matchedMovie: null, unmatchedMovieTitle: null },
         contextData, userInfo: safeUserInfo, nowDate,
-      }).reply,
-      movieCard: null, movieCards: [], quickReplies: [], sessionContext: prevSession,
+      }).reply),
+      movieCard: null, movieCards: [], quickReplies: [],
+      sessionContext: { ...prevSession, movieConversation, activeLanguage: detectedLang },
     };
   }
   if (semantic.plan?.intents.length) {
-    const verifiedIntent = aiFirst && explicitBudget ? INTENTS.BUDGET_PLANNER : semantic.plan.intents[0];
+    const verifiedIntent = aiFirst && explicitBudget ? INTENTS.BUDGET_PLANNER :
+      movieConversation?.goal === 'choose_movie' && aiFirst ? INTENTS.MOVIE_RECOMMENDATION : semantic.plan.intents[0];
     if (aiFirst && !needsDetailedSeats && !options.mockContext && verifiedIntent === INTENTS.BUDGET_PLANNER) {
       const detailed = await fetchCinemaContextOptimized({ nowDate, includeSeatDetails: true });
       if (detailed.dbError) return unavailableReply();
@@ -405,12 +443,17 @@ export const generateChatResponse = async (
       if (rawEntities.matchedMovie) rawEntities.matchedMovie =
         contextData.movies.find(movie => String(movie._id) === String(rawEntities.matchedMovie._id)) || null;
     }
-    applyTurnEvidence(rawEntities, semantic.plan, entitiesFor, contextData.movies);
+    applyTurnEvidence(rawEntities, semantic.plan, entitiesFor, contextData.movies, { strictTitles: aiFirst });
     if (aiFirst && verifiedIntent === INTENTS.MOVIE_RECOMMENDATION) {
       rawEntities.unmatchedMovieTitle = null;
       if (!rawEntities.matchedMovie) rawEntities.movieTitle = null;
+      rawEntities.genres = [];
+      rawEntities.excludedGenres = [];
+      rawEntities.moviePreferences = movieConversation.preferences;
     }
     rawIntent = verifiedIntent;
+  } else if (aiFirst && movieConversation.goal === 'choose_movie' && rawIntent === INTENTS.UNKNOWN) {
+    rawIntent = INTENTS.MOVIE_RECOMMENDATION;
   }
   const excludedMovies = catalogueExclusions(query, contextData.movies);
   if (excludedMovies.length && (READ_ONLY_QUESTIONS.has(rawIntent) || rawIntent === INTENTS.BUDGET_PLANNER)) {
@@ -514,6 +557,19 @@ export const generateChatResponse = async (
     entities.requireContiguousSeats ||= pendingSeats.adjacent || /(?:canh|lien) nhau/.test(normalizedTurn);
   }
   const activeReplyLang = entities.language || detectedLang;
+  if (aiFirst && intent === INTENTS.MOVIE_RECOMMENDATION) {
+    entities.moviePreferences = movieConversation.preferences;
+    // A semantic recommendation owns its preference constraints. The legacy
+    // genre parser is used only when the interpreter did not return a plan.
+    if (semantic.plan) {
+      entities.genres = [];
+      entities.excludedGenres = [];
+      if (!entities.recommendedMovieIds?.length && semantic.plan.preferences.length &&
+          semantic.plan.preferences.every(preference => preference.direction === 'avoid')) {
+        entities.recommendedMovieIds = prevSession.lastMovieIds;
+      }
+    }
+  }
   const pageQuickReplies = buildSmartSuggestions({
     page: verifiedPageContext.page,
     language: activeReplyLang,
@@ -978,6 +1034,10 @@ export const generateChatResponse = async (
     tasteProfile: includePrimaryContext ? tasteProfile : null,
   });
   const dbVerified = renderAnswer(query, answerIntent, entities, true);
+  if (aiFirst) console.info('[AVEN decision]', {
+    stage: 'execute', goal: movieConversation.goal, intent: answerIntent,
+    candidates: dbVerified.movieCards?.length || 0, recommendationPreferences: entities.moviePreferences?.length || 0,
+  });
   if (intent === INTENTS.MOVIE_RECOMMENDATION && !safeHistory.length && /^(chào|xin chào|hi\b|hello\b)/i.test(cleanMessage)) {
     dbVerified.reply = (activeReplyLang === 'en' ? 'Hello! ' : 'Chào bạn! ') + dbVerified.reply;
   }
@@ -1008,7 +1068,10 @@ export const generateChatResponse = async (
     if (added.length) changes.push((activeReplyLang === 'en' ? 'Newly available: ' : 'Ghế vừa trống trở lại: ') + added.join(', '));
     if (changes.length) dbVerified.reply = changes.join('. ') + '.\n' + dbVerified.reply;
   }
-  const extraQuestions = independent
+  const extraQuestions = aiFirst && semantic.plan
+    ? semanticIntents.filter(type => type !== answerIntent && type !== INTENTS.GENERAL_CHAT &&
+      type !== INTENTS.MOVIE_RECOMMENDATION).slice(0, 1).map(type => ({ question: query, intent: type, entities }))
+    : independent
     ? clauses.slice(1)
     : [...new Set([...detectSecondaryIntents(query, answerIntent, entities), ...semanticIntents])]
       .filter((type) => type !== answerIntent).slice(0, 2).map((type) => ({ question: query, intent: type, entities }));
@@ -1094,6 +1157,7 @@ export const generateChatResponse = async (
     activeLanguage: activeReplyLang, tasteOptIn: prevSession.tasteOptIn === true, disableTasteProfile: Boolean(prevSession.disableTasteProfile),
     lastMovieIds: [], activeMovieId:null, activeShowtimeId:null, bookingFlow:null, pageContext:safeSessionPageMeta,
   } : keepContext ? { ...prevSession, tasteOptIn: prevSession.tasteOptIn === true, activeLanguage: activeReplyLang, pageContext: safeSessionPageMeta } : {
+    movieConversation,
     audienceGroup: entities.audienceGroup || null,
     budgetPlan: prevSession.budgetPlan,
     seatSnapshot: dbVerified.seatSnapshot || null,
@@ -1157,12 +1221,16 @@ export const generateChatResponse = async (
       ? '\n\n*(Note: Your message was quite long, so the system summarized the key part for fast processing)*'
       : '\n\n*(Lưu ý: Tin nhắn của bạn khá dài nên hệ thống đã tóm lược phần nội dung chính để xử lý nhanh nhất)*'
     : '';
-  const finalReply = `${dbVerified.reply}${lengthNotice}`;
-
   if (aiFirst && semantic.plan && answerIntent === INTENTS.MOVIE_RECOMMENDATION && dbVerified.movieCards?.length) {
-    const explanation = await explainVerifiedAdvice(query, dbVerified.reply, safeUserInfo, semantic.latencyMs, activeReplyLang);
-    if (explanation && !dbVerified.reply.includes(explanation)) dbVerified.reply = explanation + '\n\n' + dbVerified.reply;
+    const explanation = await explainVerifiedAdvice(query, dbVerified.reply, safeUserInfo, semantic.latencyMs, activeReplyLang, 'movie');
+    if (explanation && !dbVerified.reply.includes(explanation)) {
+      const paragraph = dbVerified.reply.indexOf('\n\n');
+      if (paragraph >= 0 && /^(?:Mình gợi ý|Here are a few movies)/i.test(dbVerified.reply)) {
+        dbVerified.reply = explanation + dbVerified.reply.slice(paragraph);
+      }
+    }
   }
+  const finalReply = `${dbVerified.reply}${lengthNotice}`;
   const responseSource = semanticIntents.length ? 'GEMINI_RAG' : semanticAttempted ? 'DATABASE_FALLBACK' : 'DATABASE_RAG';
   const dbMessageId = await saveChatLogSafe({
     userId: verifiedUserId,

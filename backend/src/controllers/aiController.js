@@ -20,6 +20,7 @@ const durableFields = new Set([
   'lastListDateFilter', 'lastListTimeFilter', 'lastMovieIds', 'lastShowtimeIds', 'lastTicketQuantity',
   'budgetPlan', 'brief', 'activeCinema', 'lastSuggestedSeatType', 'lastTicketQuote', 'bundleSelection',
   'tasteOptIn', 'disableTasteProfile',
+  'movieConversation',
 ]);
 
 async function persistContinuation(id) {
