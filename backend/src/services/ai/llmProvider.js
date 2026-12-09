@@ -44,12 +44,9 @@ export async function requestChoice(instructions, input, choices, {
 
 export async function requestStructured(instructions, input, schema, {
   config = providerConfig(), transport = fetch, timeoutMs = 10_500, maxTokens = 128, customerBudget = false,
+  retryUnavailable = false,
 } = {}) {
   if (!config) return null;
-  if (customerBudget && !reserveCustomerRequest()) {
-    console.info('[AVEN AI fallback]', { reason: 'local_request_budget' });
-    return null;
-  }
   const { provider, model, key } = config;
   const openai = provider === 'openai';
   const url = openai ? 'https://api.openai.com/v1/responses' :
@@ -61,8 +58,18 @@ export async function requestStructured(instructions, input, schema, {
       generationConfig: { maxOutputTokens: maxTokens, responseMimeType: 'application/json', responseJsonSchema: schema } };
   const start = performance.now();
   try {
-    const response = await transport(url, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+    let response;
+    let attempts = 0;
+    do {
+      if (customerBudget && !reserveCustomerRequest()) {
+        console.info('[AVEN AI fallback]', { reason: 'local_request_budget' });
+        return null;
+      }
+      attempts += 1;
+      const remaining = Math.max(1, Math.floor(timeoutMs - (performance.now() - start)));
+      response = await transport(url, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body), signal: AbortSignal.timeout(remaining) });
+    } while (retryUnavailable && attempts === 1 && response.status === 503 && performance.now() - start < timeoutMs - 1000);
     if (!response.ok) {
       if (customerBudget) console.info('[AVEN AI fallback]', { reason: 'provider_http', status: response.status });
       return null;
@@ -74,7 +81,7 @@ export async function requestStructured(instructions, input, schema, {
     const tokens = data.usage?.total_tokens ?? data.usageMetadata?.totalTokenCount;
     const latencyMs = Math.round(performance.now() - start);
     console.info('[AVEN AI]', { provider, model, latencyMs, tokens: Number.isSafeInteger(tokens) ? tokens : null });
-    return { value: parsed, provider, model, latencyMs,
+    return { value: parsed, provider, model, latencyMs, attempts,
       tokens: Number.isSafeInteger(tokens) ? tokens : null };
   } catch (error) {
     if (customerBudget) console.info('[AVEN AI fallback]', {

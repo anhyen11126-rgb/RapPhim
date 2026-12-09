@@ -430,9 +430,10 @@ const generateChatResponseInternal = async (
     (cinemaMentioned || rawEntities.matchedMovie || prevSession.lastMovieIds?.length);
   const reference = aiFirst && !movieComparison ? referToRecommendation(query, semantic.plan,
     priorMovieConversation?.recommendation, rawEntities.matchedMovie, prevSession.activeMovieId) : {};
-  const action = aiFirst ? semantic.plan?.optionAction : null;
+  const action = aiFirst ? semantic.plan?.optionAction ||
+    (visit?.activeOptionId && rawEntities.isConfirmAction ? 'confirm' : null) : null;
   const saved = visit?.options || [];
-  const referencedOption = action && semantic.plan.optionReference ? saved[semantic.plan.optionReference - 1] : null;
+  const referencedOption = action && semantic.plan?.optionReference ? saved[semantic.plan.optionReference - 1] : null;
   const earlier = saved.filter(option => option.showtimeId !== visit.activeOptionId);
   const selectedOption = action === 'restore' ?
     (referencedOption && referencedOption.showtimeId !== visit.activeOptionId ? referencedOption : null) ||
@@ -1391,7 +1392,7 @@ const generateChatResponseInternal = async (
       ? '\n\n*(Note: Your message was quite long, so the system summarized the key part for fast processing)*'
       : '\n\n*(Lưu ý: Tin nhắn của bạn khá dài nên hệ thống đã tóm lược phần nội dung chính để xử lý nhanh nhất)*'
     : '';
-  if (aiFirst && semantic.plan && answerIntent === INTENTS.MOVIE_RECOMMENDATION && dbVerified.movieCards?.length > 1) {
+  if (aiFirst && semantic.plan && semantic.calls < 2 && answerIntent === INTENTS.MOVIE_RECOMMENDATION && dbVerified.movieCards?.length > 1) {
     const explanation = await explainVerifiedAdvice(query, dbVerified.reply, safeUserInfo, semantic.latencyMs, activeReplyLang, 'movie');
     if (explanation && !dbVerified.reply.includes(explanation)) {
       const paragraph = dbVerified.reply.indexOf('\n\n');

@@ -1,6 +1,20 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
-import { providerConfig, requestChoice } from '../src/services/ai/llmProvider.js';
+import { providerConfig, requestChoice, requestStructured } from '../src/services/ai/llmProvider.js';
+
+test('Retrying an unavailable provider is bounded and quota errors are not retried', async () => {
+  const config = { provider: 'gemini', model: 'fixture', key: 'fixture' };
+  const data = { candidates: [{ content: { parts: [{ text: '{"option":"confirmed"}' }] } }] };
+  for (const status of [503, 429]) {
+    let calls = 0;
+    const result = await requestStructured('Read the option', 'cinema', {}, {
+      config, retryUnavailable: true, timeoutMs: 2500,
+      transport: async () => ++calls === 1 ? new Response(null, { status }) : Response.json(data),
+    });
+    assert.equal(calls, status === 503 ? 2 : 1);
+    assert.equal(result?.value.option, status === 503 ? 'confirmed' : undefined);
+  }
+});
 
 test('optional providers accept only allowed structured decisions and abort a stalled request', async () => {
   assert.equal(providerConfig({}), null);

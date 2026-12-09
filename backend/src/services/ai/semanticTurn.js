@@ -179,7 +179,8 @@ export async function understandTurn(message, history, identity, session, movie,
     replyLanguage: aiFirst ? language === 'en' ? 'English' : 'Vietnamese' : undefined, savedOptions,
   }),
     aiFirst ? { ...schema, required: [...schema.required, 'goal', 'socialReply'] } : schema,
-    { config, maxTokens: aiFirst ? 400 : 256, timeoutMs: aiFirst ? 4500 : undefined, customerBudget: aiFirst });
+    { config, maxTokens: aiFirst ? 400 : 256, timeoutMs: aiFirst ? 4500 : undefined, customerBudget: aiFirst,
+      retryUnavailable: aiFirst && savedOptions.length > 0 });
   const plan = validateTurnPlan(result?.value, question);
   if (aiFirst && plan) plan.intents = plan.intents.filter(intent => customerIntents.has(intent) && intent !== INTENTS.UNKNOWN);
   if (aiFirst && plan?.reference) plan.referenceMovieId = priorMovies[plan.reference - 1]?._id?.toString();
@@ -188,7 +189,7 @@ export async function understandTurn(message, history, identity, session, movie,
       .filter(choice => Number.isInteger(choice) && choice >= 1 && choice <= candidates.length)
       .map(choice => String(candidates[choice - 1]._id));
   }
-  return { attempted: true, plan, latencyMs: result?.latencyMs, usable: Boolean(plan) };
+  return { attempted: true, plan, latencyMs: result?.latencyMs, calls: result?.attempts || 0 };
 }
 
 export function validateTurnPlan(candidate, question) {
