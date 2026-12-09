@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyTurnEvidence, validateTurnPlan } from '../src/services/ai/semanticTurn.js';
 import { mergeBudgetConstraints, resolveMovieConversation, restoreConversation, snapshotConversation } from '../src/services/ai/conversationState.js';
-import { matchesGenre, violatesMoviePreference } from '../src/services/ai/moviePreferences.js';
+import { fallbackGenreExclusions, matchesGenre, violatesMoviePreference } from '../src/services/ai/moviePreferences.js';
 import { extractEntities } from '../src/services/ai/intentService.js';
 
 const movies = [{ _id: '1', title: 'Mufasa' }, { _id: '2', title: 'Moana 2' }];
@@ -75,4 +75,11 @@ test('A general outing cannot start discovery and a later preference revises an 
   assert.equal(violatesMoviePreference({ genre: 'Action' }, refined.preferences), true);
   assert.equal(matchesGenre({ genre: 'Horror, Action' }, 'hành động'), true);
   assert.equal(violatesMoviePreference({ genre: 'Adventure' }, refined.preferences), false);
+
+  const fallback = resolveMovieConversation({ goal: 'talk' }, null, {
+    ...signals, invitation: true, ruleRecommendation: true,
+    fallbackPreferences: fallbackGenreExclusions('Something adventurous, but no horror.'),
+  });
+  assert.equal(fallback.goal, 'choose_movie');
+  assert.equal(violatesMoviePreference({ genre: 'Kinh dị' }, fallback.preferences), true);
 });

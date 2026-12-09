@@ -3,6 +3,7 @@ import { applyTurnEvidence, catalogueExclusions, explainVerifiedAdvice, hasCinem
   shouldUnderstandTurn, understandTurn,
   useCustomerInterpreter } from './ai/semanticTurn.js';
 import { mergeBudgetConstraints, resolveMovieConversation } from './ai/conversationState.js';
+import { fallbackGenreExclusions, matchesGenre } from './ai/moviePreferences.js';
 import mongoose from 'mongoose';
 import { resolveUserTier } from '../models/User.js';
 import AiConfig from '../models/AiConfig.js';
@@ -399,6 +400,8 @@ export const generateChatResponse = async (
       rawIntent !== INTENTS.MOVIE_RECOMMENDATION && !rawEntities.unmatchedMovieTitle));
   const movieConversation = aiFirst ? resolveMovieConversation(priorMovieConversation, semantic.plan, {
     cinema: cinemaMentioned, invitation: recommendationRequested, lookup, hasBudget: explicitBudget,
+    ruleRecommendation: rawIntent === INTENTS.MOVIE_RECOMMENDATION,
+    fallbackPreferences: semantic.plan ? [] : fallbackGenreExclusions(query),
   }) : priorMovieConversation;
   if (aiFirst) prevSession = { ...prevSession, movieConversation };
   if (aiFirst) console.info('[AVEN decision]', {
@@ -568,6 +571,10 @@ export const generateChatResponse = async (
           semantic.plan.preferences.every(preference => preference.direction === 'avoid')) {
         entities.recommendedMovieIds = prevSession.lastMovieIds;
       }
+    } else {
+      const avoided = movieConversation.preferences.filter(preference => preference.direction === 'avoid');
+      entities.genres = (entities.genres || []).filter(genre =>
+        !avoided.some(preference => matchesGenre({ genre }, preference.key)));
     }
   }
   const pageQuickReplies = buildSmartSuggestions({
