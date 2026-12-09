@@ -17,6 +17,7 @@ export function resolveMovieConversation(previous, plan, signals) {
     preferences: reduceMoviePreferences(previous?.preferences, updates),
     // The active selection survives brief social turns without forcing a lookup.
     selectionGoal: ['choose_movie', 'lookup', 'plan_budget'].includes(goal) ? goal : previous?.selectionGoal,
+    recommendation: previous?.recommendation,
   };
 }
 

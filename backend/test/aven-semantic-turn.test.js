@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { applyTurnEvidence, validateTurnPlan } from '../src/services/ai/semanticTurn.js';
 import { mergeBudgetConstraints, resolveMovieConversation, restoreConversation, snapshotConversation } from '../src/services/ai/conversationState.js';
 import { fallbackGenreExclusions, matchesGenre, violatesMoviePreference } from '../src/services/ai/moviePreferences.js';
+import { buildMovieComparison, comparisonMovies, referToRecommendation } from '../src/services/ai/movieComparison.js';
 import { extractEntities } from '../src/services/ai/intentService.js';
 
 const movies = [{ _id: '1', title: 'Mufasa' }, { _id: '2', title: 'Moana 2' }];
@@ -82,4 +83,19 @@ test('A general outing cannot start discovery and a later preference revises an 
   });
   assert.equal(fallback.goal, 'choose_movie');
   assert.equal(violatesMoviePreference({ genre: 'Kinh dị' }, fallback.preferences), true);
+});
+
+test('A comparison retains its verified winner and asks when several films share a bare reference', () => {
+  const movies = [
+    { _id: 'b', title: 'Blue Sky', genre: 'Adventure', duration: 120 },
+    { _id: 'a', title: 'Green City', genre: 'Comedy', duration: 96 },
+  ];
+  const ordered = comparisonMovies('Green City với Blue Sky', movies);
+  assert.deepEqual(ordered.map(movie => movie._id), ['a', 'b']);
+  const result = buildMovieComparison({ movies: ordered, shortest: true, language: 'vi' });
+  assert.equal(result.movieId, 'a');
+  assert.match(result.reply, /Mình chọn \*\*Green City\*\* vì phim có thời lượng ngắn nhất/);
+  assert.deepEqual(referToRecommendation('Phim đó chiếu lúc nào?', null, result), { ambiguous: true });
+  assert.equal(referToRecommendation('Phim bạn đề xuất chiếu lúc nào?', null, result).movieId, 'a');
+  assert.deepEqual(referToRecommendation('Phim Blue Sky thì sao?', null, result, movies[0]), {});
 });

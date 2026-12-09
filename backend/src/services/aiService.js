@@ -4,6 +4,7 @@ import { applyTurnEvidence, catalogueExclusions, explainVerifiedAdvice, hasCinem
   useCustomerInterpreter } from './ai/semanticTurn.js';
 import { mergeBudgetConstraints, resolveMovieConversation } from './ai/conversationState.js';
 import { fallbackGenreExclusions, matchesGenre } from './ai/moviePreferences.js';
+import { asksMovieComparison, buildMovieComparison, comparisonMovies, referToRecommendation } from './ai/movieComparison.js';
 import mongoose from 'mongoose';
 import { resolveUserTier } from '../models/User.js';
 import AiConfig from '../models/AiConfig.js';
@@ -308,6 +309,7 @@ export const generateChatResponse = async (
   const socialContextOnly = options.aiFirst && (!cinemaMentioned || !recommendationRequested) && !priorMovieConversation?.selectionGoal &&
     priorMovieConversation?.goal !== 'consider_visit' && !prevSession.budgetPlan &&
     !rawPageContext?.movieId && !rawPageContext?.showtimeId &&
+    !asksMovieComparison(cleanMessage) &&
     [INTENTS.UNKNOWN, INTENTS.GENERAL_CHAT].includes(localIntent);
   const needsDetailedSeats = prevSession.lastIntent === INTENTS.BUDGET_PLANNER || Boolean(prevSession.seatSnapshot) ||
     rawPageContext?.page === 'seat-selection' ||
@@ -404,12 +406,56 @@ export const generateChatResponse = async (
     fallbackPreferences: semantic.plan ? [] : fallbackGenreExclusions(query),
   }) : priorMovieConversation;
   if (aiFirst) prevSession = { ...prevSession, movieConversation };
+  const movieComparison = aiFirst && !explicitBudget &&
+    [INTENTS.UNKNOWN, INTENTS.MOVIE_RECOMMENDATION, INTENTS.MOVIE_SEARCH, INTENTS.MOVIE_DETAIL, INTENTS.SHOWTIME_SEARCH].includes(rawIntent) &&
+    (asksMovieComparison(query) || semantic.plan?.style === 'compare') &&
+    (cinemaMentioned || rawEntities.matchedMovie || prevSession.lastMovieIds?.length);
+  const reference = aiFirst && !movieComparison ? referToRecommendation(query, semantic.plan,
+    priorMovieConversation?.recommendation, rawEntities.matchedMovie, prevSession.activeMovieId) : {};
   if (aiFirst) console.info('[AVEN decision]', {
     stage: 'interpret', goal: movieConversation.goal, ruleIntent: rawIntent, modelIntent: semantic.plan?.intents[0] || null,
     preferences: movieConversation.preferences, outcome: semantic.plan ? 'validated' : 'fallback',
   });
+  if (reference.ambiguous) {
+    const choices = comparisonMovies('', contextData.movies, priorMovieConversation.recommendation.candidateIds).slice(0, 4);
+    const titles = choices.map(movie => movie.title).join(detectedLang === 'en' ? ' or ' : ' hay ');
+    return {
+      success: true, source: 'CONTEXT_CLARIFICATION', intent: INTENTS.UNKNOWN,
+      reply: titles ? detectedLang === 'en' ? `Which one do you mean, ${titles}?` : `Bạn đang hỏi phim ${titles}?` :
+        detectedLang === 'en' ? 'Which movie do you mean?' : 'Bạn đang hỏi phim nào?',
+      movieCard: null, movieCards: [], quickReplies: [], sessionContext: prevSession,
+    };
+  }
+  if (movieComparison) {
+    const movies = comparisonMovies(query, contextData.movies, prevSession.lastMovieIds);
+    const shortest = /\b(ngan nhat|it ton thoi gian nhat|shortest|least time)\b/.test(normalizedTurn);
+    const comparison = buildMovieComparison({
+      movies, preferences: movieConversation.preferences, rankedIds: semantic.plan?.recommendedMovieIds,
+      language: detectedLang, shortest,
+    });
+    const recommendation = comparison?.movieId ? { movieId: comparison.movieId, candidateIds: comparison.candidateIds } : null;
+    return {
+      success: true, source: 'DATABASE_RAG', intent: INTENTS.MOVIE_RECOMMENDATION,
+      reply: comparison?.reply || (detectedLang === 'en' ? 'Which movies would you like me to compare?' : 'Bạn muốn mình so sánh những phim nào?'),
+      movieCard: null, movieCards: [], quickReplies: [],
+      sessionContext: { ...prevSession, lastIntent: INTENTS.MOVIE_RECOMMENDATION,
+        lastMovieIds: comparison?.candidateIds || prevSession.lastMovieIds,
+        activeMovieId: null, activeShowtimeId: null,
+        movieConversation: { ...movieConversation, goal: 'choose_movie', selectionGoal: 'choose_movie', recommendation },
+      },
+    };
+  }
+  if (reference.movieId) {
+    const movie = contextData.movies.find(item => String(item._id) === reference.movieId);
+    if (movie) {
+      rawEntities.matchedMovie = movie;
+      rawEntities.movieTitle = movie.title;
+      rawEntities.unmatchedMovieTitle = null;
+      rawEntities.isGeneralScopeQuery = false;
+    }
+  }
   if (aiFirst && !explicitBudget && ['talk', 'consider_visit'].includes(movieConversation.goal) &&
-      (!lookup || semantic.plan?.intents[0] === INTENTS.GENERAL_CHAT)) {
+      !reference.movieId && (!lookup || semantic.plan?.intents[0] === INTENTS.GENERAL_CHAT)) {
     const considered = movieConversation.goal === 'consider_visit';
     const socialCopy = semantic.plan?.socialReply;
     const acceptedCopy = socialCopy && (considered || !hasCinemaRequest(socialCopy));
@@ -436,6 +482,7 @@ export const generateChatResponse = async (
   }
   if (semantic.plan?.intents.length) {
     const verifiedIntent = aiFirst && explicitBudget ? INTENTS.BUDGET_PLANNER :
+      reference.movieId && [INTENTS.SHOWTIME_SEARCH, INTENTS.MOVIE_DETAIL, INTENTS.TICKET_PRICE, INTENTS.SEAT_AVAILABILITY].includes(rawIntent) ? rawIntent :
       movieConversation?.goal === 'choose_movie' && aiFirst ? INTENTS.MOVIE_RECOMMENDATION : semantic.plan.intents[0];
     if (aiFirst && !needsDetailedSeats && !options.mockContext && verifiedIntent === INTENTS.BUDGET_PLANNER) {
       const detailed = await fetchCinemaContextOptimized({ nowDate, includeSeatDetails: true });
@@ -446,7 +493,8 @@ export const generateChatResponse = async (
       if (rawEntities.matchedMovie) rawEntities.matchedMovie =
         contextData.movies.find(movie => String(movie._id) === String(rawEntities.matchedMovie._id)) || null;
     }
-    applyTurnEvidence(rawEntities, semantic.plan, entitiesFor, contextData.movies, { strictTitles: aiFirst });
+    applyTurnEvidence(rawEntities, reference.movieId ? { ...semantic.plan, referenceMovieId: reference.movieId } : semantic.plan,
+      entitiesFor, contextData.movies, { strictTitles: aiFirst });
     if (aiFirst && verifiedIntent === INTENTS.MOVIE_RECOMMENDATION) {
       rawEntities.unmatchedMovieTitle = null;
       if (!rawEntities.matchedMovie) rawEntities.movieTitle = null;
@@ -509,6 +557,10 @@ export const generateChatResponse = async (
     prevSession,
     verifiedPageContext
   );
+  if (reference.showtimeId && entities.matchedMovie?.showtimes?.some(slot =>
+    slot.showtimeId === reference.showtimeId && slot.bookingLink)) {
+    entities.contextShowtimeId = reference.showtimeId;
+  }
 
   // Xác thực người dùng từ JWT Backend (Mục 10.4: Không tin vào tự khai Admin/khách hàng từ client)
   const authUser =
@@ -914,6 +966,10 @@ export const generateChatResponse = async (
         activeLanguage: activeReplyLang,
         brief,
         lastIntent: INTENTS.BUDGET_PLANNER,
+        ...(aiFirst && card?.withinBudget ? { movieConversation: {
+          ...movieConversation, recommendation: { movieId: card.movie.movieId, candidateIds: [card.movie.movieId],
+            showtimeId: card.showtime.showtimeId },
+        } } : {}),
         budgetPlan: {budget:plan.budget, perPerson:plan.perPerson, headcount:plan.headcount,
           date:plan.date || (card ? {dateKey:card.showtime.dateKey} : null), timeSlot:plan.timeSlot,
           roomType:plan.roomType, laterThan:plan.laterThan, afterTime:plan.afterTime,
@@ -1128,6 +1184,12 @@ export const generateChatResponse = async (
         : Array.isArray(prevSession.lastMovieIds)
           ? prevSession.lastMovieIds
           : [];
+  if (aiFirst && answerIntent === INTENTS.MOVIE_RECOMMENDATION && movieConversation) {
+    const cards = resolvedMovieCards.filter(card => card.movieId);
+    movieConversation.recommendation = cards.length === 1
+      ? { movieId: cards[0].movieId, candidateIds: [cards[0].movieId] }
+      : cards.length ? { candidateIds: cards.map(card => card.movieId) } : null;
+  }
 
   // Chỉ lưu activeMovieId / activeShowtimeId khi lượt hội thoại thực sự xoay quanh ĐÚNG 1 bộ phim cụ thể!
   // Nếu là câu hỏi chung toàn rạp (isGeneralScopeQuery) hoặc trả về danh sách nhiều phim -> reset về null để tránh nhiễm ngữ cảnh sang câu sau.
