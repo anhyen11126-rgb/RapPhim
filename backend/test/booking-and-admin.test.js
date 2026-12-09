@@ -176,9 +176,9 @@ async function request(path, { account, auth, method = 'GET', data, key } = {}) 
   return { status: response.status, data: type?.includes('json') ? await response.json() : await response.text() };
 }
 
-async function makeShowtime(hours) {
+async function makeShowtime(hours, forMovie = movie) {
   const slot = await Showtime.create({
-    movieId: movie._id, cinemaId: cinema._id, roomId: room._id, roomName: room.name,
+    movieId: forMovie._id, cinemaId: cinema._id, roomId: room._id, roomName: room.name,
     startTime: new Date(Date.now() + hours * 3600000), price: 130000,
   });
   await ShowtimeSeat.insertMany(['A1', 'A2', 'B1'].map((seatNumber, index) => ({
@@ -844,10 +844,15 @@ test('a failed booking insert aborts claimed seats', { skip }, async () => {
   assert.equal(await ShowtimeSeat.countDocuments({ showtimeId: slot._id, status: 'AVAILABLE' }), 3);
 });
 
-test('checkout rejects a past or unopened showtime and cancellation inside 24 hours', { skip }, async () => {
-  const past = await makeShowtime(-1);
-  const future = await makeShowtime(9 * 24);
-  const imminent = await makeShowtime(23);
+test('checkout rejects a past or unopened showtime and cancellation inside 24 hours', { skip }, async t => {
+  // Keep all three showtimes inside a release window so this tests sales and cancellation.
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-12T12:00:00+07:00') });
+  const releaseMovie = await Movie.create({
+    title: 'Sales window fixture', posterUrl: '/test.jpg', genre: 'Test', duration: 100, releaseMonths: ['2026-12'],
+  });
+  const past = await makeShowtime(-1, releaseMovie);
+  const future = await makeShowtime(9 * 24, releaseMovie);
+  const imminent = await makeShowtime(23, releaseMovie);
   assert.equal((await checkout(past, first, ['A1'])).status, 400);
   assert.equal((await checkout(future, first, ['A1'])).status, 400);
   const { data } = await checkout(imminent, first, ['A1']);
