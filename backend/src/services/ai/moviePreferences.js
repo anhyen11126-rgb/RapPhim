@@ -25,16 +25,22 @@ export function matchesGenre(movie, requested) {
 }
 
 const uplifting = /\b(vui ve|vui tuoi|lac quan|yeu doi|thu gian|thoai mai|feel good|uplifting|cheerful|lighthearted|relaxing)\b/;
+const themeSignals = {
+  uplifting,
+  music: /\b(am nhac|nhac kich|bai hat|music|musical|songs?)\b/,
+  violence: /\b(bao luc|danh nhau|chien dau|violence|violent|fight(?:ing)?|battle|combat)\b/,
+  friendship: /\b(tinh ban|ban be|friendship|friends?)\b/,
+};
 
 export function fallbackMoviePreferences(message) {
   const text = removeVietnameseTones(message);
-  const exclusions = text.split(/[,.;!?]|\b(?:nhung|but)\b/).flatMap(clause => {
+  return text.split(/[,.;!?]|\b(?:nhung|but)\b/).flatMap(clause => {
     const negated = /\b(?:khong(?: thich| muon| xem)?|tranh|bo qua|no|without|avoid|not|don'?t like)\s+(.+)/.exec(clause);
-    if (!negated) return [];
-    return canonicalGenres(negated[1]).map(key => ({ key, direction: 'avoid', strength: 'normal' }));
+    const themeText = negated?.[1] || clause;
+    const themes = Object.entries(themeSignals).filter(([, pattern]) => pattern.test(themeText))
+      .map(([key]) => ({ key, direction: negated ? 'avoid' : 'prefer', strength: 'normal' }));
+    return negated ? [...themes, ...canonicalGenres(negated[1]).map(key => ({ key, direction: 'avoid', strength: 'normal' }))] : themes;
   });
-  if (uplifting.test(text)) exclusions.push({ key: 'uplifting', direction: 'prefer', strength: 'normal' });
-  return exclusions;
 }
 
 export function fitsFallbackMood(movie) {

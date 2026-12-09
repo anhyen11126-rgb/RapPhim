@@ -18,7 +18,7 @@ export function readVisitChanges({ message, parsed, parse, semantic, visit, inte
   const hasExplicitEdit = semantic?.operation === 'revise' || budgetTurn;
   const changes = {};
   const ageText = removeVietnameseTones(plan.age || message);
-  const ages = [...ageText.matchAll(/\b(\d{1,2})\s*(?:tuoi|years?[- ]old|year[- ]old)\b/g)]
+  const ages = [...ageText.matchAll(/\b(\d{1,2})(?:\s+|-)(?:tuoi|years?[- ]old)\b/g)]
     .map(match => Number(match[1])).filter(age => age <= 17);
   if (ages.length) changes.childAge = Math.min(...ages);
   const countClause = text.split(/[,;.!?]/).reverse().find(part =>
