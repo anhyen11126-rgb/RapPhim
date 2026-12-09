@@ -5,6 +5,11 @@ import { beginSocialLogin, readSocialReturn, socialRequest } from '../../service
 import { KeyRound, LockKeyhole, LogIn, Mail, Phone, UserRound, X } from 'lucide-react';
 import AuthLayout, { AuthDialog, AuthField, AuthMessage, AuthSubmit, SocialIcon } from '../../components/auth/AuthLayout';
 
+const OTP_SEND_TIMEOUT_MS = 20_000;
+const otpCooldown = error => {
+  const seconds = Number(error.response?.data?.retryAfter ?? error.response?.headers?.['retry-after']);
+  return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : 60;
+};
 
 const AuthPage = ({ initialMode = 'login' }) => {
   const navigate = useNavigate();
@@ -58,7 +63,7 @@ const AuthPage = ({ initialMode = 'login' }) => {
   const [forgotLoading, setForgotLoading] = useState(false);
   const [forgotError, setForgotError] = useState('');
   const [forgotSuccess, setForgotSuccess] = useState('');
-  const [forgotCountdown, setForgotCountdown] = useState(60);
+  const [forgotCountdown, setForgotCountdown] = useState(0);
 
   // 2. Xác thực OTP khi Đăng ký tài khoản
   const [showRegisterOtpModal, setShowRegisterOtpModal] = useState(false);
@@ -70,7 +75,7 @@ const AuthPage = ({ initialMode = 'login' }) => {
   // Đếm ngược 60 giây cho OTP Quên mật khẩu
   useEffect(() => {
     let timer;
-    if (showForgotModal && forgotStep === 2 && forgotCountdown > 0) {
+    if (showForgotModal && forgotStep < 3 && forgotCountdown > 0) {
       timer = setInterval(() => {
         setForgotCountdown((prev) => prev - 1);
       }, 1000);
@@ -339,13 +344,14 @@ const AuthPage = ({ initialMode = 'login' }) => {
     setForgotOtpInput('');
     setForgotError('');
     setForgotSuccess('');
-    setForgotCountdown(60);
+    setForgotCountdown(0);
     setShowForgotModal(true);
   };
 
   // 2. Gửi mã OTP xác thực qua Email
   const handleSendForgotOtp = async (e) => {
     e?.preventDefault();
+    if (forgotLoading || forgotCountdown > 0) return;
     setForgotError('');
     setForgotSuccess('');
 
@@ -366,7 +372,11 @@ const AuthPage = ({ initialMode = 'login' }) => {
       const res = await api.post('/auth/send-email-otp', {
         email: emailTrim,
         type: 'reset_password',
-      });
+      }, { timeout: OTP_SEND_TIMEOUT_MS });
+      if (res.data?.emailSent !== true) {
+        setForgotError('Máy chủ chưa xác nhận gửi mã. Vui lòng thử lại.');
+        return;
+      }
 
       setForgotStep(2);
       setForgotCountdown(60);
@@ -374,9 +384,7 @@ const AuthPage = ({ initialMode = 'login' }) => {
       setForgotError('');
       setForgotSuccess(res.data?.message || 'Brevo đã tiếp nhận thư OTP để chuyển phát. Vui lòng kiểm tra hộp thư đến và thư rác.');
     } catch (err) {
-      if (err.response?.status === 429 && forgotStep === 2) {
-        setForgotCountdown(Math.max(60, Number(err.response.headers?.['retry-after']) || 0));
-      }
+      if (err.response?.status === 429) setForgotCountdown(otpCooldown(err));
       setForgotError(err.response?.data?.message || 'Không thể gửi mã OTP. Vui lòng thử lại.');
     } finally {
       setForgotLoading(false);
@@ -500,10 +508,11 @@ const AuthPage = ({ initialMode = 'login' }) => {
     // Gửi mã OTP xác thực qua Email
     try {
       setLoading(true);
-      await api.post('/auth/send-email-otp', {
+      const res = await api.post('/auth/send-email-otp', {
         email: registerForm.email.trim(),
         type: 'register',
-      });
+      }, { timeout: OTP_SEND_TIMEOUT_MS });
+      if (res.data?.emailSent !== true) throw new Error('OTP not accepted');
 
       setRegisterForm(registerForm);
       setRegisterOtpInput('');
@@ -515,7 +524,7 @@ const AuthPage = ({ initialMode = 'login' }) => {
       if (showRegisterOtpModal) {
         setRegisterOtpError(message);
         if (err.response?.status === 429) {
-          setRegisterCountdown(Math.max(60, Number(err.response.headers?.['retry-after']) || 0));
+          setRegisterCountdown(otpCooldown(err));
         }
       } else setErrorMsg(message);
     } finally {
@@ -745,7 +754,11 @@ const AuthPage = ({ initialMode = 'login' }) => {
               <AuthField label="Xác nhận mật khẩu mới" icon={LockKeyhole} type={showForgotNewPassword ? 'text' : 'password'} autoComplete="new-password"
                 minLength={6} name="confirmPassword" />
             </>}
-            <AuthSubmit busy={forgotLoading}>{['Gửi mã xác thực', 'Xác minh mã', 'Đặt lại mật khẩu'][forgotStep - 1]}</AuthSubmit>
+            <AuthSubmit busy={forgotLoading} disabled={forgotStep === 1 && forgotCountdown > 0}>
+              {forgotStep === 1 && forgotCountdown > 0
+                ? 'Thử lại sau ' + forgotCountdown + ' giây'
+                : ['Gửi mã xác thực', 'Xác minh mã', 'Đặt lại mật khẩu'][forgotStep - 1]}
+            </AuthSubmit>
           </form>
         </AuthDialog>
       )}

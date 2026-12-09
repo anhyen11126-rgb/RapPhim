@@ -129,7 +129,8 @@ export const consumeDeliveredOtp = (email, code, type) => checkOtp(email, code, 
 export function respondOtpSendError(res, error) {
   if (error instanceof OtpRateLimitError) {
     return res.set('Retry-After', String(error.retryAfter)).status(429).json({
-      success: false, emailSent: false, message: 'Bạn yêu cầu mã quá nhiều lần. Vui lòng thử lại sau.',
+      success: false, emailSent: false, retryAfter: error.retryAfter,
+      message: 'Bạn yêu cầu mã quá nhiều lần. Vui lòng thử lại sau.',
     });
   }
   if (!(error instanceof OtpDeliveryError)) console.error('[email-otp] OTP storage or request failed');

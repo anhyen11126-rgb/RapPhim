@@ -55,8 +55,8 @@ export function AuthMessage({ error, success }) {
   return <>{error && <p role="alert" className="auth-error">{error}</p>}{success && <p role="status" className="auth-success">{success}</p>}</>;
 }
 
-export function AuthSubmit({ busy, children }) {
-  return <button className="auth-submit" type="submit" disabled={busy} aria-busy={busy}>
+export function AuthSubmit({ busy, disabled = false, children }) {
+  return <button className="auth-submit" type="submit" disabled={busy || disabled} aria-busy={busy}>
     {busy ? <><LoaderCircle className="auth-spinner" size={19} /> Đang xử lý…</> : <>{children}<ArrowRight size={21} /></>}
   </button>;
 }

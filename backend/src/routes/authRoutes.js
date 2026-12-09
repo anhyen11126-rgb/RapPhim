@@ -4,7 +4,7 @@ import { completeSocialLogin, socialCallback, socialStatus, startSocialLogin } f
 
 const router = express.Router();
 
-function limitAuthRequests(maxRequests, windowMs) {
+function limitAuthRequests(maxRequests, windowMs, includeRetryAfter = false) {
   const attempts = new Map();
   const cleanup = setInterval(() => {
     const now = Date.now();
@@ -21,8 +21,12 @@ function limitAuthRequests(maxRequests, windowMs) {
       attempts.set(key, state);
     }
     if (state.count >= maxRequests) {
-      res.set('Retry-After', String(Math.ceil((state.expires - now) / 1000)));
-      return res.status(429).json({ message: 'Bạn thao tác quá nhiều lần. Vui lòng thử lại sau.' });
+      const retryAfter = Math.ceil((state.expires - now) / 1000);
+      res.set('Retry-After', String(retryAfter));
+      return res.status(429).json({
+        message: 'Bạn thao tác quá nhiều lần. Vui lòng thử lại sau.',
+        ...(includeRetryAfter && { retryAfter }),
+      });
     }
     state.count++;
     return next();
@@ -30,7 +34,7 @@ function limitAuthRequests(maxRequests, windowMs) {
 }
 
 const loginLimit = limitAuthRequests(15, 10 * 60 * 1000);
-const otpSendLimit = limitAuthRequests(8, 10 * 60 * 1000);
+const otpSendLimit = limitAuthRequests(8, 10 * 60 * 1000, true);
 const otpVerifyLimit = limitAuthRequests(20, 10 * 60 * 1000);
 
 router.post('/register', otpVerifyLimit, register);
