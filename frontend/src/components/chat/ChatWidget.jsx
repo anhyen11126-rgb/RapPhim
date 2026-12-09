@@ -1173,6 +1173,7 @@ const ChatWidget = () => {
     pendingAi.current = null;
     setLoadingAi(false);
     setSessionContext(null);
+    sessionRef.current.resetAi();
     setActiveQuickReplies(getDefaultSuggestionsForPage(currentPageContext.page, botConfig.quickChips));
     setAiMessages([
       {

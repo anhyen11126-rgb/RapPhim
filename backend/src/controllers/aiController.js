@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import AiChatLog from '../models/AiChatLog.js';
 import AiFeedback from '../models/AiFeedback.js';
+import AvenContinuation from '../models/AvenContinuation.js';
 import { redactAvenText } from '../services/ai/privacy.js';
 import { restoreConversation, snapshotConversation } from '../services/ai/conversationState.js';
 import { extractAuthenticatedUserFromHeader } from '../services/ai/bookingLookupService.js';
@@ -13,6 +14,20 @@ import {
   ensureAiConfig,
   sanitizeRawPageContext,
 } from '../services/aiService.js';
+
+const durableFields = new Set([
+  'activeLanguage', 'lastIntent', 'activeMovieId', 'activeShowtimeId', 'activeDateFilter', 'activeTimeFilter',
+  'lastListDateFilter', 'lastListTimeFilter', 'lastMovieIds', 'lastShowtimeIds', 'lastTicketQuantity',
+  'budgetPlan', 'brief', 'activeCinema', 'lastSuggestedSeatType', 'lastTicketQuote', 'bundleSelection',
+  'tasteOptIn', 'disableTasteProfile',
+]);
+
+async function persistContinuation(id) {
+  const entry = continuations.get(id);
+  if (!entry || mongoose.connection.readyState !== 1) return;
+  const state = Object.fromEntries(Object.entries(entry.snapshot.state).filter(([key]) => durableFields.has(key)));
+  await AvenContinuation.create({ _id: id, owner: entry.owner, expiresAt: new Date(entry.expires), snapshot: snapshotConversation(state) });
+}
 
 // Each response has an immutable continuation, scoped to the credential that produced it.
 const continuations = new Map();
@@ -48,7 +63,18 @@ export const chatWithAI = async (req, res) => {
     const guestKey = req.headers['x-aven-session'];
     const credential = authUser ? authHeader : !authHeader && /^[a-f0-9]{48}$/.test(guestKey || '') ? guestKey : null;
     const owner = credential ? createHash('sha256').update(credential).digest('hex') : null;
-    const candidate = continuations.get(sessionContext?.continuation);
+    const customer = !authUser || authUser.role === 'CUSTOMER';
+    const id = sessionContext?.continuation;
+    let candidate = continuations.get(id);
+    if (!candidate && customer && owner && typeof id === 'string' &&
+        /^[0-9a-f-]{36}$/.test(id) && mongoose.connection.readyState === 1) {
+      try {
+        const stored = await AvenContinuation.findOne({ _id: id, owner, expiresAt: { $gt: new Date() } }).lean();
+        if (stored) candidate = { owner, expires: stored.expiresAt.getTime(), snapshot: stored.snapshot };
+      } catch (error) {
+        console.warn('[AVEN] Continuation read unavailable', error.name);
+      }
+    }
     const previous = owner && candidate?.owner === owner && candidate.expires > Date.now() ? candidate : null;
     const history = previous?.history || [];
     const aiResult = await generateChatResponse(
@@ -63,9 +89,14 @@ export const chatWithAI = async (req, res) => {
         pageContext: safePageContext,
         authHeader,
         authenticatedUser: authUser,
+        aiFirst: customer && process.env.AVEN_AI_FIRST !== 'false',
       }
     );
     const continuation = owner ? rememberTurn(owner, history, message, aiResult, { userName, verifiedName: authUser?.name }) : null;
+    if (customer && continuation) {
+      try { await persistContinuation(continuation); }
+      catch (error) { console.warn('[AVEN] Continuation write unavailable', error.name); }
+    }
     res.json({ ...aiResult, sessionContext: { ...aiResult.sessionContext, continuation } });
   } catch (error) {
     console.error('[AiController] Lỗi khi xử lý hội thoại AI:', error.name);

@@ -8,6 +8,24 @@ export function providerConfig(env = process.env) {
   return { provider, key, model };
 }
 
+let minuteWindow;
+let dayWindow;
+function reserveCustomerRequest(now = new Date()) {
+  const minute = Math.floor(now.getTime() / 60_000);
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(now);
+  if (minuteWindow?.id !== minute) minuteWindow = { id: minute, count: 0 };
+  if (dayWindow?.id !== day) dayWindow = { id: day, count: 0 };
+  const limit = (name, fallback) => {
+    const parsed = Number(process.env[name]);
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
+  };
+  if (minuteWindow.count >= limit('AVEN_AI_REQUESTS_PER_MINUTE', 8) ||
+      dayWindow.count >= limit('AVEN_AI_REQUESTS_PER_DAY', 150)) return false;
+  minuteWindow.count += 1;
+  dayWindow.count += 1;
+  return true;
+}
+
 export async function requestChoice(instructions, input, choices, {
   config = providerConfig(), transport = fetch, timeoutMs = 10_500, maxChoices = 1,
 } = {}) {
@@ -25,9 +43,13 @@ export async function requestChoice(instructions, input, choices, {
 }
 
 export async function requestStructured(instructions, input, schema, {
-  config = providerConfig(), transport = fetch, timeoutMs = 10_500, maxTokens = 128,
+  config = providerConfig(), transport = fetch, timeoutMs = 10_500, maxTokens = 128, customerBudget = false,
 } = {}) {
   if (!config) return null;
+  if (customerBudget && !reserveCustomerRequest()) {
+    console.info('[AVEN AI fallback]', { reason: 'local_request_budget' });
+    return null;
+  }
   const { provider, model, key } = config;
   const openai = provider === 'openai';
   const url = openai ? 'https://api.openai.com/v1/responses' :
@@ -41,7 +63,10 @@ export async function requestStructured(instructions, input, schema, {
   try {
     const response = await transport(url, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
       body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
-    if (!response.ok) return null;
+    if (!response.ok) {
+      if (customerBudget) console.info('[AVEN AI fallback]', { reason: 'provider_http', status: response.status });
+      return null;
+    }
     const data = await response.json();
     const raw = openai ? data.output?.flatMap(item => item.content || []).find(p => p.type === 'output_text')?.text :
       data.candidates?.[0]?.content?.parts?.find(p => p.text && !p.thought)?.text;
@@ -51,7 +76,11 @@ export async function requestStructured(instructions, input, schema, {
     console.info('[AVEN AI]', { provider, model, latencyMs, tokens: Number.isSafeInteger(tokens) ? tokens : null });
     return { value: parsed, provider, model, latencyMs,
       tokens: Number.isSafeInteger(tokens) ? tokens : null };
-  } catch {
+  } catch (error) {
+    if (customerBudget) console.info('[AVEN AI fallback]', {
+      reason: error.name === 'TimeoutError' || error.name === 'AbortError' ? 'timeout' :
+        error.name === 'SyntaxError' ? 'invalid_output' : 'transport',
+    });
     return null;
   }
 }
