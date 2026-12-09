@@ -162,6 +162,9 @@ test('Grounded semantic facts retain the whole party, coordinated ages and the l
   }
   assert.equal(readVisitLanguage('Phim Mai phát hành khi nào?', now).date, null);
   assert.equal(readVisitLanguage('Hai anh em có 400k.', now).party, 2);
+  const eveningOnly = validateTurnPlan({ ...plan({ time: 'tối' }), visitFacts: { clockMinutes: 1080 } },
+    'Mình muốn xem vào buổi tối.');
+  assert.equal(eveningOnly.visitFacts.clockMinutes, undefined);
   const unknown = 'Gia đình mình có ngân sách 600k.';
   assert.equal(readVisitChanges({ message: unknown, parsed: parse(unknown), parse, intent: 'BUDGET_PLANNER' }).party, undefined);
 });

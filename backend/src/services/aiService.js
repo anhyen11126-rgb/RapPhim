@@ -381,7 +381,9 @@ const generateChatResponseInternal = async (
   const independentlyParsed = clauses.length > 1 && !clauses.some(({ intent, entities }) =>
     !READ_ONLY_QUESTIONS.has(intent) || entities.movieDetailAspect === 'SPOILER_REQUEST');
   const completeEntities = entitiesFor(turn.query);
-  if (visitLanguage.relativeTomorrow && removeVietnameseTones(completeEntities.matchedMovie?.title || '') === 'mai') {
+  const temporalMai = visitLanguage.relativeTomorrow &&
+    !/\b(?:phim|film|movie)\s+mai\b|["“]mai["”]/.test(removeVietnameseTones(turn.query));
+  if (temporalMai && removeVietnameseTones(completeEntities.matchedMovie?.title || '') === 'mai') {
     completeEntities.matchedMovie = null;
     completeEntities.movieTitle = null;
   }
@@ -566,7 +568,11 @@ const generateChatResponseInternal = async (
       if (rawEntities.matchedMovie) rawEntities.matchedMovie =
         contextData.movies.find(movie => String(movie._id) === String(rawEntities.matchedMovie._id)) || null;
     }
-    applyTurnEvidence(rawEntities, reference.movieId ? { ...semantic.plan, referenceMovieId: reference.movieId } : semantic.plan,
+    const interpretation = { ...semantic.plan, referenceMovieId: reference.movieId || semantic.plan.referenceMovieId };
+    if (temporalMai && removeVietnameseTones(interpretation.evidence.movie || '') === 'mai') {
+      interpretation.evidence = { ...interpretation.evidence, movie: undefined };
+    }
+    applyTurnEvidence(rawEntities, interpretation,
       entitiesFor, contextData.movies, { strictTitles: aiFirst });
     if (aiFirst && verifiedIntent === INTENTS.MOVIE_RECOMMENDATION) {
       rawEntities.unmatchedMovieTitle = null;

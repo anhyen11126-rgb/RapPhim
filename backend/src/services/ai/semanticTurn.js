@@ -234,8 +234,12 @@ export function validateTurnPlan(candidate, question) {
   const ageNumerals = (evidence.age?.match(/\d+/g) || []).map(Number);
   if (Array.isArray(facts.childAges) && facts.childAges.length > 0 && facts.childAges.length <= 8 &&
     facts.childAges.every(age => bounded(age, 0, 17) && ageNumerals.includes(age))) visitFacts.childAges = facts.childAges;
-  if (evidence.date && bounded(facts.dayOffset, 0, 366)) visitFacts.dayOffset = facts.dayOffset;
-  if (evidence.time && bounded(facts.clockMinutes, 0, 1439)) {
+  const dateText = removeVietnameseTones(evidence.date || '');
+  if (/\b(?:mai|nay|kia|mot|ngay|tuan|thang|today|tonight|tomorrow|days?|week|month)\b|\d{1,2}[/-]\d{1,2}/.test(dateText) &&
+      bounded(facts.dayOffset, 0, 366)) visitFacts.dayOffset = facts.dayOffset;
+  const clockText = removeVietnameseTones(evidence.time || '');
+  if (/\b(?:\d{1,2}:\d{2}|(?:\d{1,2}|mot|hai|ba|bon|nam|sau|bay|tam|chin|muoi|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s*(?:gio|h|am|pm|o'clock)\b)/.test(clockText) &&
+      bounded(facts.clockMinutes, 0, 1439)) {
     visitFacts.clockMinutes = facts.clockMinutes;
     visitFacts.approximateTime = facts.approximateTime === true;
   }
