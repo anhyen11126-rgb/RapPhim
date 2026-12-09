@@ -25,12 +25,15 @@ export function referToRecommendation(text, plan, previous, explicitMovie, focus
   const normalized = removeVietnameseTones(text);
   const winner = /\b(?:ban|aven)\s+(?:goi y|de xuat|chon)|\b(?:you recommended|your (?:pick|recommendation))\b/.test(normalized);
   const demonstrative = /\b(?:phim|bo|suat|phuong an)\s+(?:do|ay|nay)|\b(?:that|this) (?:one|film|movie|showtime)\b/.test(normalized);
-  if (winner || plan?.referenceTarget === 'recommended') {
+  if (winner) {
     return previous.movieId ? { movieId: previous.movieId, showtimeId: previous.showtimeId } : { ambiguous: true };
   }
   if (demonstrative || plan?.referenceTarget === 'ambiguous') {
     if (previous.candidateIds.includes(focusedMovieId)) return { movieId: focusedMovieId };
     return previous.candidateIds.length === 1 ? { movieId: previous.candidateIds[0] } : { ambiguous: true };
+  }
+  if (plan?.referenceTarget === 'recommended') {
+    return previous.movieId ? { movieId: previous.movieId, showtimeId: previous.showtimeId } : { ambiguous: true };
   }
   if (plan?.referenceMovieId) return { movieId: plan.referenceMovieId };
   return {};

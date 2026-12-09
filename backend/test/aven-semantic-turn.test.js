@@ -99,6 +99,8 @@ test('A comparison retains its verified winner and asks when several films share
   assert.equal(result.movieId, 'a');
   assert.match(result.reply, /Mình chọn \*\*Green City\*\* vì phim có thời lượng ngắn nhất/);
   assert.deepEqual(referToRecommendation('Phim đó chiếu lúc nào?', null, result), { ambiguous: true });
+  assert.deepEqual(referToRecommendation('Phim đó chiếu lúc nào?', { referenceTarget: 'recommended' }, result),
+    { ambiguous: true });
   assert.equal(referToRecommendation('Phim bạn đề xuất chiếu lúc nào?', null, result).movieId, 'a');
   assert.deepEqual(referToRecommendation('Phim Blue Sky thì sao?', null, result, movies[0]), {});
 });
