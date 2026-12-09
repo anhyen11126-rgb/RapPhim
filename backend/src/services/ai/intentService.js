@@ -1064,7 +1064,7 @@ export const extractEntities = (
   // 4. Số lượng vé / ghế & Yêu cầu ghế liền nhau (hỗ trợ cả tiếng Việt & tiếng Anh)
   let ticketQuantity = null;
   const counts = { mot: 1, hai: 2, ba: 3, bon: 4, nam: 5, sau: 6, bay: 7, tam: 8 };
-  const quantityText = noTone.replace(/\b(mot|hai|ba|bon|nam|sau|bay|tam)(?=\s+(?:ve|ghe|nguoi|khach|dua|combo)\b)/g, word => counts[word]);
+  const quantityText = noTone.replace(/\b(mot|hai|ba|bon|nam|sau|bay|tam)(?=\s+(?:ve|ghe|nguoi|khach|dua|cho|combo)\b)/g, word => counts[word]);
   const priceQuantity = quantityText.match(/\b(?:thi|for)\s+(\d{1,2})\s*(?:ve|ghe|seats?|tickets?)\b/);
   const qtyMatch = priceQuantity ||
     quantityText.match(/\b(\d{1,2})\s*(ve|ghe|nguoi|khach|dua|cho|suat|tickets?|seats?|people|persons?)\b/i) ||
@@ -1324,6 +1324,7 @@ export const extractEntities = (
   // Tư vấn vị trí ghế đẹp vs câu hỏi "chỗ nào đẹp để xem" phụ thuộc ngữ cảnh (Mục IV.1)
   let seatAdviceMode = null;
   if (
+    (requireContiguousSeats && /\b(?:giua man hinh|goc nhin|center view|middle of the screen)\b/.test(noTone)) ||
     /\b((?:con\s+|co\s+)?(?:hang\s+)?ghe\s+(?:ngoi\s+)?(?:nao\s+)?(?:dep|tot|de\s+nhin|de\s+xem|chuan|trung\s+tam|do\s+moi)|(?:ghe|hang)\b[^.!?]{0,50}\b(?:goc\s+nhin|view)\s+(?:dep|tot)|(?:chon|ngoi|nen\s+chon|nen\s+ngoi)\s+(?:ghe|hang(?:\s+ghe)?|o\s+dau)\s*(?:nao\s*)?(?:dep|tot|de\s+xem|do\s+moi)?|ngoi\s+dau\s+(?:dep|tot|de\s+xem|do\s+moi)|hang\s+(?:ghe\s+)?(?:nao\s+)?(?:dep|tot|de\s+xem|trung\s+tam)|chua\s+biet\s+(?:chon|ngoi)\s+ghe\s+nao|tu\s+van\s+(?:chon\s+|vi\s+tri\s+|hang\s+)?ghe(?:\s+ngoi)?|(?:best|good|recommended)\s+(?:seats?|rows?)\s*(?:to\s+(?:sit|watch))?|which\s+(?:seats?|rows?)\s+(?:are\s+best|is\s+best|has\s+the\s+best\s+seats?|should\s+i\s+(?:choose|pick))|recommend\s+(?:good\s+|best\s+)?seats?|where\s+(?:should\s+i|to)\s+sit)\b/i.test(
       noTone
     )

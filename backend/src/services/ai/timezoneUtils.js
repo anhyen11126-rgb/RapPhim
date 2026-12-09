@@ -307,13 +307,13 @@ export const parseVietnameseDateFromText = (text = '', nowDate = new Date()) => 
     !/\b(vao|ngay|trong|dip|tuan)\s+thu\b/i.test(noTone);
   if (!isOrdinalItemRef) {
     const weekdayPatterns = [
-      { dow: 1, label: 'Thứ 2', labelEn: 'Monday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:thu\s*(?:2|hai)|t2|monday|mon)\b/i },
-      { dow: 2, label: 'Thứ 3', labelEn: 'Tuesday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:thu\s*(?:3|ba)|t3|tuesday|tue)\b/i },
-      { dow: 3, label: 'Thứ 4', labelEn: 'Wednesday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:thu\s*(?:4|tu)|t4|wednesday|wed)\b/i },
-      { dow: 4, label: 'Thứ 5', labelEn: 'Thursday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:thu\s*(?:5|nam)|t5|thursday|thu)\b/i },
-      { dow: 5, label: 'Thứ 6', labelEn: 'Friday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:thu\s*(?:6|sau)|t6|friday|fri)\b/i },
+      { dow: 1, label: 'Thứ 2', labelEn: 'Monday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:thu\s*(?:2|hai)|t2|monday|(?:on|this|next)\s+mon)\b/i },
+      { dow: 2, label: 'Thứ 3', labelEn: 'Tuesday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:thu\s*(?:3|ba)|t3|tuesday|(?:on|this|next)\s+tue)\b/i },
+      { dow: 3, label: 'Thứ 4', labelEn: 'Wednesday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:thu\s*(?:4|tu)|t4|wednesday|(?:on|this|next)\s+wed)\b/i },
+      { dow: 4, label: 'Thứ 5', labelEn: 'Thursday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:thu\s*(?:5|nam)|t5|thursday|(?:on|this|next)\s+thu)\b/i },
+      { dow: 5, label: 'Thứ 6', labelEn: 'Friday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:thu\s*(?:6|sau)|t6|friday|(?:on|this|next)\s+fri)\b/i },
       { dow: 6, label: 'Thứ 7', labelEn: 'Saturday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:thu\s*(?:7|bay)|t7|saturday|(?:on|this|next)\s+sat)\b/i },
-      { dow: 0, label: 'Chủ Nhật', labelEn: 'Sunday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:chu\s*nhat|cn|sunday|sun)\b/i },
+      { dow: 0, label: 'Chủ Nhật', labelEn: 'Sunday', regex: /\b(?:(?:vao|ngay|sang|chieu|toi)\s+)?(?:chu\s*nhat|cn|sunday|(?:on|this|next)\s+sun)\b/i },
     ];
     // Chỉ khớp "thứ 2/3/4/5" bằng chữ nếu có giới từ thời gian hoặc dạng viết tắt t2..t7/English/Chủ Nhật/Thứ 6/7
     for (const wp of weekdayPatterns) {

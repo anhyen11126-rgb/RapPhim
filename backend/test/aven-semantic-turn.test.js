@@ -176,9 +176,11 @@ test('Comparative clock bounds retain strict ranges in Vietnamese and English', 
   assert.equal(parseClockBound('earlier than 7:30 pm').maxMinutes, 1169);
 });
 
-test('Seat adjacency does not introduce a Saturday date', () => {
+test('Vietnamese preferences do not introduce abbreviated English weekdays', () => {
   const now = new Date('2026-12-09T20:14:00+07:00');
   assert.equal(parseVietnameseDateFromText('ghe sat nhau', now), null);
+  assert.equal(parseVietnameseDateFromText('thu gian', now), null);
+  assert.equal(parseVietnameseDateFromText('on Thu', now).dateKey, '2026-12-10');
   assert.equal(parseVietnameseDateFromText('on Sat', now).dateKey, '2026-12-12');
   assert.equal(parseTimeFilterFromText('toi hom nay').period, 'EVENING');
 });

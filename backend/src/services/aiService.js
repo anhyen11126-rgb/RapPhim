@@ -326,7 +326,7 @@ const generateChatResponseInternal = async (
     !rawPageContext?.movieId && !rawPageContext?.showtimeId &&
     !asksMovieComparison(cleanMessage) && !explicitVisitDetails &&
     [INTENTS.UNKNOWN, INTENTS.GENERAL_CHAT].includes(localIntent);
-  const needsDetailedSeats = /\b(?:ghe|seats?)\b/.test(normalizedTurn) || Boolean(prevSession.visit?.plan || prevSession.visit?.adjacent) ||
+  const needsDetailedSeats = /\b(?:ghe|seats?|cung hang|giua man hinh|goc nhin|cho ngoi)\b/.test(normalizedTurn) || Boolean(prevSession.visit?.plan || prevSession.visit?.adjacent) ||
     prevSession.lastIntent === INTENTS.BUDGET_PLANNER || Boolean(prevSession.seatSnapshot) ||
     rawPageContext?.page === 'seat-selection' ||
     /rẻ hơn|re hon|cheaper|more affordable|\d\s*(?:đồng|dong|vnd)/i.test(cleanMessage) ||
@@ -472,10 +472,22 @@ const generateChatResponseInternal = async (
     (cinemaMentioned || rawEntities.matchedMovie || prevSession.lastMovieIds?.length);
   const reference = aiFirst && !movieComparison ? referToRecommendation(query, semantic.plan,
     priorMovieConversation?.recommendation, rawEntities.matchedMovie, prevSession.activeMovieId) : {};
-  const action = aiFirst ? semantic.plan?.optionAction ||
-    (visit?.activeOptionId && rawEntities.isConfirmAction ? 'confirm' : null) : null;
+  const restoresOption = /\b(?:quay (?:ve|lai)|tro lai|go back to|restore)\b.*\b(?:phuong an|lua chon|suat|option|showtime)\b/.test(normalizedTurn);
+  const proceedsWithCurrent = visit?.activeOptionId && !restoresOption && !sideLookup &&
+    !changes.date && !changes.time && !changes.room &&
+    !/\b(?:phuong an|lua chon|suat)\s+(?:so|thu)?\s*\d+\b/.test(normalizedTurn) &&
+    (!rawEntities.matchedMovie || String(rawEntities.matchedMovie._id) === visit.movieId) &&
+    /\b(?:mo trang dat|tiep tuc dat|sang trang dat|open (?:the )?booking|proceed to booking)\b/.test(normalizedTurn) &&
+    !/\b(?:phuong an khac|suat khac|other option|different showtime)\b/.test(normalizedTurn);
+  const revisesOptionConditions = explicitBudget || ['budget', 'date', 'time', 'room', 'party', 'comboQuantity', 'tier']
+    .some(key => Object.hasOwn(changes, key) && JSON.stringify(changes[key]) !== JSON.stringify(visit?.conditions?.[key]));
+  const action = !aiFirst ? null :
+    proceedsWithCurrent ? 'confirm' :
+    visit?.options?.length && restoresOption ? 'restore' :
+    revisesOptionConditions ? null :
+    semantic.plan?.optionAction || (visit?.activeOptionId && rawEntities.isConfirmAction ? 'confirm' : null);
   const saved = visit?.options || [];
-  const referencedOption = action && semantic.plan?.optionReference ? saved[semantic.plan.optionReference - 1] : null;
+  const referencedOption = action && !proceedsWithCurrent && semantic.plan?.optionReference ? saved[semantic.plan.optionReference - 1] : null;
   const earlier = saved.filter(option => option.showtimeId !== visit.activeOptionId);
   const selectedOption = action === 'restore' ?
     (referencedOption && referencedOption.showtimeId !== visit.activeOptionId ? referencedOption : null) ||
@@ -1083,7 +1095,14 @@ const generateChatResponseInternal = async (
       }
       plan.noScheduleRelaxation = Boolean(plan.date || plan.timeSlot);
     }
-    if (asksLater && clockBound) {
+    if (selectedOption) {
+      plan.date = parseVietnameseDateFromText(selectedOption.dateKey.split('-').reverse().join('/'), nowDate);
+      const minutes = selectedOption.time.split(':').reduce((hours, part) => hours * 60 + Number(part), 0);
+      plan.timeSlot = { type: 'EXACT', exactTime: selectedOption.time, minMinutes: minutes, maxMinutes: minutes,
+        label: selectedOption.time, labelEn: selectedOption.time };
+      plan.laterThan = null;
+      plan.afterTime = null;
+    } else if (asksLater && clockBound) {
       plan.timeSlot = clockBound;
       plan.laterThan = null;
       plan.afterTime = null;
@@ -1101,7 +1120,7 @@ const generateChatResponseInternal = async (
       plan.date ||= previousSlot ? {dateKey: previousSlot.dateKey} : null;
       if (!rawEntities.timeFilter && plan.timeSlot?.type === 'EXACT') plan.timeSlot = null;
     }
-    if (continuingPlan && !asksLater) plan.afterTime = !rawEntities.dateFilter && !rawEntities.timeFilter ? previousBudget.afterTime : null;
+    if (continuingPlan && !asksLater && !selectedOption) plan.afterTime = !rawEntities.dateFilter && !rawEntities.timeFilter ? previousBudget.afterTime : null;
     if (asksForAlternative || (roomEdit && previousSlot && previousBudget.roomType === plan.roomType)) {
       plan.excludeShowtimeId = previousSlotId;
     }
@@ -1154,6 +1173,7 @@ const generateChatResponseInternal = async (
     }
     if (selectedOption && card?.withinBudget && !card.relaxedNotes?.length && card.showtime.showtimeId === selectedOption.showtimeId) {
       options.visitCommand.confirm = action === 'confirm';
+      Object.assign(options.visitCommand.conditions ||= {}, { date: plan.date, time: plan.timeSlot });
       budgetResult.reply = (activeReplyLang === 'en'
         ? action === 'confirm' ? 'This option is ready for seat selection.' : 'I’ve rechecked the previous option.'
         : action === 'confirm' ? 'Mình đã kiểm tra lại phương án bạn chọn. Bạn có thể tiếp tục chọn vé.' :
