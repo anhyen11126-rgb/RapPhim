@@ -8,7 +8,7 @@ export function resolveMovieConversation(previous, plan, signals) {
   let goal = plan?.goal || previous?.goal || 'talk';
   if (signals.hasBudget) goal = 'plan_budget';
   else if (!validFilmNeed) goal = plan?.goal && ['talk', 'consider_visit'].includes(plan.goal) && signals.cinema ? plan.goal : 'talk';
-  else if (established && plan?.preferences?.length && !signals.lookup) goal = 'choose_movie';
+  else if ((established || considering || signals.cinema) && plan?.preferences?.length && !signals.lookup) goal = 'choose_movie';
   else if (['choose_movie', 'talk'].includes(goal) && !established && !signals.invitation && !signals.lookup) goal = 'consider_visit';
   else if (!plan && signals.invitation && !signals.lookup) goal = 'choose_movie';
   const updates = validFilmNeed ? plan?.preferences || signals.fallbackPreferences || [] : [];

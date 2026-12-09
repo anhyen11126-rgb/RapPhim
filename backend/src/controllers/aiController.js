@@ -22,11 +22,13 @@ const durableFields = new Set([
   'tasteOptIn', 'disableTasteProfile',
   'movieConversation', 'visit',
 ]);
+const visitProjections = new Set(['budgetPlan', 'movieConversation', 'lastTicketQuantity']);
 
 async function persistContinuation(id) {
   const entry = continuations.get(id);
   if (!entry || mongoose.connection.readyState !== 1) return;
-  const state = Object.fromEntries(Object.entries(entry.snapshot.state).filter(([key]) => durableFields.has(key)));
+  const state = Object.fromEntries(Object.entries(entry.snapshot.state).filter(([key]) =>
+    durableFields.has(key) && !(entry.snapshot.state.visit && visitProjections.has(key))));
   await AvenContinuation.create({ _id: id, owner: entry.owner, expiresAt: new Date(entry.expires), snapshot: snapshotConversation(state) });
 }
 

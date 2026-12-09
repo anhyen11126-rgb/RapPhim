@@ -413,13 +413,15 @@ const generateChatResponseInternal = async (
     : { attempted: false, plan: null };
   if (aiFirst && !semantic.plan?.intents.length) independent = independentlyParsed;
   const explicitBudget = rawIntent === INTENTS.BUDGET_PLANNER && rawEntities.budgetPlan?.hasBudgetSignal;
+  const fallbackPreferences = semantic.plan ? [] : fallbackMoviePreferences(query);
+  const aMoviePreference = semantic.plan?.preferences?.length || fallbackPreferences.length;
   const lookup = Boolean(rawEntities.matchedMovie || rawEntities.dateFilter || rawEntities.timeFilter ||
     (rawIntent !== INTENTS.UNKNOWN && rawIntent !== INTENTS.GENERAL_CHAT &&
       rawIntent !== INTENTS.MOVIE_RECOMMENDATION && !rawEntities.unmatchedMovieTitle));
   const movieConversation = aiFirst ? resolveMovieConversation(priorMovieConversation, semantic.plan, {
-    cinema: cinemaMentioned, invitation: recommendationRequested, lookup, hasBudget: explicitBudget,
+    cinema: cinemaMentioned, invitation: recommendationRequested, lookup: lookup && !aMoviePreference, hasBudget: explicitBudget,
     ruleRecommendation: rawIntent === INTENTS.MOVIE_RECOMMENDATION,
-    fallbackPreferences: semantic.plan ? [] : fallbackMoviePreferences(query),
+    fallbackPreferences,
   }) : priorMovieConversation;
   if (aiFirst) prevSession = { ...prevSession, movieConversation };
   const movieComparison = aiFirst && !explicitBudget &&
@@ -535,7 +537,8 @@ const generateChatResponseInternal = async (
       rawEntities.moviePreferences = movieConversation.preferences;
     }
     rawIntent = verifiedIntent;
-  } else if (aiFirst && movieConversation.goal === 'choose_movie' && rawIntent === INTENTS.UNKNOWN) {
+  } else if (aiFirst && movieConversation.goal === 'choose_movie' &&
+    (rawIntent === INTENTS.UNKNOWN || (rawIntent === INTENTS.MOVIE_SEARCH && aMoviePreference))) {
     rawIntent = INTENTS.MOVIE_RECOMMENDATION;
   }
   if (options.visitCommand && [INTENTS.SEAT_AVAILABILITY, INTENTS.SHOWTIME_SEARCH,
