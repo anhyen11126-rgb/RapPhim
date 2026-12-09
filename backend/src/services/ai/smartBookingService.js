@@ -1,11 +1,10 @@
 import mongoose from 'mongoose';
 import ShowtimeSeat from '../../models/ShowtimeSeat.js';
-import { resolveVoucher } from '../../controllers/promotionController.js';
 import { checkoutMode } from '../payment/paymentMode.js';
 import { INTENTS, removeVietnameseTones } from './intentService.js';
 import { isSeatAvailableAt, findContiguousAvailableSeats } from './cinemaContextService.js';
 import { buildInteractiveMovieCards, buildSafeMovieCard, filterShowtimesByEntities } from './responseBuilder.js';
-import { formatVND } from './pricingService.js';
+import { calculateTicketQuote, formatVND } from './pricingService.js';
 
 const normalizeSeatCodeLocal = (raw = '') => {
   const trimmed = String(raw || '').trim().toUpperCase();
@@ -118,36 +117,6 @@ const formatSeatMapSummary = (seats = [], selectedSeats = [], reqQty = 2, nowDat
 };
 
 /**
- * Runs fixture executors for chatbot tests. Customers confirm payment on checkout.
- */
-const executeAtomicBookingInDb = async ({
-  showtimeId,
-  selectedSeats,
-  voucherCode,
-  authUser,
-  customerName,
-  customerPhone,
-  customerEmail,
-  nowDate = new Date(),
-  mockBookingExecutor = null,
-}) => {
-  if (typeof mockBookingExecutor === 'function') {
-    return mockBookingExecutor({
-      showtimeId,
-      selectedSeats,
-      voucherCode,
-      authUser,
-      customerName,
-      customerPhone,
-      customerEmail,
-      nowDate,
-    });
-  }
-
-  return { ok: false, reason: 'PAYMENT_PROVIDER_UNAVAILABLE' };
-};
-
-/**
  * Kiểm tra xem lượt hội thoại hiện tại có nên xử lý qua Quy trình đặt vé thông minh 6 bước (Mục 7) hay không.
  */
 export const shouldHandleSmartBookingFlow = ({ intent, entities, sessionContext }) => {
@@ -185,9 +154,7 @@ export const handleSmartBookingTurn = async ({
   entities = {},
   contextData = {},
   sessionContext = null,
-  authUser = null,
   nowDate = new Date(),
-  mockBookingExecutor = null,
 }) => {
   const prevFlow =
     sessionContext?.bookingFlow && sessionContext.bookingFlow.active
@@ -205,9 +172,6 @@ export const handleSmartBookingTurn = async ({
           movieTitle: null,
           showtimeId: null,
           selectedSeats: [],
-          voucherCode: null,
-          customerName: null,
-          customerPhone: null,
         };
 
   const lang =
@@ -489,7 +453,7 @@ export const handleSmartBookingTurn = async ({
 
     if (entities.timeFilter?.exactTime) {
       const exactMatches = candidateSlots.filter((s) => s.time === entities.timeFilter.exactTime);
-      if (exactMatches.length > 0) candidateSlots = exactMatches;
+      candidateSlots = exactMatches;
     } else if (entities.timeFilter) {
       const rangeMatches = filterShowtimesByEntities(candidateSlots, { timeFilter: entities.timeFilter });
       if (rangeMatches.length === 1) candidateSlots = rangeMatches;
@@ -497,7 +461,7 @@ export const handleSmartBookingTurn = async ({
 
     if (entities.format) {
       const fmtMatches = candidateSlots.filter((s) => s.format === entities.format);
-      if (fmtMatches.length > 0) candidateSlots = fmtMatches;
+      candidateSlots = fmtMatches;
     }
 
     const explicitRoomMatch = candidateSlots.filter((s) => {
@@ -784,136 +748,43 @@ export const handleSmartBookingTurn = async ({
     }
   }
 
-  // Ghi nhận mã voucher hoặc thông tin liên hệ khách gửi bổ sung ở bước CONFIRM
-  const voucherMatch = userMessage.match(/\b(?:ma|voucher|code)\s*[:=]?\s*([A-Z0-9_-]{4,16})\b/i);
-  if (voucherMatch) {
-    prevFlow.voucherCode = voucherMatch[1].toUpperCase();
-  }
-  const phoneInMsg = userMessage.match(/\b((?:\+?84|0)[35789]\d{8})\b/);
-  if (phoneInMsg) {
-    prevFlow.customerPhone = phoneInMsg[1].replace(/^\+84/, '0');
-  }
+  const seatLookup = new Map(realtimeSeats.map(seat => [normalizeSeatCodeLocal(seat.seatNumber), seat]));
+  const selected = prevFlow.selectedSeats;
+  const available = selected.filter(code => {
+    const seat = seatLookup.get(code);
+    return seat && isSeatAvailableAt(seat, nowDate);
+  });
+  const estimates = available.map(code =>
+    calculateTicketQuote(chosenShowtime, 1, String(seatLookup.get(code).type || 'STANDARD').toUpperCase()));
+  const complete = selected.length === prevFlow.ticketQuantity && available.length === selected.length &&
+    estimates.every(quote => quote.hasValidPrice);
+  const output = { intent: INTENTS.BOOKING_GUIDE, movieCard: null, movieCards: [], quickReplies: [] };
 
-  // Tính tổng tiền chính xác theo từng ghế thực tế trong ShowtimeSeat
-  const seatLookup = new Map(realtimeSeats.map((s) => [normalizeSeatCodeLocal(s.seatNumber), s]));
-  const tierPrices = {
-    STANDARD: chosenShowtime.priceStandard,
-    VIP: chosenShowtime.priceVip,
-  };
-  const subtotal = prevFlow.selectedSeats.reduce((sum, code) => {
-    const sDoc = seatLookup.get(code);
-    const tier = String(sDoc?.type || 'STANDARD').toUpperCase();
-    return sum + (tierPrices[tier] || chosenShowtime.priceStandard);
-  }, 0);
-
-  // =========================================================================
-  // BƯỚC 6: HOÀN TẤT KHI KHÁCH XÁC NHẬN ĐẶT VÉ
-  // =========================================================================
-  if (prevFlow.step === 'CONFIRM' && (entities.isConfirmAction || Boolean(phoneInMsg && prevFlow.waitingContact))) {
-    if (!mockBookingExecutor) {
-      return {
-        reply: checkoutMode()
-          ? (isEn ? '[Open checkout to confirm payment](' + chosenShowtime.bookingLink + ')'
-            : '[Mở trang thanh toán để xác nhận](' + chosenShowtime.bookingLink + ')')
-          : (isEn ? 'Online payment is currently unavailable. No ticket was issued.'
-            : 'Thanh toán trực tuyến chưa khả dụng. Ghế chưa được đặt.'),
-        intent: INTENTS.BOOKING_GUIDE,
-        movieCard: null,
-        movieCards: [],
-        quickReplies: [],
-        bookingFlow: prevFlow,
-      };
-    }
-    const finalName = authUser?.name || prevFlow.customerName || 'Khách hàng';
-    const finalPhone = authUser?.phone || prevFlow.customerPhone || '';
-    const finalEmail = authUser?.email || '';
-
-    if (!finalPhone) {
-      prevFlow.waitingContact = true;
-      return {
-        reply: isEn
-          ? 'Please sign in at [Sign In ➔](/auth) or reply with your **10-digit Vietnam phone number** (e.g., `0912345678`) to confirm and issue your ticket.'
-          : 'Để hệ thống ghi nhận vé chính chủ, bạn vui lòng [Đăng nhập ➔](/auth) hoặc nhắn **số điện thoại 10 số** của bạn (ví dụ: `0912345678`) để hoàn tất đặt vé nhé!',
-        intent: INTENTS.BOOKING_GUIDE,
-        movieCard: null,
-        movieCards: [],
-        quickReplies: [],
-        bookingFlow: prevFlow,
-      };
-    }
-
-    const txResult = await executeAtomicBookingInDb({
-      showtimeId: chosenShowtime.showtimeId,
-      selectedSeats: prevFlow.selectedSeats,
-      voucherCode: prevFlow.voucherCode,
-      authUser,
-      customerName: finalName,
-      customerPhone: finalPhone,
-      customerEmail: finalEmail,
-      nowDate,
-      mockBookingExecutor,
-    });
-
-    if (!txResult.ok) {
-      if (txResult.reason === 'SEAT_TAKEN') {
-        prevFlow.selectedSeats = [];
-        prevFlow.step = 'ASK_SEATS';
-        const refreshedSeats = await loadRealtimeSeatsForShowtime(chosenShowtime, nowDate);
-        const mapSummary = formatSeatMapSummary(refreshedSeats, [], prevFlow.ticketQuantity, nowDate, isEn);
-        return {
-          reply: isEn
-            ? `⚠️ Seat(s) **${(txResult.takenSeats || []).join(', ')}** were just booked by another customer. No charge was made. Please select available seats again:\n\n${mapSummary}`
-            : `⚠️ Ghế **${(txResult.takenSeats || []).join(', ')}** vừa được khách hàng khác đặt trước nên giao dịch chưa được tạo. Bạn vui lòng chọn lại ghế trống khác nhé:\n\n${mapSummary}`,
-          intent: INTENTS.BOOKING_GUIDE,
-          movieCard: null,
-          movieCards: [],
-          quickReplies: [],
-          bookingFlow: prevFlow,
-        };
-      }
-
-      return {
-        reply: isEn
-          ? `The system could not finalize the transaction automatically right now. Your booking has **not** been created yet — please complete checkout directly here:\n👉 [Complete Checkout (${prevFlow.selectedSeats.join(', ')}) ➔](${chosenShowtime.bookingLink})`
-          : `Hiện hệ thống chưa thể xác nhận giao dịch trực tiếp lúc này (đơn vé **chưa** được tạo). Bạn vui lòng hoàn tất thanh toán trực tiếp tại trang đặt ghế nhé:\n👉 [Hoàn tất đặt ghế (${prevFlow.selectedSeats.join(', ')}) ➔](${chosenShowtime.bookingLink})`,
-        intent: INTENTS.BOOKING_GUIDE,
-        movieCard: buildSafeMovieCard(chosenShowtime, selectedMovie, nowDate),
-        movieCards: [],
-        quickReplies: [],
-        bookingFlow: prevFlow,
-      };
-    }
-
-    return {
-      reply: isEn
-        ? `🎉 **Booking Confirmed Successfully!**\n\n• **Booking Code:** **\`${txResult.bookingCode}\`**\n• **Movie:** **${selectedMovie.title}**\n• **Showtime:** **${chosenShowtime.time}** (${chosenShowtime.date})\n• **Room:** **${chosenShowtime.roomName}** (${chosenShowtime.format})\n• **Seats (${txResult.seats.length}):** **${txResult.seats.join(', ')}**\n• **Total Paid:** **${formatVND(txResult.totalAmount)}**\n\n👉 [View Your Ticket & QR Code ➔](/my-tickets)`
-        : `🎉 **Đặt vé thành công!**\n\n• **Mã đặt vé:** **\`${txResult.bookingCode}\`**\n• **Phim:** **${selectedMovie.title}**\n• **Suất chiếu:** **${chosenShowtime.time}** (${chosenShowtime.date})\n• **Phòng chiếu:** **${chosenShowtime.roomName}** (${chosenShowtime.format})\n• **Số lượng & Vị trí ghế (${txResult.seats.length} vé):** **${txResult.seats.join(', ')}**\n• **Tổng thanh toán:** **${formatVND(txResult.totalAmount)}**\n\n👉 [Xem mã QR tại Vé của tôi ➔](/my-tickets)`,
-      intent: INTENTS.BOOKING_GUIDE,
-      movieCard: null,
-      movieCards: [],
-      quickReplies: [],
-      bookingFlow: null,
-    };
+  if (!complete) {
+    prevFlow.selectedSeats = [];
+    prevFlow.step = 'ASK_SEATS';
+    return { ...output, bookingFlow: prevFlow, reply: isEn
+      ? 'Seat availability or pricing has changed. Please check and choose the seats again.'
+      : 'Giá hoặc trạng thái ghế đã thay đổi. Bạn kiểm tra và chọn lại ghế nhé.' };
   }
 
-  // =========================================================================
-  // BƯỚC 5: XÁC NHẬN THÔNG TIN ĐẶT VÉ TRƯỚC KHI TẠO ĐƠN
-  // =========================================================================
+  const subtotal = estimates.reduce((sum, quote) => sum + quote.totalPrice, 0);
+  const summary = `**${selectedMovie.title}** · ${chosenShowtime.time} (${chosenShowtime.date}) · ${chosenShowtime.roomName}\n${isEn ? 'Seats' : 'Ghế'}: **${selected.join(', ')}** · ${isEn ? 'Estimated ticket subtotal' : 'Tiền vé dự kiến'}: **${formatVND(subtotal)}**`;
+  if (prevFlow.step === 'CONFIRM' && entities.isConfirmAction) {
+    const next = chosenShowtime.bookingLink;
+    const direction = next
+      ? isEn ? `[Open seat selection](${chosenShowtime.bookingLink}) to reselect these seats and review the current total.`
+        : `[Mở trang chọn ghế](${chosenShowtime.bookingLink}) để chọn lại các ghế trên và kiểm tra tổng tiền.`
+      : isEn ? 'Online checkout is currently unavailable.' : 'Trang thanh toán trực tuyến hiện chưa khả dụng.';
+    const paymentNote = next && !checkoutMode() ? (isEn ? ' Online payment is currently unavailable.' :
+      ' Thanh toán trực tuyến hiện chưa khả dụng.') : '';
+    return { ...output, bookingFlow: prevFlow,
+      reply: summary + '\n\n' + direction + paymentNote + (isEn ? ' These seats are not held.' : ' Ghế chưa được giữ.') };
+  }
+
   prevFlow.step = 'CONFIRM';
-  const promoText = prevFlow.voucherCode
-    ? prevFlow.voucherCode
-    : isEn
-      ? 'None'
-      : 'Không áp dụng';
-
-  return {
-    reply: isEn
-      ? `📋 **Please confirm your booking details:**\n\n• **Movie:** **${selectedMovie.title}**\n• **Showtime:** **${chosenShowtime.time}** (${chosenShowtime.date})\n• **Room:** **${chosenShowtime.roomName}** (${chosenShowtime.format})\n• **Quantity:** **${prevFlow.ticketQuantity}** ticket(s)\n• **Seats:** **${prevFlow.selectedSeats.join(', ')}**\n• **Combo & Promo:** ${promoText}\n• **Total Amount:** **${formatVND(subtotal)}**\n\nReply **Confirm** to place your booking (or **Cancel** to abort), or complete payment on the checkout page: [Open Seat Checkout ➔](${chosenShowtime.bookingLink})`
-      : `📋 **Xác nhận thông tin đặt vé của bạn:**\n\n• **Phim:** **${selectedMovie.title}**\n• **Suất chiếu:** **${chosenShowtime.time}** (${chosenShowtime.date})\n• **Phòng chiếu:** **${chosenShowtime.roomName}** (${chosenShowtime.format})\n• **Số lượng vé:** **${prevFlow.ticketQuantity}** vé\n• **Vị trí ghế:** **${prevFlow.selectedSeats.join(', ')}**\n• **Combo & Ưu đãi:** ${promoText}\n• **Tổng tiền:** **${formatVND(subtotal)}**\n\nBạn vui lòng nhắn **Xác nhận** để tạo đơn đặt vé (hoặc nhắn **Hủy** nếu muốn thay đổi), hoặc thao tác trực tiếp tại [Trang thanh toán ghế ➔](${chosenShowtime.bookingLink}).`,
-    intent: INTENTS.BOOKING_GUIDE,
-    movieCard: buildSafeMovieCard(chosenShowtime, selectedMovie, nowDate),
-    movieCards: [],
-    quickReplies: [],
-    bookingFlow: prevFlow,
-  };
+  return { ...output, bookingFlow: prevFlow,
+    reply: summary + (isEn
+      ? '\n\nReply **Confirm** to continue to seat selection. Choose combos and apply offers at checkout. Seats are not held.'
+      : '\n\nNhắn **Xác nhận** để tiếp tục sang trang chọn ghế. Bạn chọn combo và nhập ưu đãi ở bước thanh toán. Ghế chưa được giữ.') };
 };

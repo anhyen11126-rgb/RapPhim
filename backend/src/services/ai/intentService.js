@@ -1254,7 +1254,7 @@ export const extractEntities = (
 
   // 12. Mã đặt vé nếu khách cung cấp (VD: MTX-<32 hex>, DAV-982134-VN, BK-123456, hoặc mã ABC123 sau từ khóa tra cứu)
   const rawMsgStr = String(message || '');
-  const prefixedCodeMatch = rawMsgStr.match(/\b((?:MTX|DAV|BK|VE)[-_]?[A-Z0-9]{4,36}(?:[-_][A-Z0-9]{2,8})?)\b/i);
+  const prefixedCodeMatch = rawMsgStr.match(/\b((?:MTX|DAV|DVN|BK|VE)[-_]?[A-Z0-9]{4,36}(?:[-_][A-Z0-9]{2,8})?)\b/i);
   let bookingCode = prefixedCodeMatch ? prefixedCodeMatch[1].toUpperCase() : null;
   if (!bookingCode) {
     const contextCodeMatch = rawMsgStr.match(
@@ -1487,6 +1487,7 @@ export const extractEntities = (
       noTone
     );
   const mentionsCancelVerb =
+    (Boolean(bookingCode) && /\b(?:huy|hoan|tra)\s+duoc\b/i.test(noTone)) ||
     /\b((?:huy|hoan|tra)\s+(?:ve|don|lich|suat)|(?:ve|don)\s+(?:nay|do|ay|vua\s+dat|moi\s+dat)\s+(?:co\s+|con\s+han\s+)?(?:huy|hoan|tra)|co\s+(?:huy|hoan)\s+(?:ve|don)\s+duoc|\b(?:cancel|refund)\b)\b/i.test(
       noTone
     );

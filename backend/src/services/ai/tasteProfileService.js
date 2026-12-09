@@ -11,7 +11,7 @@ export const MAX_RECENT_PAID_BOOKINGS_TO_READ = 10;
  */
 export const detectTasteOptOut = (message = '') => {
   const noTone = removeVietnameseTones(message);
-  return /\b((?:dung|khong|ko|tat|bo|ngung)\s+(?:su\s+dung|dung|xem|dua\s+vao|ca\s+nhan\s+hoa(?:\s+theo)?)\s+(?:lich\s+su(?:\s+dat\s+ve|\s+xem\s+phim)?|gu\s+xem\s+phim)(?:\s+cua\s+(?:toi|minh|em))?|(?:do\s+not|don't|dont|stop|disable|turn\s+off)\s+(?:using\s+|use\s+)?(?:my\s+)?(?:booking\s+|watch\s+)?history)\b/i.test(
+  return /\b(?:tat|ngung|bo)\s+ca\s+nhan\s+hoa\b/i.test(noTone) || /\b((?:dung|khong|ko|tat|bo|ngung)\s+(?:su\s+dung|dung|xem|dua\s+vao|ca\s+nhan\s+hoa(?:\s+theo)?)\s+(?:lich\s+su(?:\s+dat\s+ve|\s+xem\s+phim)?|gu\s+xem\s+phim)(?:\s+cua\s+(?:toi|minh|em))?|(?:do\s+not|don't|dont|stop|disable|turn\s+off)\s+(?:using\s+|use\s+)?(?:my\s+)?(?:booking\s+|watch\s+)?history)\b/i.test(
     noTone
   );
 };

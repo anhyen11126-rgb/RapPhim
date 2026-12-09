@@ -91,7 +91,7 @@ export function useCustomerInterpreter(intent, entities, session) {
   return (customerIntents.has(intent) || savedOptionHandoff) && !exactLookup &&
     (!entities.wantsSmartBooking || savedOptionHandoff) &&
     !entities.movieDetailAspect?.includes('SPOILER') && !entities.ticketChangeType &&
-    !entities.bookingLookupMode && !session.bookingFlow?.active;
+    !entities.bookingLookupMode && !entities.bookingCode && !session.bookingFlow?.active;
 }
 
 const safeSocialCopy = value => typeof value === 'string' && value.length <= 240 &&

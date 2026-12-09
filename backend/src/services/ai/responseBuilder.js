@@ -3157,7 +3157,7 @@ export const buildVerifiedDatabaseResponse = ({
       }
 
       const coupleLines = coupleCombos.map(
-        (c) => `- **${c.name}**: ${c.description || (isEn ? 'Popcorn & 2 drinks' : 'Bắp & 2 nước')} – **${c.priceFormatted}**`
+        (c) => `- **${c.name}**${c.description ? ': ' + c.description : ''} – **${c.priceFormatted}**`
       );
 
       return {

@@ -321,7 +321,7 @@ const generateChatResponseInternal = async (
   const priorMovieConversation = prevSession.movieConversation;
   const localIntent = options.aiFirst &&
     classifyIntent(cleanMessage, extractEntities(cleanMessage, [], [], nowDate));
-  const socialContextOnly = options.aiFirst && (!cinemaMentioned || !recommendationRequested) && !priorMovieConversation?.selectionGoal &&
+  const socialContextOnly = options.aiFirst && !prevSession.bookingFlow?.active && (!cinemaMentioned || !recommendationRequested) && !priorMovieConversation?.selectionGoal &&
     priorMovieConversation?.goal !== 'consider_visit' && !prevSession.budgetPlan &&
     !rawPageContext?.movieId && !rawPageContext?.showtimeId &&
     !asksMovieComparison(cleanMessage) && !explicitVisitDetails &&
@@ -760,6 +760,12 @@ const generateChatResponseInternal = async (
     language: activeReplyLang,
     quickChips: botConfig?.quickChips || [],
   });
+  if (rawEntities.policySubType === 'LIVE_AGENT') {
+    const handoff = buildVerifiedDatabaseResponse({ userMessage: query, intent: INTENTS.CUSTOMER_SUPPORT,
+      entities: { ...rawEntities, language: activeReplyLang }, contextData, userInfo: safeUserInfo, nowDate });
+    return { ...handoff, success: true, intent: INTENTS.CUSTOMER_SUPPORT, source: 'SUPPORT_HANDOFF',
+      sessionContext: prevSession };
+  }
 
   // 5a-0. Cho phép khách TẮT hoặc BẬT LẠI cá nhân hóa theo lịch sử đặt vé trong phiên hiện tại (không lưu DB)
   if (detectTasteOptOut(query)) {
@@ -873,6 +879,7 @@ const generateChatResponseInternal = async (
         ...prevSession,
         activeLanguage: activeReplyLang,
         pageContext: safeSessionPageMeta,
+        bookingFlow: null,
       },
     };
   }
@@ -930,9 +937,7 @@ const generateChatResponseInternal = async (
       entities,
       contextData,
       sessionContext: prevSession,
-      authUser,
       nowDate,
-      mockBookingExecutor: options.mockBookingExecutor || null,
     });
 
     const nextFlowSession = {
@@ -1210,7 +1215,8 @@ const generateChatResponseInternal = async (
 
   // 6c. Tính Taste Profile tại chỗ (CHỈ cho nhánh MOVIE_RECOMMENDATION, khách đã đăng nhập, chưa opt-out)
   const tasteProfile =
-    intent === INTENTS.MOVIE_RECOMMENDATION && prevSession.tasteOptIn === true && !prevSession.disableTasteProfile && authUser?.id
+    intent === INTENTS.MOVIE_RECOMMENDATION && prevSession.tasteOptIn === true && !prevSession.disableTasteProfile &&
+      authUser?.id && (!authUser.role || authUser.role === 'CUSTOMER')
       ? await computeUserTasteProfile({
           authUser,
           language: activeReplyLang,

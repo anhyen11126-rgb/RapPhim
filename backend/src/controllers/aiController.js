@@ -20,15 +20,19 @@ const durableFields = new Set([
   'lastListDateFilter', 'lastListTimeFilter', 'lastMovieIds', 'lastShowtimeIds', 'lastTicketQuantity',
   'budgetPlan', 'brief', 'activeCinema', 'lastSuggestedSeatType', 'lastTicketQuote', 'bundleSelection',
   'tasteOptIn', 'disableTasteProfile',
-  'movieConversation', 'visit',
+  'movieConversation', 'visit', 'bookingFlow',
 ]);
 const visitProjections = new Set(['budgetPlan', 'movieConversation', 'lastTicketQuantity']);
+const draftFields = new Set(['active', 'step', 'language', 'ticketQuantity', 'dateKey', 'dateLabel', 'dateLabelEn',
+  'timeFilter', 'movieId', 'movieTitle', 'showtimeId', 'selectedSeats']);
 
 async function persistContinuation(id) {
   const entry = continuations.get(id);
   if (!entry || mongoose.connection.readyState !== 1) return;
   const state = Object.fromEntries(Object.entries(entry.snapshot.state).filter(([key]) =>
     durableFields.has(key) && !(entry.snapshot.state.visit && visitProjections.has(key))));
+  if (state.bookingFlow) state.bookingFlow = Object.fromEntries(Object.entries(state.bookingFlow)
+    .filter(([key]) => draftFields.has(key)));
   await AvenContinuation.create({ _id: id, owner: entry.owner, expiresAt: new Date(entry.expires), snapshot: snapshotConversation(state) });
 }
 
@@ -80,6 +84,7 @@ export const chatWithAI = async (req, res) => {
     }
     const previous = owner && candidate?.owner === owner && candidate.expires > Date.now() ? candidate : null;
     const history = previous?.history || [];
+    const previousState = restoreConversation(previous?.snapshot);
     const aiResult = await generateChatResponse(
       message,
       history,
@@ -88,7 +93,7 @@ export const chatWithAI = async (req, res) => {
         userEmail: userEmail || '',
       },
       {
-        sessionContext: restoreConversation(previous?.snapshot),
+        sessionContext: { ...previousState, tasteOptIn: previousState?.tasteOptIn === true },
         pageContext: safePageContext,
         authHeader,
         authenticatedUser: authUser,

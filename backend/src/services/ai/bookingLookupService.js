@@ -11,6 +11,8 @@ import {
 } from '../bookingPolicy.js';
 import { getVNDateParts, getRelativeDayLabel } from './timezoneUtils.js';
 import { formatVND } from './pricingService.js';
+import { sandboxAvailable } from '../payment/vnpay.js';
+import { checkoutMode } from '../payment/paymentMode.js';
 
 const getJwtSecret = () => process.env.JWT_SECRET;
 
@@ -136,7 +138,7 @@ export const lookupUserBookings = async ({
     };
   }
 
-  if (!authUser || !authUser.id) {
+  if (!authUser || !authUser.id || (authUser.role && authUser.role !== 'CUSTOMER')) {
     return { requiresAuth: true, bookings: [], notFoundForUser: false, forbiddenOtherUser: false };
   }
 
@@ -240,6 +242,7 @@ export const lookupUserBookings = async ({
       totalAmountFormatted: formatVND(b.totalAmount || 0),
       status: statusUpper,
       paymentStatus: paymentStatusUpper,
+      paymentMode: b.paymentMode || null,
       statusLabelVi: labels[0],
       statusLabelEn: labels[1],
       paymentMethod: b.paymentMethod || '',
@@ -597,6 +600,15 @@ export const buildTicketEligibilityReply = ({
     };
   }
 
+  if (target.paymentStatus && target.paymentStatus !== 'SIMULATED' &&
+      !(target.paymentStatus === 'SANDBOX' && target.paymentMode === 'SANDBOX' && sandboxAvailable())) {
+    return {
+      reply: isEn ? headerEn + '\nOnline ticket changes are unavailable for this payment type. [Contact cinema support](#live-staff-chat).' :
+        headerVi + '\nHình thức thanh toán của vé này cần nhân viên kiểm tra trước khi đổi hoặc hủy. [Nhắn CSKH](#live-staff-chat).',
+      movieCard: null, movieCards: [], quickReplies: [], recommendedMovie: '',
+    };
+  }
+
   if (target.isCheckedIn) {
     return {
       reply: isEn
@@ -634,7 +646,10 @@ export const buildTicketEligibilityReply = ({
   const lines = [];
 
   if (action !== 'CANCEL') {
-    if (canEx) {
+    if (canEx && target.paymentStatus === 'SIMULATED' && checkoutMode() !== 'SIMULATED') {
+      lines.push(isEn ? '• The exchange deadline has not passed. Online exchange is currently unavailable.' :
+        '• Vé còn trong hạn đổi. Chức năng đổi trực tuyến hiện chưa khả dụng.');
+    } else if (canEx) {
       lines.push(
         isEn
           ? `• ✅ **Showtime Exchange: ELIGIBLE** — policy on this ticket requires at least **${exchangeCutoffHours} hours** before showtime (deadline: **${formatDeadlineVN(exDeadline)}**, remaining ${formatRemainingDuration(exLeftMs, true)}).`
