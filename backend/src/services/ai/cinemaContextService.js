@@ -513,6 +513,7 @@ export const buildNormalizedCinemaContext = ({
       stock: c.stock ?? null,
       priceFormatted: formatVND(c.price),
       description: c.description || '',
+      components: c.components || [],
       category: c.category || 'COMBO',
       badge: c.badge || '',
     }));
@@ -676,7 +677,7 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
       fetchCinemaMetadata(),
       getBookingPolicy(),
       Concession.find({ isActive: { $ne: false } })
-        .select('name price description category badge isActive stock')
+        .select('name price description components category badge isActive stock')
         .sort({ price: 1 }).lean(),
       TicketPricingConfig.findOne({ configKey: 'MAIN_PRICING_CONFIG' }).lean(),
     ]);

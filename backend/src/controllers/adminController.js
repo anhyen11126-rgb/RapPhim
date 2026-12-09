@@ -2269,7 +2269,22 @@ function concessionFields(body) {
     || !['number', 'string'].includes(typeof price) || !Number.isSafeInteger(Number(price)) || Number(price) <= 0
     || (stock !== null && (!Number.isSafeInteger(stock) || stock < 0))
     || typeof isActive !== 'boolean' || ![image, description, badge].every(value => typeof value === 'string')) return null;
-  return { name: name.trim(), price: Number(price), stock, isActive, category, description, badge, image, imageUrl: image };
+  let components;
+  if (body.components !== undefined) {
+    if (!Array.isArray(body.components) || body.components.length > 20) return null;
+    components = [];
+    const validText = value => typeof value === 'string' && value.trim().length <= 100;
+    for (const row of body.components) {
+      if (!row || typeof row !== 'object') return null;
+      const { name, kind, quantity, flavor = '', size = '', options = [] } = row;
+      if (!validText(name) || !name.trim() || !['POPCORN', 'DRINK', 'OTHER'].includes(kind)
+        || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 99 || !validText(flavor) || !validText(size)
+        || !Array.isArray(options) || options.length > 20 || !options.every(validText)) return null;
+      components.push({ name, kind, quantity, flavor, size, options: options.filter(option => option.trim()) });
+    }
+  }
+  return { name: name.trim(), price: Number(price), stock, isActive, category, description, badge, image, imageUrl: image,
+    ...(components !== undefined && { components }) };
 }
 
 export const createConcession = async (req, res) => {

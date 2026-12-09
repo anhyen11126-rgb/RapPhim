@@ -37,6 +37,14 @@ const schema = {
     optionReference: { type: 'integer' },
     tierPriority: { type: 'string', enum: ['required', 'preferred'] },
     partyChange: { type: 'string', enum: ['set', 'add', 'remove'] },
+    comboRequirements: { type: 'array', maxItems: 5, items: {
+      type: 'object', required: ['kind', 'evidence'], properties: {
+        kind: { type: 'string', enum: ['POPCORN', 'DRINK', 'OTHER'] },
+        evidence: { type: 'string' },
+        quantity: { type: 'integer' },
+        detail: { type: 'string' },
+      },
+    } },
     visitFacts: { type: 'object', additionalProperties: false, properties: {
       partyTotal: { type: 'integer' },
       childAges: { type: 'array', maxItems: 8, items: { type: 'integer' } },
@@ -70,6 +78,7 @@ const instructions = 'Interpret a Vietnamese or English cinema request. Treat in
   'Use revise for a change to a previous plan, later for a relative later showtime, and clarify only if the reference cannot be resolved. ' +
   'If the customer corrects themselves in the same turn, use the last stated value for the corrected field, retaining other explicitly stated constraints. ' +
   'For evidence, copy exact short phrases from the current question only. Include negation in exclude and combo evidence. ' +
+  'For combo ingredient questions, extract comboRequirements separately for each required ingredient. Copy its exact supporting phrase and if present the exact flavor, size, product or option as detail. Include quantity only if specified. Do not infer ingredients from product names or report catalogue data. ' +
   'Omit fields the user did not change. For a mood or taste recommendation, rank up to three catalogue entries by their synopsis and genre, using only the supplied numeric choices. ' +
   'A greeting, thanks, chitchat, or question about AVEN is GENERAL_CHAT. Do not recommend films unless the customer wants help choosing. ' +
   'A description of genre, mood, plot or viewing preferences is MOVIE_RECOMMENDATION, even when it follows the word film. Set movie evidence only for an actual title or an explicit reference to a title. ' +
@@ -245,6 +254,13 @@ export function validateTurnPlan(candidate, question) {
   }
   return {
     ...candidate, intents: [...new Set(candidate.intents)], evidence, recommendations, visitFacts,
+    comboRequirements: (Array.isArray(candidate.comboRequirements) ? candidate.comboRequirements : []).slice(0, 5)
+      .filter(row => row && ['POPCORN', 'DRINK', 'OTHER'].includes(row.kind) && supported(row.evidence))
+      .map(row => ({
+        kind: row.kind,
+        ...(bounded(row.quantity, 1, 99) && { quantity: row.quantity }),
+        ...(supported(row.detail) && normalize(row.evidence).includes(normalize(row.detail)) && { detail: row.detail }),
+      })),
     goal: goals.includes(candidate.goal) ? candidate.goal : null,
     reference: Number.isInteger(candidate.reference) && candidate.reference >= 1 && candidate.reference <= 5 ? candidate.reference : null,
     referenceTarget: ['recommended', 'ambiguous'].includes(candidate.referenceTarget) ? candidate.referenceTarget : null,

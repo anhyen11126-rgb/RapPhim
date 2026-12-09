@@ -16,7 +16,8 @@ const IMAGE_PRESETS = [
 ];
 
 const emptyForm = { name: '', price: 89000, description: '', category: 'COMBO',
-  image: '/images/combos/combo-solo.png', stock: '', isActive: true };
+  image: '/images/combos/combo-solo.png', stock: '', isActive: true, components: [] };
+const emptyComponent = { name: '', kind: 'POPCORN', quantity: 1, flavor: '', size: '', options: [] };
 
 const ConcessionManagePage = () => {
   const [concessions, setConcessions] = useState([]);
@@ -44,8 +45,13 @@ const ConcessionManagePage = () => {
 
   const openForm = (item = null) => {
     setEditing(item);
-    setFormData(item ? { ...item, stock: item.stock ?? '' } : emptyForm);
+    setFormData(item ? { ...item, stock: item.stock ?? '', components: item.components ?? [] } : emptyForm);
     setIsModalOpen(true);
+  };
+
+  const changeComponent = (index, key, value) => {
+    setFormData(form => ({ ...form, components: form.components.map((row, i) =>
+      i === index ? { ...row, [key]: value } : row) }));
   };
 
   const handleSave = async (e) => {
@@ -54,6 +60,10 @@ const ConcessionManagePage = () => {
       const payload = {
         ...formData,
         stock: formData.stock === '' ? null : Number(formData.stock),
+        components: formData.components.map(row => ({
+          ...row, quantity: Number(row.quantity), options: typeof row.options === 'string'
+            ? row.options.split(',').map(option => option.trim()).filter(Boolean) : row.options,
+        })),
       };
       if (editing) {
         await api.put(`/admin/concessions/${editing.id}`, { ...payload, expectedStock: editing.stock });
@@ -176,7 +186,7 @@ const ConcessionManagePage = () => {
           {/* Modal Thêm Bắp Nước */}
           {isModalOpen && (
             <div className="fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
-              <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full p-6 shadow-2xl text-white">
+              <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-6 shadow-2xl text-white">
                 <div className="flex items-center justify-between pb-4 border-b border-slate-800 mb-4">
                   <h3 className="text-lg font-bold text-white">{editing ? 'Chỉnh sửa Combo Bắp Nước' : 'Thêm Combo Bắp Nước Mới'}</h3>
                   <button
@@ -246,6 +256,40 @@ const ConcessionManagePage = () => {
                       className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-xs focus:outline-none focus:border-red-500"
                     ></textarea>
                   </div>
+
+                  {formData.category === 'COMBO' && <details className="space-y-2">
+                    <summary className="cursor-pointer font-semibold text-slate-300">Thành phần combo</summary>
+                    {formData.components.map((row, index) => (
+                      <fieldset key={index} className="grid gap-2 rounded-xl border border-slate-700 p-2 sm:grid-cols-2">
+                        <legend className="text-slate-300">Thành phần {index + 1}</legend>
+                        <label>Loại
+                          <select className="block w-full rounded bg-slate-800 p-2" value={row.kind}
+                            onChange={event => changeComponent(index, 'kind', event.target.value)}>
+                            <option value="POPCORN">Bắp</option><option value="DRINK">Nước</option><option value="OTHER">Khác</option>
+                          </select>
+                        </label>
+                        {[['name', 'Tên món'], ['quantity', 'Số lượng'], ['flavor', 'Hương vị'],
+                          ['size', 'Kích thước'], ['options', 'Tùy chọn (cách nhau bằng dấu phẩy)']].map(([key, label]) => (
+                          <label key={key}>{label}
+                            <input className="block w-full rounded bg-slate-800 p-2"
+                              type={key === 'quantity' ? 'number' : 'text'}
+                              min={key === 'quantity' ? 1 : undefined} max={key === 'quantity' ? 99 : undefined}
+                              required={key === 'quantity' || key === 'name'}
+                              value={Array.isArray(row[key]) ? row[key].join(', ') : row[key]}
+                              onChange={event => changeComponent(index, key, event.target.value)} />
+                          </label>
+                        ))}
+                        <button type="button" className="text-left text-red-400"
+                          onClick={() => setFormData(form => ({ ...form, components: form.components.filter((_, i) => i !== index) }))}>
+                          Bỏ thành phần
+                        </button>
+                      </fieldset>
+                    ))}
+                    <button type="button" className="text-cyan-300" disabled={formData.components.length >= 20}
+                      onClick={() => setFormData(form => ({ ...form, components: [...form.components, emptyComponent] }))}>
+                      Thêm thành phần
+                    </button>
+                  </details>}
 
                   <div>
                     <label className="block text-slate-300 font-semibold mb-1">

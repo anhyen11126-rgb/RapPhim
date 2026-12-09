@@ -3,6 +3,7 @@ import { allowedRatings, moviePermittedForAge } from './visitConditions.js';
 import { canonicalGenres } from './moviePreferences.js';
 import { findContiguousAvailableSeats, isSeatAvailableAt } from './cinemaContextService.js';
 import { buildSafeMovieCard, filterShowtimesByEntities } from './responseBuilder.js';
+import { concessionRequirements, describeConcession as comboLine, matchesConcession } from './concessionQuery.js';
 import { calculateTicketQuote, formatVND } from './pricingService.js';
 import { parseVietnameseDateFromText } from './timezoneUtils.js';
 import { resolveRowAisleSplitCol } from '../../utils/roomLayoutConfig.js';
@@ -15,7 +16,6 @@ const clock = (hour, minute, suffix) => {
 };
 const displayClock = minutes => [Math.floor(minutes / 60), minutes % 60].map(n => String(n).padStart(2, '0')).join(':');
 const eligibleCombo = item => item.category === 'COMBO' && (item.stock == null || item.stock > 0);
-const comboLine = item => `${item.name}: ${formatVND(item.price)} · ${item.description || 'chưa có dữ liệu thành phần'}`;
 
 function rangeOf(text) {
   const range = new RegExp(clockToken + '\\s*(?:den|toi|va|[-–])\\s*' + clockToken).exec(text);
@@ -61,7 +61,6 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const policy=rating && /\b(?:phan loai|quy dinh|age rating|age restriction)\b/.test(t);
   const snack=/\b(?:combo|bap|popcorn)\b/.test(t);
   const tickets=/\b(?:ve|tickets?|suat|showtimes?)\b/.test(t);
-  const menu=snack&&!tickets&&/\b(?:thanh phan|gia|bao nhieu|price|ingredients)\b/.test(t);
   const maps=/\b(?:so do|goc nhin|seat map|seat view)\b/.test(t)&&/\b(?:ghe|seats?|2d|3d)\b/.test(t);
   const range=rangeOf(t);
   const endText=t.match(new RegExp('(?:ket thuc|xong|ends?|finish(?:es)?)\\s+(?:(?:thi|van|phai|can|must|still)\\s+)*(?:truoc|before)\\s*'+clockToken));
@@ -82,16 +81,14 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     const eligible=Number.isInteger(age)&&allowedRatings(age).includes(rating);
     return simple(`${rating} là phân loại dành cho người từ đủ ${minimum} tuổi. ${Number.isInteger(age) ? eligible ? `Khán giả ${age} tuổi đáp ứng mức phân loại này.` : `Trẻ ${age} tuổi chưa đủ tuổi xem phim phân loại ${rating}, kể cả khi đi cùng người lớn.` : ''}`);
   }
-  const itemDetails=/\b(?:vi man|bap man|salty|salted)\b/.test(t);
-  const drinkCount=t.match(/\b(\d+|mot|hai|ba|bon)\s*(?:ly |chai |lon )?(?:nuoc|drinks?)\b/);
+  const requirements=concessionRequirements(t, semantic?.comboRequirements, combos);
   const menuCap=changes.budget || parsed.budgetPlan?.budget;
+  const menu=snack&&!tickets&&(!old || !/\b(?:bo sung|them nguoi|doi phuong an)\b/.test(t))&&
+    (requirements.length || menuCap || semantic?.intents?.includes(INTENTS.CONCESSION_COMBO) ||
+      /\b(?:thanh phan|gia|bao nhieu|price|ingredients)\b/.test(t));
   if(menu){
     const items=menuCap ? combos.filter(item=>item.price<=menuCap) : combos;
-    const verified=items.filter(item=>{
-      const details=normalizeGenZVietnamese(item.description);
-      const quantity=drinkCount ? Number(drinkCount[1])||namedCounts[drinkCount[1]] : null;
-      return (!itemDetails||/\b(?:man|salty|salted)\b/.test(details))&&(!quantity||new RegExp('\\b'+quantity+'\\s*(?:ly |chai |lon )?(?:nuoc|drinks?)\\b').test(details));
-    });
+    const verified=items.filter(item=>matchesConcession(item,requirements));
     return simple((verified.length ? 'Combo khớp yêu cầu:\n'+verified.map(comboLine).join('\n') :
       'Mình chưa xác minh được combo nào khớp đủ thành phần bạn yêu cầu. '+(items.length?'Các lựa chọn có giá đã xác minh:\n'+items.map(comboLine).join('\n'):'Hiện chưa có lựa chọn còn bán trong mức giá này.')),INTENTS.CONCESSION_COMBO);
   }
@@ -175,7 +172,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
       return result(noMatch+' Chưa có giá vé và tổng cho suất phù hợp. '+stock+
         (conditional?' Chưa thể xác định phương án ban đầu có vượt mức tiền để đổi sang combo nhỏ hơn.':''),INTENTS.TICKET_PRICE);
     }
-    const list=combos.filter(item=>!itemDetails||/\b(?:man|salted|salty)\b/.test(normalizeGenZVietnamese(item.description)));
+    const list=combos.filter(item=>matchesConcession(item,requirements));
     const amount=preferred.quote.totalPrice;
     const opts=(list.length?list:conditional?combos:[]).map(item=>({item,total:amount+item.price}));
     if(conditional || !opts.length) return result('Vé: '+formatVND(amount)+'. '+(!opts.length?'Chưa xác minh được combo theo thành phần đã yêu cầu. ' : '')+
