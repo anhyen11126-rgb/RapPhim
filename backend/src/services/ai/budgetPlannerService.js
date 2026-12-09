@@ -265,6 +265,7 @@ export const buildBudgetPlan = ({
   // Tập phim có suất chiếu hợp lệ đang mở bán
   const collectCandidates = ({ useMovie, useGenre, useDate, useTime }) => {
     const targetMovies = movies.filter((m) => {
+      if (entities.excludedMovieIds?.includes(String(m._id))) return false;
       if (useMovie && entities.matchedMovie && String(m._id) !== String(entities.matchedMovie._id)) {
         return false;
       }

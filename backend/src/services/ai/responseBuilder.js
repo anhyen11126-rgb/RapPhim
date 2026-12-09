@@ -1370,7 +1370,7 @@ export const buildVerifiedDatabaseResponse = ({
       const availableCodes = (showtime.rawSeats || []).filter(seat => isSeatAvailableAt(seat, nowDate))
         .slice(0, 12).map(seat => seat.seatNumber).join(', ');
       const seatList = availableCodes ? '\n• ' + (isEn ? 'Available seats: ' : 'Ghế đang trống: ') + availableCodes : '';
-      const holdingPartVi = holding > 0 ? ` | Đang giữ chỗ: **${holding}**` : '';
+      const holdingPartVi = holding > 0 ? ` | Tạm thời chưa đặt được: **${holding}**` : '';
       const holdingPartEn = holding > 0 ? ` | Holding: **${holding}**` : '';
       const linkStr = showtime.bookingLink
         ? isEn
@@ -1765,6 +1765,7 @@ export const buildVerifiedDatabaseResponse = ({
   // =========================================================================
   if (intent === INTENTS.MOVIE_RECOMMENDATION) {
     let candidates = movies.filter((m) => m.status === 'NOW_SHOWING' &&
+      !entities.excludedMovieIds?.includes(String(m._id)) &&
       !entities.excludedGenres?.some(g => removeVietnameseTones(m.genre).includes(removeVietnameseTones(g))));
 
     // Lọc nghiêm ngặt theo độ tuổi nếu có (VD: trẻ 6 tuổi -> CHỈ được xem phim P)
@@ -1905,7 +1906,7 @@ export const buildVerifiedDatabaseResponse = ({
 
     // Tối đa 3–5 bộ phim phù hợp nhất, kèm đầy đủ Tên, Thể loại, Tóm tắt, Thời lượng & Lý do đề xuất
     const displayGroups = matchedWithSlots.slice(0, 5);
-    const compactList = entities.isGeneralScopeQuery && !entities.genres?.length && !entities.audienceGroup;
+    const compactList = entities.brief || (entities.isGeneralScopeQuery && !entities.genres?.length && !entities.audienceGroup);
     const movieLines = displayGroups.map(({ movie: m, slots }, idx) => {
       const openSlots = slots.filter((s) => s.availableSeats > 0);
       if (compactList) {

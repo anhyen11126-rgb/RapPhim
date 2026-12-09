@@ -1684,7 +1684,7 @@ test('GĐ16 revalidates business state between turns', async t => {
     const cancelled=await ownerAsk('cancelled','Vé của tôi',{authHeader:'Bearer '+signToken(userB)});
     assert.match(cancelled.reply,/đã hủy/i);
     for(const [i,n] of [3,3,2,3,2,3].entries()) assert.ok(stock[i].includes(n+'/3'),stock[i]);
-    assert.match(stock[2],/giữ chỗ: \*\*1/);assert.match(stock[4],/đã đặt:\*\* \*\*1/i);
+    assert.match(stock[2],/chưa đặt được: \*\*1/);assert.match(stock[4],/đã đặt:\*\* \*\*1/i);
   });
   await t.test('B recomputes a matrix quote and detects a changed price only once',async()=>{
     await Showtime.updateOne({_id:slot.id},{price:0});

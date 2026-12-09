@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import AiChatLog from '../models/AiChatLog.js';
 import AiFeedback from '../models/AiFeedback.js';
 import { redactAvenText } from '../services/ai/privacy.js';
+import { restoreConversation, snapshotConversation } from '../services/ai/conversationState.js';
 import { extractAuthenticatedUserFromHeader } from '../services/ai/bookingLookupService.js';
 import { ALLOWED_PAGE_TYPES, buildSmartSuggestions } from '../services/ai/pageContextService.js';
 import {
@@ -25,7 +26,7 @@ function rememberTurn(owner, history, message, result, identity) {
   const id = randomUUID();
   const privateLookup = ['MEMBERSHIP_LOOKUP','BOOKING_AUTH_LOOKUP','BOOKING_POLICY_CHECK','SECURITY_GUARD'].includes(result.source) || result.intent === 'PROMOTION_VOUCHER';
   const nextHistory = privateLookup ? history : [...history, {sender:'user',text:redactAvenText(message, identity).slice(0,500)}, {sender:'bot',text:redactAvenText(result.reply, identity).slice(0,1000)}].slice(-8);
-  continuations.set(id, {owner, expires:now + SESSION_TTL, context:result.sessionContext, history:nextHistory});
+  continuations.set(id, {owner, expires:now + SESSION_TTL, snapshot:snapshotConversation(result.sessionContext), history:nextHistory});
   return id;
 }
 
@@ -58,7 +59,7 @@ export const chatWithAI = async (req, res) => {
         userEmail: userEmail || '',
       },
       {
-        sessionContext: previous?.context || null,
+        sessionContext: restoreConversation(previous?.snapshot),
         pageContext: safePageContext,
         authHeader,
         authenticatedUser: authUser,

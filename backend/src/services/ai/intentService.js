@@ -1607,7 +1607,7 @@ export const extractEntities = (
   const thousandMatch = noTone.match(/\b(\d{2,4})\s*(?:k|nghin|ngan)\b/i);
   const vndMatch = noTone.match(/\b(\d{1,3}(?:[.,]\d{3})+|\d{5,7})\s*(?:d|dong|vnd)\b/i);
   const budgetPrefixMatch = noTone.match(
-    /\b(?:ngan\s+sach|budget|co|tam|khoang|duoi|toi\s+da|under|with|max)\s+(\d{2,4})\s*(?:k|nghin|ngan)?\b/i
+    /\b(?:ngan\s+sach|budget|co|tam|khoang|duoi|toi\s+da|under|with|max)\s+(\d{2,4})\b(?!\s*(?:minutes?|mins?|phut|hours?|gio|years?|tuoi|people|nguoi)\b)\s*(?:k|nghin|ngan)?\b/i
   );
 
   if (millionMatch) {
@@ -1632,9 +1632,11 @@ export const extractEntities = (
     }
   }
 
+  const wordsToCount = { one:1, two:2, three:3, four:4, five:5, six:6, seven:7, eight:8 };
+  const partyText = quantityText.replace(/\b(one|two|three|four|five|six|seven|eight)\b/g, word => wordsToCount[word]);
   const headcountMatch =
-    noTone.match(/\b(\d{1,2})\s*(?:nguoi|ng|ban|khach|dua|people|persons?|pax|friends?)\b/i) ||
-    noTone.match(/\b(?:nhom|group\s+of|for)\s+(\d{1,2})\b/i);
+    partyText.match(/\b(\d{1,2})\s*(?:nguoi|ng|ban|khach|dua|people|persons?|pax|friends?|tickets?|seats?)\b/i) ||
+    partyText.match(/\b(?:nhom|group\s+of|party\s+of)\s+(\d{1,2})\b/i);
   let budgetHeadcount = ticketQuantity || null;
   if (headcountMatch) {
     const parsedCount = Number(headcountMatch[1]);

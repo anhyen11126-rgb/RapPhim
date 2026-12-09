@@ -1,4 +1,5 @@
 import { providerConfig } from './ai/llmProvider.js';
+import { applyTurnEvidence, catalogueExclusions, shouldUnderstandTurn, understandTurn } from './ai/semanticTurn.js';
 import mongoose from 'mongoose';
 import { resolveUserTier } from '../models/User.js';
 import AiConfig from '../models/AiConfig.js';
@@ -366,6 +367,24 @@ export const generateChatResponse = async (
         ? 'That date does not exist. Which date should I check?' : 'Ngày bạn nhập không có trong lịch. Bạn muốn mình kiểm tra ngày nào?' };
   }
   let rawIntent = classifyIntent(query, rawEntities);
+  const semantic = !independent && !options.customGeminiCaller &&
+    shouldUnderstandTurn(query, rawIntent, rawEntities, prevSession)
+    ? await understandTurn(query, safeHistory, { ...safeUserInfo, verifiedName: suppliedIdentity?.name },
+      prevSession, contextData.movies.find(movie => String(movie._id) === prevSession.activeMovieId))
+    : { attempted: false, plan: null };
+  if (semantic.plan?.intents.length) {
+    applyTurnEvidence(rawEntities, semantic.plan, entitiesFor, contextData.movies);
+    rawIntent = semantic.plan.intents[0];
+  }
+  const excludedMovies = catalogueExclusions(query, contextData.movies);
+  if (excludedMovies.length && (READ_ONLY_QUESTIONS.has(rawIntent) || rawIntent === INTENTS.BUDGET_PLANNER)) {
+    rawEntities.excludedMovieIds = [...new Set([...(rawEntities.excludedMovieIds || []), ...excludedMovies])];
+    if (rawEntities.excludedMovieIds.includes(String(rawEntities.matchedMovie?._id))) {
+      rawEntities.matchedMovie = null;
+      rawEntities.movieTitle = null;
+      if (rawIntent !== INTENTS.BUDGET_PLANNER) rawIntent = INTENTS.MOVIE_RECOMMENDATION;
+    }
+  }
   const reconfirmSeats = missedSeats(cleanMessage) && (verifiedPageContext.showtimeId || prevSession.activeShowtimeId);
   if (reconfirmSeats) rawIntent = INTENTS.SEAT_AVAILABILITY;
   const languageOnly = /^(?:trả lời|nói) tiếng (việt|anh)(?: nha| nhé)?[.!]?$/i.exec(cleanMessage);
@@ -378,7 +397,8 @@ export const generateChatResponse = async (
   }
   const previousBudget = prevSession.budgetPlan;
   const refersToProposal = previousBudget?.proposedShowtimeId && /(?:suất|phương án|lựa chọn) (?:đó|này)|that (?:showtime|option)/i.test(cleanMessage);
-  const asksLater = Boolean(previousBudget && /\b(muon hon|tre hon|later|after that)\b/i.test(normalizedTurn));
+  const asksLater = Boolean(previousBudget && (semantic.plan?.operation === 'later' ||
+    /\b(muon hon|tre hon|later|after that)\b/i.test(normalizedTurn)));
   const asksForAlternative = previousBudget && /(?:lựa chọn|phương án|suất|khung giờ) (?:nào )?khác|other options/i.test(cleanMessage);
   if (rawEntities.seatType && prevSession.lastIntent === INTENTS.TICKET_PRICE && /^(?:thoi |vay )?doi (?:qua|sang) ghe/.test(normalizedTurn))
     rawIntent = INTENTS.TICKET_PRICE;
@@ -394,7 +414,9 @@ export const generateChatResponse = async (
   const editsConditions = Boolean(previousBudget && rawIntent !== INTENTS.TICKET_PRICE && !rawEntities.unmatchedMovieTitle &&
     /^(?:(?:van|giu nguyen|thoi|vay|minh|toi|con|just)\s+)*(?:doi|chuyen|them|bo|tang|giam|switch|change|add|remove)\b/.test(normalizedTurn) &&
     (rawEntities.budgetPlan?.budget || rawEntities.budgetPlan?.headcount || rawEntities.matchedMovie || rawEntities.seatType));
-  if (changingSlot || comboEdit || roomEdit || asksLater || editsConditions) rawIntent = INTENTS.BUDGET_PLANNER;
+  const semanticRevision = Boolean(previousBudget && semantic.plan?.operation === 'revise' &&
+    Object.keys(semantic.plan.evidence).some(field => ['movie', 'date', 'time', 'party', 'budget', 'room', 'combo'].includes(field)));
+  if (changingSlot || comboEdit || roomEdit || asksLater || editsConditions || semanticRevision) rawIntent = INTENTS.BUDGET_PLANNER;
   let { intent, entities } = resolveMultiTurnContext(
     query,
     rawIntent,
@@ -431,7 +453,7 @@ export const generateChatResponse = async (
   }
   const brief = prevSession.brief === true || /(?:ngan gon|noi gon|tra loi ngan)/.test(normalizedTurn);
   const repeatsPrice = prevSession.lastIntent === INTENTS.TICKET_PRICE && /^(?:gia )?bao nhieu[?!. ]*$/.test(normalizedTurn);
-  entities.brief = brief || repeatsPrice;
+  entities.brief ||= brief || repeatsPrice;
   const previousBundle = repeatsPrice && prevSession.bundleSelection;
   if (previousBundle) {
     const movie = contextData.movies.find(m => m.showtimes.some(st => st.showtimeId === previousBundle.showtimeId && st.bookingLink));
@@ -671,13 +693,14 @@ export const generateChatResponse = async (
   if (intent === INTENTS.BUDGET_PLANNER) {
     const plan = entities.budgetPlan;
     const continuingPlan = Boolean(previousBudget &&
-      (budgetFollowUp || changingSlot || comboEdit || roomEdit || asksLater || editsConditions || plan.hasBudgetSignal));
+      (budgetFollowUp || changingSlot || comboEdit || roomEdit || asksLater || editsConditions || semanticRevision || plan.hasBudgetSignal));
     const previousMovieId = previousBudget?.movieId || prevSession.activeMovieId;
     const previousSlotId = previousBudget?.selectedShowtimeId || prevSession.activeShowtimeId;
     const previousSlot = continuingPlan && contextData.movies
       .flatMap(movie => movie.showtimes).find(slot => slot.showtimeId === previousSlotId);
     if (continuingPlan) {
-      entities.matchedMovie ||= contextData.movies.find(m => String(m._id) === previousMovieId);
+      entities.matchedMovie ||= contextData.movies.find(m => String(m._id) === previousMovieId &&
+        !entities.excludedMovieIds?.includes(String(m._id)));
       plan.headcount ||= previousBudget.headcount || prevSession.lastTicketQuantity;
       if (!plan.budget) {
         plan.budget = previousBudget.budget;
@@ -690,7 +713,7 @@ export const generateChatResponse = async (
       plan.comboId = /\b(doi|bo|switch|remove)\b.*\b(combo|popcorn|bap nuoc)\b/.test(normalizedTurn)
         ? null : previousBudget.comboId;
       plan.laterThan = !rawEntities.dateFilter && !rawEntities.timeFilter ? previousBudget.laterThan : null;
-      if (!/combo|bap nuoc|popcorn/.test(normalizedTurn)) plan.comboQuantity = previousBudget.comboQuantity;
+      if (!semantic.plan?.evidence.combo && !/combo|bap nuoc|popcorn/.test(normalizedTurn)) plan.comboQuantity = previousBudget.comboQuantity;
       if (!entities.seatType) plan.seatPref = previousBudget.seatPref;
     }
     if (asksLater) {
@@ -713,6 +736,7 @@ export const generateChatResponse = async (
     }
     if (!plan.genres?.length) plan.genres = entities.genres;
     if (continuingPlan && !changingSlot && !asksLater && !roomEdit && !asksForAlternative &&
+        !(semanticRevision && ['date', 'time', 'room', 'movie'].some(field => semantic.plan.evidence[field])) &&
         !rawEntities.matchedMovie && previousSlot) plan.selectedShowtimeId = previousSlot.showtimeId;
     const acceptsProposal = refersToProposal && /(?:chon|lay|dong y|xac nhan)\b/.test(normalizedTurn);
     if (acceptsProposal) {
@@ -753,7 +777,7 @@ export const generateChatResponse = async (
     const budgetMessageId = await saveChatLogSafe({
       userId: verifiedUserId,
       intent: INTENTS.BUDGET_PLANNER,
-      source: 'BUDGET_PLANNER',
+      source: semantic.plan?.intents.length ? 'GEMINI_RAG' : semantic.attempted ? 'DATABASE_FALLBACK' : 'BUDGET_PLANNER',
       recommendedMovie: budgetResult.recommendedMovie || '',
       skipLog,
     });
@@ -763,7 +787,7 @@ export const generateChatResponse = async (
       messageId: budgetMessageId,
       reply: budgetResult.reply,
       intent: INTENTS.BUDGET_PLANNER,
-      source: 'BUDGET_PLANNER',
+      source: semantic.plan?.intents.length ? 'GEMINI_RAG' : semantic.attempted ? 'DATABASE_FALLBACK' : 'BUDGET_PLANNER',
       movieCard: budgetResult.movieCard || null,
       movieCards: budgetResult.movieCards || [],
       richCard: budgetResult.richCard || null,
@@ -854,13 +878,13 @@ export const generateChatResponse = async (
     };
   }
 
-  let semanticIntents = [];
-  let semanticAttempted = false;
+  let semanticIntents = semantic.plan?.intents || [];
+  let semanticAttempted = semantic.attempted;
   const complex = needsSemanticRouting(query, intent, entities);
   const hints = !complex && intent === INTENTS.UNKNOWN && !entities.unmatchedMovieTitle
     ? cinemaVocabularyHints(query)
     : [];
-  const shouldRoute = !independent && !entities.clarification &&
+  const shouldRoute = !semanticAttempted && !independent && !entities.clarification &&
     entities.movieDetailAspect !== 'SPOILER_REQUEST' && (complex || hints.length > 0) &&
     (typeof options.customGeminiCaller === 'function' || providerConfig());
   if (shouldRoute) {
