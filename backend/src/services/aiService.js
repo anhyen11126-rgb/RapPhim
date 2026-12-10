@@ -8,7 +8,7 @@ import { applyTurnEvidence, catalogueExclusions, currentTurnIntent, explainVerif
   useCustomerInterpreter } from './ai/semanticTurn.js';
 import { finishVisitTurn, mergeBudgetConstraints, mergeVisitConditions, resolveMovieConversation, restoreVisitSession } from './ai/conversationState.js';
 import { allowedRatings, moviePermittedForAge, readVisitChanges, readVisitLanguage } from './ai/visitConditions.js';
-import { fallbackMoviePreferences, violatesMoviePreference } from './ai/moviePreferences.js';
+import { fallbackMoviePreferences, matchesGenre, violatesMoviePreference } from './ai/moviePreferences.js';
 import { asksMovieComparison, buildMovieComparison, comparisonMovies, referToRecommendation } from './ai/movieComparison.js';
 import mongoose from 'mongoose';
 import { resolveUserTier } from '../models/User.js';
@@ -534,8 +534,8 @@ const generateChatResponseInternal = async (
       now: nowDate, semantic: semantic.plan, intent: currentIntent || completeIntent, language: detectedLang, needSeatDetails,
     }));
     if (answer) {
-      const { scope, ...payload } = answer;
-      if (scope && options.visitCommand) {
+      const { scope, keepSelection, ...payload } = answer;
+      if (scope && !keepSelection && options.visitCommand) {
         options.visitCommand.conditions = { ...queryChanges, consultation: scope,
           ...(scope.party && { party: scope.party }), ...(scope.date && { date: scope.date }),
           ...(scope.time && { time: scope.time }) };
@@ -581,8 +581,13 @@ const generateChatResponseInternal = async (
   const lookup = !socialInterpretation && Boolean(rawEntities.matchedMovie || rawEntities.unmatchedMovieTitle || rawEntities.dateFilter || rawEntities.timeFilter ||
     (rawIntent !== INTENTS.UNKNOWN && rawIntent !== INTENTS.GENERAL_CHAT &&
       rawIntent !== INTENTS.MOVIE_RECOMMENDATION && !rawEntities.unmatchedMovieTitle));
+  const moodWithoutComedy = fallbackPreferences.some(preference=>preference.key==='uplifting') &&
+    !fallbackPreferences.some(preference=>preference.key==='comedy');
+  const preferencePlan = semantic.plan && moodWithoutComedy
+    ? {...semantic.plan,preferences:semantic.plan.preferences?.filter(preference=>preference.key!=='comedy')}
+    : semantic.plan;
   const movieConversation = currentSocial ? { ...priorMovieConversation, goal: 'talk' } :
-    aiFirst ? resolveMovieConversation(priorMovieConversation, semantic.plan, {
+    aiFirst ? resolveMovieConversation(priorMovieConversation, preferencePlan, {
     cinema: cinemaMentioned || explicitVisitDetails, invitation: recommendationRequested || explicitVisitDetails,
     lookup: lookup && !aMoviePreference && !explicitVisitDetails, hasBudget: explicitBudget,
     ruleRecommendation: rawIntent === INTENTS.MOVIE_RECOMMENDATION,
@@ -920,9 +925,7 @@ const generateChatResponseInternal = async (
     } else {
       const avoided = movieConversation.preferences.filter(preference => preference.direction === 'avoid');
       entities.genres = (entities.genres || []).filter(genre =>
-        !violatesMoviePreference({ genre }, avoided));
-      entities.fallbackMood = movieConversation.preferences.some(preference =>
-        preference.key === 'uplifting' && preference.direction === 'prefer');
+        !(moodWithoutComedy && matchesGenre({genre},'comedy')) && !violatesMoviePreference({ genre }, avoided));
     }
   }
   const pageQuickReplies = buildSmartSuggestions({

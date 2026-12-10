@@ -7,6 +7,7 @@ import { moviePermittedForAge, readVisitChanges, readVisitLanguage } from '../sr
 import { fallbackMoviePreferences, fitsFallbackMood, matchesGenre, violatesMoviePreference } from '../src/services/ai/moviePreferences.js';
 import { buildMovieComparison, comparisonMovies, referToRecommendation } from '../src/services/ai/movieComparison.js';
 import { classifyIntent, extractEntities, INTENTS } from '../src/services/ai/intentService.js';
+import { resolveVisitQuery } from '../src/services/ai/visitQueryService.js';
 
 const movies = [{ _id: '1', title: 'Mufasa' }, { _id: '2', title: 'Moana 2' }];
 const read = text => extractEntities(text, movies);
@@ -55,6 +56,40 @@ test('an inferred genre stays optional while an explicit genre requirement is pr
     { key: 'comedy', direction: 'prefer', strength: 'normal' },
     { key: 'adventure', direction: 'prefer', strength: 'strict' },
   ]);
+});
+
+test('compound seat quote retains exact time through an unavailable room change', () => {
+  const now = new Date('2026-12-10T14:00:00+07:00');
+  const seats = ['A1', 'A2', 'A3', 'A4'].map((seatNumber,index)=>({seatNumber,row:'A',col:index+1,type:'STANDARD',status:'AVAILABLE'}));
+  const slot = (showtimeId,time,roomType) => ({
+    showtimeId,time,dayMinutes:Number(time.slice(0,2))*60,roomType,roomName:roomType,
+    startTime:`2026-12-10T${time}:00+07:00`,date:'10/12/2026',dateKey:'2026-12-10',
+    rawSeats:seats,bookingLink:'/booking/seat/'+showtimeId,priceStandard:100000,availableSeats:4,availableByTier:{STANDARD:4},
+  });
+  const movie = {_id:'m',title:'Sandbox Feature',genre:'Adventure',
+    showtimes:[slot('st_20','20:00','DOLBY'),slot('st_22','22:00','IMAX')]};
+  const context = {movies:[movie],concessions:[{_id:'c',name:'Combo',category:'COMBO',price:65000,stock:3}]};
+  const previous = {movieId:'m',conditions:{consultation:{movieId:'m',date:parseVietnameseDateFromText('hôm nay',now)}}};
+  const turn = (message, visit) => {
+    const parse = text=>extractEntities(text,[movie],[],now);
+    const parsed = parse(message);
+    const intent = classifyIntent(message,parsed);
+    return resolveVisitQuery({message,parsed,previous:visit,context,now,intent,
+      changes:readVisitChanges({message,parsed,parse,visit,intent,nowDate:now})});
+  };
+  const pair = turn('20h cho mình 2 ghế cạnh nhau',previous);
+  assert.equal(pair.scope.showtimeId,'st_20');
+  const chosen = {...previous,conditions:{consultation:pair.scope}};
+  const room = turn('Chuyển sang IMAX',chosen);
+  assert.equal(room.keepSelection,true);
+  assert.equal(room.scope.showtimeId,'st_20');
+  assert.doesNotMatch(room.reply,/22:00/);
+  const quote = turn('Tính luôn 2 vé và combo trong 300k, cho xem sơ đồ ghế',chosen);
+  assert.equal(quote.intent,INTENTS.TICKET_PRICE);
+  assert.equal(quote.scope.showtimeId,'st_20');
+  assert.match(quote.reply,/265\.000đ/);
+  assert.equal(readVisitLanguage('Two adjacent seats at 6 pm, please',now).party,2);
+  assert.ok(fallbackMoviePreferences('Thích phim vui nhộn').some(preference=>preference.key==='uplifting'));
 });
 
 test('Continuation snapshots isolate mutations and reject an unknown version', () => {
