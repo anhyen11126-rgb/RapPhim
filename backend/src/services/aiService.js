@@ -825,8 +825,8 @@ const generateChatResponseInternal = async (
     prevSession,
     verifiedPageContext
   );
-  let intent = turnDecision || resolvedTurn.intent;
-  const { entities } = resolvedTurn;
+  let { intent, entities } = resolvedTurn;
+  intent = turnDecision || intent;
   if (aiFirst && !independent && !entities.bookingLookupMode && !entities.ticketChangeType &&
       (scopedLookupIntents.includes(intent) || scopedLookupIntents.includes(rawIntent))) {
     if (!turnDecision && scopedLookupIntents.includes(rawIntent) && !scopedLookupIntents.includes(intent)) intent = rawIntent;
