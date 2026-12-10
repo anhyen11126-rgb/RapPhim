@@ -108,7 +108,10 @@ function SeatPicker({ slot, suggestedSeats, partySize, session, onContinue }) {
 
   const roomType = resolveRoomThemeKey(snapshot?.showtime);
   const seats = snapshot?.seats;
-  const rows = useMemo(() => seats ? createSeatLayout(seats, roomType) : [], [seats, roomType]);
+  // Inventory changes must not rebuild the 3D scene or reset the camera.
+  const geometry = JSON.stringify((seats || []).map(({ id, seatNumber, row, col, type }) =>
+    ({ id, seatNumber, row, col, type })));
+  const rows = useMemo(() => createSeatLayout(JSON.parse(geometry), roomType), [geometry, roomType]);
   const byCode = useMemo(() => new Map((seats || []).map(seat => [seat.seatNumber, seat])), [seats]);
   const selectableSeats = new Set((seats || []).filter(seat => !stale && actionable(snapshot, seat)).map(seat => seat.seatNumber));
   const bookedSeats = (seats || []).filter(seat => seat.status === 'BOOKED').map(seat => seat.seatNumber);
@@ -205,11 +208,14 @@ function SeatPicker({ slot, suggestedSeats, partySize, session, onContinue }) {
           Kiểm tra và sang trang đặt vé
         </button>
         {viewingId && <SeatView onClose={() => setViewSeat(null)}>
-          {statusNotice && <p role="alert" className="p-2 text-amber-200">{statusNotice}</p>}
+          {(statusNotice || unavailableSelected.length > 0) && <p role="alert" className="p-2 text-amber-200">
+            {statusNotice || 'Một số ghế đã chọn không còn khả dụng. Hãy quay lại sơ đồ để kiểm tra.'}
+          </p>}
           <Suspense fallback={<p className="p-5 text-cyan-100">Đang mở góc nhìn 3D…</p>}>
             <Theater3DExperience roomType={roomType} roomId={snapshot.roomId} showtimeId={slot.showtimeId}
               rows={rows} initialSeatId={viewingId} bookedSeats={bookedSeats} selectableSeats={selectableSeats}
               selectedSeats={selected} total={total} onSeatClick={toggle}
+              canConfirm={!busy && !stale && !unavailableSelected.length}
               onConfirm={() => { setViewSeat(null); refresh(true); }} onClose={() => setViewSeat(null)} />
           </Suspense>
         </SeatView>}
