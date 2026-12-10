@@ -1088,7 +1088,7 @@ export const extractEntities = (
   }
 
   const requireContiguousSeats = /\bghe giua rap\b/.test(noTone) ||
-    /\b(lien\s+nhau|canh\s+nhau|sat\s+nhau|lien\s+ke|ngoi\s+chung|ngoi\s+canh|cung\s+hang|adjacent|next\s+to\s+each\s+other|side\s+by\s+side|seats?\s+together|sit\s+together|contiguous|beside\s+each\s+other)\b/i.test(
+    /\b(lien\s+nhau|canh\s+nhau|sat\s+nhau|lien\s+ke|ngoi\s+chung|ngoi\s+canh|ngoi\s+gan\s+nhau|cung\s+hang|adjacent|next\s+to\s+each\s+other|side\s+by\s+side|seats?\s+together|sit\s+together|sit\s+(?:near|close\s+to)\s+each\s+other|contiguous|beside\s+each\s+other)\b/i.test(
       noTone
     );
 

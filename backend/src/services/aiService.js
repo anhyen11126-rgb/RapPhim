@@ -2,7 +2,7 @@ import { localizeCatalogSynopsis } from './ai/catalogSynopsis.js';
 import { catalogueTitleSpan, resolveCatalogueTitle } from './ai/catalogueTitle.js';
 import { resolveVisitQuery } from './ai/visitQueryService.js';
 import { providerConfig } from './ai/llmProvider.js';
-import { applyTurnEvidence, catalogueExclusions, explainVerifiedAdvice, hasCinemaRequest, invitesRecommendations, parseClockBound,
+import { applyTurnEvidence, catalogueExclusions, currentTurnIntent, explainVerifiedAdvice, hasCinemaRequest, invitesRecommendations, parseClockBound,
   shouldUnderstandTurn, understandTurn,
   useCustomerInterpreter } from './ai/semanticTurn.js';
 import { finishVisitTurn, mergeBudgetConstraints, mergeVisitConditions, resolveMovieConversation, restoreVisitSession } from './ai/conversationState.js';
@@ -470,6 +470,7 @@ const generateChatResponseInternal = async (
         ? 'That date does not exist. Which date should I check?' : 'Ngày bạn nhập không có trong lịch. Bạn muốn mình kiểm tra ngày nào?' };
   }
   let rawIntent = classifyIntent(query, rawEntities);
+  const localTurnIntent = aiFirst ? currentTurnIntent(query, rawEntities, rawIntent, null, titleMatch?.movie) : null;
   const visit = prevSession.visit;
   if (aiFirst && (visit?.movieId || prevSession.activeMovieId) && rawIntent !== INTENTS.BUDGET_PLANNER &&
       /\b(?:suat|showtime|screening)\s+(?:chieu\s+)?(?:ke tiep|tiep theo|gan nhat|muon nhat|som nhat)\b|\bnext (?:showtime|screening)\b/.test(normalizedTurn)) {
@@ -479,22 +480,33 @@ const generateChatResponseInternal = async (
     ((rawIntent === INTENTS.SHOWTIME_SEARCH && (rawEntities.dateFilter || rawEntities.timeFilter || parseClockBound(query))) ||
       (rawIntent === INTENTS.SEAT_AVAILABILITY && rawEntities.requireContiguousSeats && rawEntities.ticketQuantity)));
   const singleKnownChoice = options.aiFirst && prevSession.lastMovieIds?.length === 1 && asksMovieComparison(query);
-  const semantic = !independent && !options.customGeminiCaller &&
+  let semantic = !independent && !options.customGeminiCaller &&
     !namedFactLookup && !knownVisitLookup && !singleKnownChoice && (aiFirst || shouldUnderstandTurn(query, rawIntent, rawEntities, prevSession))
     ? await understandTurn(aiFirst && turn.corrected ? cleanMessage : query, safeHistory, { ...safeUserInfo, verifiedName: suppliedIdentity?.name },
       prevSession, contextData.movies.find(movie => String(movie._id) === prevSession.activeMovieId),
       rawEntities.matchedMovie ? [] : contextData.movies,
-      { aiFirst, socialOnly: socialTurn && !rawEntities.matchedMovie && !rawEntities.unmatchedMovieTitle,
+      { aiFirst, socialOnly: localTurnIntent === INTENTS.GENERAL_CHAT ||
+        (socialTurn && !rawEntities.matchedMovie && !rawEntities.unmatchedMovieTitle),
         language: detectedLang, nowDate })
     : { attempted: false, plan: null };
+  const currentIntent = localTurnIntent || (aiFirst
+    ? currentTurnIntent(query, rawEntities, rawIntent, semantic.plan, titleMatch?.movie) : null);
+  const currentSocial = currentIntent === INTENTS.GENERAL_CHAT;
+  const currentSeats = currentIntent === INTENTS.SEAT_AVAILABILITY;
+  if (currentIntent) {
+    console.info('[AVEN decision]', { stage: 'current_turn', rule: rawIntent, model: semantic.plan?.intents[0],
+      selected: currentIntent, modelAttempted: semantic.attempted });
+    rawIntent = currentIntent;
+  }
+  if (currentSeats && semantic.plan?.goal === 'talk') semantic = { ...semantic, plan: null };
   if (aiFirst && !semantic.plan?.intents.length) independent = independentlyParsed;
   const explicitBudget = rawIntent === INTENTS.BUDGET_PLANNER && rawEntities.budgetPlan?.hasBudgetSignal;
-  const changes = options.aiFirst ? readVisitChanges({
+  const changes = options.aiFirst && !currentSocial ? readVisitChanges({
     message: query, parsed: rawEntities, parse: entitiesFor, semantic: semantic.plan, visit, intent: rawIntent, nowDate,
   }) : {};
-  const clockBound = options.aiFirst && (parseClockBound(query) || parseClockBound(semantic.plan?.evidence.time, visit?.time));
+  const clockBound = options.aiFirst && !currentSocial && (parseClockBound(query) || parseClockBound(semantic.plan?.evidence.time, visit?.time));
   if (clockBound) changes.time = clockBound;
-  if (options.aiFirst && !options.customGeminiCaller && !rawEntities.bookingLookupMode &&
+  if (options.aiFirst && !options.customGeminiCaller && !currentSocial && !rawEntities.bookingLookupMode &&
       !rawEntities.ticketChangeType && !prevSession.bookingFlow?.active &&
       !detectTasteOptIn(cleanMessage) && !detectTasteOptOut(cleanMessage)) {
     const scopedEntities = { ...completeEntities, budgetPlan: { ...completeEntities.budgetPlan } };
@@ -510,9 +522,9 @@ const generateChatResponseInternal = async (
       scopedEntities.movieTitle = null;
     }
     const queryChanges = readVisitChanges({ message: turn.query, parsed: scopedEntities,
-      parse: entitiesFor, semantic: semantic.plan, visit, intent: completeIntent, nowDate });
+      parse: entitiesFor, semantic: semantic.plan, visit, intent: currentIntent || completeIntent, nowDate });
     const answer = resolveVisitQuery({ message: turn.query, parsed: scopedEntities, previous: visit,
-      changes: queryChanges, context: contextData, now: nowDate, semantic: semantic.plan, intent: completeIntent, language: detectedLang });
+      changes: queryChanges, context: contextData, now: nowDate, semantic: semantic.plan, intent: currentIntent || completeIntent, language: detectedLang });
     if (answer) {
       const { scope, ...payload } = answer;
       if (scope && options.visitCommand) {
@@ -556,23 +568,24 @@ const generateChatResponseInternal = async (
   }
   const fallbackPreferences = fallbackMoviePreferences(query);
   const aMoviePreference = semantic.plan?.preferences?.length || fallbackPreferences.length;
-  const socialInterpretation = semantic.plan?.goal === 'talk' && !cinemaMentioned && !titleMatch?.movie &&
-    !rawEntities.movieDetailAspect && !asksMovieComparison(query);
+  const socialInterpretation = currentSocial || (semantic.plan?.goal === 'talk' && !cinemaMentioned && !titleMatch?.movie &&
+    !rawEntities.movieDetailAspect && !asksMovieComparison(query));
   const lookup = !socialInterpretation && Boolean(rawEntities.matchedMovie || rawEntities.unmatchedMovieTitle || rawEntities.dateFilter || rawEntities.timeFilter ||
     (rawIntent !== INTENTS.UNKNOWN && rawIntent !== INTENTS.GENERAL_CHAT &&
       rawIntent !== INTENTS.MOVIE_RECOMMENDATION && !rawEntities.unmatchedMovieTitle));
-  const movieConversation = aiFirst ? resolveMovieConversation(priorMovieConversation, semantic.plan, {
+  const movieConversation = currentSocial ? { ...priorMovieConversation, goal: 'talk' } :
+    aiFirst ? resolveMovieConversation(priorMovieConversation, semantic.plan, {
     cinema: cinemaMentioned || explicitVisitDetails, invitation: recommendationRequested || explicitVisitDetails,
     lookup: lookup && !aMoviePreference && !explicitVisitDetails, hasBudget: explicitBudget,
     ruleRecommendation: rawIntent === INTENTS.MOVIE_RECOMMENDATION,
     fallbackPreferences,
   }) : priorMovieConversation;
   if (aiFirst) prevSession = { ...prevSession, movieConversation };
-  const movieComparison = aiFirst && !activeRevision && !explicitBudget &&
+  const movieComparison = aiFirst && !currentSocial && !activeRevision && !explicitBudget &&
     [INTENTS.UNKNOWN, INTENTS.MOVIE_RECOMMENDATION, INTENTS.MOVIE_SEARCH, INTENTS.MOVIE_DETAIL, INTENTS.SHOWTIME_SEARCH].includes(rawIntent) &&
     (asksMovieComparison(query) || semantic.plan?.style === 'compare') &&
     (cinemaMentioned || rawEntities.matchedMovie || prevSession.lastMovieIds?.length);
-  const reference = aiFirst && !movieComparison ? referToRecommendation(query, semantic.plan,
+  const reference = aiFirst && !currentSocial && !movieComparison ? referToRecommendation(query, semantic.plan,
     priorMovieConversation?.recommendation, rawEntities.matchedMovie, prevSession.activeMovieId) : {};
   const restoresOption = /\b(?:quay (?:ve|lai)|tro lai|go back to|restore)\b.*\b(?:phuong an|lua chon|suat|option|showtime)\b/.test(normalizedTurn);
   const proceedsWithCurrent = visit?.activeOptionId && !restoresOption && !sideLookup &&
@@ -647,12 +660,12 @@ const generateChatResponseInternal = async (
       rawEntities.isGeneralScopeQuery = false;
     }
   }
-  if (aiFirst && !explicitVisitDetails && !activeRevision && !selectedOption && !explicitBudget && ['talk', 'consider_visit'].includes(movieConversation.goal) &&
-      !reference.movieId && !lookup) {
+  if (currentSocial || (aiFirst && !explicitVisitDetails && !activeRevision && !selectedOption && !explicitBudget &&
+      ['talk', 'consider_visit'].includes(movieConversation.goal) && !reference.movieId && !lookup)) {
     const considered = movieConversation.goal === 'consider_visit' && cinemaMentioned &&
       !/\b(?:chua muon|khong muon|khong can|not (?:looking|interested)|don'?t want)\b/.test(normalizedTurn);
     const socialCopy = semantic.plan?.socialReply;
-    const acceptedCopy = socialCopy && (considered || !hasCinemaRequest(socialCopy));
+    const acceptedCopy = socialCopy && (!currentSocial || semantic.plan.goal === 'talk') && (considered || !hasCinemaRequest(socialCopy));
     const emotionalTurn = !cinemaMentioned &&
       /\b(?:met|chan|buon|stress|ap luc|tam su|noi chuyen|muon nghi|ngay dai|long day|rough|tired|sad|overwhelmed|talk)\b/.test(normalizedTurn);
     const wish = !cinemaMentioned && /\b(?:chuc|good night|take care)\b/.test(normalizedTurn);
@@ -667,7 +680,7 @@ const generateChatResponseInternal = async (
           'Đi xem phim cũng hay đó. Bạn có muốn mình gợi ý một bộ hợp tâm trạng không?'
         : wish ? detectedLang === 'en' ? 'Take care. I hope the rest of your day goes well.' :
           'Chúc bạn có một buổi tối vui vẻ và thư thái nhé.'
-        : emotionalTurn || socialCopy || (safeHistory.length && rawIntent === INTENTS.UNKNOWN)
+        : currentSocial || emotionalTurn || socialCopy || (safeHistory.length && rawIntent === INTENTS.UNKNOWN)
           ? detectedLang === 'en' ? 'I’m listening. Feel free to share whatever is on your mind.' :
           'Mình đang nghe đây. Bạn muốn trò chuyện một chút hay nghỉ cho thoải mái cũng được.'
         : buildVerifiedDatabaseResponse({
@@ -683,7 +696,7 @@ const generateChatResponseInternal = async (
     (rawEntities.matchedMovie && rawEntities.seatAdviceMode)) &&
     [INTENTS.SHOWTIME_SEARCH, INTENTS.SHOWTIME_3D, INTENTS.SEAT_AVAILABILITY, INTENTS.TICKET_PRICE].includes(rawIntent) ? rawIntent : null;
   if (semantic.plan?.intents.length) {
-    const verifiedIntent = aiFirst && explicitBudget ? INTENTS.BUDGET_PLANNER :
+    const verifiedIntent = currentSeats ? currentIntent : aiFirst && explicitBudget ? INTENTS.BUDGET_PLANNER :
       sideLookup ? rawIntent :
       operationalIntent || (reference.movieId && [INTENTS.SHOWTIME_SEARCH, INTENTS.MOVIE_DETAIL, INTENTS.TICKET_PRICE, INTENTS.SEAT_AVAILABILITY].includes(rawIntent) ? rawIntent :
       movieConversation?.goal === 'choose_movie' && aiFirst ? INTENTS.MOVIE_RECOMMENDATION : semantic.plan.intents[0]);
@@ -810,6 +823,7 @@ const generateChatResponseInternal = async (
     prevSession,
     verifiedPageContext
   );
+  if (currentSeats && rawIntent === INTENTS.SEAT_AVAILABILITY) intent = currentIntent;
   const scopedLookupIntents = [INTENTS.SHOWTIME_SEARCH, INTENTS.SHOWTIME_3D, INTENTS.SEAT_AVAILABILITY, INTENTS.TICKET_PRICE];
   if (aiFirst && !independent && !entities.bookingLookupMode && !entities.ticketChangeType &&
       (scopedLookupIntents.includes(intent) || scopedLookupIntents.includes(rawIntent))) {

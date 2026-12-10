@@ -117,7 +117,23 @@ function conversationalVoice(value) {
 export function hasCinemaRequest(text) {
   const phrase = removeVietnameseTones(text);
   return /\b(phim|rap|suat|ghe|combo|bap nuoc|imax|dolby|cinema|movies?|films?|showtimes?|screenings?|tickets?|seats?|popcorn)\b/.test(phrase) ||
-    /\b(?:(?:dat|mua|doi|huy|hoan|gia|ma|tra cuu|ban|con|het)\s+ve|ve\s+(?:xem|da dat|da mua|cua minh)|(?:lich|dang|sap|phong)\s+chieu)\b/.test(phrase);
+    /\b(?:(?:\d{1,2}|mot|hai|ba|bon|nam|sau|bay|tam|chin|muoi|dat|mua|doi|huy|hoan|gia|ma|tra cuu|ban|con|het)\s+ve|ve\s+(?:xem|da dat|da mua|cua minh)|(?:lich|dang|sap|phong)\s+chieu)\b/.test(phrase);
+}
+
+// A current speech act can constrain routing. Dates and past choices are
+// parameters, not evidence that a status update is a showtime request.
+export function currentTurnIntent(message, entities, ruleIntent, plan, groundedTitle) {
+  const cinema = hasCinemaRequest(message) || groundedTitle;
+  if (cinema && ruleIntent === INTENTS.SEAT_AVAILABILITY && entities.requireContiguousSeats) {
+    return INTENTS.SEAT_AVAILABILITY;
+  }
+  if (cinema || entities.bookingLookupMode || entities.ticketChangeType || entities.movieDetailAspect) return null;
+  const text = removeVietnameseTones(message);
+  const statusUpdate = /\b(?:minh|toi|tui|em|anh|chi|i)\s+(?:(?:dang|rat|hoi|qua|thay|cam thay|van|that su|am|feel|really|very|so|a bit)\s+)*(?:vui|buon|met|chan|hanh phuc|hao hung|lo lang|that vong|phan khoi|stress|happy|sad|tired|excited|upset|worried|thrilled|relieved)\b/i.test(text);
+  const modelSocial = !entities.dateFilter && !entities.timeFilter &&
+    plan?.goal === 'talk' && plan.intents?.[0] === INTENTS.GENERAL_CHAT &&
+    [INTENTS.UNKNOWN, INTENTS.GENERAL_CHAT].includes(ruleIntent);
+  return statusUpdate || modelSocial ? INTENTS.GENERAL_CHAT : null;
 }
 
 export function invitesRecommendations(text) {
@@ -203,8 +219,9 @@ export async function understandTurn(message, history, identity, session, movie,
   const prompt = instructions + (socialOnly ?
     ' This turn has no cinema request. Reply as a conversational listener. Never bring up movies, cinema, tickets, or buying anything in socialReply.' : '') +
     (aiFirst ? ' Write socialReply in the language given by replyLanguage, regardless of the language used in previous turns.' : '');
-  const result = await requestStructured(prompt, JSON.stringify({ question, previous, context, catalogue, references,
-    replyLanguage: aiFirst ? language === 'en' ? 'English' : 'Vietnamese' : undefined, savedOptions,
+  const result = await requestStructured(prompt, JSON.stringify({ question, previous,
+    ...(!socialOnly && { context, catalogue, references, savedOptions }),
+    replyLanguage: aiFirst ? language === 'en' ? 'English' : 'Vietnamese' : undefined,
     todayVN: aiFirst ? getVNDateParts(nowDate)?.dateKey : undefined,
   }),
     aiFirst ? { ...schema, required: [...schema.required, 'goal', 'socialReply'] } : schema,

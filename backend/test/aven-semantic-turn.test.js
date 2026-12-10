@@ -1,16 +1,35 @@
 import { parseVietnameseDateFromText, parseTimeFilterFromText } from '../src/services/ai/timezoneUtils.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyTurnEvidence, parseClockBound, validateTurnPlan } from '../src/services/ai/semanticTurn.js';
+import { applyTurnEvidence, currentTurnIntent, parseClockBound, validateTurnPlan } from '../src/services/ai/semanticTurn.js';
 import { finishVisitTurn, mergeBudgetConstraints, mergeVisitConditions, resolveMovieConversation, restoreConversation, restoreVisitSession, snapshotConversation } from '../src/services/ai/conversationState.js';
 import { moviePermittedForAge, readVisitChanges, readVisitLanguage } from '../src/services/ai/visitConditions.js';
 import { fallbackMoviePreferences, fitsFallbackMood, matchesGenre, violatesMoviePreference } from '../src/services/ai/moviePreferences.js';
 import { buildMovieComparison, comparisonMovies, referToRecommendation } from '../src/services/ai/movieComparison.js';
-import { extractEntities } from '../src/services/ai/intentService.js';
+import { classifyIntent, extractEntities, INTENTS } from '../src/services/ai/intentService.js';
 
 const movies = [{ _id: '1', title: 'Mufasa' }, { _id: '2', title: 'Moana 2' }];
 const read = text => extractEntities(text, movies);
 const plan = evidence => ({ intents: ['MOVIE_RECOMMENDATION'], operation: 'ask', style: 'brief', evidence });
+
+test('current speech act takes priority over incidental dates and conflicting model routing', () => {
+  const route = (text, model) => {
+    const entities = read(text);
+    return currentTurnIntent(text, entities, classifyIntent(text, entities), model, entities.matchedMovie);
+  };
+  const showing = { goal: 'lookup', intents: [INTENTS.SHOWTIME_SEARCH] };
+  const social = { goal: 'talk', intents: [INTENTS.GENERAL_CHAT] };
+  for (const text of ['Hôm nay mình rất phấn khởi.', 'Hom nay toi hoi buon.', 'I feel relieved today.']) {
+    assert.equal(route(text, showing), INTENTS.GENERAL_CHAT);
+    assert.equal(route(text, null), INTENTS.GENERAL_CHAT);
+  }
+  for (const text of ['Tìm ba vé ngồi gần nhau', 'Cho minh 4 ve ngoi canh nhau', 'Find two tickets so we can sit together']) {
+    assert.equal(route(text, social), INTENTS.SEAT_AVAILABILITY);
+    assert.equal(route(text, null), INTENTS.SEAT_AVAILABILITY);
+  }
+  assert.notEqual(route('Mình vui lắm, phim nào chiếu tối nay?', social), INTENTS.GENERAL_CHAT);
+  assert.notEqual(route('Tối mai thì sao?', social), INTENTS.GENERAL_CHAT);
+});
 
 test('Semantic exclusions and running-time constraints must be evidenced by the current turn', () => {
   const question = 'Prioritize a movie under 100 minutes, but leave out Mufasa.';
