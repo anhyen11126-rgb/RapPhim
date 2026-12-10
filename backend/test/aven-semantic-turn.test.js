@@ -102,6 +102,31 @@ test('compound seat quote retains exact time through an unavailable room change'
   assert.ok(fallbackMoviePreferences('Thích phim vui nhộn').some(preference=>preference.key==='uplifting'));
 });
 
+test('Vietnamese visit revisions preserve the group and exclude early or undersized showtimes', () => {
+  const now = new Date('2026-12-10T15:00:00+07:00');
+  const slots = [['18:30', 10], ['19:00', 1], ['20:00', 7], ['21:00', 7]].map(([time,availableSeats],index)=>({
+    showtimeId:'st_'+index,time,dayMinutes:Number(time.slice(0,2))*60+Number(time.slice(3)),
+    roomName:'Phòng 04',startTime:`2026-12-10T${time}:00+07:00`,date:'10/12/2026',dateKey:'2026-12-10',
+    bookingLink:'/booking/seat/st_'+index,availableSeats,priceFormatted:'100.000đ',
+  }));
+  const movie = {_id:'m',title:'Sandbox Feature',showtimes:slots};
+  const visit = {movieId:'m',party:3,conditions:{consultation:{movieId:'m',party:3,date:parseVietnameseDateFromText('hôm nay',now)}}};
+  const parse = text=>extractEntities(text,[movie],[],now);
+  const outcome = message=>{
+    const parsed = parse(message), intent = classifyIntent(message,parsed);
+    const changes = readVisitChanges({message,parsed,parse,visit,intent,nowDate:now});
+    return resolveVisitQuery({message,parsed,changes,intent,previous:visit,context:{movies:[movie]},now});
+  };
+  assert.equal(outcome('Từ 19h trở đi có suất nào?').scope.time.minMinutes,1140);
+  assert.doesNotMatch(outcome('Từ 19h trở đi có suất nào?').reply,/18:30|19:00/);
+  assert.match(outcome('Từ 18 đến 19h có suất nào?').reply,/18:30/);
+  assert.doesNotMatch(outcome('Từ 18 đến 19h có suất nào?').reply,/20:00/);
+  assert.doesNotMatch(outcome('Có suất trước 20h không?').reply,/20:00|21:00/);
+  const revision='Có bạn bận rồi, còn 2 thôi.';
+  assert.equal(readVisitChanges({message:revision,parsed:parse(revision),parse,visit,nowDate:now}).party,2);
+  assert.equal(readVisitLanguage('Mở góc nhìn 3D từ ghế vừa chọn',now).party,undefined);
+});
+
 test('Continuation snapshots isolate mutations and reject an unknown version', () => {
   const original = { continuation: 'old', budgetPlan: { headcount: 2, comboQuantity: 1 } };
   const snapshot = snapshotConversation(original);

@@ -476,8 +476,13 @@ const generateChatResponseInternal = async (
         ? 'That date does not exist. Which date should I check?' : 'Ngày bạn nhập không có trong lịch. Bạn muốn mình kiểm tra ngày nào?' };
   }
   let rawIntent = classifyIntent(query, rawEntities);
-  const localTurnIntent = aiFirst ? currentTurnIntent(query, rawEntities, rawIntent, null, titleMatch?.movie) : null;
   const visit = prevSession.visit;
+  const localPartyEdit = options.aiFirst && visit?.party && readVisitChanges({
+    message:query,parsed:rawEntities,parse:entitiesFor,visit,intent:rawIntent,nowDate,
+  }).party;
+  const localTurnIntent = localPartyEdit && [INTENTS.GENERAL_CHAT,INTENTS.UNKNOWN].includes(rawIntent)
+    ? INTENTS.SEAT_AVAILABILITY
+    : aiFirst ? currentTurnIntent(query, rawEntities, rawIntent, null, titleMatch?.movie) : null;
   if (aiFirst && (visit?.movieId || prevSession.activeMovieId) && rawIntent !== INTENTS.BUDGET_PLANNER &&
       /\b(?:suat|showtime|screening)\s+(?:chieu\s+)?(?:ke tiep|tiep theo|gan nhat|muon nhat|som nhat)\b|\bnext (?:showtime|screening)\b/.test(normalizedTurn)) {
     rawIntent = INTENTS.SHOWTIME_SEARCH;

@@ -14,6 +14,8 @@ export function moviePermittedForAge(movie, age) {
 const numbers = { mot: 1, hai: 2, ba: 3, bon: 4, tu: 4, nam: 5, sau: 6, bay: 7, tam: 8,
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };
 const quantity = '(?:[1-8]|' + Object.keys(numbers).join('|') + ')';
+// Unaccented "tu ghe" usually introduces a seat reference, not a count.
+const seatQuantity = '(?:[1-8]|' + Object.keys(numbers).filter(word=>word!=='tu').join('|') + ')';
 const asCount = value => numbers[value] || Number(value);
 const kin = '(?:anh em|chi em|em be|dua em|dua tre|chau|con|em|ban|siblings?|children|kids?|friends?)';
 
@@ -23,10 +25,12 @@ export function readVisitLanguage(message, nowDate = new Date()) {
     quantity + ')\\s+(?:(?:of my|my)\\s+)?' + kin + '\\b').exec(text);
   const collective = new RegExp('(?:^|[,.;!?]\\s*|\\b(?:ca|chung minh|chung toi)\\s+)(' +
     quantity + ')\\s+(?:anh em|chi em|of us)\\b').exec(text);
-  const seatCount = new RegExp('\\b(' + quantity +
+  const seatCount = new RegExp('\\b(' + seatQuantity +
     ')\\s+(?:(?:adjacent|nearby|contiguous|standard|vip)\\s+)*(?:ghe|ve|seats?|tickets?)\\b').exec(text);
+  const statedParty = new RegExp('\\b(?:nhom(?: minh)?(?: co)?|di|tong cong|tong so|con|chi con|con lai)\\s+(?:la\\s+)?(' +
+    quantity + ')\\s+(?:nguoi|khach|dua)\\b').exec(text);
   const total = relationship ? asCount(relationship[1]) + 1 : collective ? asCount(collective[1]) :
-    seatCount ? asCount(seatCount[1]) : null;
+    statedParty ? asCount(statedParty[1]) : seatCount ? asCount(seatCount[1]) : null;
   const ages = [...text.matchAll(/\b(\d{1,2}(?:\s*(?:,|va|and|&)\s*\d{1,2})*)(?:\s+|-)(?:tuoi|years?[- ]old)\b/g)]
     .flatMap(match => match[1].match(/\d+/g).map(Number)).filter(age => age <= 17);
   const relativeTomorrow = /(?:^|[,.;!?]\s*)mai\s+(?:(?:tam|khoang|luc|vao|do)\s+)?(?:\d{1,2}(?::\d{2}|\s*(?:gio|h)\b)|(?:sang|trua|chieu|toi)\b)/.test(text);
@@ -80,14 +84,20 @@ export function readVisitChanges({ message, parsed, parse, semantic, visit, inte
   const countClause = text.split(/[,;.!?]/).reverse().find(part =>
     /\b(?:con|chi con|chi|now|remaining|down to|only)\s+(?:la\s+)?\d+\s+(?:nguoi|khach|dua|ve|people|guests|of us)\b/.test(part));
   const counted = countClause ? parse(countClause).budgetPlan.headcount : null;
+  const revisedTotal = visit?.party && new RegExp('\\b(?:con(?: lai)?|xuong)\\s+(' + quantity +
+    ')(?:\\s+(?:nguoi|khach|dua)\\b|\\s*(?:thoi\\b|[,.!?]|$))').exec(text);
   const evidenceCount = plan.party ? parse(plan.party).budgetPlan.headcount : null;
-  if (language.party || facts.partyTotal) {
-    changes.party = language.party || facts.partyTotal;
+  const relativeParty = new RegExp('\\b(bot|giam|them)\\s+(' + quantity + ')\\s+(?:nguoi|khach|dua|ban)\\b').exec(text);
+  if (revisedTotal || language.party || facts.partyTotal) {
+    changes.party = revisedTotal ? asCount(revisedTotal[1]) : language.party || facts.partyTotal;
   } else if (counted || evidenceCount || (!visit?.party && parsed.ticketQuantity)) {
     const relative = !counted && evidenceCount && visit?.party && ['add', 'remove'].includes(semantic?.partyChange);
     const count = relative ? visit.party + (semantic.partyChange === 'add' ? evidenceCount : -evidenceCount) :
       counted || evidenceCount || parsed.ticketQuantity;
     if (Number.isInteger(count) && count > 0 && count <= 8) changes.party = count;
+  } else if (relativeParty && visit?.party) {
+    const count = visit.party + (relativeParty[1] === 'them' ? 1 : -1) * asCount(relativeParty[2]);
+    if (count >= 1 && count <= 8) changes.party = count;
   } else if (budgetTurn && parsed.ticketQuantity) changes.party = parsed.ticketQuantity;
   if (parsed.requireContiguousSeats || plan.seats ||
       /\b(?:cung (?:mot )?hang|same row|sit together|seats? together)\b/.test(text)) {
