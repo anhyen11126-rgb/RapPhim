@@ -203,6 +203,7 @@ export const buildBudgetPlan = ({
   previousSelection = {},
   nowDate = new Date(),
   language = 'vi',
+  needSeatDetails,
 }) => {
   const isEn = language === 'en';
   const plan = entities.budgetPlan || {};
@@ -266,7 +267,7 @@ export const buildBudgetPlan = ({
   }
 
   // Tập phim có suất chiếu hợp lệ đang mở bán
-  const collectCandidates = ({ useMovie, useGenre, useDate, useTime }) => {
+  const collectCandidates = ({ useMovie, useGenre, useDate, useTime, onlyShowtimeId }) => {
     const targetMovies = movies.filter((m) => {
       if (entities.excludedMovieIds?.includes(String(m._id))) return false;
       if (useMovie && entities.matchedMovie && String(m._id) !== String(entities.matchedMovie._id)) {
@@ -284,30 +285,34 @@ export const buildBudgetPlan = ({
       format: entities.format || null,
     };
 
-    const evaluated = [];
+    const eligible = [];
     for (const movie of targetMovies) {
       const slots = filterShowtimesByEntities(movie.showtimes || [], filterObj).filter(
         (s) => (!plan.selectedShowtimeId || s.showtimeId === plan.selectedShowtimeId) &&
+          (!onlyShowtimeId || s.showtimeId === onlyShowtimeId) &&
           s.showtimeId !== plan.excludeShowtimeId &&
           (!plan.laterThan || Date.parse(s.startTime) > Date.parse(plan.laterThan)) &&
           (!plan.afterTime || s.time > plan.afterTime) &&
           (!plan.roomType || (s.roomType || s.roomTypeLabel || '').toUpperCase().includes(plan.roomType)) &&
           !s.isRoomUnavailable && s.bookingLink && Number(s.availableSeats) >= headcount
       );
-      for (const showtime of slots) {
-        const candidate = evaluateShowtimeCandidate({
-          movie,
-          showtime,
-          headcount,
-          budget: plan.budgetExclusive ? budget - 1 : budget,
-          budgetScope: plan.budgetScope,
-          seatPref,
-          concessions,
-          comboQuantity: plan.comboQuantity || 0,
-          nowDate,
-        });
-        if (candidate) evaluated.push(candidate);
-      }
+      for (const showtime of slots) eligible.push({movie,showtime});
+    }
+    needSeatDetails?.(eligible.map(({showtime})=>showtime));
+    const evaluated = [];
+    for (const {movie,showtime} of eligible) {
+      const candidate = evaluateShowtimeCandidate({
+        movie,
+        showtime,
+        headcount,
+        budget: plan.budgetExclusive ? budget - 1 : budget,
+        budgetScope: plan.budgetScope,
+        seatPref,
+        concessions,
+        comboQuantity: plan.comboQuantity || 0,
+        nowDate,
+      });
+      if (candidate) evaluated.push(candidate);
     }
     return evaluated;
   };
@@ -339,7 +344,7 @@ export const buildBudgetPlan = ({
   }
   if (plan.confirmShowtimeId || (!plan.noScheduleRelaxation && !candidates.some(fitsRequest) && (timeSlot || dateFilter))) {
     const proposals = plan.confirmShowtimeId
-      ? collectCandidates({useMovie:true,useGenre:true,useDate:false,useTime:false}).filter(c => c.showtime.showtimeId === plan.confirmShowtimeId)
+      ? collectCandidates({useMovie:true,useGenre:true,useDate:false,useTime:false,onlyShowtimeId:plan.confirmShowtimeId})
       : [...collectCandidates({useMovie:true,useGenre:true,useDate:true,useTime:false}),
          ...collectCandidates({useMovie:true,useGenre:true,useDate:false,useTime:true})];
     const option = proposals.find(fitsRequest);

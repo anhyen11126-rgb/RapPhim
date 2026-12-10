@@ -1,6 +1,7 @@
 import { localizeCatalogSynopsis } from './ai/catalogSynopsis.js';
 import { catalogueTitleSpan, resolveCatalogueTitle } from './ai/catalogueTitle.js';
 import { resolveVisitQuery } from './ai/visitQueryService.js';
+import { createScopedSeatDetails } from './ai/scopedSeatDetails.js';
 import { providerConfig } from './ai/llmProvider.js';
 import { applyTurnEvidence, catalogueExclusions, currentTurnIntent, explainVerifiedAdvice, hasCinemaRequest, invitesRecommendations, parseClockBound,
   shouldUnderstandTurn, understandTurn,
@@ -324,6 +325,9 @@ const generateChatResponseInternal = async (
   const priorMovieConversation = prevSession.movieConversation;
   const localIntent = options.aiFirst &&
     classifyIntent(cleanMessage, extractEntities(cleanMessage, [], [], nowDate));
+  const withSeatDetails = options.aiFirst && !options.mockContext
+    ? createScopedSeatDetails(nowDate)
+    : evaluate => evaluate();
   const socialTurn = options.aiFirst && !prevSession.bookingFlow?.active && !cinemaMentioned && !priorMovieConversation?.selectionGoal &&
     priorMovieConversation?.goal !== 'consider_visit' && !prevSession.budgetPlan &&
     !rawPageContext?.movieId && !rawPageContext?.showtimeId &&
@@ -354,7 +358,7 @@ const generateChatResponseInternal = async (
   } else {
     contextData = await fetchCinemaContextOptimized({
       nowDate,
-      includeSeatDetails: needsDetailedSeats,
+      includeSeatDetails: !options.aiFirst && needsDetailedSeats,
       customerLookup: Boolean(options.aiFirst),
     });
   }
@@ -525,8 +529,10 @@ const generateChatResponseInternal = async (
     }
     const queryChanges = readVisitChanges({ message: turn.query, parsed: scopedEntities,
       parse: entitiesFor, semantic: semantic.plan, visit, intent: currentIntent || completeIntent, nowDate });
-    const answer = resolveVisitQuery({ message: turn.query, parsed: scopedEntities, previous: visit,
-      changes: queryChanges, context: contextData, now: nowDate, semantic: semantic.plan, intent: currentIntent || completeIntent, language: detectedLang });
+    const answer = await withSeatDetails(needSeatDetails=>resolveVisitQuery({
+      message: turn.query, parsed: scopedEntities, previous: visit, changes: queryChanges, context: contextData,
+      now: nowDate, semantic: semantic.plan, intent: currentIntent || completeIntent, language: detectedLang, needSeatDetails,
+    }));
     if (answer) {
       const { scope, ...payload } = answer;
       if (scope && options.visitCommand) {
@@ -701,15 +707,6 @@ const generateChatResponseInternal = async (
       sideLookup ? rawIntent :
       operationalIntent || (reference.movieId && [INTENTS.SHOWTIME_SEARCH, INTENTS.MOVIE_DETAIL, INTENTS.TICKET_PRICE, INTENTS.SEAT_AVAILABILITY].includes(rawIntent) ? rawIntent :
       movieConversation?.goal === 'choose_movie' && aiFirst ? INTENTS.MOVIE_RECOMMENDATION : semantic.plan.intents[0]);
-    if (aiFirst && !needsDetailedSeats && !options.mockContext && verifiedIntent === INTENTS.BUDGET_PLANNER) {
-      const detailed = await fetchCinemaContextOptimized({ nowDate, includeSeatDetails: true, customerLookup: true });
-      if (detailed.dbError) return unavailableReply();
-      contextData = { ...detailed, movies: detailed.movies.map(movie => ({
-        ...movie, showtimes: (movie.showtimes || []).filter(slot => !slot.isRoomUnavailable && slot.seatsInitialized !== false),
-      })) };
-      if (rawEntities.matchedMovie) rawEntities.matchedMovie =
-        contextData.movies.find(movie => String(movie._id) === String(rawEntities.matchedMovie._id)) || null;
-    }
     const interpretation = { ...semantic.plan, referenceMovieId: reference.movieId || semantic.plan.referenceMovieId };
     if (temporalMai && removeVietnameseTones(interpretation.evidence.movie || '') === 'mai') {
       interpretation.evidence = { ...interpretation.evidence, movie: undefined };
@@ -1274,14 +1271,15 @@ const generateChatResponseInternal = async (
       reply:activeReplyLang === 'en' ? 'The previous movie is no longer available. Would you like a different movie?' :
         'Mình chưa thấy phim vừa chọn trong danh sách mở bán. Bạn muốn xem phim khác không?',
       richCard:null,
-    } : buildBudgetPlan({
+    } : await withSeatDetails(needSeatDetails=>buildBudgetPlan({
       entities,
       userMessage: query,
       previousSelection: prevSession,
       contextData,
       nowDate,
       language: activeReplyLang,
-    });
+      needSeatDetails,
+    }));
 
     const card = budgetResult.richCard;
     if (summaryRequest && activeReplyLang !== 'en') {
@@ -1485,12 +1483,13 @@ const generateChatResponseInternal = async (
       synopsisTranslation ||= verifiedSynopsis.translated;
       localizedSynopsis = verifiedSynopsis.text;
     }
-    return buildVerifiedDatabaseResponse({
+    return withSeatDetails(needSeatDetails=>buildVerifiedDatabaseResponse({
       accountVoucherUses, userMessage: question, intent: answerType,
       entities: answerEntities, contextData, userInfo: safeUserInfo, nowDate, localizedSynopsis,
       groundedAdvice: Boolean(options.aiFirst),
       tasteProfile: includePrimaryContext ? tasteProfile : null,
-    });
+      needSeatDetails,
+    }));
   };
   const dbVerified = await renderAnswer(query, answerIntent, entities, true);
   if (aiFirst) console.info('[AVEN decision]', {

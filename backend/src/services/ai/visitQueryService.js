@@ -58,7 +58,7 @@ function findSeatGroup(slot, party, tier, preference, allowNear, now) {
 }
 
 /** Resolve constrained customer queries against one session scope and verified inventory. */
-export function resolveVisitQuery({message, parsed, previous, changes, context, now, semantic, intent, language}) {
+export function resolveVisitQuery({message, parsed, previous, changes, context, now, semantic, intent, language, needSeatDetails}) {
   const t=normalizeGenZVietnamese(message);
   const old=previous?.conditions?.consultation;
   const capabilities=/\b(?:giup (?:duoc )?(?:nhung )?gi|co the lam gi|what can you (?:do|help))\b/.test(t);
@@ -262,11 +262,14 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     const qty=scope.party;
     const explicitTier=scope.tier||'STANDARD';
     if(!qty)return result('Bạn muốn mình báo giá cho bao nhiêu người?',INTENTS.TICKET_PRICE);
-    const buildProposals=pairs=>pairs.flatMap(pair=>{
-      const quote=calculateTicketQuote(pair.slot,qty,explicitTier);
-      const seats=findSeatGroup(pair.slot,qty,explicitTier,scope.seatPreference,false,now);
-      return quote.hasValidPrice&&seats?[{...pair,quote,seats}]:[];
-    }).sort((a,b)=>a.quote.totalPrice-b.quote.totalPrice);
+    const buildProposals=pairs=>{
+      needSeatDetails?.(pairs.map(({slot})=>slot));
+      return pairs.flatMap(pair=>{
+        const quote=calculateTicketQuote(pair.slot,qty,explicitTier);
+        const seats=findSeatGroup(pair.slot,qty,explicitTier,scope.seatPreference,false,now);
+        return quote.hasValidPrice&&seats?[{...pair,quote,seats}]:[];
+      }).sort((a,b)=>a.quote.totalPrice-b.quote.totalPrice);
+    };
     const mayOfferAnother=/\b(?:neu|if)\b.*\b(?:gio khac|suat khac|another time|another showtime)\b/.test(t);
     const proposals=buildProposals(pinned?(selected?[selected]:[]):matching);
     const preferred=proposals[0] || (pinned&&mayOfferAnother ? buildProposals(matching.filter(pair=>pair!==selected))[0] : null);
@@ -294,12 +297,14 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
       `${qty} vé × ${formatVND(unitPrice)} = ${formatVND(amount)}`;
     return result((alternative ? 'Suất cũ chưa đáp ứng. Bạn có thể cân nhắc phương án khác sau đây. ' : '')+`${preferred.movie.title} · ${preferred.slot.time} (${preferred.slot.date}) · ${preferred.slot.roomName}\n${ticketLine}; ${comboLine(option.item)}. **Tổng: ${formatVND(option.total)}**.${balance}${preferred.seats.aisle&&aisle?' Ghế cạnh lối đi: '+preferred.seats.codes.join(', ')+'.':''} Chỉ báo giá tham khảo.`,INTENTS.TICKET_PRICE,[preferred],preferred.seats);
   }
-  if(seatRequest || (scope.party && scope.adjacent && !summary && matching.some(({slot})=>slot.rawSeats?.length))){
+  if(seatRequest || (scope.party && scope.adjacent && !summary &&
+      matching.some(({slot})=>needSeatDetails || slot.rawSeats?.length))){
     if(pinned&&!selected)return result('Suất bạn hỏi không còn đủ điều kiện mở sơ đồ. Bạn có muốn xem suất khác không?',INTENTS.SEAT_AVAILABILITY);
     if(!matching.length)return result(noMatch+' Chưa có suất phù hợp để mở sơ đồ. Khi chọn được suất, mở sơ đồ 2D và dùng nút **Xem góc nhìn 3D**.',INTENTS.SEAT_AVAILABILITY);
     if(!scope.party)return result('Bạn có thể mở sơ đồ 2D và xem góc nhìn 3D bên dưới. Nếu muốn mình gợi ý ghế, bạn đi bao nhiêu người?',INTENTS.SEAT_AVAILABILITY,selected?[selected]:matching);
     const count=scope.party;
     const near=/\b(?:gan nhau|nearby)\b/.test(t);
+    needSeatDetails?.((selected?[selected]:matching).map(({slot})=>slot));
     const candidates=(selected?[selected]:matching).map(pair=>({...pair,group:findSeatGroup(pair.slot,count,scope.tier||'STANDARD',scope.seatPreference,near,now)}));
     const best=candidates.find(pair=>pair.group);
     if(!best)return result('Suất trong phạm vi yêu cầu hiện chưa xác nhận được cụm ghế phù hợp. Bạn có thể xem sơ đồ 2D bên dưới.',INTENTS.SEAT_AVAILABILITY,candidates);

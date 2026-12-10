@@ -709,21 +709,14 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
 
     // 3. Batch query / Aggregation đếm số ghế trống chính xác cho toàn bộ showtimeIds trong 1 lần gọi
     if (showtimeIds.length > 0) {
-      const detailedIds = !includeSeatDetails ? [] : customerLookup
-        ? showtimes.filter(slot => bookingOpenTime(slot.startTime, bookingPolicy) <= nowDate &&
-          !roomUnavailable(slot.roomId, slot.startTime, computeShowtimeLifecycle(slot, nowDate).cleaningEndTime))
-          .map(slot => slot._id)
-        : showtimeIds;
-      const detailedKeys = new Set(detailedIds.map(String));
-      const summaryIds = showtimeIds.filter(id => !detailedKeys.has(String(id)));
-      if (detailedIds.length) {
+      if (includeSeatDetails && !customerLookup) {
         const allSeats = await ShowtimeSeat.find({
-          showtimeId: { $in: detailedIds },
+          showtimeId: { $in: showtimeIds },
         })
           .select('showtimeId seatNumber row col type status holdExpiresAt')
           .lean();
 
-        for (const stId of detailedIds) {
+        for (const stId of showtimeIds) {
           seatsByShowtimeId.set(String(stId), []);
         }
         for (const seat of allSeats) {
@@ -733,10 +726,9 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
           }
           seatsByShowtimeId.get(key).push(seat);
         }
-      }
-      if (summaryIds.length) {
+      } else {
         const seatStats = await ShowtimeSeat.aggregate([
-          { $match: { showtimeId: { $in: summaryIds } } },
+          { $match: { showtimeId: { $in: showtimeIds } } },
           {
             $project: {
               showtimeId: 1,

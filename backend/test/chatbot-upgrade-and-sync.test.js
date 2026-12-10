@@ -68,7 +68,7 @@ before(async () => {
 
   const { MongoMemoryReplSet } = createRequire(import.meta.url)(modulePath);
   mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
-  await mongoose.connect(mongo.getUri('davenor_chatbot_sync_test'));
+  await mongoose.connect(mongo.getUri('davenor_chatbot_sync_test'), { monitorCommands: true });
   await Promise.all(Object.values(mongoose.models).map((m) => m.init()));
 
   const passwordHash = await bcrypt.hash('pass1234', 4);
@@ -230,7 +230,7 @@ after(async () => {
   if (mongo) await mongo.stop();
 });
 
-test('Section 6: Real DB booking by Customer A syncs immediately to independent Customer B chatbot session & blocks double booking', async () => {
+test('Section 6: Real DB booking by Customer A syncs immediately to independent Customer B chatbot session & blocks double booking', async t => {
   // 1. Customer A books A05 & A06 for st1 (Dune)
   const checkoutA = await httpJson('/api/bookings/checkout', {
     account: userA,
@@ -253,6 +253,22 @@ test('Section 6: Real DB booking by Customer A syncs immediately to independent 
   }).lean();
   assert.equal(savedSeats.length, 2);
   assert.ok(savedSeats.every((s) => s.status === 'BOOKED'));
+
+  const layoutReads = [];
+  const recordLayout = ({ command }) => {
+    if (command.find === ShowtimeSeat.collection.name && command.projection?.seatNumber) {
+      const filter = command.filter.showtimeId;
+      layoutReads.push((filter?.$in || [filter]).map(String));
+    }
+  };
+  const mongoClient = mongoose.connection.getClient();
+  mongoClient.on('commandStarted', recordLayout);
+  t.after(() => mongoClient.off('commandStarted', recordLayout));
+  const list = await httpJson('/api/ai/chat', {
+    account: userB, method: 'POST', body: { message: 'Dune có suất chiếu nào?' },
+  });
+  assert.equal(list.status, 200);
+  assert.deepEqual(layoutReads, []);
 
   // 3. Customer B opens an independent chatbot session (no shared history/sessionContext)
   const chatBVi = await httpJson('/api/ai/chat', {
@@ -284,6 +300,7 @@ test('Section 6: Real DB booking by Customer A syncs immediately to independent 
   assert.equal(chatBEn.data.intent, INTENTS.SEAT_AVAILABILITY);
   assert.match(chatBEn.data.reply, /no longer available/i);
   assert.match(chatBEn.data.reply, /86\/88/);
+  assert.deepEqual(layoutReads, [[String(st1._id)], [String(st1._id)]]);
 
   // 5. Customer B cannot double-book A05 or A06
   const checkoutB = await httpJson('/api/bookings/checkout', {

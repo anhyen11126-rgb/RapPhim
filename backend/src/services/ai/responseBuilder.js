@@ -406,6 +406,7 @@ export const buildVerifiedDatabaseResponse = ({
   accountVoucherUses = null,
   localizedSynopsis,
   groundedAdvice = false,
+  needSeatDetails,
 }) => {
   const {
     movies = [],
@@ -889,6 +890,7 @@ export const buildVerifiedDatabaseResponse = ({
 
       if (targetPair) {
         const { movie, showtime } = targetPair;
+        needSeatDetails?.([showtime]);
         const raw = Array.isArray(showtime.rawSeats) ? showtime.rawSeats : [];
         const linkPart = showtime.bookingLink
           ? isEn
@@ -1080,7 +1082,9 @@ export const buildVerifiedDatabaseResponse = ({
         const m = clean.match(/^([A-Z])0*(\d+)$/);
         return m ? `${m[1]}${parseInt(m[2], 10)}` : clean;
       };
-      const targetPairForSeats = candidatePairs.find((p) => Array.isArray(p.showtime.rawSeats) && p.showtime.rawSeats.length > 0) || candidatePairs[0];
+      needSeatDetails?.([candidatePairs[0].showtime]);
+      const targetPairForSeats = needSeatDetails ? candidatePairs[0] :
+        candidatePairs.find((p) => Array.isArray(p.showtime.rawSeats) && p.showtime.rawSeats.length > 0) || candidatePairs[0];
       const { movie, showtime } = targetPairForSeats;
       const total = Number(showtime.totalSeats) > 0 ? showtime.totalSeats : 88;
       const avail = Math.max(0, Number(showtime.availableSeats) || 0);
@@ -1173,6 +1177,7 @@ export const buildVerifiedDatabaseResponse = ({
 
     // 5.1: Tìm ghế trống nằm cạnh nhau
     if (entities.requireContiguousSeats) {
+      needSeatDetails?.(candidatePairs.map(({showtime})=>showtime).filter(slot=>slot.availableSeats>=reqCount));
       // Trường hợp khách hỏi đúng 1 suất chiếu cụ thể (VD: "Còn 4 ghế liền nhau cho suất 21:15 không?")
       if (candidatePairs.length === 1) {
         const { movie, showtime } = candidatePairs[0];
@@ -1352,7 +1357,9 @@ export const buildVerifiedDatabaseResponse = ({
           const quote = calculateTicketQuote(st, quantity, tier || 'STANDARD');
           return quote.hasValidPrice && quote.totalPrice <= plan.budget * (plan.perPerson ? quantity : 1);
         };
-        const eligible = alternatives.filter(st => withinLimit(st) && (tier ? st.availableByTier?.[tier] : st.availableSeats) >= quantity &&
+        const candidates = alternatives.filter(st => withinLimit(st) && (tier ? st.availableByTier?.[tier] : st.availableSeats) >= quantity);
+        if (entities.requireContiguousSeats) needSeatDetails?.(candidates);
+        const eligible = candidates.filter(st =>
           (!entities.requireContiguousSeats || findContiguousAvailableSeats(st.rawSeats || [], entities.ticketQuantity || 2, nowDate, tier).length));
         return {reply: movie.title + ' · ' + showtime.time + (avail ? ' hiện còn ' + avail + ' ghế trống.' : ' hiện đã hết ghế.') +
           (eligible.length ? ' Suất dự phòng cùng ngày: ' + eligible.slice(0,3).map(st=>st.time).join(', ') + '. Ghế chưa được giữ.' :
@@ -1370,6 +1377,7 @@ export const buildVerifiedDatabaseResponse = ({
         };
       }
 
+      needSeatDetails?.([showtime]);
       const availableCodes = (showtime.rawSeats || []).filter(seat => isSeatAvailableAt(seat, nowDate))
         .slice(0, 12).map(seat => seat.seatNumber).join(', ');
       const seatList = availableCodes ? '\n• ' + (isEn ? 'Available seats: ' : 'Ghế đang trống: ') + availableCodes : '';
@@ -1644,6 +1652,7 @@ export const buildVerifiedDatabaseResponse = ({
         return {...clarify(reply),bundleSelection};
       }
       if (entities.seatType) {
+        if (entities.requireContiguousSeats) needSeatDetails?.([targetShowtime]);
         const count = targetShowtime.seatsInitialized ? targetShowtime.availableByTier?.[requestedTier] : null;
         const seats = targetShowtime.rawSeats || [];
         const adjacent = entities.requireContiguousSeats;
