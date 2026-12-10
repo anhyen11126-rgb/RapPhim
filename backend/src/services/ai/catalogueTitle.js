@@ -24,7 +24,7 @@ export function catalogueTitleSpan(message) {
   if (quoted) return { text: quoted[1], explicit: true };
   const query = normalize(text);
   const match = query.match(/\b(?:phim|film|movie)\s+(?:(?:ten|goi la|called|named|titled)\s+)?(.+?)(?=\s+(?:chieu|co suat|co lich|khi nao|bao gio|dai bao|thuoc|hom nay|ngay mai|toi mai|toi nay|ngay \d|tu \d|showtimes?|screenings?|tomorrow|tonight|about|at \d|is (?:playing|showing))\b|$)/);
-  if (match) return { text: match[1], explicit: true };
+  if (match) return { text: match[1].replace(/\s+(?:thi sao|co duoc khong|what about it)$/, ''), explicit: true };
   const followUp = query.match(/^(?:(?:con|what about|how about)\s+)?(.+?)\s+(?:thi sao|co duoc khong|what about it)$/) ||
     query.match(/^(?:con|what about|how about)\s+(.+)$/);
   if (followUp) return { text: followUp[1], explicit: true };

@@ -7,6 +7,7 @@ const items = [
   { _id: 'b', title: 'Sóng Xa 2' },
   { _id: 'c', title: 'Vầng Trăng Đỏ' },
   { _id: 'd', title: 'Mai' },
+  { _id: 'e', title: 'Khúc Nhạc Đêm', alternateTitles: ['Moonlit Sonata'] },
 ];
 const find = query => resolveCatalogueTitle(catalogueTitleSpan(query), items);
 
@@ -14,6 +15,11 @@ test('matches a newly available film from a grounded shortened or misspelled tit
   assert.equal(find('Phim vang trang chieu luc nao?').movie?._id, 'c');
   assert.equal(find('Phim vagn trang do dai bao lau?').movie?._id, 'c');
   assert.equal(find('Phim "chuyen cuoi" co suat khong?').movie?._id, 'a');
+});
+
+test('resolves subtitles and catalogue aliases in follow-up questions', () => {
+  assert.equal(find('chuyen cuoi thi sao?').movie?._id, 'a');
+  assert.equal(find('phim moonlit sonata thi sao?').movie?._id, 'e');
 });
 
 test('a collision in title prefixes asks for a choice and a full title resolves it', () => {
