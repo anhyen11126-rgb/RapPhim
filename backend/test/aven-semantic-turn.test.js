@@ -64,10 +64,11 @@ test('compound seat quote retains exact time through an unavailable room change'
   const slot = (showtimeId,time,roomType) => ({
     showtimeId,time,dayMinutes:Number(time.slice(0,2))*60,roomType,roomName:roomType,
     startTime:`2026-12-10T${time}:00+07:00`,date:'10/12/2026',dateKey:'2026-12-10',
-    rawSeats:seats,bookingLink:'/booking/seat/'+showtimeId,priceStandard:100000,availableSeats:4,availableByTier:{STANDARD:4},
+    rawSeats:seats,bookingLink:'/booking/seat/'+showtimeId,priceStandard:roomType==='IMAX Laser'?110000:100000,
+    format:roomType==='IMAX Laser'?'IMAX':'2D',availableSeats:4,availableByTier:{STANDARD:4},
   });
   const movie = {_id:'m',title:'Sandbox Feature',genre:'Adventure',
-    showtimes:[slot('st_20','20:00','DOLBY'),slot('st_22','22:00','IMAX')]};
+    showtimes:[slot('st_20','20:00','Dolby Atmos'),slot('st_22','22:00','IMAX Laser')]};
   const context = {movies:[movie],concessions:[{_id:'c',name:'Combo',category:'COMBO',price:65000,stock:3}]};
   const previous = {movieId:'m',conditions:{consultation:{movieId:'m',date:parseVietnameseDateFromText('hôm nay',now)}}};
   const turn = (message, visit) => {
@@ -88,6 +89,15 @@ test('compound seat quote retains exact time through an unavailable room change'
   assert.equal(quote.intent,INTENTS.TICKET_PRICE);
   assert.equal(quote.scope.showtimeId,'st_20');
   assert.match(quote.reply,/265\.000đ/);
+  const quoted = {...previous,conditions:{consultation:quote.scope}};
+  const later = turn('Đồng ý đổi sang IMAX lúc 22h',quoted);
+  assert.equal(later.scope.showtimeId,'st_22');
+  assert.match(later.reply,/285\.000đ/);
+  const tight = {...previous,conditions:{consultation:{...quote.scope,budget:270000}}};
+  const over = turn('Đồng ý đổi sang IMAX lúc 22h',tight);
+  assert.equal(over.keepSelection,true);
+  assert.equal(over.scope.showtimeId,'st_20');
+  assert.match(over.reply,/vượt ngân sách/);
   assert.equal(readVisitLanguage('Two adjacent seats at 6 pm, please',now).party,2);
   assert.ok(fallbackMoviePreferences('Thích phim vui nhộn').some(preference=>preference.key==='uplifting'));
 });

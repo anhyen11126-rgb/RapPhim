@@ -149,6 +149,10 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
 
   let scope={...(restore || referentScope || {}), ...(old?.menuItemId && { menuItemId: old.menuItemId })};
   if(old?.history)scope.history=old.history;
+  if(changes.comboQuantity===0){
+    delete scope.quoteComboId;
+    delete scope.quoteComboQuantity;
+  }
   if(Object.hasOwn(changes,'date')&&changes.date===null)delete scope.date;
   else if(date?.dateKey)scope.date=date;
   const explicitFormat=t.match(/\b(?:chi|sang|dinh dang|phim|only|in)\s+(2d|3d)\b/)?.[1]?.toUpperCase();
@@ -238,7 +242,8 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   }
   const selected=matching.find(({slot})=>slot.showtimeId===scope.showtimeId);
   const pinned=Boolean(scope.showtimeId);
-  const queryQuote=snack&&(tickets||scope.budget||scope.party) &&
+  const reuseQuote=Boolean(old?.quoteComboId && changedSlotConstraints && !snack && changes.comboQuantity!==0);
+  const queryQuote=reuseQuote || changes.comboQuantity!==0 && snack&&(tickets||scope.budget||scope.party) &&
     (Boolean(menuCap)||[INTENTS.BUDGET_PLANNER,INTENTS.TICKET_PRICE].includes(intent) ||
       semantic?.intents?.includes(INTENTS.BUDGET_PLANNER) ||
       /\b(?:tien|gia|ngan sach|toi da|re nhat|vuot|cost|budget|total)\b/.test(t));
@@ -277,7 +282,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     return result([movie.title,slot.time+' ('+slot.date+')',slot.roomName,scope.party&&scope.party+' người'].filter(Boolean).join(' · '),
       INTENTS.SHOWTIME_SEARCH,[selected]);
   }
-  if(roomChanged&&!matching.length && !queryQuote){
+  if(roomChanged&&!matching.length){
     const requestedTime=scope.time?.label || scope.time?.exactTime;
     scope=old;
     return {...result(language==='en'
@@ -291,6 +296,11 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
       : 'Khi có suất, mở sơ đồ 2D của suất đó để xem tùy chọn góc nhìn 3D. Chưa thay đổi phương án.'), maps?INTENTS.SEAT_AVAILABILITY:INTENTS.SHOWTIME_SEARCH,formatBackup);
   }
   if(queryQuote){
+    const unavailableQuote=reply=>{
+      if(!reuseQuote)return result(reply,INTENTS.TICKET_PRICE);
+      scope=old;
+      return {...result(reply+' Mình giữ phương án đang chọn.',INTENTS.TICKET_PRICE),keepSelection:true};
+    };
     const qty=scope.party;
     const explicitTier=scope.tier||'STANDARD';
     if(!qty)return result('Bạn muốn mình báo giá cho bao nhiêu người?',INTENTS.TICKET_PRICE);
@@ -309,22 +319,28 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     const conditional=/\b(?:vuot|over|exceeds?)\b/.test(t);
     if(!preferred){
       const stock=combos.length?'Giá combo riêng: '+combos.map(comboLine).join('; ')+'.':'Chưa có giá combo còn bán.';
-      return result(noMatch+' Chưa có giá vé và tổng cho suất phù hợp. '+stock+
-        (conditional?' Chưa thể xác định phương án ban đầu có vượt mức tiền để đổi sang combo nhỏ hơn.':''),INTENTS.TICKET_PRICE);
+      return unavailableQuote(noMatch+' Chưa có giá vé và tổng cho suất phù hợp. '+stock+
+        (conditional?' Chưa thể xác định phương án ban đầu có vượt mức tiền để đổi sang combo nhỏ hơn.':''));
     }
     const amount=preferred.quote.totalPrice;
-    const comboQuantity=changes.comboQuantity || parsed.budgetPlan?.comboQuantity || 1;
-    const stocked=combos.filter(item=>item.stock==null||item.stock>=comboQuantity);
+    const comboQuantity=changes.comboQuantity || parsed.budgetPlan?.comboQuantity || (reuseQuote?old.quoteComboQuantity:1);
+    const stocked=combos.filter(item=>(!reuseQuote||String(item._id)===old.quoteComboId) &&
+      (item.stock==null||item.stock>=comboQuantity));
     const list=stocked.filter(item=>matchesConcession(item,requirements));
     const opts=(list.length?list:conditional?stocked:[]).map(item=>({
       item,total:amount+item.price*comboQuantity,spent:budgetedAmount(scope.budgetScope,amount,item.price*comboQuantity),
     }));
+    if(reuseQuote&&!opts.length)return unavailableQuote('Combo đã chọn hiện chưa xác minh được cho phương án này.');
     if(conditional || !opts.length) return result('Vé: '+formatVND(amount)+'. '+(!opts.length?'Chưa xác minh được combo theo thành phần đã yêu cầu. ' : '')+
       opts.map(({item,total,spent})=>comboLine(item)+' → '+formatVND(total)+(scope.budget&&spent>scope.budget?' (vượt mức đã nêu)':'')).join('\n')+
       (conditional?'\nBạn có thể xác nhận phương án sau khi xem giá.':''),INTENTS.TICKET_PRICE,[preferred],preferred.seats);
     const option=opts.find(item=>!scope.budget||item.spent<=scope.budget);
-    if(!option)return result('Khoản '+budgetScopeLabel(scope.budgetScope)+' thấp nhất đã xác minh '+formatVND(opts[0].spent)+' vượt ngân sách '+formatVND(scope.budget)+'.',INTENTS.TICKET_PRICE);
-    if(!alternative)scope.showtimeId=preferred.slot.showtimeId;
+    if(!option)return unavailableQuote('Khoản '+budgetScopeLabel(scope.budgetScope)+' thấp nhất đã xác minh '+formatVND(opts[0].spent)+' vượt ngân sách '+formatVND(scope.budget)+'.');
+    if(!alternative){
+      scope.showtimeId=preferred.slot.showtimeId;
+      scope.quoteComboId=String(option.item._id);
+      scope.quoteComboQuantity=comboQuantity;
+    }
     const balance=scope.budget?' Còn '+formatVND(scope.budget-option.spent)+' cho '+budgetScopeLabel(scope.budgetScope)+'.':'';
     const unitPrice=preferred.quote.unitPrice;
     const ticketLine=unitPrice==null ? `${qty} vé: ${formatVND(amount)}` :
