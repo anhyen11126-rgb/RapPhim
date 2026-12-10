@@ -1573,7 +1573,9 @@ test('STAT-T01..T06 and T08: historical periods, revenue, refunds, seat scope, e
   }
   assert.ok(overviewCsv.content.includes(`Tổng chi phí trong kỳ,${overview.kpis.totalExpenses.value}`));
   assert.match(overviewCsv.content, /Doanh thu thực đã xác minh,200\nDoanh thu mô phỏng,0/);
-  assert.ok(movieCsv.content.includes(`,25%,25%,0%,200,200,0,${movies.items[0].directExpenses},${movies.items[0].allocatedExpenses},${movies.items[0].totalExpenses},`));
+  assert.match(movieCsv.content, /Ghế đã bán trên suất đã mở bán,Tổng ghế trên suất đã mở bán,Tỷ lệ bán ghế trên suất đã mở bán/);
+  const { openedSold, openedCapacity, openedOccupancyRate } = movies.items[0];
+  assert.ok(movieCsv.content.includes(`,25%,25%,0%,${openedSold},${openedCapacity},${openedOccupancyRate.toFixed(2)}%,200,200,0,${movies.items[0].directExpenses},${movies.items[0].allocatedExpenses},${movies.items[0].totalExpenses},`));
   assert.ok(showtimeCsv.content.includes('"Dolby Atmos"'));
   assert.ok(showtimeCsv.content.includes(',4,2,1,0,2,2,0,25%,300,200,100,"FINISHED"'));
   assert.ok(customerCsv.content.includes('"Phase 02 customer","09****1111",1,1,200'));
