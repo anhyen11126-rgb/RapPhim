@@ -30,6 +30,8 @@ const otpVerificationSchema = new mongoose.Schema(
     },
     generation: { type: String },
     brevoMessageId: { type: String, select: false },
+    gmailMessageId: { type: String, select: false },
+    mailjetMessageId: { type: String, select: false },
     smtpMessageId: { type: String, select: false },
     smtpResponse: { type: String, select: false },
     attempts: { type: Number, default: 0 },

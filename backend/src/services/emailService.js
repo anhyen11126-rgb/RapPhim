@@ -1,4 +1,31 @@
-export async function sendOtpEmail({ email, type, code: otpCode, senderEmail, apiKey }) {
+import { sendGmailOtp } from './gmailOtpTransport.js';
+
+export const isOtpEmail = email => typeof email === 'string' && email.trim().length <= 254
+  && /^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/.test(email.trim());
+
+export function getOtpEmailConfig(env = process.env) {
+  const provider = env.OTP_EMAIL_PROVIDER?.trim().toLowerCase() || 'gmail';
+  let config;
+  switch (provider) {
+    case 'gmail':
+      if (env.GMAIL_OAUTH_SCOPE && env.GMAIL_OAUTH_SCOPE.trim() !== 'https://www.googleapis.com/auth/gmail.send') return null;
+      config = { senderEmail: env.GMAIL_FROM_EMAIL?.trim(), clientId: env.GMAIL_OAUTH_CLIENT_ID?.trim(),
+        clientSecret: env.GMAIL_OAUTH_CLIENT_SECRET?.trim(), refreshToken: env.GMAIL_OAUTH_REFRESH_TOKEN?.trim() };
+      break;
+    case 'brevo':
+      config = { senderEmail: env.BREVO_SENDER_EMAIL?.trim(), apiKey: env.BREVO_API_KEY?.trim() };
+      break;
+    case 'mailjet':
+      config = { senderEmail: env.MAILJET_FROM_EMAIL?.trim(), apiKey: env.MAILJET_API_KEY?.trim(),
+        secretKey: env.MAILJET_SECRET_KEY?.trim() };
+      break;
+    default:
+      return null;
+  }
+  return isOtpEmail(config.senderEmail) && Object.values(config).every(Boolean) ? { ...config, provider } : null;
+}
+
+export async function sendOtpEmail({ email, type, code: otpCode, config }) {
   const subject =
     type === 'reset_password'
       ? "[D'AVENOR CINEMA] Mã OTP Khôi phục mật khẩu tài khoản"
@@ -46,13 +73,15 @@ export async function sendOtpEmail({ email, type, code: otpCode, senderEmail, ap
     </div>
   `;
 
+  if (config.provider === 'gmail') return sendGmailOtp({ email, subject, html: htmlBody, config });
+  if (config.provider === 'mailjet') return sendMailjetOtp({ email, subject, html: htmlBody, config });
   const response = await fetch('https://api.brevo.com/v3/smtp/email', {
     method: 'POST',
     redirect: 'error',
     signal: AbortSignal.timeout(15_000),
-    headers: { 'api-key': apiKey, 'Content-Type': 'application/json', Accept: 'application/json' },
+    headers: { 'api-key': config.apiKey, 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({
-      sender: { name: "D'AVENOR CINEMA", email: senderEmail },
+      sender: { name: "D'AVENOR CINEMA", email: config.senderEmail },
       to: [{ email }],
       subject,
       htmlContent: htmlBody,
@@ -66,4 +95,20 @@ export async function sendOtpEmail({ email, type, code: otpCode, senderEmail, ap
     throw new Error('Brevo response has no message ID');
   }
   return { brevoMessageId: result.messageId };
+}
+
+async function sendMailjetOtp({ email, subject, html, config }) {
+  const authorization = 'Basic ' + Buffer.from(config.apiKey + ':' + config.secretKey).toString('base64');
+  const response = await fetch('https://api.mailjet.com/v3.1/send', {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000),
+    headers: { Authorization: authorization, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ Messages: [{ From: { Email: config.senderEmail, Name: "D'AVENOR CINEMA" },
+      To: [{ Email: email }], Subject: subject, HTMLPart: html }] }),
+  });
+  if (!response.ok) throw Object.assign(new Error('Mailjet rejected OTP email'), { responseCode: response.status });
+  const data = await response.json();
+  const message = data?.Messages?.[0];
+  const id = message?.To?.[0]?.MessageUUID;
+  if (message?.Status !== 'success' || typeof id !== 'string' || !id.trim()) throw new Error('Mailjet did not accept OTP email');
+  return { mailjetMessageId: id };
 }

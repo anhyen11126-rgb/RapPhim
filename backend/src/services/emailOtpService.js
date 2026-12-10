@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomInt, randomUUID } from 'node:crypto';
 import OtpSendLimit from '../models/OtpSendLimit.js';
 import OtpVerification from '../models/OtpVerification.js';
-import { sendOtpEmail } from './emailService.js';
+import { getOtpEmailConfig, isOtpEmail, sendOtpEmail } from './emailService.js';
 
 const OTP_LIFETIME_MS = 5 * 60_000;
 const SEND_WINDOW_MS = 10 * 60_000;
@@ -9,8 +9,7 @@ const RESEND_DELAY_MS = 60_000;
 const MAX_SENDS = 3;
 const MAX_ATTEMPTS = 5;
 const OTP_TYPES = ['register', 'reset_password', 'social_register'];
-export const isOtpEmail = email => typeof email === 'string' && email.trim().length <= 254
-  && /^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/.test(email.trim());
+export { isOtpEmail };
 const normalize = email => email.trim().toLowerCase();
 const otpKey = (email, type) => createHash('sha256').update(JSON.stringify([email, type])).digest('hex');
 const digest = (key, code) => createHmac('sha256', process.env.JWT_SECRET)
@@ -50,10 +49,9 @@ async function reserveDelivery(email, now) {
 
 export async function generateAndSendEmailOtp({ email, type }) {
   if (!isOtpEmail(email) || !OTP_TYPES.includes(type)) throw new Error('Invalid OTP destination or purpose');
-  const senderEmail = process.env.BREVO_SENDER_EMAIL?.trim();
-  const apiKey = process.env.BREVO_API_KEY?.trim();
-  if (!isOtpEmail(senderEmail) || !apiKey || !process.env.JWT_SECRET) {
-    console.error('[email-otp] Brevo configuration invalid');
+  const config = getOtpEmailConfig();
+  if (!config || !process.env.JWT_SECRET) {
+    console.error('[email-otp] Delivery configuration invalid');
     throw new OtpDeliveryError();
   }
 
@@ -78,15 +76,18 @@ export async function generateAndSendEmailOtp({ email, type }) {
       attempts: 0, verifiedAt: null, senderEmail: '', errorMessage: '',
       expiresAt,
     },
-    $unset: { smtpMessageId: 1, smtpResponse: 1, brevoMessageId: 1 },
+    $unset: { smtpMessageId: 1, smtpResponse: 1, brevoMessageId: 1, gmailMessageId: 1, mailjetMessageId: 1 },
   }, { upsert: true, runValidators: true });
 
   let delivery;
   try {
-    delivery = await sendOtpEmail({ email: recipient, type, code, senderEmail, apiKey });
+    delivery = await sendOtpEmail({ email: recipient, type, code, config });
   } catch (error) {
     const responseCode = Number.isInteger(error.responseCode) ? error.responseCode : null;
-    console.error('[email-otp] Brevo submission failed', { responseCode });
+    console.error('[email-otp] Submission failed', {
+      provider: config.provider, responseCode,
+      ...(error.reason === 'refresh_invalid_grant' && { reason: error.reason }),
+    });
     await OtpVerification.updateOne({ _id: id, generation }, { $set: { status: 'EXPIRED' } });
     throw new OtpDeliveryError();
   }
