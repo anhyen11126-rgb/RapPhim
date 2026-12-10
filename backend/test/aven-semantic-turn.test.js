@@ -67,6 +67,10 @@ test('Continuation snapshots isolate mutations and reject an unknown version', (
   first.budgetPlan.comboQuantity = 0;
   assert.equal(restoreConversation(snapshot).budgetPlan.comboQuantity, 1);
   assert.equal(restoreConversation({ version: 2, state: original }), null);
+  const history = [{ sender: 'user', text: 'Tra suất tối' }];
+  const withHistory = snapshotConversation(original, history);
+  history[0].text = 'Changed';
+  assert.equal(withHistory.history[0].text, 'Tra suất tối');
 });
 
 test('A room revision retains party, price cap and combo until the customer removes them', () => {
@@ -143,6 +147,7 @@ test('The visit survives unrelated intents and reselects a refreshed option with
     time: parseClockBound('after 7 pm'), plan: { headcount: 2, budget: 300000, comboQuantity: 1 },
     activeOptionId: 'latest', options: [{ showtimeId: 'earlier', movieId: 'film' }, { showtimeId: 'latest', movieId: 'film' }] } };
   const unrelated = finishVisitTurn(starting, { intent: 'MOVIE_DETAIL', sessionContext: { activeMovieId: 'other' } }).sessionContext;
+  assert.equal(unrelated.activeMovieId, starting.visit.movieId);
   assert.equal(unrelated.visit.movieId, 'film');
   assert.equal(unrelated.visit.party, 2);
   assert.equal(unrelated.visit.adjacent, true);

@@ -646,6 +646,7 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
     nowDate = new Date(),
     includeSeatDetails = false,
     targetMovieId = null,
+    customerLookup = false,
   } = options;
 
   if (mongoose.connection.readyState !== 1) {
@@ -670,12 +671,12 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
     }
 
     // 1. Đọc song song danh mục và cấu hình hiện hành.
-    const [movies, { cinemas, rooms, systemFaqs, promotions }, bookingPolicy, concessions, pricingConfig] = await Promise.all([
-      Movie.find(movieQuery)
+    const catalogue = Movie.find(movieQuery)
         .select('title alternateTitles genre duration language reviews releaseDate releaseEndDate releaseMonths status ageRating posterUrl poster description director cast')
-        .sort({ releaseDate: 1, _id: 1 })
-        .limit(60)
-        .lean().then(verifyMovieReviewAttendance),
+        .sort({ releaseDate: 1, _id: 1 });
+    if (!customerLookup) catalogue.limit(60);
+    const [movies, { cinemas, rooms, systemFaqs, promotions }, bookingPolicy, concessions, pricingConfig] = await Promise.all([
+      catalogue.lean().then(verifyMovieReviewAttendance),
       fetchCinemaMetadata(),
       getBookingPolicy(),
       Concession.find({ isActive: { $ne: false } })
@@ -708,14 +709,21 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
 
     // 3. Batch query / Aggregation đếm số ghế trống chính xác cho toàn bộ showtimeIds trong 1 lần gọi
     if (showtimeIds.length > 0) {
-      if (includeSeatDetails) {
+      const detailedIds = !includeSeatDetails ? [] : customerLookup
+        ? showtimes.filter(slot => bookingOpenTime(slot.startTime, bookingPolicy) <= nowDate &&
+          !roomUnavailable(slot.roomId, slot.startTime, computeShowtimeLifecycle(slot, nowDate).cleaningEndTime))
+          .map(slot => slot._id)
+        : showtimeIds;
+      const detailedKeys = new Set(detailedIds.map(String));
+      const summaryIds = showtimeIds.filter(id => !detailedKeys.has(String(id)));
+      if (detailedIds.length) {
         const allSeats = await ShowtimeSeat.find({
-          showtimeId: { $in: showtimeIds },
+          showtimeId: { $in: detailedIds },
         })
           .select('showtimeId seatNumber row col type status holdExpiresAt')
           .lean();
 
-        for (const stId of showtimeIds) {
+        for (const stId of detailedIds) {
           seatsByShowtimeId.set(String(stId), []);
         }
         for (const seat of allSeats) {
@@ -725,9 +733,10 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
           }
           seatsByShowtimeId.get(key).push(seat);
         }
-      } else {
+      }
+      if (summaryIds.length) {
         const seatStats = await ShowtimeSeat.aggregate([
-          { $match: { showtimeId: { $in: showtimeIds } } },
+          { $match: { showtimeId: { $in: summaryIds } } },
           {
             $project: {
               showtimeId: 1,

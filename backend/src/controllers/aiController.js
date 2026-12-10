@@ -33,7 +33,7 @@ async function persistContinuation(id) {
     durableFields.has(key) && !(entry.snapshot.state.visit && visitProjections.has(key))));
   if (state.bookingFlow) state.bookingFlow = Object.fromEntries(Object.entries(state.bookingFlow)
     .filter(([key]) => draftFields.has(key)));
-  await AvenContinuation.create({ _id: id, owner: entry.owner, expiresAt: new Date(entry.expires), snapshot: snapshotConversation(state) });
+  await AvenContinuation.create({ _id: id, owner: entry.owner, expiresAt: new Date(entry.expires), snapshot: snapshotConversation(state, entry.history) });
 }
 
 // Each response has an immutable continuation, scoped to the credential that produced it.
@@ -46,7 +46,8 @@ function rememberTurn(owner, history, message, result, identity) {
     continuations.delete(id);
   }
   const id = randomUUID();
-  const privateLookup = ['MEMBERSHIP_LOOKUP','BOOKING_AUTH_LOOKUP','BOOKING_POLICY_CHECK','SECURITY_GUARD'].includes(result.source) || result.intent === 'PROMOTION_VOUCHER';
+  const privateLookup = ['MEMBERSHIP_LOOKUP','BOOKING_AUTH_LOOKUP','BOOKING_POLICY_CHECK','SECURITY_GUARD','SUPPORT_HANDOFF'].includes(result.source) ||
+    ['PROMOTION_VOUCHER','BOOKING_LOOKUP','CUSTOMER_SUPPORT'].includes(result.intent);
   const nextHistory = privateLookup ? history : [...history, {sender:'user',text:redactAvenText(message, identity).slice(0,500)}, {sender:'bot',text:redactAvenText(result.reply, identity).slice(0,1000)}].slice(-8);
   continuations.set(id, {owner, expires:now + SESSION_TTL, snapshot:snapshotConversation(result.sessionContext), history:nextHistory});
   return id;
@@ -77,7 +78,7 @@ export const chatWithAI = async (req, res) => {
         /^[0-9a-f-]{36}$/.test(id) && mongoose.connection.readyState === 1) {
       try {
         const stored = await AvenContinuation.findOne({ _id: id, owner, expiresAt: { $gt: new Date() } }).lean();
-        if (stored) candidate = { owner, expires: stored.expiresAt.getTime(), snapshot: stored.snapshot };
+        if (stored) candidate = { owner, expires: stored.expiresAt.getTime(), snapshot: stored.snapshot, history: stored.snapshot?.history };
       } catch (error) {
         console.warn('[AVEN] Continuation read unavailable', error.name);
       }

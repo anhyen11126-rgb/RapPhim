@@ -354,6 +354,7 @@ const generateChatResponseInternal = async (
     contextData = await fetchCinemaContextOptimized({
       nowDate,
       includeSeatDetails: needsDetailedSeats,
+      customerLookup: Boolean(options.aiFirst),
     });
   }
 
@@ -692,16 +693,15 @@ const generateChatResponseInternal = async (
       sessionContext: { ...prevSession, movieConversation, activeLanguage: detectedLang },
     };
   }
-  const operationalIntent = aiFirst && (visit?.movieId || prevSession.activeMovieId ||
-    (rawEntities.matchedMovie && rawEntities.seatAdviceMode)) &&
-    [INTENTS.SHOWTIME_SEARCH, INTENTS.SHOWTIME_3D, INTENTS.SEAT_AVAILABILITY, INTENTS.TICKET_PRICE].includes(rawIntent) ? rawIntent : null;
+  const scopedLookupIntents = [INTENTS.SHOWTIME_SEARCH, INTENTS.SHOWTIME_3D, INTENTS.SEAT_AVAILABILITY, INTENTS.TICKET_PRICE];
+  const operationalIntent = aiFirst && cinemaMentioned && scopedLookupIntents.includes(rawIntent) ? rawIntent : null;
   if (semantic.plan?.intents.length) {
     const verifiedIntent = currentSeats ? currentIntent : aiFirst && explicitBudget ? INTENTS.BUDGET_PLANNER :
       sideLookup ? rawIntent :
       operationalIntent || (reference.movieId && [INTENTS.SHOWTIME_SEARCH, INTENTS.MOVIE_DETAIL, INTENTS.TICKET_PRICE, INTENTS.SEAT_AVAILABILITY].includes(rawIntent) ? rawIntent :
       movieConversation?.goal === 'choose_movie' && aiFirst ? INTENTS.MOVIE_RECOMMENDATION : semantic.plan.intents[0]);
     if (aiFirst && !needsDetailedSeats && !options.mockContext && verifiedIntent === INTENTS.BUDGET_PLANNER) {
-      const detailed = await fetchCinemaContextOptimized({ nowDate, includeSeatDetails: true });
+      const detailed = await fetchCinemaContextOptimized({ nowDate, includeSeatDetails: true, customerLookup: true });
       if (detailed.dbError) return unavailableReply();
       contextData = { ...detailed, movies: detailed.movies.map(movie => ({
         ...movie, showtimes: (movie.showtimes || []).filter(slot => !slot.isRoomUnavailable && slot.seatsInitialized !== false),
@@ -812,8 +812,10 @@ const generateChatResponseInternal = async (
     rawEntities.budgetPlan.headcount = proposedConditions.party;
     rawEntities.requireContiguousSeats = Boolean(proposedConditions.adjacent);
   }
-  if (operationalIntent && rawIntent !== INTENTS.BUDGET_PLANNER) rawIntent = operationalIntent;
-  let { intent, entities } = resolveMultiTurnContext(
+  const turnDecision = aiFirst && !independent && !prevSession.bookingFlow?.active
+    ? currentIntent || (semantic.plan?.intents.length || explicitBudget || operationalIntent ? rawIntent : null)
+    : null;
+  const resolvedTurn = resolveMultiTurnContext(
     query,
     rawIntent,
     rawEntities,
@@ -823,11 +825,11 @@ const generateChatResponseInternal = async (
     prevSession,
     verifiedPageContext
   );
-  if (currentSeats && rawIntent === INTENTS.SEAT_AVAILABILITY) intent = currentIntent;
-  const scopedLookupIntents = [INTENTS.SHOWTIME_SEARCH, INTENTS.SHOWTIME_3D, INTENTS.SEAT_AVAILABILITY, INTENTS.TICKET_PRICE];
+  let intent = turnDecision || resolvedTurn.intent;
+  const { entities } = resolvedTurn;
   if (aiFirst && !independent && !entities.bookingLookupMode && !entities.ticketChangeType &&
       (scopedLookupIntents.includes(intent) || scopedLookupIntents.includes(rawIntent))) {
-    if (scopedLookupIntents.includes(rawIntent) && !scopedLookupIntents.includes(intent)) intent = rawIntent;
+    if (!turnDecision && scopedLookupIntents.includes(rawIntent) && !scopedLookupIntents.includes(intent)) intent = rawIntent;
     const scopedMovieId = rawEntities.matchedMovie?._id || reference.movieId || visit?.movieId || prevSession.activeMovieId;
     if (scopedMovieId && !rawEntities.unmatchedMovieTitle && !dismissesMovie(query)) {
       const movie = contextData.movies.find(item => String(item._id) === String(scopedMovieId));
@@ -867,7 +869,7 @@ const generateChatResponseInternal = async (
   const addToQuote = prevSession.lastIntent === INTENTS.TICKET_PRICE && /^them\b.*\bcombo\b/.test(normalizedTurn);
   const selectedSlotId = prevSession.activeShowtimeId || prevSession.lastTicketQuote?.showtimeId;
   let unavailableSelection = false;
-  if (!prevSession.budgetPlan && selectedSlotId && (tierChoice || partyChoice || addToQuote)) {
+  if ((!turnDecision || turnDecision === INTENTS.TICKET_PRICE) && !prevSession.budgetPlan && selectedSlotId && (tierChoice || partyChoice || addToQuote)) {
     intent = INTENTS.TICKET_PRICE;
     const movie = contextData.movies.find(m => m.showtimes.some(st => st.showtimeId === selectedSlotId && st.bookingLink));
     entities.contextShowtimeId = selectedSlotId;
@@ -898,7 +900,7 @@ const generateChatResponseInternal = async (
   const pendingSeats = prevSession.pendingSeats;
   const continuingSeatQuote = [INTENTS.TICKET_PRICE, INTENTS.SEAT_AVAILABILITY, INTENTS.UNKNOWN].includes(intent) &&
     (entities.seatType || entities.requireContiguousSeats || /(?:canh|lien) nhau/.test(normalizedTurn));
-  if (pendingSeats && continuingSeatQuote) {
+  if ((!turnDecision || turnDecision === INTENTS.TICKET_PRICE) && pendingSeats && continuingSeatQuote) {
     entities.ticketQuantity ||= pendingSeats.quantity;
     entities.seatType ||= pendingSeats.tier;
     entities.seatEdit = true;

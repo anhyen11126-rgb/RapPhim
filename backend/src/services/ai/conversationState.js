@@ -25,10 +25,10 @@ export function resolveMovieConversation(previous, plan, signals) {
 }
 
 // The continuation owns this snapshot. The browser only supplies the opaque key.
-export function snapshotConversation(context = {}) {
+export function snapshotConversation(context = {}, history = []) {
   const state = structuredClone(context || {});
   delete state.continuation;
-  return Object.freeze({ version: 1, state });
+  return Object.freeze({ version: 1, state, history: structuredClone(history.slice(-4)) });
 }
 
 export function restoreConversation(snapshot) {
@@ -46,8 +46,8 @@ export function restoreVisitSession(session = {}) {
     ...session,
     movieConversation: { ...session.movieConversation, ...visit.conversation },
     budgetPlan: visit.plan ? { ...visit.plan, selectedShowtimeId: selected?.showtimeId || null } : undefined,
-    lastTicketQuantity: visit.party || session.lastTicketQuantity,
-    activeMovieId: session.activeMovieId || visit.movieId,
+    lastTicketQuantity: visit.conditions?.party ?? visit.party ?? null,
+    activeMovieId: visit.movieId ?? null,
     activeDateFilter: Object.hasOwn(visit.conditions || {}, 'date') ? visit.conditions.date : visit.date || session.activeDateFilter,
     activeTimeFilter: Object.hasOwn(visit.conditions || {}, 'time') ? visit.conditions.time : visit.time || session.activeTimeFilter,
   };
