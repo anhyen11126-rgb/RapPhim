@@ -39,8 +39,23 @@ export function fallbackMoviePreferences(message) {
     const themeText = negated?.[1] || clause;
     const themes = Object.entries(themeSignals).filter(([, pattern]) => pattern.test(themeText))
       .map(([key]) => ({ key, direction: negated ? 'avoid' : 'prefer', strength: 'normal' }));
-    return negated ? [...themes, ...canonicalGenres(negated[1]).map(key => ({ key, direction: 'avoid', strength: 'normal' }))] : themes;
+    const genres = canonicalGenres(themeText);
+    const statedGenre = negated || /\b(?:the loai|uu tien|thich|chi xem|prefer|only watch|genre)\b/.test(clause);
+    return statedGenre ? [...themes, ...genres.map(key => ({
+      key, direction: negated ? 'avoid' : 'prefer',
+      strength: !negated && /\b(?:chi xem|only watch)\b/.test(clause) ? 'strict' : 'normal',
+    }))] : themes;
   });
+}
+
+export function moviePreferenceScore(movie, preferences = []) {
+  const synopsis = removeVietnameseTones(movie.description || '');
+  const genres = canonicalGenres(movie.genre);
+  return preferences.reduce((score, { key, direction }) => {
+    if (direction !== 'prefer') return score;
+    return score + (genres.includes(key) || themeSignals[key]?.test(synopsis) ||
+      (key === 'uplifting' && fitsFallbackMood(movie)) ? 1 : 0);
+  }, 0);
 }
 
 export function fitsFallbackMood(movie) {

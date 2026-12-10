@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { catalogueTitleSpan, resolveCatalogueTitle } from '../src/services/ai/catalogueTitle.js';
+
+const items = [
+  { _id: 'a', title: 'Sóng Xa: Chuyến Cuối' },
+  { _id: 'b', title: 'Sóng Xa 2' },
+  { _id: 'c', title: 'Vầng Trăng Đỏ' },
+  { _id: 'd', title: 'Mai' },
+];
+const find = query => resolveCatalogueTitle(catalogueTitleSpan(query), items);
+
+test('matches a newly available film from a grounded shortened or misspelled title', () => {
+  assert.equal(find('Phim vang trang chieu luc nao?').movie?._id, 'c');
+  assert.equal(find('Phim vagn trang do dai bao lau?').movie?._id, 'c');
+  assert.equal(find('Phim "chuyen cuoi" co suat khong?').movie?._id, 'a');
+});
+
+test('a collision in title prefixes asks for a choice and a full title resolves it', () => {
+  assert.deepEqual(find('Phim Song Xa khi nao chieu?').ambiguous?.map(item => item._id), ['a', 'b']);
+  assert.equal(find('Phim Song Xa 2 khi nao chieu?').movie?._id, 'b');
+});
+
+test('temporal and conversational fragments never become short film names', () => {
+  assert.equal(find('Mai tầm 6 giờ tối mình rảnh.').movie, undefined);
+  assert.equal(find('Tối mai có phim nào dễ chịu không?').movie, undefined);
+  assert.equal(find('Phim Mai khi nào chiếu?').movie?._id, 'd');
+});

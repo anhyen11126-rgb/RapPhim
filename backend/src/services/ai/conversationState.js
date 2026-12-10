@@ -3,15 +3,16 @@ import { reduceMoviePreferences } from './moviePreferences.js';
 export function resolveMovieConversation(previous, plan, signals) {
   const established = ['choose_movie', 'lookup', 'plan_budget'].includes(previous?.goal) || Boolean(previous?.selectionGoal);
   const considering = previous?.goal === 'consider_visit';
+  const preferenceUpdates = plan?.preferences?.length ? plan.preferences : signals.fallbackPreferences || [];
   const validFilmNeed = signals.cinema || (signals.ruleRecommendation && signals.invitation) || ((established || considering) &&
-    (signals.invitation || plan?.preferences?.length || plan?.referenceMovieId || signals.hasBudget));
+    (signals.invitation || preferenceUpdates.length || plan?.referenceMovieId || signals.hasBudget));
   let goal = plan?.goal || previous?.goal || 'talk';
   if (signals.hasBudget) goal = 'plan_budget';
   else if (!validFilmNeed) goal = plan?.goal && ['talk', 'consider_visit'].includes(plan.goal) && signals.cinema ? plan.goal : 'talk';
-  else if ((established || considering || signals.cinema) && plan?.preferences?.length && !signals.lookup) goal = 'choose_movie';
+  else if ((established || considering || signals.cinema) && preferenceUpdates.length && !signals.lookup) goal = 'choose_movie';
   else if (['choose_movie', 'talk'].includes(goal) && !established && !signals.invitation && !signals.lookup) goal = 'consider_visit';
   else if (!plan && signals.invitation && !signals.lookup) goal = 'choose_movie';
-  const updates = validFilmNeed ? plan?.preferences || signals.fallbackPreferences || [] : [];
+  const updates = validFilmNeed ? preferenceUpdates : [];
   return {
     goal,
     preferences: reduceMoviePreferences(previous?.preferences, updates),

@@ -1,0 +1,66 @@
+import { NON_MOVIE_STOP_TOKENS, removeVietnameseTones } from './intentService.js';
+
+const normalize = value => removeVietnameseTones(value).replace(/[^a-z0-9]+/g, ' ').trim();
+const timeWord = /^(?:mai|may|now|soon|mon|tue|wed|thu|fri|sat|sun)$/;
+
+function editDistance(a, b) {
+  const matrix = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  matrix[0] = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      matrix[i][j] = Math.min(matrix[i - 1][j] + 1, matrix[i][j - 1] + 1, matrix[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        matrix[i][j] = Math.min(matrix[i][j], matrix[i - 2][j - 2] + 1);
+      }
+    }
+  }
+  return matrix[a.length][b.length];
+}
+
+export function catalogueTitleSpan(message) {
+  const text = String(message || '');
+  const quoted = text.match(/["“]([^"”]{2,65})["”]/);
+  if (quoted) return { text: quoted[1], explicit: true };
+  const query = normalize(text);
+  const match = query.match(/\b(?:phim|film|movie)\s+(?:(?:ten|goi la|called|named|titled)\s+)?(.+?)(?=\s+(?:chieu|co suat|co lich|khi nao|bao gio|dai bao|thuoc|hom nay|ngay mai|toi mai|toi nay|ngay \d|tu \d|showtimes?|screenings?|tomorrow|tonight|about|at \d|is (?:playing|showing))\b|$)/);
+  if (match) return { text: match[1], explicit: true };
+  const subject = query.match(/^(.+?)\s+(?:chieu|co suat|co lich|khi nao|dai bao lau|thuoc the loai|showtimes?|runtime)\b/);
+  if (subject) return { text: subject[1], explicit: false };
+  if (query.split(' ').length <= 4 && !/[?]/.test(text)) return { text: query, explicit: false };
+  return null;
+}
+
+export function resolveCatalogueTitle(span, movies) {
+  const query = normalize(span?.text || '');
+  const tokens = query.split(' ');
+  if (!query || query.length > 65 || tokens.length > 8 ||
+      (!span.explicit && timeWord.test(query)) ||
+      (tokens.every(token => NON_MOVIE_STOP_TOKENS.has(token)) && !timeWord.test(query))) return {};
+  const matches = movies.flatMap(movie => {
+    const title = normalize(movie.title);
+    if (!title) return [];
+    if (title === query) return [{ movie, score: 1 }];
+    const words = title.split(' ');
+    const segments = String(movie.title).split(/[:–—,&|]|\s-\s|\b(?:and|và|x)\b/iu).map(normalize);
+    const aliases = new Set([...segments, ...words.slice(0, -1).map((_, i) => words.slice(0, i + 1).join(' '))]);
+    const acronym = words.map(word => word[0]).join('');
+    if (span.explicit && acronym.length >= 3 && !timeWord.test(acronym)) aliases.add(acronym);
+    aliases.delete(title);
+    const validAliases = [...aliases].filter(alias => alias.length >= 4 ||
+      (span.explicit && alias === acronym && alias.length >= 3))
+      .filter(alias => !alias.split(' ').every(token => NON_MOVIE_STOP_TOKENS.has(token)));
+    if (validAliases.includes(query)) return [{ movie, score: 0.94 }];
+    if (query.length < 5 || (!span.explicit && /^[a-z]{1,4}\b/.test(query))) return [];
+    const score = Math.max(0, ...[title, ...validAliases].map(alias => {
+      if (alias.split(' ').length !== tokens.length || alias.length < 5 || Math.abs(alias.length - query.length) > 2) return 0;
+      const distance = editDistance(alias, query);
+      return distance <= (alias.length >= 9 ? 2 : 1) ? 0.9 - distance / (2 * Math.max(alias.length, query.length)) : 0;
+    }));
+    return score >= 0.8 ? [{ movie, score }] : [];
+  }).sort((a, b) => b.score - a.score);
+  if (matches.length > 1 && matches[0].score - matches[1].score < 0.04) {
+    return { ambiguous: matches.filter(entry => matches[0].score - entry.score < 0.04).slice(0, 3).map(entry => entry.movie) };
+  }
+  return { movie: matches[0]?.movie };
+}

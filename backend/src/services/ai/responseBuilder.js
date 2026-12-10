@@ -8,7 +8,7 @@ import {
   isSeatAvailableAt,
 } from './cinemaContextService.js';
 import { rankCandidatesByTaste } from './tasteProfileService.js';
-import { fitsFallbackMood, matchesGenre, violatesMoviePreference } from './moviePreferences.js';
+import { fitsFallbackMood, matchesGenre, moviePreferenceScore, violatesMoviePreference } from './moviePreferences.js';
 
 /**
  * Nút chuyển tiếp CSKH dùng chung (mở khung chat nhân viên hiện có qua #live-staff-chat), nhãn theo ngôn ngữ khách.
@@ -1834,6 +1834,9 @@ export const buildVerifiedDatabaseResponse = ({
       candidates = [...candidates].sort((a, b) => (Number(a.duration) || 999) - (Number(b.duration) || 999));
     } else if (entities.durationSort === 'LONGEST') {
       candidates = [...candidates].sort((a, b) => (Number(b.duration) || 0) - (Number(a.duration) || 0));
+    } else if (!semanticRank.length && entities.moviePreferences?.length) {
+      candidates = [...candidates].sort((a, b) =>
+        moviePreferenceScore(b, entities.moviePreferences) - moviePreferenceScore(a, entities.moviePreferences));
     }
 
     if (candidates.length === 0) {
@@ -1905,9 +1908,9 @@ export const buildVerifiedDatabaseResponse = ({
       };
     }
 
-    // Tối đa 3–5 bộ phim phù hợp nhất, kèm đầy đủ Tên, Thể loại, Tóm tắt, Thời lượng & Lý do đề xuất
+    // Keep advice short. Catalogue and schedule listings use their own limits.
     const semanticGroups = semanticRank.flatMap(id => matchedWithSlots.filter(group => String(group.movie._id) === id));
-    const displayGroups = (!entities.durationSort && semanticGroups.length ? semanticGroups : matchedWithSlots).slice(0, 5);
+    const displayGroups = (!entities.durationSort && semanticGroups.length ? semanticGroups : matchedWithSlots).slice(0, 3);
     const usesSemanticOrder = semanticGroups.length > 0 && !entities.durationSort;
     const compactList = Boolean(entities.moviePreferences) || usesSemanticOrder || entities.brief ||
       (entities.isGeneralScopeQuery && !entities.genres?.length && !entities.audienceGroup);
@@ -1920,8 +1923,10 @@ export const buildVerifiedDatabaseResponse = ({
       }
       if (compactList) {
         const next = openSlots[0];
+        const reason = entities.moviePreferences?.length && m.description?.trim()
+          ? ' — ' + trimDescription(m.description, 125, isEn) : '';
         return (idx + 1) + '. **' + m.title + '**' +
-          (next ? ' · ' + next.time + ' (' + getRoomDisplayGroup(next, isEn) + ')' : '');
+          reason + (next ? ' · ' + next.time + ' (' + getRoomDisplayGroup(next, isEn) + ')' : '');
       }
       const synopsis = trimDescription(m.description, 170, isEn);
       if (/^(?:chào|xin chào|hi\b|hello\b)/i.test(lower) || entities.audienceGroup === 'COUPLE') {

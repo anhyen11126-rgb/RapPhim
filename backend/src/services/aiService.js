@@ -1,4 +1,5 @@
 import { localizeCatalogSynopsis } from './ai/catalogSynopsis.js';
+import { catalogueTitleSpan, resolveCatalogueTitle } from './ai/catalogueTitle.js';
 import { resolveVisitQuery } from './ai/visitQueryService.js';
 import { providerConfig } from './ai/llmProvider.js';
 import { applyTurnEvidence, catalogueExclusions, explainVerifiedAdvice, hasCinemaRequest, invitesRecommendations, parseClockBound,
@@ -389,7 +390,37 @@ const generateChatResponseInternal = async (
     completeEntities.matchedMovie = null;
     completeEntities.movieTitle = null;
   }
+  const titleSpan = options.aiFirst ? catalogueTitleSpan(turn.query) : null;
+  const titleMatch = titleSpan && resolveCatalogueTitle(titleSpan, contextData.movies);
+  if (titleMatch?.movie && !asksMovieComparison(turn.query)) {
+    if (!temporalMai || removeVietnameseTones(titleMatch.movie.title) !== 'mai' || titleSpan.explicit) {
+      completeEntities.matchedMovie = titleMatch.movie;
+      completeEntities.movieTitle = titleMatch.movie.title;
+      completeEntities.unmatchedMovieTitle = null;
+      completeEntities.isGeneralScopeQuery = false;
+    }
+  }
+  if (options.aiFirst && completeEntities.matchedMovie && !titleMatch?.movie &&
+      !cinemaMentioned && !completeEntities.movieDetailAspect && !asksMovieComparison(turn.query)) {
+    completeEntities.matchedMovie = null;
+    completeEntities.movieTitle = completeEntities.unmatchedMovieTitle || null;
+  }
+  // Descriptive phrases in a recommendation request are preferences, even if the
+  // legacy parser produced an unmatched title candidate from the same words.
+  if (options.aiFirst && recommendationRequested && completeEntities.unmatchedMovieTitle &&
+      !/["“]|\b(?:phim ten|phim goi la|movie called|film named|movie titled)\b/.test(normalizedTurn) &&
+      fallbackMoviePreferences(completeEntities.unmatchedMovieTitle).length) {
+    completeEntities.unmatchedMovieTitle = null;
+    completeEntities.movieTitle = null;
+  }
   const completeIntent = classifyIntent(turn.query, completeEntities);
+  if (titleMatch?.ambiguous?.length && !asksMovieComparison(turn.query) &&
+      !completeEntities.bookingLookupMode && !completeEntities.ticketChangeType && !prevSession.bookingFlow?.active) {
+    const choices = titleMatch.ambiguous.map(movie => movie.title).join(detectedLang === 'en' ? ' or ' : ' hay ');
+    return {success:true, intent:INTENTS.UNKNOWN, source:'CONTEXT_CLARIFICATION',
+      reply: detectedLang === 'en' ? 'Which film do you mean, '+choices+'?' : 'Bạn muốn hỏi phim '+choices+'?',
+      movieCard:null, movieCards:[], quickReplies:[], sessionContext:prevSession};
+  }
   if (options.aiFirst && !prevSession.bookingFlow?.active && !completeEntities.bookingLookupMode &&
       !completeEntities.ticketChangeType) {
     const hasFocusedVisit = Boolean(prevSession.visit?.movieId || prevSession.activeMovieId ||
@@ -463,9 +494,21 @@ const generateChatResponseInternal = async (
   if (options.aiFirst && !options.customGeminiCaller && !rawEntities.bookingLookupMode &&
       !rawEntities.ticketChangeType && !prevSession.bookingFlow?.active &&
       !detectTasteOptIn(cleanMessage) && !detectTasteOptOut(cleanMessage)) {
-    const queryChanges = readVisitChanges({ message: turn.query, parsed: completeEntities,
+    const scopedEntities = { ...completeEntities, budgetPlan: { ...completeEntities.budgetPlan } };
+    if (semantic.plan && ['lookup', 'plan_budget'].includes(semantic.plan.goal)) {
+      const plan = { ...semantic.plan, evidence: { ...semantic.plan.evidence } };
+      if (temporalMai && removeVietnameseTones(plan.evidence.movie || '') === 'mai') delete plan.evidence.movie;
+      applyTurnEvidence(scopedEntities, plan, entitiesFor, contextData.movies, { strictTitles: true });
+    }
+    scopedEntities.excludedMovieIds = [...new Set([...(scopedEntities.excludedMovieIds || []),
+      ...catalogueExclusions(turn.query, contextData.movies)])];
+    if (scopedEntities.excludedMovieIds.includes(String(scopedEntities.matchedMovie?._id))) {
+      scopedEntities.matchedMovie = null;
+      scopedEntities.movieTitle = null;
+    }
+    const queryChanges = readVisitChanges({ message: turn.query, parsed: scopedEntities,
       parse: entitiesFor, semantic: semantic.plan, visit, intent: completeIntent, nowDate });
-    const answer = resolveVisitQuery({ message: turn.query, parsed: completeEntities, previous: visit,
+    const answer = resolveVisitQuery({ message: turn.query, parsed: scopedEntities, previous: visit,
       changes: queryChanges, context: contextData, now: nowDate, semantic: semantic.plan, intent: completeIntent, language: detectedLang });
     if (answer) {
       const { scope, ...payload } = answer;
@@ -510,7 +553,9 @@ const generateChatResponseInternal = async (
   }
   const fallbackPreferences = semantic.plan ? [] : fallbackMoviePreferences(query);
   const aMoviePreference = semantic.plan?.preferences?.length || fallbackPreferences.length;
-  const lookup = Boolean(rawEntities.matchedMovie || rawEntities.unmatchedMovieTitle || rawEntities.dateFilter || rawEntities.timeFilter ||
+  const socialInterpretation = semantic.plan?.goal === 'talk' && !cinemaMentioned && !titleMatch?.movie &&
+    !rawEntities.movieDetailAspect && !asksMovieComparison(query);
+  const lookup = !socialInterpretation && Boolean(rawEntities.matchedMovie || rawEntities.unmatchedMovieTitle || rawEntities.dateFilter || rawEntities.timeFilter ||
     (rawIntent !== INTENTS.UNKNOWN && rawIntent !== INTENTS.GENERAL_CHAT &&
       rawIntent !== INTENTS.MOVIE_RECOMMENDATION && !rawEntities.unmatchedMovieTitle));
   const movieConversation = aiFirst ? resolveMovieConversation(priorMovieConversation, semantic.plan, {
@@ -606,7 +651,7 @@ const generateChatResponseInternal = async (
     const socialCopy = semantic.plan?.socialReply;
     const acceptedCopy = socialCopy && (considered || !hasCinemaRequest(socialCopy));
     const emotionalTurn = !cinemaMentioned &&
-      /\b(?:met|chan|buon|stress|ap luc|tam su|noi chuyen|muon nghi|rough|tired|sad|overwhelmed|talk)\b/.test(normalizedTurn);
+      /\b(?:met|chan|buon|stress|ap luc|tam su|noi chuyen|muon nghi|ngay dai|long day|rough|tired|sad|overwhelmed|talk)\b/.test(normalizedTurn);
     const wish = !cinemaMentioned && /\b(?:chuc|good night|take care)\b/.test(normalizedTurn);
     console.info('[AVEN decision]', {
       stage: 'social_copy', goal: movieConversation.goal,

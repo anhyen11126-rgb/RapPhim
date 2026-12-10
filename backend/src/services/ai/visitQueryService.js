@@ -112,19 +112,28 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const roomType=resolveCanonicalRoomType(parsed.budgetPlan?.roomType);
   const clockBound=endBefore==null ? parseClockBound(t) : null;
   const seatRequest=maps || intent===INTENTS.SEAT_AVAILABILITY || /\b(?:ghe lien nhau|ghe chung hang|adjacent seats)\b/.test(t);
-  const summary=semantic?.operation==='summarize'||/\b(?:tom tat|tong hop|noi lai|recap|summari[sz]e)\b/.test(t);
+  const summary=semantic?.operation==='summarize'||/\b(?:tom tat|tong hop|noi lai|nhac lai|recap|summari[sz]e|remind me)\b/.test(t);
   const rawSchedule=intent===INTENTS.SHOWTIME_SEARCH||intent===INTENTS.SHOWTIME_3D||/\b(?:lich|suat|showtimes?|screenings?)\b/.test(t);
+  const scopeReference = /\b(?:phim|bo|suat|phuong an)\s+(?:do|ay|nay)|\b(?:that|this)\s+(?:film|movie|showtime|option)\b/.test(t);
+  const asksLater = semantic?.operation === 'later' || /\b(?:muon hon|tre hon|later|next (?:showtime|screening))\b/.test(t);
+  const followUp = scopeReference || asksLater ||
+    (Boolean(previous?.movieId) && rawSchedule && /\b(?:tiep theo|ke tiep|muon hon|som hon|later|next|earlier)\b/.test(t));
+  const existingScope = (old?.movieId || old?.date || old?.time || old?.genres?.length) ? old : null;
+  const activeMovieId = previous?.movieId || existingScope?.movieId;
+  const referentScope = followUp && activeMovieId ? { ...existingScope, movieId: activeMovieId } : existingScope;
   const opensScope=Boolean(range||endBefore!=null||dubbed||requestedSubtitles||(genre.length&&(date||age!=null))||
     (age!=null&&date&&rawSchedule)||((date||clockBound)&&rawSchedule&&!parsed.unmatchedMovieTitle));
-  const revision=old && (summary || seatRequest || (parsed.matchedMovie && /\b(?:doi|thay|instead|switch)\b/.test(t)) ||
-    date || clockBound || fromText || (rawSchedule && (tickets||roomType)));
-  if(!opensScope && !revision && !(old&&(snack||maps))) return null;
+  const revision=referentScope && (summary || seatRequest || (parsed.matchedMovie && /\b(?:doi|thay|instead|switch)\b/.test(t)) ||
+    date || clockBound || fromText || (rawSchedule && (tickets||roomType||followUp)));
+  if(!opensScope && !revision && !(referentScope&&(snack||maps))) return null;
 
-  const scope={...(old||{})};
-  if(date?.dateKey)scope.date=date;
+  const scope={...(referentScope||{}), ...(old?.menuItemId && { menuItemId: old.menuItemId })};
+  if(Object.hasOwn(changes,'date')&&changes.date===null)delete scope.date;
+  else if(date?.dateKey)scope.date=date;
   const explicitFormat=t.match(/\b(?:chi|sang|dinh dang|phim|only|in)\s+(2d|3d)\b/)?.[1]?.toUpperCase();
   const temporal=range||clockBound||(endText||fromText ? null : parsed.timeFilter);
-  if(temporal)scope.time=temporal;
+  if(Object.hasOwn(changes,'time')&&changes.time===null)delete scope.time;
+  else if(temporal)scope.time=temporal;
   else if(fromText){
     const minMinutes=clock(...fromText.slice(1,4));
     if(minMinutes!=null)scope.time={type:'AFTER',minMinutes,maxMinutes:1439,label:'từ '+displayClock(minMinutes)};
@@ -137,17 +146,31 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   if(age!=null)scope.age=age;
   if(Object.hasOwn(changes,'childAge')&&age===null)delete scope.age;
   if(party)scope.party=party;
+  if(Object.hasOwn(changes,'adjacent')&&changes.adjacent===null)delete scope.adjacent;
   if(seatRequest && /\b(?:lien nhau|chung hang|contiguous|adjacent|together)\b/.test(t))scope.adjacent=true;
-  if(menuCap)scope.budget=menuCap;
-  if(changes.tier?.value||parsed.seatType)scope.tier=changes.tier?.value||parsed.seatType;
+  if(Object.hasOwn(changes,'budget')&&changes.budget===null)delete scope.budget;
+  else if(menuCap)scope.budget=menuCap;
+  if(Object.hasOwn(changes,'tier')&&changes.tier===null)delete scope.tier;
+  else if(changes.tier?.value||parsed.seatType)scope.tier=changes.tier?.value||parsed.seatType;
   if(aisle)scope.seatPreference='aisle';
   if(parsed.matchedMovie)scope.movieId=String(parsed.matchedMovie._id);
-  if(roomType)scope.roomType=roomType;
+  if(parsed.excludedMovieIds?.length) {
+    scope.excludedMovieIds=[...new Set([...(scope.excludedMovieIds||[]),...parsed.excludedMovieIds])];
+    if(scope.excludedMovieIds.includes(scope.movieId))delete scope.movieId;
+  }
+  if(parsed.matchedMovie && scope.movieId)scope.excludedMovieIds=scope.excludedMovieIds?.filter(id=>id!==scope.movieId);
+  if(Object.hasOwn(changes,'room')&&changes.room===null)delete scope.roomType;
+  else if(roomType)scope.roomType=roomType;
   if(parsed.cinemaLocation)scope.cinema=parsed.cinemaLocation;
   const requestedFormat=explicitFormat || (!maps ? parsed.format : null) || scope.format;
-  const filters={dateFilter:scope.date,timeFilter:scope.time,cinemaLocation:scope.cinema};
+  const anchor=asksLater && !temporal && !fromText && scope.showtimeId
+    ? context.movies.flatMap(movie=>movie.showtimes).find(slot=>slot.showtimeId===scope.showtimeId) : null;
+  const laterTime=anchor && Number.isInteger(anchor.dayMinutes)
+    ? { minMinutes: Math.max(anchor.dayMinutes+1,scope.time?.minMinutes??0),maxMinutes:scope.time?.maxMinutes??1439 } : null;
+  const filters={dateFilter:scope.date,timeFilter:laterTime||scope.time,cinemaLocation:scope.cinema};
   const slots=context.movies.flatMap(movie=>{
     if(scope.movieId&&String(movie._id)!==scope.movieId) return [];
+    if(scope.excludedMovieIds?.includes(String(movie._id)))return [];
     if(scope.genres?.length&&!canonicalGenres(movie.genre).some(genre=>scope.genres.includes(genre)))return [];
     if(scope.excludedGenres?.some(genre=>canonicalGenres(movie.genre).includes(genre)))return [];
     if(!moviePermittedForAge(movie,scope.age))return [];
@@ -169,8 +192,9 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const formatBackup=formatUnavailable?slots.filter(({slot})=>matchesFormat(slot,scope.format||(/\b2d\b/.test(t)?'2D':null))):[];
   const changedSlotConstraints = Boolean((date?.dateKey && date.dateKey!==old?.date?.dateKey) ||
     (parsed.matchedMovie && scope.movieId!==old?.movieId) || (explicitFormat && scope.format!==old?.format) ||
-    ((temporal || fromText) && (scope.time?.minMinutes!==old?.time?.minMinutes ||
-      scope.time?.maxMinutes!==old?.time?.maxMinutes)) || (roomType && roomType!==old?.roomType));
+    ((temporal || fromText || Object.hasOwn(changes,'time') && changes.time===null) &&
+      (scope.time?.minMinutes!==old?.time?.minMinutes || scope.time?.maxMinutes!==old?.time?.maxMinutes)) ||
+    (Object.hasOwn(changes,'date')&&changes.date===null&&old?.date) || (scope.roomType!==old?.roomType));
   if(changedSlotConstraints)delete scope.showtimeId;
   const selected=matching.find(({slot})=>slot.showtimeId===scope.showtimeId);
   const pinned=Boolean(scope.showtimeId);
