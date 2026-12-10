@@ -232,7 +232,7 @@ const MoviesTab = ({
                         {/* Số vé đã bán */}
                         <td className="py-3 px-2.5 text-center font-black text-cyan-300 text-sm">
                           {formatNumber(m.transactionTicketsSold)}
-                          <span className="block text-[10px] font-normal text-slate-400">Ghế đã đặt: {formatNumber(m.showtimeBookedSeats)}</span>
+                          <span className="block text-[10px] font-normal text-slate-400">Ghế bán theo ngày chiếu: {formatNumber(m.showtimeBookedSeats)}</span>
                         </td>
 
                         {/* Số ghế chưa bán (Tách rõ Đã chiếu không bán được vs Sắp chiếu còn đặt được) */}
@@ -272,6 +272,10 @@ const MoviesTab = ({
                             </div>
                             <div className="text-[9px] text-slate-400 flex items-center justify-between">
                               <span>Đặt trước: {m.seatScope?.upcoming.capacity&&!m.seatScope.upcoming.missingShowtimes?m.upcomingOccupancyRate+'%':'—'}</span>
+                            </div>
+                            <div className="text-[9px] text-slate-400">
+                              Bán ghế toàn kỳ: {m.totalSellableSeats&&
+                                !Object.values(m.seatScope??{}).some(bucket=>bucket.missingShowtimes)?m.occupancyRate+'%':'—'}
                             </div>
                           </div>
                         </td>

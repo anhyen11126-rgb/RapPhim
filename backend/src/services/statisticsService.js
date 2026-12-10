@@ -2964,6 +2964,10 @@ class StatisticsService {
         } else if (seatScope.completed.sold > 0) {
           performanceStatus = 'LOW';
           performanceLabel = 'Cần tối ưu suất';
+        } else if (periodShowtimeBookedSeats > 0 || transactionTicketsSold > 0 ||
+          seatScope.ongoing.missingShowtimes || seatScope.upcoming.missingShowtimes) {
+          performanceStatus = 'NO_COMPLETED_SALES';
+          performanceLabel = 'Chưa bán ghế cho suất hoàn tất';
         } else {
           performanceStatus = 'ZERO_SALES';
           performanceLabel = 'Chưa phát sinh vé';

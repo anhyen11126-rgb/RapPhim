@@ -19,6 +19,7 @@ import SidebarAdmin from '../../components/admin/SidebarAdmin';
 import TopbarAdmin from '../../components/admin/TopbarAdmin';
 import ShowtimeDetailDrawer from './statistics/drawers/ShowtimeDetailDrawer';
 import api from '../../services/api';
+import { layoutShowtimeTimeline } from '../../utils/showtimeTimeline';
 import ShowtimeRoomTransferPanel from './ShowtimeRoomTransferPanel';
 import { canScheduleMovieInRange, cinemaDate } from '../../utils/cinemaCalendar';
 import {
@@ -1453,83 +1454,6 @@ const ShowtimeManagePage = () => {
     return (currentMinutes / totalTimelineMinutes) * 100;
   }, [viewDate, todayStr, totalTimelineMinutes, startHour]);
 
-  // Thuật toán Multi-lane chống đè khối Timeline khi các suất chiếu bị chồng lấn
-  const computeMultiLaneSlots = (roomSlots) => {
-    const baseDate = new Date(`${viewDate}T08:00:00+07:00`);
-    const timelineEnd = new Date(baseDate.getTime() + totalTimelineMinutes * 60000); // 02:00 sáng hôm sau
-
-    // Lọc những suất thực sự có giao thoa với khung giờ hiển thị [08:00, 02:00 hôm sau]
-    // Loại bỏ các suất của đêm hôm trước đã kết thúc trước 08:00 sáng
-    const visibleSlots = roomSlots.filter((st) => {
-      const stStart = new Date(st.startTime).getTime();
-      const movie = st.movieId || {};
-      const duration = Number(movie.duration) || 120;
-      const cleaning = st.cleaningMinutes ?? 15;
-      const stEnd = stStart + (duration + cleaning) * 60000;
-      return stEnd > baseDate.getTime() && stStart < timelineEnd.getTime();
-    });
-
-    // Ưu tiên suất có khách mua vé (bookedSeats > 0) lên trước để luôn nằm ở Lane 0 / Lane 1, sau đó xếp theo thời gian
-    const sorted = [...visibleSlots].sort((a, b) => {
-      const aBooked = (a.bookedSeats || 0) > 0 ? 1 : 0;
-      const bBooked = (b.bookedSeats || 0) > 0 ? 1 : 0;
-      if (aBooked !== bBooked) return bBooked - aBooked;
-      return new Date(a.startTime).getTime() - new Date(b.startTime).getTime();
-    });
-    const lanes = []; // lưu timestamp kết thúc của từng lane
-
-    const assigned = sorted.map((st) => {
-      const stDate = new Date(st.startTime);
-      const movie = st.movieId || {};
-      const duration = Number(movie.duration) || 120;
-      const cleaning = st.cleaningMinutes ?? 15;
-
-      const stStartMs = stDate.getTime();
-      const stEndMs = stStartMs + duration * 60000;
-      const totalBlockEndMs = stEndMs + cleaning * 60000;
-
-      // Xử lý suất chiếu bắt đầu trước 08:00 sáng (xuyên đêm từ hôm trước)
-      const effectiveStartMs = Math.max(stStartMs, baseDate.getTime());
-      const isCarryOver = stStartMs < baseDate.getTime();
-
-      const startMinutes = (effectiveStartMs - baseDate.getTime()) / 60000;
-      const leftPct = (startMinutes / totalTimelineMinutes) * 100;
-
-      // Độ rộng thực tế hiển thị trên thước đo
-      const visibleDurationMinutes = Math.max(15, (Math.min(stEndMs, timelineEnd.getTime()) - effectiveStartMs) / 60000);
-      const widthPct = (visibleDurationMinutes / totalTimelineMinutes) * 100;
-      const cleanWidthPct = (cleaning / totalTimelineMinutes) * 100;
-
-      // Tìm lane đầu tiên có thời gian kết thúc nhỏ hơn hoặc bằng effectiveStartMs
-      let assignedLane = -1;
-      for (let i = 0; i < lanes.length; i++) {
-        if (effectiveStartMs >= lanes[i]) {
-          assignedLane = i;
-          lanes[i] = totalBlockEndMs;
-          break;
-        }
-      }
-      if (assignedLane === -1) {
-        assignedLane = lanes.length;
-        lanes.push(totalBlockEndMs);
-      }
-
-      return {
-        st,
-        leftPct,
-        widthPct,
-        cleanWidthPct,
-        duration,
-        cleaning,
-        lane: assignedLane,
-        isCarryOver,
-      };
-    });
-
-    const totalLanes = Math.max(1, lanes.length);
-    return { assigned, totalLanes };
-  };
-
   // Gom nhóm theo Movie cho Chế độ Theo phim
   const groupedByMovie = useMemo(() => {
     const map = new Map();
@@ -2065,7 +1989,8 @@ const ShowtimeManagePage = () => {
                             });
 
                             // Áp dụng thuật toán Multi-lane và Collision Collapsing
-                            const { assigned, totalLanes } = computeMultiLaneSlots(roomShowtimes);
+                            const { assigned, totalLanes, collisionLanes } = layoutShowtimeTimeline(roomShowtimes,
+                              Date.parse(viewDate + "T08:00:00+07:00"), totalTimelineMinutes, resolveShowtimeLifecycle);
                             const isCollapsed = totalLanes > 2 && !isExpanded;
                             const renderAssigned = isCollapsed ? assigned.filter((item) => item.lane < 2) : assigned;
                             const collapsedCount = isCollapsed ? assigned.filter((item) => item.lane >= 2).length : 0;
@@ -2094,9 +2019,9 @@ const ShowtimeManagePage = () => {
                                     <span className="text-[10px] text-slate-400 font-mono">
                                       {room.totalSeats || 88} ghế
                                     </span>
-                                    {totalLanes > 1 && (
-                                      <span className="text-[9px] font-black text-red-400 bg-red-950 px-1.5 py-0.5 rounded border border-red-800 flex items-center gap-1" title={`Phát hiện ${totalLanes} tầng suất chiếu bị trùng giờ`}>
-                                        <span>⚠️</span> {totalLanes} tầng trùng
+                                    {collisionLanes > 1 && (
+                                      <span className="text-[9px] font-black text-red-400 bg-red-950 px-1.5 py-0.5 rounded border border-red-800 flex items-center gap-1" title={`Phát hiện ${collisionLanes} tầng suất chiếu bị trùng giờ`}>
+                                        <span>⚠️</span> {collisionLanes} tầng trùng
                                       </span>
                                     )}
                                   </div>
