@@ -29,7 +29,7 @@ function RevenueRanking({ report, periodMovies, limit, loading }) {
   return (
     <section className="min-w-0 space-y-3 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4"
       aria-labelledby="overview-revenue-ranking">
-      <h2 id="overview-revenue-ranking" className="font-semibold text-white">Top {limit} phim theo doanh thu</h2>
+      <h2 id="overview-revenue-ranking" className="font-semibold text-white">Top {limit} phim theo doanh thu khai thác</h2>
       {loading ? <p role="status" className="text-sm text-slate-400">Đang tải xếp hạng…</p>
         : ranked.length === 0 ? <p className="text-sm text-slate-400">Chưa có doanh thu phim trong kỳ.</p>
         : <div className="overflow-x-auto">
@@ -38,7 +38,7 @@ function RevenueRanking({ report, periodMovies, limit, loading }) {
               <tr>
                 <th scope="col" className="pb-2 pr-3">Hạng</th>
                 <th scope="col" className="pb-2 pr-3">Phim</th>
-                <th scope="col" className="pb-2 pr-3 text-right">Doanh thu</th>
+                <th scope="col" className="pb-2 pr-3 text-right">Doanh thu suất đã hoàn tất</th>
                 <th scope="col" className="w-1/5 pb-2 pr-3" title="Tỷ trọng trên tổng doanh thu dương của các phim trong kỳ">Tỷ trọng</th>
                 <th scope="col" className="pb-2 text-right">Lợi nhuận trước khấu hao</th>
               </tr>
@@ -114,7 +114,7 @@ export default function OverviewTab({data,loading,error,onRetry,financeMode,peri
   const occupancy=data?.occupancy;
   const ops=data?.kpis;
   const cards=[
-    ['Tổng doanh thu',summary?.revenue,null,Wallet,'border-cyan-500/25 from-cyan-500/10','text-cyan-200'],
+    ['Tổng doanh thu',summary?.revenue,'Khai thác · Suất đã hoàn tất',Wallet,'border-cyan-500/25 from-cyan-500/10','text-cyan-200'],
     ['Tổng chi phí',summary?.cost??summary?.fixed,summary?.cost==null&&summary?.fixed!=null
       ?'Chi phí cố định đã xác định':source?planned?'Chi phí dự toán':'Chi phí thực tế':null,Receipt,'border-fuchsia-500/25 from-fuchsia-500/10','text-fuchsia-200'],
     ['Lợi nhuận',summary?.profit,'Khai thác trước khấu hao',ChartNoAxesCombined,

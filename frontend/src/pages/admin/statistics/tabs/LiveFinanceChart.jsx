@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { currency, financeBasis } from './AnnualFinanceOverview';
 import './LiveFinanceChart.css';
 
-const series=[['revenue','Doanh thu','#22D3EE'],['cost','Chi phí','#A78BFA'],['profit','Lợi nhuận','#34D399']];
+const series=[['revenue','Doanh thu khai thác','#22D3EE'],['cost','Chi phí','#A78BFA'],['profit','Lợi nhuận','#34D399']];
 const loss='#F87171';
 const compact=new Intl.NumberFormat('vi-VN',{notation:'compact',maximumFractionDigits:1});
 const clock=new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',hour:'2-digit',minute:'2-digit'});
@@ -231,12 +231,12 @@ export default function LiveFinanceChart({days,live,source,monthlyLine}){
       <dl>{series.map(([key,label,color])=><div key={key}>
         <dt><i style={{background:tone(key,values?.[key],color)}}/>{label}</dt><dd>{currency(values?.[key])}</dd>
       </div>)}</dl>
-      {shownDay.advance&&<p className="text-slate-400">Bán trước {currency(shownDay.advance[source])}</p>}
+      {shownDay.advance&&<p className="text-slate-400">Bán trước cho suất chưa hoàn tất {currency(shownDay.advance[source])}</p>}
     </div>}
     <p className="min-h-5 text-xs text-slate-300">
       {shownDay?.dateLabel}{selectedPoint&&` · ${clock.format(selectedPoint.time)}`}
       {values?` · ${series.map(([key,label])=>label+' '+currency(values[key])).join(' · ')}`:null}
-      {shownDay?.advance&&` · Bán trước ${currency(shownDay.advance[source])}`}
+      {shownDay?.advance&&` · Bán trước cho suất chưa hoàn tất ${currency(shownDay.advance[source])}`}
       {values?.profit==null&&<span className="text-[#FBBF24]"> · Chưa đủ dữ liệu lợi nhuận</span>}
     </p>
   </div>;
