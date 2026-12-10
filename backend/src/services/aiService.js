@@ -414,6 +414,9 @@ const generateChatResponseInternal = async (
     completeEntities.movieTitle = null;
   }
   const completeIntent = classifyIntent(turn.query, completeEntities);
+  const namedFactLookup = options.aiFirst && !independentlyParsed && completeEntities.matchedMovie &&
+    ['DURATION', 'GENRE', 'AGE_RATING', 'DIRECTOR_CAST', 'PLOT', 'RELEASE_DATE'].includes(completeEntities.movieDetailAspect) &&
+    !completeEntities.dateFilter && !completeEntities.timeFilter && !asksMovieComparison(turn.query);
   if (titleMatch?.ambiguous?.length && !asksMovieComparison(turn.query) &&
       !completeEntities.bookingLookupMode && !completeEntities.ticketChangeType && !prevSession.bookingFlow?.active) {
     const choices = titleMatch.ambiguous.map(movie => movie.title).join(detectedLang === 'en' ? ' or ' : ' hay ');
@@ -477,7 +480,7 @@ const generateChatResponseInternal = async (
       (rawIntent === INTENTS.SEAT_AVAILABILITY && rawEntities.requireContiguousSeats && rawEntities.ticketQuantity)));
   const singleKnownChoice = options.aiFirst && prevSession.lastMovieIds?.length === 1 && asksMovieComparison(query);
   const semantic = !independent && !options.customGeminiCaller &&
-    !knownVisitLookup && !singleKnownChoice && (aiFirst || shouldUnderstandTurn(query, rawIntent, rawEntities, prevSession))
+    !namedFactLookup && !knownVisitLookup && !singleKnownChoice && (aiFirst || shouldUnderstandTurn(query, rawIntent, rawEntities, prevSession))
     ? await understandTurn(aiFirst && turn.corrected ? cleanMessage : query, safeHistory, { ...safeUserInfo, verifiedName: suppliedIdentity?.name },
       prevSession, contextData.movies.find(movie => String(movie._id) === prevSession.activeMovieId),
       rawEntities.matchedMovie ? [] : contextData.movies,
@@ -1446,6 +1449,10 @@ const generateChatResponseInternal = async (
       }
     }
   }
+  if (namedFactLookup) {
+    intent = INTENTS.MOVIE_DETAIL;
+    entities = { ...entities, matchedMovie: completeEntities.matchedMovie, movieDetailAspect: completeEntities.movieDetailAspect };
+  }
   const answerIntent = intent === INTENTS.UNKNOWN ? semanticIntents[0] || intent : intent;
   let synopsisTranslation = false;
   let synopsisProviderAvailable = !options.mockContext && !options.customGeminiCaller &&
@@ -1502,7 +1509,7 @@ const generateChatResponseInternal = async (
     if (added.length) changes.push((activeReplyLang === 'en' ? 'Newly available: ' : 'Ghế vừa trống trở lại: ') + added.join(', '));
     if (changes.length) dbVerified.reply = changes.join('. ') + '.\n' + dbVerified.reply;
   }
-  const extraQuestions = sideLookup ? [] : aiFirst && semantic.plan
+  const extraQuestions = sideLookup || namedFactLookup ? [] : aiFirst && semantic.plan
     ? semanticIntents.filter(type => type !== answerIntent && type !== INTENTS.GENERAL_CHAT &&
       type !== INTENTS.MOVIE_RECOMMENDATION).slice(0, 1).map(type => ({ question: query, intent: type, entities }))
     : independent

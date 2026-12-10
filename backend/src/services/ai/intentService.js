@@ -1412,7 +1412,7 @@ export const extractEntities = (
 
   // Khía cạnh chi tiết khi khách hỏi riêng về 1 bộ phim cụ thể (thời lượng, độ tuổi, đạo diễn/diễn viên, cốt truyện, tư vấn riêng 1 phim)
   let movieDetailAspect = null;
-  if (/\b(thoi\s+luong|dai\s+bao\s+nhieu|bao\s+nhieu\s+phut|may\s+phut|may\s+tieng|how\s+long|duration|runtime|running\s+time)\b/i.test(noTone)) {
+  if (/\b(thoi\s+luong|dai\s+bao\s+(?:nhieu|lau)|bao\s+nhieu\s+phut|may\s+phut|may\s+tieng|how\s+long|duration|runtime|running\s+time)\b/i.test(noTone)) {
     movieDetailAspect = 'DURATION';
   } else if (matchedMovie && /\b(?:the loai|genre)\b/.test(noTone)) {
     movieDetailAspect = 'GENRE';
