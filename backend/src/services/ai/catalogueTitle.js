@@ -37,15 +37,18 @@ export function catalogueTitleSpan(message) {
 export function resolveCatalogueTitle(span, movies, { allowTypos = true } = {}) {
   const query = normalize(span?.text || '');
   const tokens = query.split(' ');
+  const allStopWords = tokens.every(token => NON_MOVIE_STOP_TOKENS.has(token)) && !timeWord.test(query);
   if (!query || query.length > 65 || tokens.length > 8 ||
       (!span.explicit && timeWord.test(query)) ||
-      (tokens.every(token => NON_MOVIE_STOP_TOKENS.has(token)) && !timeWord.test(query))) return {};
+      (allStopWords && (!span.explicit || tokens.length < 2))) return {};
   const matches = movies.flatMap(movie => {
     const title = normalize(movie.title);
     if (!title) return [];
     if (title === query) return [{ movie, score: 1 }];
     const words = title.split(' ');
     const listedAliases = Array.isArray(movie.alternateTitles) ? movie.alternateTitles.map(normalize) : [];
+    if (allStopWords && listedAliases.includes(query)) return [{ movie, score: 0.94 }];
+    if (allStopWords) return [];
     const alternateForms = /\(([^()]*)\)|\[([^\[\]]*)\]/g;
     const forms = [movie.title.replace(alternateForms, ' '),
       ...Array.from(movie.title.matchAll(alternateForms), match => match[1] ?? match[2])];

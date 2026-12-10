@@ -13,6 +13,12 @@ const items = [
 ];
 const find = query => resolveCatalogueTitle(catalogueTitleSpan(query), items);
 
+test('an explicit catalogue alias can consist entirely of common words', () => {
+  const movie = { title: 'The Lantern Atlas', alternateTitles: ['Bản Đồ Đèn Lồng'] };
+  assert.equal(resolveCatalogueTitle(catalogueTitleSpan('Phim Bản Đồ Đèn Lồng dài bao lâu?'), [movie]).movie, movie);
+  assert.equal(resolveCatalogueTitle({ text: 'ban do den long', explicit: false }, [movie]).movie, undefined);
+});
+
 test('matches a newly available film from a grounded shortened or misspelled title', () => {
   assert.equal(find('Phim vang trang chieu luc nao?').movie?._id, 'c');
   assert.equal(find('Phim vagn trang do dai bao lau?').movie?._id, 'c');
