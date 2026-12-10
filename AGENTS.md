@@ -1,5 +1,23 @@
 # D’AVENOR CINEMA
 
+## Bảo toàn chức năng đã nghiệm thu
+
+- Mốc ổn định đã nghiệm thu là SHA `63170629d86732a7c103e6b0ce72836415a67b1b`. Hồi quy đạt 154/154 và GitHub Actions PASS.
+- Giữ nguyên giao diện, bố cục, màu sắc, công thức, nghiệp vụ và dữ liệu đã nghiệm thu. Không tự tối ưu, tái cấu trúc, xóa, thay thế hoặc bổ sung chức năng ngoài yêu cầu. Giữ các phần đang hoạt động đúng, kể cả khi có cách triển khai khác. Mọi thay đổi phải bảo toàn tính ổn định của các chức năng còn lại.
+- Bảo vệ các phân hệ đã hoàn thành:
+  - Quản lý phim, phòng chiếu và ghế.
+  - Quản lý lịch chiếu và phân bổ phòng.
+  - Đặt vé, thanh toán, hủy vé, đổi vé và hoàn tiền.
+  - Thống kê, doanh thu, chi phí, lợi nhuận, hiệu suất và quỹ dự phòng.
+  - Quản lý đơn vé, khách hàng và xuất Excel.
+  - Đăng ký, đăng nhập, phân quyền, OTP và Gmail API.
+  - Đồng bộ dữ liệu MongoDB và cập nhật thời gian thực.
+- Trước khi sửa code, xác định file cần sửa, phạm vi ảnh hưởng và chức năng phụ thuộc. Chỉ chỉnh sửa phần trực tiếp liên quan đến nhiệm vụ. Nếu cần thay đổi chức năng đã nghiệm thu, giải thích nguyên nhân, đánh giá ảnh hưởng và xin người dùng phê duyệt trước khi thực hiện.
+- Giữ các bài test đã xác nhận nghiệp vụ đúng. Không xóa test hay sửa kỳ vọng chỉ để đạt PASS. Chạy kiểm thử tập trung sau mỗi nhiệm vụ có thay đổi code và chạy toàn bộ hồi quy trước khi push. Nếu phát hiện lỗi hồi quy ở chức năng đã hoàn thiện, khắc phục trước khi chuyển sang nhiệm vụ mới. Không ghi MongoDB chính để kiểm thử.
+- Phạm vi phát triển tiếp theo chỉ tập trung hoàn thiện AVEN AI. AVEN phải thích nghi với hệ thống hiện có, sử dụng API và dữ liệu nghiệp vụ đã xác minh. Không thay đổi các phân hệ đang hoạt động để phục vụ chatbot.
+
+**Nguyên tắc cao nhất: Hoàn thiện chức năng mới nhưng tuyệt đối không làm mất tính ổn định của chức năng cũ.**
+
 ## Cấu trúc
 
 - `frontend/` dùng React, Vite và Axios. Trang khách hàng và Admin dùng API trong `src/services/api.js`, mặc định `http://localhost:5000/api`, có thể đặt `VITE_API_URL`.
