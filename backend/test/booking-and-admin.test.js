@@ -8,6 +8,7 @@ import express from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
+import ExcelJS from 'exceljs';
 import bookingRoutes from '../src/routes/bookingRoutes.js';
 import promotionRoutes from '../src/routes/promotionRoutes.js';
 import { generateChatResponse } from '../src/services/aiService.js';
@@ -661,6 +662,51 @@ test('admin routes require a valid admin account and reject expired tokens', { s
   assert.equal((await request(route, { account: admin })).status, 200);
 });
 
+test('Admin bookings share VN date filters, pagination, five KPIs and Excel across date axes', async t => {
+  const slot = await makeShowtime(48);
+  await Showtime.updateOne({ _id: slot._id }, { startTime: new Date('2028-02-01T00:00:00+07:00') });
+  const prefix = 'ADMIN-DATE-' + randomUUID();
+  const common = { showtimeId: slot._id, customerName: 'Isolated QA', totalAmount: 200,
+    createdAt: new Date('2028-01-31T23:59:59+07:00') };
+  await Booking.collection.insertMany([
+    ...Array.from({ length: 31 }, (_, i) => ({ ...common, bookingCode: prefix + '-paid-' + i,
+      status: 'PAID', paymentStatus: i === 0 ? 'VERIFIED' : 'SIMULATED' })),
+    { ...common, bookingCode: prefix + '-cancel', status: 'CANCELLED', paymentStatus: 'SIMULATED',
+      cancelledAt: new Date('2028-02-29T00:00:00+07:00') },
+    { ...common, bookingCode: prefix + '-legacy', status: 'CANCELLED', paymentStatus: 'SIMULATED',
+      updatedAt: new Date('2028-02-29T00:00:00+07:00') },
+  ]);
+  t.after(() => Booking.deleteMany({ showtimeId: slot._id }));
+  const query = params => new URLSearchParams({ search: prefix, ...params });
+  const list = async params => {
+    const response = await request('/admin/bookings?' + query(params), { account: admin });
+    assert.equal(response.status, 200);
+    return response.data;
+  };
+  const booked = { bookedFrom: '2028-01-31', bookedTo: '2028-01-31' };
+  const all = await list(booked);
+  assert.deepEqual(all.stats, { total: 33, paid: 31, cancelled: 2, verifiedRevenue: 200, simulatedRevenue: 6000 });
+  assert.equal(all.bookings.length, 30);
+  const secondPage = await list({ ...booked, page: 2 });
+  assert.equal(secondPage.bookings.length, 3);
+  assert.deepEqual(secondPage.stats, all.stats);
+  assert.equal((await list({ status: 'CANCELLED' })).total, 2);
+  assert.equal((await list({ showFrom: '2028-02-01', showTo: '2028-02-29' })).total, 33);
+  assert.equal((await list({ showFrom: '2028-01-01', showTo: '2028-01-31' })).total, 0);
+  const cancelPeriod = { cancelFrom: '2028-02-29', cancelTo: '2028-02-29' };
+  const cancelled = await list(cancelPeriod);
+  assert.equal(cancelled.total, 1);
+  assert.equal(cancelled.bookings[0].bookingCode, prefix + '-cancel');
+  assert.equal((await list({ ...cancelPeriod, status: 'PAID' })).total, 0);
+  const response = await fetch(url + '/admin/bookings/export?' + query(booked),
+    { headers: { authorization: 'Bearer ' + token(admin) } });
+  assert.equal(response.status, 200);
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(Buffer.from(await response.arrayBuffer()));
+  assert.equal(workbook.getWorksheet('Đơn vé 1').rowCount, 34);
+  assert.deepEqual(workbook.getWorksheet('Tổng hợp').getColumn(2).values.slice(1), [33, 31, 2, 200, 6000]);
+});
+
 test('tokens issued by the normal login route work for customer and admin APIs', { skip }, async () => {
   const login = account => request('/auth/login', {
     method: 'POST', data: { identifier: account.email, password: 'isolated-test-password' },
@@ -732,6 +778,10 @@ test('cancel releases owned seats and a cancelled QR cannot be checked in', { sk
   const response = await request(path, { method: 'POST', account: first });
   assert.equal(response.status, 200);
   assert.equal(response.data.refundStatus, 'SIMULATED');
+  const cancellation = await Booking.findById(data.booking.id).select('+cancelledBy +cancelledByRole').lean();
+  assert.ok(cancellation.cancelledAt instanceof Date);
+  assert.equal(cancellation.cancelledByRole, 'CUSTOMER');
+  assert.equal(String(cancellation.cancelledBy), String(first._id));
   assert.equal((await request(path, { method: 'POST', account: first })).status, 400);
   assert.equal((await request('/bookings/check-in', { method: 'POST', account: admin, data: { qrToken: data.booking.qrToken } })).status, 404);
   assert.equal((await ShowtimeSeat.findOne({ showtimeId: slot._id, seatNumber: 'A1' })).status, 'AVAILABLE');
@@ -1636,7 +1686,8 @@ test('STAT Phase 02: sale today for a screening tomorrow keeps both date bases i
     statistics.getPeriodFilterMovies({ ...todayFilter, roomId: String(room._id) }),
   ]);
   const efficiency = await statistics.getMoviesStats(tomorrowFilter);
-  assert.equal(efficiency.items[0].performanceStatus, 'INSUFFICIENT_SCREENINGS');
+  assert.equal(efficiency.items[0].performanceStatus, 'HIGH');
+  assert.equal(efficiency.items[0].completedOccupancyRate, null);
   assert.equal(efficiency.items[0].upcomingOccupancyRate, 100);
   assert.equal(current.kpis.netRevenue.value, 123456);
   assert.equal(current.cinemaCapacity.periodSoldSeats, 0);
@@ -1731,10 +1782,13 @@ test('Admin cancellation records only eligible refunds and commits exactly once 
   assert.equal((await cancel()).data.alreadyCancelled, true);
   assert.equal(await ShowtimeSeat.countDocuments({ showtimeId: slot._id, status: 'AVAILABLE', bookingId: null, holdId: null }), 3);
 
-  const rows = await Booking.find({ showtimeId: slot._id }).lean();
+  const rows = await Booking.find({ showtimeId: slot._id }).select('+cancelledBy +cancelledByRole').lean();
   for (let index = 0; index < purchases.length; index++) {
     const order = rows.find((row) => String(row._id) === purchases[index].id);
     assert.equal(order.status, 'CANCELLED');
+    assert.ok(order.cancelledAt instanceof Date);
+    assert.equal(order.cancelledByRole, 'ADMIN');
+    assert.equal(String(order.cancelledBy), String(admin._id));
     assert.equal(order.qrToken, null);
     assert.equal(order.refundStatus, index === 2 ? 'PENDING' : 'SIMULATED');
     assert.equal(order.refundAmount, purchases[index].totalAmount);

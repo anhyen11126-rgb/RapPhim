@@ -501,8 +501,8 @@ export const deleteShowtimeSafe = async (req, res) => {
         status: { $in: ['PAID', 'EXCHANGED', 'PENDING'] },
       }).session(session).lean();
       const actor = {
-        adminId: req.user?._id || null,
-        adminEmail: req.user?.email || 'admin@davenor.vn',
+        adminId: req.admin?._id || null,
+        adminEmail: req.admin?.email || '',
         showtimeIds: [slot._id],
       };
 
@@ -547,12 +547,14 @@ export const deleteShowtimeSafe = async (req, res) => {
         return { status: 409, message: 'Không thể hủy suất chiếu: Đã có vé được check-in.' };
       }
 
+      const cancelledAt = new Date();
+      const cancelReason = reason || 'Hủy bởi Admin quản lý rạp';
       await Showtime.updateOne({ _id: slot._id }, {
         $set: {
           isLocked: true,
-          cancelledAt: new Date(),
+          cancelledAt,
           lifecycleStatus: 'CANCELLED',
-          cancelReason: reason || 'Hủy bởi Admin quản lý rạp',
+          cancelReason,
         },
       }, { session });
 
@@ -561,7 +563,8 @@ export const deleteShowtimeSafe = async (req, res) => {
           ? await cancelSandboxPayment(order, session)
           : getCancellationRefundUpdate(order);
         await Booking.updateOne({ _id: order._id }, {
-          $set: { status: 'CANCELLED', qrToken: null, ...newRefund },
+          $set: { status: 'CANCELLED', qrToken: null, ...newRefund, cancelledAt,
+            cancelledBy: actor.adminId, cancelledByRole: 'ADMIN', cancelReason },
         }, { session });
       }
 

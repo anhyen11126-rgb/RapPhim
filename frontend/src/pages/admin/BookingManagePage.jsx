@@ -1,11 +1,12 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
-import { ChevronDown, Eye, MoreVertical, Copy, FileSpreadsheet, RefreshCw, Search } from 'lucide-react';
+import { CalendarDays, ChevronDown, Eye, MoreVertical, Copy, FileSpreadsheet, RefreshCw, Search } from 'lucide-react';
 import AdminSectionTabs from '../../components/admin/AdminSectionTabs';
 import SidebarAdmin from '../../components/admin/SidebarAdmin';
 import TopbarAdmin from '../../components/admin/TopbarAdmin';
 import BookingDetailDrawer from './BookingDetailDrawer';
+import StatisticsCalendar from './statistics/components/StatisticsCalendar';
 import api from '../../services/api';
 import { cinemaDate } from '../../utils/cinemaCalendar';
 import { formatBookingDate, orderLabels, paymentLabels, paymentMethods } from './bookingDisplay';
@@ -24,41 +25,71 @@ const vnShortDt = new Intl.DateTimeFormat('vi-VN', {
 const fmtShort = (val) => (val && Number.isFinite(+new Date(val)) ? vnShortDt.format(new Date(val)).replace(',', '') : '—');
 
 const datePeriods = [
+  ['day', 'Theo ngày'],
+  ['by_month', 'Theo tháng'],
+  ['this_year', 'Theo năm'],
   ['', 'Tất cả thời gian'],
-  ['today', 'Hôm nay'],
-  ['last7', '7 ngày gần đây'],
-  ['month', 'Tháng này'],
-  ['previousMonth', 'Tháng trước'],
-  ['custom', 'Tùy chỉnh'],
 ];
 const roomGroups = ['IMAX Laser', 'Dolby Atmos', 'Gold Class'];
 const filterClass = 'min-w-0 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-white';
 const menuItemClass = 'w-full px-3 py-1.5 text-left hover:bg-slate-800 text-slate-200';
 
 function bookingFilterParams(filters) {
-  const { axis, period, from, to, ...values } = filters;
+  const { axis, period, customStart, year, month, ...values } = filters;
   const params = Object.fromEntries(Object.entries(values).filter(([, value]) => value));
   if (!period) return params;
 
-  const today = cinemaDate();
-  const day = new Date(today + 'T00:00:00Z');
-  const year = day.getUTCFullYear();
-  const month = day.getUTCMonth();
-  const calendarDay = date => date.toISOString().slice(0, 10);
-  const ranges = {
-    today: [today, today],
-    last7: [calendarDay(new Date(+day - 6 * 86400000)), today],
-    month: [today.slice(0, 7) + '-01', calendarDay(new Date(Date.UTC(year, month + 1, 0)))],
-    previousMonth: [
-      calendarDay(new Date(Date.UTC(year, month - 1, 1))),
-      calendarDay(new Date(Date.UTC(year, month, 0))),
-    ],
-    custom: [from, to],
-  };
-  const [start, end] = ranges[period];
-  if (start) params[axis + 'From'] = start;
-  if (end) params[axis + 'To'] = end;
+  const yearLabel = String(year).padStart(4, '0');
+  const monthLabel = yearLabel + '-' + String(month).padStart(2, '0');
+  const monthEnd = new Date(0);
+  monthEnd.setUTCFullYear(year, month, 0);
+  const ranges = { day: [customStart, customStart],
+    by_month: [monthLabel + '-01', monthEnd.toISOString().slice(0, 10)],
+    this_year: [yearLabel + '-01-01', yearLabel + '-12-31'] };
+  [params[axis + 'From'], params[axis + 'To']] = ranges[period];
   return params;
+}
+
+function BookingPeriodPicker({ filters, onChange }) {
+  const [open, setOpen] = useState(false);
+  const container = useRef(null);
+  const trigger = useRef(null);
+  const id = useId();
+  const { period, year, month, customStart } = filters;
+  useEffect(() => {
+    if (!open) return;
+    const closeOutside = event => { if (!container.current?.contains(event.target)) setOpen(false); };
+    const escape = event => {
+      if (event.key === 'Escape') { setOpen(false); trigger.current?.focus(); }
+    };
+    document.addEventListener('pointerdown', closeOutside);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [open]);
+  const label = { day: customStart.split('-').reverse().join('/'),
+    by_month: `Tháng ${month}/${year}`, this_year: `Năm ${year}` }[period];
+  const [dayYear, dayMonth] = customStart.split('-').map(Number);
+  const calendarFilters = period === 'day' ? { ...filters, year: dayYear, month: dayMonth } : filters;
+  return <div ref={container} className="flex min-w-0 flex-wrap gap-2 sm:flex-nowrap">
+    <select aria-label="Kỳ lọc" value={period} className={filterClass}
+      onChange={event => { setOpen(false); onChange({ period: event.target.value }); }}>
+      {datePeriods.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+    </select>
+    {period && <div className="relative min-w-0">
+      <button ref={trigger} type="button" className={filterClass + ' inline-flex items-center gap-2'}
+        aria-label={`Thời gian: ${label}`} aria-expanded={open} aria-controls={open ? id : undefined}
+        onClick={() => setOpen(value => !value)}><CalendarDays size={15} aria-hidden="true" />{label}</button>
+      {open && <StatisticsCalendar id={id} mode={period} filters={calendarFilters} onSelect={selection => {
+        onChange({ year: selection.year, ...(selection.month && { month: selection.month }),
+          ...(selection.date && { customStart: selection.date }) });
+        setOpen(false);
+        trigger.current?.focus();
+      }} />}
+    </div>}
+  </div>;
 }
 
 function BookingMovieFilter({ movies, value, onChange }) {
@@ -127,17 +158,20 @@ const statusBadge = {
 };
 
 export default function BookingManagePage() {
-  const [filters, setFilters] = useState({
-    search: '',
-    axis: 'booked',
-    period: '',
-    from: '',
-    to: '',
-    movieId: '',
-    roomId: '',
-    roomType: '',
-    status: '',
-    paymentStatus: '',
+  const [filters, setFilters] = useState(() => {
+    const customStart = cinemaDate();
+    const [year, month] = customStart.split('-').map(Number);
+    return {
+      search: '',
+      axis: 'booked',
+      period: 'day',
+      customStart, year, month,
+      movieId: '',
+      roomId: '',
+      roomType: '',
+      status: '',
+      paymentStatus: '',
+    };
   });
   const queryParams = useMemo(() => bookingFilterParams(filters), [filters]);
   const [filterOptions, setFilterOptions] = useState({ movies: [], rooms: [], roomTypes: [] });
@@ -269,12 +303,13 @@ export default function BookingManagePage() {
     URL.revokeObjectURL(url);
   };
 
-  const stats = result?.stats || { total: 0, paid: 0, cancelled: 0, verifiedRevenue: 0, simulatedRevenue: 0 };
-  const bookings = result?.bookings || [];
+  const scopedResult = result?.queryParams === queryParams ? result : null;
+  const stats = scopedResult?.stats;
+  const bookings = scopedResult?.page === page ? scopedResult.bookings : [];
   const menuBooking = bookings.find((booking) => booking.id === openMenu?.id);
   const selectedRoom = filters.roomId ? `room:${filters.roomId}` : filters.roomType ? `type:${filters.roomType}` : '';
   const otherRoomTypes = filterOptions.roomTypes.filter((type) => !roomGroups.includes(type));
-  const totalPages = Math.max(1, Math.ceil((result?.total || 0) / (result?.limit || 30)));
+  const totalPages = Math.max(1, Math.ceil((scopedResult?.total || 0) / (scopedResult?.limit || 30)));
 
   return (
     <div className="flex min-h-screen bg-[var(--bg-main)] text-[var(--text-main)]">
@@ -314,23 +349,25 @@ export default function BookingManagePage() {
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
             <div className="rounded-xl border border-slate-800 bg-[#11152F]/80 p-3.5">
               <div className="text-[11px] text-slate-400">Tổng đơn</div>
-              <div className="text-xl font-black text-white mt-1">{stats.total}</div>
+              <div className="text-xl font-black text-white mt-1">{stats?.total ?? '—'}</div>
             </div>
             <div className="rounded-xl border border-emerald-500/25 bg-emerald-950/20 p-3.5">
               <div className="text-[11px] text-emerald-300">Đã thanh toán</div>
-              <div className="text-xl font-black text-emerald-400 mt-1">{stats.paid}</div>
+              <div className="text-xl font-black text-emerald-400 mt-1">{stats?.paid ?? '—'}</div>
             </div>
-            <div className="rounded-xl border border-rose-500/25 bg-rose-950/20 p-3.5">
+            <button type="button" aria-label="Lọc đơn đã hủy" aria-pressed={filters.status === 'CANCELLED'}
+              onClick={() => updateFilter('status', filters.status === 'CANCELLED' ? '' : 'CANCELLED')}
+              className="rounded-xl border border-rose-500/25 bg-rose-950/20 p-3.5 text-left hover:border-rose-400 aria-pressed:border-rose-400">
               <div className="text-[11px] text-rose-300">Đã hủy</div>
-              <div className="text-xl font-black text-rose-400 mt-1">{stats.cancelled}</div>
-            </div>
+              <div className="text-xl font-black text-rose-400 mt-1">{stats?.cancelled ?? '—'}</div>
+            </button>
             <div className="rounded-xl border border-cyan-500/25 bg-cyan-950/20 p-3.5">
               <div className="text-[11px] text-cyan-300">Doanh thu đã xác minh</div>
-              <div className="text-lg font-black text-cyan-300 mt-1 font-mono">{money.format(stats.verifiedRevenue || 0)}</div>
+              <div className="text-lg font-black text-cyan-300 mt-1 font-mono">{stats ? money.format(stats.verifiedRevenue) : '—'}</div>
             </div>
             <div className="rounded-xl border border-amber-500/25 bg-amber-950/20 p-3.5">
               <div className="text-[11px] text-amber-300">Doanh thu mô phỏng</div>
-              <div className="text-lg font-black text-amber-300 mt-1 font-mono">{money.format(stats.simulatedRevenue || 0)}</div>
+              <div className="text-lg font-black text-amber-300 mt-1 font-mono">{stats ? money.format(stats.simulatedRevenue) : '—'}</div>
             </div>
           </div>
 
@@ -364,26 +401,19 @@ export default function BookingManagePage() {
             <select aria-label="Lọc theo ngày" value={filters.axis} onChange={(e) => updateFilter('axis', e.target.value)} className={filterClass}>
               <option value="booked">Ngày đặt</option>
               <option value="show">Ngày chiếu</option>
+              <option value="cancel">Ngày hủy</option>
             </select>
-            <select aria-label="Kỳ lọc" value={filters.period} onChange={(e) => updateFilter('period', e.target.value)} className={filterClass}>
-              {datePeriods.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-            {filters.period === 'custom' && (
-              <div className="col-span-full grid gap-3 sm:grid-cols-2 lg:col-span-2">
-                <label className="grid gap-1 text-slate-300">
-                  Từ ngày
-                  <input type="date" value={filters.from} onChange={(e) => updateFilter('from', e.target.value)} className={filterClass} />
-                </label>
-                <label className="grid gap-1 text-slate-300">
-                  Đến ngày
-                  <input type="date" value={filters.to} onChange={(e) => updateFilter('to', e.target.value)} className={filterClass} />
-                </label>
-              </div>
-            )}
+            <BookingPeriodPicker filters={filters} onChange={selection => {
+              setFilters(previous => ({ ...previous, ...selection }));
+              setPage(1);
+            }} />
             <select aria-label="Trạng thái đơn" value={filters.status} onChange={(e) => updateFilter('status', e.target.value)} className={filterClass}>
               <option value="">Trạng thái đơn</option>
               {Object.entries(orderLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
+            {filters.axis === 'cancel' && filters.period && <p className="col-span-full text-slate-400">
+              Đơn cũ thiếu ngày hủy có thể tra bằng Tất cả thời gian và trạng thái Đã hủy.
+            </p>}
             <select aria-label="Trạng thái thanh toán" value={filters.paymentStatus} onChange={(e) => updateFilter('paymentStatus', e.target.value)} className={filterClass}>
               <option value="">Tất cả thanh toán</option>
               <option value="SIMULATED">Mô phỏng</option>

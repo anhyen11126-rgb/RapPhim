@@ -2948,29 +2948,22 @@ class StatisticsService {
 
       let performanceStatus = 'NO_SHOWTIMES';
       let performanceLabel = 'Chưa có suất chiếu';
-      if (activeShowtimesCount > 0 && completedShowtimesCount === 0) {
-        performanceStatus = 'INSUFFICIENT_SCREENINGS';
-        performanceLabel = 'Chưa đủ suất đã chiếu để đánh giá';
-      } else if (activeShowtimesCount > 0 && completedOccupancyRate==null) {
+      if (activeShowtimesCount > 0 && (!totalSellableSeats || Object.values(seatScope).some(bucket => bucket.missingShowtimes))) {
         performanceStatus = 'INSUFFICIENT_SCREENINGS';
         performanceLabel = 'Chưa đủ dữ liệu sức chứa';
       } else if (activeShowtimesCount > 0) {
-        if (completedOccupancyRate >= 20) {
+        if (occupancyRate >= 20) {
           performanceStatus = 'HIGH';
           performanceLabel = 'Bán chạy cao';
-        } else if (completedOccupancyRate >= 8) {
+        } else if (occupancyRate >= 8) {
           performanceStatus = 'MEDIUM';
           performanceLabel = 'Hiệu suất ổn định';
-        } else if (seatScope.completed.sold > 0) {
+        } else if (periodShowtimeBookedSeats > 0) {
           performanceStatus = 'LOW';
           performanceLabel = 'Cần tối ưu suất';
-        } else if (periodShowtimeBookedSeats > 0 || transactionTicketsSold > 0 ||
-          seatScope.ongoing.missingShowtimes || seatScope.upcoming.missingShowtimes) {
-          performanceStatus = 'NO_COMPLETED_SALES';
-          performanceLabel = 'Chưa bán ghế cho suất hoàn tất';
         } else {
           performanceStatus = 'ZERO_SALES';
-          performanceLabel = 'Chưa phát sinh vé';
+          performanceLabel = 'Chưa bán ghế cho suất trong kỳ';
         }
       }
 

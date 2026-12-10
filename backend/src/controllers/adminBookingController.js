@@ -79,8 +79,13 @@ function bookingPipeline(query) {
   optionalEnum(early, 'paymentMethod', query.paymentMethod, METHODS);
   const booked = dateRange(query.bookedFrom, query.bookedTo);
   const screening = dateRange(query.showFrom, query.showTo);
+  const cancellation = dateRange(query.cancelFrom, query.cancelTo);
   if (booked) early.createdAt = booked;
   if (screening) related.showtimeStart = screening;
+  if (cancellation) {
+    early.cancelledAt = cancellation;
+    early.$and = [{ status: 'CANCELLED' }];
+  }
   optionalId(related, 'movieRef', query.movieId);
   optionalId(related, 'roomRef', query.roomId);
   optionalEnum(related, 'roomDoc.roomType', query.roomType, Room.schema.path('roomType').enumValues);
@@ -125,6 +130,7 @@ function viewBooking(row, includeDetail = false) {
   const booking = {
     id: String(row._id), bookingCode: row.bookingCode, customerName: row.customerName,
     customerPhone: row.customerPhone, customerEmail: row.customerEmail, createdAt: row.createdAt ?? null,
+    cancelledAt: row.cancelledAt ?? null,
     status: row.status, paymentStatus: row.paymentStatus, paymentMethod: row.paymentMethod, paymentMode: row.paymentMode,
     seatCodes, totalAmount: row.totalAmount ?? null, refundStatus: row.refundStatus, refundAmount: row.refundAmount,
     showtime: {
@@ -146,7 +152,8 @@ function viewBooking(row, includeDetail = false) {
   return {
     ...booking,
     paidAt: row.paidAt ?? null,
-    cancelledAt: row.cancelledAt ?? null,
+    cancelReason: row.cancelReason ?? null,
+    cancelledByRole: row.cancelledByRole ?? null,
     checkedInAt: row.checkedInAt ?? null,
     concessions: row.concessions,
     priceSnapshot: row.priceSnapshot,
@@ -253,9 +260,10 @@ export async function exportAdminBookings(req, res) {
     workbook.creator = 'D’AVENOR CINEMA';
     const headers = ['STT', 'Mã vé', 'Khách hàng', 'Điện thoại', 'Email', 'Phim', 'Ngày đặt (VN)',
       'Giờ chiếu (VN)', 'Showtime ID', 'Phòng', 'Room ID', 'Loại phòng', 'Ghế', 'Số ghế', 'Combo', 'Tổng tiền (VND)',
-      'Phương thức', 'Trạng thái đơn', 'Trạng thái thanh toán'];
+      'Phương thức', 'Trạng thái đơn', 'Trạng thái thanh toán', 'Ngày hủy (VN)', 'Trạng thái hoàn tiền', 'Số tiền hoàn (VND)'];
     let index = 0;
     let sheet;
+    let paid = 0, cancelled = 0, verifiedRevenue = 0, simulatedRevenue = 0;
     const nextSheet = () => {
       sheet?.commit();
       sheet = workbook.addWorksheet('Đơn vé ' + (Math.floor(index / 1048575) + 1));
@@ -266,12 +274,26 @@ export async function exportAdminBookings(req, res) {
       if (res.destroyed) return;
       if (index && index % 1048575 === 0) nextSheet();
       const b = viewBooking(row);
+      if (b.status === 'CANCELLED') cancelled++;
+      if (b.status === 'PAID') {
+        paid++;
+        if (b.paymentStatus === 'VERIFIED') verifiedRevenue += b.totalAmount ?? 0;
+        if (b.paymentStatus === 'SIMULATED') simulatedRevenue += b.totalAmount ?? 0;
+      }
       sheet.addRow([++index, b.bookingCode, b.customerName, b.customerPhone, b.customerEmail, b.showtime.movie?.title,
         formatDate(b.createdAt), formatDate(b.showtime.startTime), b.showtime.id, b.showtime.roomName,
         b.showtime.roomId, b.showtime.roomType, b.seatCodes.join(', '), b.seatCodes.length,
-        row.concessions, b.totalAmount, b.paymentMethod, b.status, b.paymentStatus]).commit();
+        row.concessions, b.totalAmount, b.paymentMethod, b.status, b.paymentStatus,
+        formatDate(b.cancelledAt), b.refundStatus, b.refundAmount]).commit();
     }
     sheet.commit();
+    const summary = workbook.addWorksheet('Tổng hợp');
+    summary.columns = [{ width: 36 }, { width: 24 }];
+    for (const row of [['Tổng đơn', index], ['Đã thanh toán', paid], ['Đã hủy', cancelled],
+      ['Doanh thu đã xác minh', verifiedRevenue], ['Doanh thu mô phỏng', simulatedRevenue]]) {
+      summary.addRow(row).commit();
+    }
+    summary.commit();
     await workbook.commit();
   } catch (error) { requestFailed(res, error); }
 }

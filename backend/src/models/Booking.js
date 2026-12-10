@@ -101,6 +101,10 @@ const bookingSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    cancelledAt: Date,
+    cancelledBy: { type: mongoose.Schema.Types.ObjectId, select: false },
+    cancelledByRole: { type: String, enum: ['CUSTOMER', 'ADMIN'], select: false },
+    cancelReason: { type: String, select: false },
     exchangeHistory: {
       type: Array,
       default: [],

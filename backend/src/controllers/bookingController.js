@@ -492,7 +492,10 @@ export const cancelBooking = async (req, res) => {
       const refund = current.paymentMode === 'SANDBOX'
         ? await cancelSandboxPayment(current, session)
         : getCancellationRefundUpdate(current);
-      await Booking.updateOne(match, { $set: { status: 'CANCELLED', qrToken: null, ...refund } }, { session });
+      await Booking.updateOne(match, { $set: {
+        status: 'CANCELLED', qrToken: null, ...refund, cancelledAt: new Date(),
+        cancelledBy: req.user._id, cancelledByRole: 'CUSTOMER',
+      } }, { session });
       await releaseSeats(current, session);
       await releaseConcessions(current.priceSnapshot?.combos ?? [], session);
       return {
