@@ -329,7 +329,8 @@ const generateChatResponseInternal = async (
     !rawPageContext?.movieId && !rawPageContext?.showtimeId &&
     !asksMovieComparison(cleanMessage) && !explicitVisitDetails &&
     [INTENTS.UNKNOWN, INTENTS.GENERAL_CHAT].includes(localIntent);
-  const needsDetailedSeats = /\b(?:ghe|seats?|cung hang|giua man hinh|goc nhin|cho ngoi|combo|bap|popcorn|ngan sach)\b/.test(normalizedTurn) || Boolean(prevSession.visit?.plan || prevSession.visit?.adjacent) ||
+  const needsDetailedSeats = localIntent === INTENTS.SEAT_AVAILABILITY ||
+    /\b(?:ghe|seats?|cung hang|giua man hinh|goc nhin|cho ngoi|combo|bap|popcorn|ngan sach)\b/.test(normalizedTurn) || Boolean(prevSession.visit?.plan || prevSession.visit?.adjacent) ||
     prevSession.lastIntent === INTENTS.BUDGET_PLANNER || Boolean(prevSession.seatSnapshot) ||
     rawPageContext?.page === 'seat-selection' ||
     /rẻ hơn|re hon|cheaper|more affordable|\d\s*(?:đồng|dong|vnd)/i.test(cleanMessage) ||
