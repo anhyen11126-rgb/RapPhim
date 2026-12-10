@@ -1,4 +1,5 @@
 import { INTENTS, removeVietnameseTones } from './intentService.js';
+import { resolveCatalogueTitle } from './catalogueTitle.js';
 import { READ_ONLY_QUESTIONS, needsSemanticRouting } from './conversationPlan.js';
 import { providerConfig, requestStructured } from './llmProvider.js';
 import { redactAvenText } from './privacy.js';
@@ -329,11 +330,12 @@ export async function explainVerifiedAdvice(question, reply, identity, elapsedMs
 }
 
 export function applyTurnEvidence(entities, plan, parse, movies, { strictTitles = false } = {}) {
-  const lookup = value => movies.find(movie => removeVietnameseTones(movie.title) === removeVietnameseTones(value));
+  const lookup = value => resolveCatalogueTitle({ text: value, explicit: true }, movies, { allowTypos: false }).movie;
   const evidence = plan.evidence;
   entities.recommendedMovieIds = plan.recommendedMovieIds;
   const referenced = plan.referenceMovieId && movies.find(item => String(item._id) === plan.referenceMovieId);
-  const movie = (evidence.movie && (lookup(evidence.movie) || (!strictTitles && parse(evidence.movie).matchedMovie))) || referenced;
+  const movie = (strictTitles && entities.matchedMovie) ||
+    (evidence.movie && (lookup(evidence.movie) || (!strictTitles && parse(evidence.movie).matchedMovie))) || referenced;
   if (movie) {
     entities.matchedMovie = movie;
     entities.movieTitle = movie.title;

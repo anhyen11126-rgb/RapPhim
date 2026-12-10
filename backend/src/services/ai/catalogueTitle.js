@@ -34,7 +34,7 @@ export function catalogueTitleSpan(message) {
   return null;
 }
 
-export function resolveCatalogueTitle(span, movies) {
+export function resolveCatalogueTitle(span, movies, { allowTypos = true } = {}) {
   const query = normalize(span?.text || '');
   const tokens = query.split(' ');
   if (!query || query.length > 65 || tokens.length > 8 ||
@@ -45,8 +45,12 @@ export function resolveCatalogueTitle(span, movies) {
     if (!title) return [];
     if (title === query) return [{ movie, score: 1 }];
     const words = title.split(' ');
-    const segments = String(movie.title).split(/[:–—,&|]|\s-\s|\b(?:and|và|x)\b/iu).map(normalize);
     const listedAliases = Array.isArray(movie.alternateTitles) ? movie.alternateTitles.map(normalize) : [];
+    const alternateForms = /\(([^()]*)\)|\[([^\[\]]*)\]/g;
+    const forms = [movie.title.replace(alternateForms, ' '),
+      ...Array.from(movie.title.matchAll(alternateForms), match => match[1] ?? match[2])];
+    const segments = forms.flatMap(form =>
+      [form, ...form.split(/[:–—,&|]|\s-\s|\b(?:and|và|x)\b/iu)]).map(normalize);
     const aliases = new Set([...listedAliases, ...segments, ...words.slice(0, -1).map((_, i) => words.slice(0, i + 1).join(' '))]);
     const acronym = words.map(word => word[0]).join('');
     if (span.explicit && acronym.length >= 3 && !timeWord.test(acronym)) aliases.add(acronym);
@@ -54,9 +58,9 @@ export function resolveCatalogueTitle(span, movies) {
     const validAliases = [...aliases].filter(alias => alias.length >= 4 ||
       (span.explicit && listedAliases.includes(alias) && alias.length >= 2) ||
       (span.explicit && alias === acronym && alias.length >= 3))
-      .filter(alias => !alias.split(' ').every(token => NON_MOVIE_STOP_TOKENS.has(token)));
+      .filter(alias => /[a-z]/.test(alias) && !alias.split(' ').every(token => NON_MOVIE_STOP_TOKENS.has(token)));
     if (validAliases.includes(query)) return [{ movie, score: 0.94 }];
-    if (query.length < 5 || (!span.explicit && /^[a-z]{1,4}\b/.test(query))) return [];
+    if (!allowTypos || query.length < 5 || (!span.explicit && /^[a-z]{1,4}\b/.test(query))) return [];
     const score = Math.max(0, ...[title, ...validAliases].map(alias => {
       if (alias.split(' ').length !== tokens.length || alias.length < 5 || Math.abs(alias.length - query.length) > 2) return 0;
       const distance = editDistance(alias, query);

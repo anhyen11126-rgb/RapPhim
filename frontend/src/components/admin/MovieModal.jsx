@@ -20,6 +20,7 @@ const MovieModal = ({ isOpen, onClose, onSave, onChangeRelease, initialData }) =
   const [sourceBusy, setSourceBusy] = useState(false);
   const [formData, setFormData] = useState({
     title: '',
+    alternateTitles: '',
     genre: '',
     duration: 120,
     ageRating: 'T16',
@@ -47,6 +48,7 @@ const MovieModal = ({ isOpen, onClose, onSave, onChangeRelease, initialData }) =
 
       setFormData({
         title: initialData.title || '',
+        alternateTitles: (initialData.alternateTitles || []).join('\n'),
         genre: initialData.genre || '',
         duration: initialData.duration || 120,
         ageRating: initialData.ageRating || 'T16',
@@ -65,6 +67,7 @@ const MovieModal = ({ isOpen, onClose, onSave, onChangeRelease, initialData }) =
     } else {
       setFormData({
         title: '',
+        alternateTitles: '',
         genre: 'Hành Động, Khoa Học Viễn Tưởng',
         duration: 120,
         ageRating: 'T16',
@@ -96,8 +99,14 @@ const MovieModal = ({ isOpen, onClose, onSave, onChangeRelease, initialData }) =
       .map((s) => s.trim())
       .filter(Boolean);
 
+    const alternateTitles = [...new Set(formData.alternateTitles.split(/\r?\n/).map(title => title.trim()).filter(Boolean))];
+    if (alternateTitles.length > 12 || alternateTitles.some(title => title.length > 100)) {
+      setFieldErrors({ alternateTitles: 'Tối đa 12 tên, mỗi tên không quá 100 ký tự.' });
+      return;
+    }
     const errors = await onSave({
       ...formData,
+      alternateTitles,
       formats: parsedFormats.length > 0 ? parsedFormats : ['2D', '3D', formData.techFormat || 'IMAX'],
     });
     setFieldErrors(errors || {});
@@ -188,6 +197,15 @@ const MovieModal = ({ isOpen, onClose, onSave, onChangeRelease, initialData }) =
                 return { name, role, avatar: formData.cast?.[index]?.name === name ? formData.cast[index].avatar : '' };
               }) })} className="block w-full rounded-lg bg-slate-800 px-3 py-2" />
           </label>
+          <div>
+            <label htmlFor="movie-alternate-titles" className="block text-xs font-bold uppercase text-slate-400 mb-1">Tên phim khác</label>
+            <textarea id="movie-alternate-titles" rows={2}
+              className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-red-500"
+              placeholder="Tên tiếng Việt, tiếng Anh hoặc tên rút gọn, mỗi dòng một tên"
+              value={formData.alternateTitles}
+              onChange={event => setFormData({ ...formData, alternateTitles: event.target.value })} />
+            {fieldError('alternateTitles')}
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
               <label className="block text-xs font-bold uppercase text-slate-400 mb-1">Tên phim</label>

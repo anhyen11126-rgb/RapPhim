@@ -8,6 +8,8 @@ const items = [
   { _id: 'c', title: 'Vầng Trăng Đỏ' },
   { _id: 'd', title: 'Mai' },
   { _id: 'e', title: 'Khúc Nhạc Đêm', alternateTitles: ['Moonlit Sonata'] },
+  { _id: 'f', title: 'Aurora: Ánh Sáng Phương Bắc (Aurora: Northern Lights)' },
+  { _id: 'g', title: 'Paper Lantern' },
 ];
 const find = query => resolveCatalogueTitle(catalogueTitleSpan(query), items);
 
@@ -20,6 +22,14 @@ test('matches a newly available film from a grounded shortened or misspelled tit
 test('resolves subtitles and catalogue aliases in follow-up questions', () => {
   assert.equal(find('chuyen cuoi thi sao?').movie?._id, 'a');
   assert.equal(find('phim moonlit sonata thi sao?').movie?._id, 'e');
+});
+
+test('matches nested bilingual titles and English-only catalogue entries without guessing translations', () => {
+  assert.equal(find('phim anh sang phuong bac').movie?._id, 'f');
+  assert.equal(find('phim Northern Ligths').movie?._id, 'f');
+  assert.equal(find('phim Aurora: Northern Lights').movie?._id, 'f');
+  assert.equal(find('phim Paper Lantern').movie?._id, 'g');
+  assert.equal(find('phim Đèn Lồng Giấy').movie, undefined);
 });
 
 test('a collision in title prefixes asks for a choice and a full title resolves it', () => {
