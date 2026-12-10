@@ -34,32 +34,65 @@ function SeatPicker({ slot, suggestedSeats, partySize, session, onContinue }) {
   const [viewSeat, setViewSeat] = useState(null);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(true);
+  const [stale, setStale] = useState(false);
   const lifetime = useRef(null);
+  const inFlight = useRef(false);
+  const lastRoom = useRef(null);
 
   async function load(signal) {
     const { data } = await session.get('/showtimes/' + slot.showtimeId + '/seats', { signal });
+    if (signal.aborted) return data;
     if (!data.success || String(data.showtime?.id) !== slot.showtimeId || !data.roomId || !Array.isArray(data.seats)) {
       throw new Error('Invalid seat map');
     }
+    if (lastRoom.current && lastRoom.current !== data.roomId) {
+      setSelected([]);
+      setViewSeat(null);
+      setNotice('Suất chiếu đã đổi phòng. Hãy chọn lại trên sơ đồ mới.');
+    }
+    lastRoom.current = data.roomId;
     return data;
   }
 
   useEffect(() => {
     const controller = new AbortController();
     lifetime.current = controller;
-    load(controller.signal).then(data => {
-      if (!controller.signal.aborted) setSnapshot(data);
-    }).catch(() => {
-      if (!controller.signal.aborted) setNotice('Chưa tải được sơ đồ ghế. Bạn có thể thử lại.');
-    }).finally(() => {
-      if (!controller.signal.aborted) setBusy(false);
-    });
-    return () => controller.abort();
+    async function sync() {
+      if (inFlight.current || controller.signal.aborted || document.hidden) return;
+      inFlight.current = true;
+      try {
+        const data = await load(controller.signal);
+        if (!controller.signal.aborted) {
+          setSnapshot(data);
+          setStale(false);
+        }
+      } catch {
+        if (!controller.signal.aborted) setStale(true);
+      } finally {
+        if (!controller.signal.aborted) {
+          inFlight.current = false;
+          setBusy(false);
+        }
+      }
+    }
+    inFlight.current = false;
+    sync();
+    const timer = setInterval(sync, 3000);
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', sync);
+    };
   }, [session, slot.showtimeId]);
 
   const saleOpen = snapshot?.saleStatus === 'OPEN_FOR_SALE';
+  const missingSuggestion = Boolean(snapshot && suggestedSeats.some(code =>
+    !snapshot.seats.some(seat => seat.seatNumber === code && actionable(snapshot, seat))));
+  const availableCodes = snapshot?.seats.filter(seat => actionable(snapshot, seat))
+    .map(seat => seat.seatNumber).sort().join(',');
   useEffect(() => {
-    if (!saleOpen || suggestedSeats.length || partySize > 4) return;
+    if (!saleOpen || stale || (suggestedSeats.length && !missingSuggestion) || partySize > 4) return;
     const controller = new AbortController();
     session.get('/showtimes/' + slot.showtimeId + '/recommend-seats', {
       params: { count: partySize, preference: 'CENTER' }, signal: controller.signal,
@@ -71,20 +104,24 @@ function SeatPicker({ slot, suggestedSeats, partySize, session, onContinue }) {
       // The map remains usable when there is no recommendation.
     });
     return () => controller.abort();
-  }, [partySize, saleOpen, session, slot.showtimeId, suggestedSeats.length]);
+  }, [partySize, saleOpen, stale, session, slot.showtimeId, suggestedSeats.length, missingSuggestion, availableCodes]);
 
   const roomType = resolveRoomThemeKey(snapshot?.showtime);
   const seats = snapshot?.seats;
   const rows = useMemo(() => seats ? createSeatLayout(seats, roomType) : [], [seats, roomType]);
   const byCode = useMemo(() => new Map((seats || []).map(seat => [seat.seatNumber, seat])), [seats]);
-  const selectableSeats = new Set((seats || []).filter(seat => actionable(snapshot, seat)).map(seat => seat.seatNumber));
+  const selectableSeats = new Set((seats || []).filter(seat => !stale && actionable(snapshot, seat)).map(seat => seat.seatNumber));
   const bookedSeats = (seats || []).filter(seat => seat.status === 'BOOKED').map(seat => seat.seatNumber);
-  const suggestionCodes = suggestedSeats.length ? suggestedSeats : serverSuggestion;
+  const suggestionCodes = suggestedSeats.length && !missingSuggestion ? suggestedSeats : serverSuggestion;
   const availableSuggestion = suggestionCodes.filter(code => selectableSeats.has(code));
   const validSuggestion = availableSuggestion.length && availableSuggestion.length === suggestionCodes.length;
   const total = selected.reduce((sum, code) => sum + (seatPrice(byCode.get(code)) || 0), 0);
   const targetSeat = selected[0] || availableSuggestion[0];
   const viewingId = byCode.get(viewSeat)?.id;
+  const unavailableSelected = stale ? [] : selected.filter(code => !selectableSeats.has(code));
+  const availableCount = (seats || []).filter(seat => seat.status === 'AVAILABLE').length;
+  const statusNotice = stale ? 'Chưa xác minh được ghế và giá. Vui lòng thử lại.' : notice ||
+    (!saleOpen && snapshot ? snapshot.saleMessage || 'Suất chiếu hiện không mở bán.' : '');
 
   function toggle(code) {
     if (busy || !selectableSeats.has(code)) return;
@@ -92,14 +129,16 @@ function SeatPicker({ slot, suggestedSeats, partySize, session, onContinue }) {
   }
 
   async function refresh(continueToBooking = false) {
-    if (busy || !lifetime.current || (continueToBooking && !selected.length)) return;
+    if (busy || inFlight.current || !lifetime.current || (continueToBooking && (!selected.length || stale || unavailableSelected.length))) return;
     const { signal } = lifetime.current;
     setBusy(true);
+    inFlight.current = true;
     setNotice('');
     try {
       const latest = await load(signal);
       if (signal.aborted) return;
       setSnapshot(latest);
+      setStale(false);
       if (snapshot && latest.roomId !== snapshot.roomId) {
         setSelected([]);
         setViewSeat(null);
@@ -108,7 +147,6 @@ function SeatPicker({ slot, suggestedSeats, partySize, session, onContinue }) {
       }
       const fresh = new Map(latest.seats.map(seat => [seat.seatNumber, seat]));
       const available = selected.filter(code => actionable(latest, fresh.get(code)));
-      setSelected(available);
       if (latest.saleStatus !== 'OPEN_FOR_SALE') {
         setViewSeat(null);
         setNotice(latest.saleMessage || 'Suất chiếu hiện không mở bán.');
@@ -120,9 +158,12 @@ function SeatPicker({ slot, suggestedSeats, partySize, session, onContinue }) {
         onContinue(slot.showtimeId, available, latest.roomId);
       }
     } catch {
-      if (!signal.aborted) setNotice('Chưa xác minh được ghế và giá. Vui lòng thử lại.');
+      if (!signal.aborted) setStale(true);
     } finally {
-      if (!signal.aborted) setBusy(false);
+      if (!signal.aborted) {
+        inFlight.current = false;
+        setBusy(false);
+      }
     }
   }
 
@@ -130,13 +171,21 @@ function SeatPicker({ slot, suggestedSeats, partySize, session, onContinue }) {
     <section aria-label="Chọn ghế cùng AVEN" data-showtime-id={slot.showtimeId} data-room-id={snapshot?.roomId}
       className="mt-3 min-w-0 rounded-xl border border-cyan-300/25 bg-[#080C1E] p-2.5 text-[11px] text-slate-100">
       {busy && <p role="status" className="text-cyan-100">Đang kiểm tra ghế và giá…</p>}
-      {notice && <p role="alert" className="mb-2 text-amber-200">{notice}</p>}
-      {!snapshot && !busy && <button type="button" onClick={() => refresh()} className="underline">Thử lại</button>}
+      {statusNotice && <p role="alert" className="mb-2 text-amber-200">{statusNotice}</p>}
+      {(!snapshot || stale) && !busy && <button type="button" onClick={() => refresh()} className="underline">Thử lại</button>}
       {snapshot && <>
         <p className="mb-2 text-cyan-100">
           {snapshot.showtime.roomId?.name || snapshot.showtime.roomName} · {roomLabels[roomType]}
           {snapshot.showtime.startTime && ' · ' + slotLabel.format(new Date(snapshot.showtime.startTime))}
         </p>
+        {!stale && <p className="mb-2" aria-live="polite">Tổng {seats.length} ghế · Đã bán {bookedSeats.length} · Trống {availableCount} · Không khả dụng {seats.length - bookedSeats.length - availableCount}</p>}
+        {!stale && missingSuggestion && <p className="mb-2 text-amber-200">Ghế đề xuất ban đầu không còn khả dụng. {validSuggestion ? 'Bạn có thể xem phương án mới trên sơ đồ.' : 'Chưa có đề xuất thay thế đã xác minh.'}</p>}
+        {unavailableSelected.length > 0 && <p className="mb-2 text-amber-200">
+          Ghế đã chọn không còn khả dụng: {unavailableSelected.join(', ')}.{' '}
+          <button type="button" className="underline" onClick={() => setSelected(previous => previous.filter(code => !unavailableSelected.includes(code)))}>
+            Bỏ các ghế không khả dụng
+          </button>
+        </p>}
         <SeatGrid compact roomType={roomType} rows={rows} bookedSeats={bookedSeats}
           selectableSeats={selectableSeats} selectedSeats={selected} suggestedSeats={availableSuggestion} onSeatClick={toggle} />
         <div className="my-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px]">
@@ -151,12 +200,12 @@ function SeatPicker({ slot, suggestedSeats, partySize, session, onContinue }) {
             className="rounded border border-violet-300/60 px-2 py-1.5 text-violet-100">Xem góc nhìn 3D · {targetSeat}</button>}
         </div>
         {selected.length > 0 && <p className="my-2 break-words">Ghế {selected.join(', ')} · Tiền vé tạm tính <strong>{money.format(total)}</strong></p>}
-        <button type="button" disabled={busy || !selected.length} onClick={() => refresh(true)}
+        <button type="button" disabled={busy || stale || !selected.length || Boolean(unavailableSelected.length)} onClick={() => refresh(true)}
           className="mt-2 w-full rounded bg-cyan-300 px-2 py-2 font-bold text-slate-950 disabled:opacity-45">
           Kiểm tra và sang trang đặt vé
         </button>
         {viewingId && <SeatView onClose={() => setViewSeat(null)}>
-          {notice && <p role="alert" className="p-2 text-amber-200">{notice}</p>}
+          {statusNotice && <p role="alert" className="p-2 text-amber-200">{statusNotice}</p>}
           <Suspense fallback={<p className="p-5 text-cyan-100">Đang mở góc nhìn 3D…</p>}>
             <Theater3DExperience roomType={roomType} roomId={snapshot.roomId} showtimeId={slot.showtimeId}
               rows={rows} initialSeatId={viewingId} bookedSeats={bookedSeats} selectableSeats={selectableSeats}

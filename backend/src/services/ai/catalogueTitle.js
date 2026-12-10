@@ -25,6 +25,9 @@ export function catalogueTitleSpan(message) {
   const query = normalize(text);
   const match = query.match(/\b(?:phim|film|movie)\s+(?:(?:ten|goi la|called|named|titled)\s+)?(.+?)(?=\s+(?:chieu|co suat|co lich|khi nao|bao gio|dai bao|thuoc|hom nay|ngay mai|toi mai|toi nay|ngay \d|tu \d|showtimes?|screenings?|tomorrow|tonight|about|at \d|is (?:playing|showing))\b|$)/);
   if (match) return { text: match[1], explicit: true };
+  const followUp = query.match(/^(?:(?:con|what about|how about)\s+)?(.+?)\s+(?:thi sao|co duoc khong|what about it)$/) ||
+    query.match(/^(?:con|what about|how about)\s+(.+)$/);
+  if (followUp) return { text: followUp[1], explicit: true };
   const subject = query.match(/^(.+?)\s+(?:chieu|co suat|co lich|khi nao|dai bao lau|thuoc the loai|showtimes?|runtime)\b/);
   if (subject) return { text: subject[1], explicit: false };
   if (query.split(' ').length <= 4 && !/[?]/.test(text)) return { text: query, explicit: false };
@@ -43,11 +46,13 @@ export function resolveCatalogueTitle(span, movies) {
     if (title === query) return [{ movie, score: 1 }];
     const words = title.split(' ');
     const segments = String(movie.title).split(/[:–—,&|]|\s-\s|\b(?:and|và|x)\b/iu).map(normalize);
-    const aliases = new Set([...segments, ...words.slice(0, -1).map((_, i) => words.slice(0, i + 1).join(' '))]);
+    const listedAliases = Array.isArray(movie.alternateTitles) ? movie.alternateTitles.map(normalize) : [];
+    const aliases = new Set([...listedAliases, ...segments, ...words.slice(0, -1).map((_, i) => words.slice(0, i + 1).join(' '))]);
     const acronym = words.map(word => word[0]).join('');
     if (span.explicit && acronym.length >= 3 && !timeWord.test(acronym)) aliases.add(acronym);
     aliases.delete(title);
     const validAliases = [...aliases].filter(alias => alias.length >= 4 ||
+      (span.explicit && listedAliases.includes(alias) && alias.length >= 2) ||
       (span.explicit && alias === acronym && alias.length >= 3))
       .filter(alias => !alias.split(' ').every(token => NON_MOVIE_STOP_TOKENS.has(token)));
     if (validAliases.includes(query)) return [{ movie, score: 0.94 }];

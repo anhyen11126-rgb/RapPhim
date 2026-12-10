@@ -2,12 +2,13 @@ import { INTENTS, normalizeGenZVietnamese } from './intentService.js';
 import { allowedRatings, moviePermittedForAge } from './visitConditions.js';
 import { canonicalGenres } from './moviePreferences.js';
 import { findContiguousAvailableSeats, isSeatAvailableAt } from './cinemaContextService.js';
-import { buildSafeMovieCard, filterShowtimesByEntities } from './responseBuilder.js';
+import { buildInteractiveMovieCards, filterShowtimesByEntities } from './responseBuilder.js';
 import { concessionRequirements, describeConcession as comboLine, matchesConcession } from './concessionQuery.js';
 import { calculateTicketQuote, formatVND } from './pricingService.js';
 import { parseVietnameseDateFromText } from './timezoneUtils.js';
 import { resolveCanonicalRoomType, resolveRowAisleSplitCol } from '../../utils/roomLayoutConfig.js';
 import { parseClockBound } from './semanticTurn.js';
+import { budgetedAmount, budgetScopeLabel } from './quoteBudget.js';
 
 const namedCounts = { mot: 1, hai: 2, ba: 3, bon: 4, nam: 5, sau: 6, bay: 7, tam: 8 };
 const clockToken = '(\\d{1,2})(?::(\\d{2})|\\s*(?:gio|h)(\\d{2})?)';
@@ -31,6 +32,7 @@ function findSeatGroup(slot, party, tier, preference, allowNear, now) {
   const byCode = new Map(raw.map(seat => [seat.seatNumber, seat]));
   const groups = findContiguousAvailableSeats(raw, party, now, tier);
   const rowMap = Map.groupBy(raw, seat => seat.row);
+  const rows = [...rowMap.keys()].sort();
   const score = codes => {
     const first = byCode.get(codes[0]);
     const row = [...(rowMap.get(first.row) || [])].sort((a,b)=>a.col-b.col);
@@ -38,10 +40,12 @@ function findSeatGroup(slot, party, tier, preference, allowNear, now) {
     const cols = codes.map(code => byCode.get(code).col);
     const aisle = cols.includes(split) || cols.includes(split+1);
     const middle = Math.abs(cols.reduce((sum,col)=>sum+col,0)/cols.length-(split+.5));
-    return {codes,aisle,middle};
+    const depth = Math.abs(rows.indexOf(first.row) - (rows.length - 1) * 0.6);
+    return {codes,aisle,middle,depth};
   };
   const ranked = groups.map(score).sort((a,b) =>
-    (preference==='aisle' ? Number(b.aisle)-Number(a.aisle) : 0) || a.middle-b.middle);
+    (preference==='aisle' ? Number(b.aisle)-Number(a.aisle) : 0) ||
+    (a.middle + a.depth) - (b.middle + b.depth));
   if (ranked.length) return ranked[0];
   if (!allowNear || party!==2) return null;
   // Offer a nearby pair, explicitly distinguished from a contiguous block.
@@ -123,11 +127,14 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const referentScope = followUp && activeMovieId ? { ...existingScope, movieId: activeMovieId } : existingScope;
   const opensScope=Boolean(range||endBefore!=null||dubbed||requestedSubtitles||(genre.length&&(date||age!=null))||
     (age!=null&&date&&rawSchedule)||((date||clockBound)&&rawSchedule&&!parsed.unmatchedMovieTitle));
-  const revision=referentScope && (summary || seatRequest || (parsed.matchedMovie && /\b(?:doi|thay|instead|switch)\b/.test(t)) ||
+  const restoreRequest = /\b(?:quay lai|tro lai|restore|go back to)\b.*\b(?:phuong an|suat|option|showtime)\b/.test(t);
+  const restore = restoreRequest && old?.history?.at(-1);
+  const revision=referentScope && (restore || summary || seatRequest || (parsed.matchedMovie && /\b(?:doi|thay|instead|switch)\b/.test(t)) ||
     date || clockBound || fromText || (rawSchedule && (tickets||roomType||followUp)));
   if(!opensScope && !revision && !(referentScope&&(snack||maps))) return null;
 
-  const scope={...(referentScope||{}), ...(old?.menuItemId && { menuItemId: old.menuItemId })};
+  let scope={...(restore || referentScope || {}), ...(old?.menuItemId && { menuItemId: old.menuItemId })};
+  if(old?.history)scope.history=old.history;
   if(Object.hasOwn(changes,'date')&&changes.date===null)delete scope.date;
   else if(date?.dateKey)scope.date=date;
   const explicitFormat=t.match(/\b(?:chi|sang|dinh dang|phim|only|in)\s+(2d|3d)\b/)?.[1]?.toUpperCase();
@@ -148,8 +155,13 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   if(party)scope.party=party;
   if(Object.hasOwn(changes,'adjacent')&&changes.adjacent===null)delete scope.adjacent;
   if(seatRequest && /\b(?:lien nhau|chung hang|contiguous|adjacent|together)\b/.test(t))scope.adjacent=true;
-  if(Object.hasOwn(changes,'budget')&&changes.budget===null)delete scope.budget;
-  else if(menuCap)scope.budget=menuCap;
+  if(Object.hasOwn(changes,'budget')&&changes.budget===null){
+    delete scope.budget;
+    delete scope.budgetScope;
+  } else if(menuCap){
+    scope.budget=menuCap;
+    scope.budgetScope=parsed.budgetPlan?.budgetScope || scope.budgetScope || 'TOTAL';
+  }
   if(Object.hasOwn(changes,'tier')&&changes.tier===null)delete scope.tier;
   else if(changes.tier?.value||parsed.seatType)scope.tier=changes.tier?.value||parsed.seatType;
   if(aisle)scope.seatPreference='aisle';
@@ -195,15 +207,29 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     ((temporal || fromText || Object.hasOwn(changes,'time') && changes.time===null) &&
       (scope.time?.minMinutes!==old?.time?.minMinutes || scope.time?.maxMinutes!==old?.time?.maxMinutes)) ||
     (Object.hasOwn(changes,'date')&&changes.date===null&&old?.date) || (scope.roomType!==old?.roomType));
-  if(changedSlotConstraints)delete scope.showtimeId;
+  if(changedSlotConstraints&&!restore){
+    if(old?.showtimeId){
+      const {history=[],...saved}=old;
+      scope.history=[...history.filter(item=>item.showtimeId!==saved.showtimeId),saved].slice(-4);
+    }
+    delete scope.showtimeId;
+  }
   const selected=matching.find(({slot})=>slot.showtimeId===scope.showtimeId);
   const pinned=Boolean(scope.showtimeId);
   const queryQuote=snack&&(tickets||scope.budget)&&!maps && (semantic?.intents?.includes(INTENTS.BUDGET_PLANNER) || /\b(?:tien|gia|ngan sach|toi da|re nhat|vuot|cost|budget|total)\b/.test(t));
-  const cards=pairs=>pairs.slice(0,8).map(({movie,slot})=>buildSafeMovieCard(slot,movie,now)).filter(Boolean);
-  const result=(reply,intent=INTENTS.SHOWTIME_SEARCH,choices=[],suggestion=null)=>({
-    reply,intent,scope, movieCard:choices.length===1?cards(choices)[0]:null,movieCards:cards(choices),
-    ...(suggestion ? {seatSuggestion:{showtimeId:choices[0].slot.showtimeId,codes:suggestion.codes}} : {}),
-  });
+  const result=(reply,intent=INTENTS.SHOWTIME_SEARCH,choices=[],suggestion=null)=>{
+    const groups=new Map();
+    for(const {movie,slot} of choices){
+      const key=String(movie._id);
+      if(!groups.has(key))groups.set(key,{movie,showtimes:[]});
+      groups.get(key).showtimes.push(slot);
+    }
+    const movieCards=buildInteractiveMovieCards([...groups.values()].slice(0,8),now);
+    return {
+      reply,intent,scope, movieCard:choices.length===1?movieCards[0]:null,movieCards,
+      ...(suggestion ? {seatSuggestion:{showtimeId:choices[0].slot.showtimeId,codes:suggestion.codes}} : {}),
+    };
+  };
   const description=[scope.date?.label,scope.time?.label,scope.genres?.join('/'),scope.format,scope.dubbed?'lồng tiếng':null,
     scope.requiresSubtitles?'phụ đề chưa xác minh':null,
     scope.endBefore!=null?'kết thúc trước '+displayClock(scope.endBefore):null].filter(Boolean).join(' · ');
@@ -216,6 +242,16 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const noMatch=language==='en'
     ? 'No showtimes on sale match all the requirements'+(englishDescription?' ('+englishDescription+')':'')+'.'
     : 'Chưa có suất mở bán đáp ứng đồng thời các điều kiện'+(description?' ('+description+')':'')+'.';
+  if(restore){
+    if(!selected){
+      scope=old;
+      return result(language==='en'?'The previous showtime is no longer verified as available. Your current option is unchanged.':
+        'Suất trước không còn khả dụng theo dữ liệu hiện tại. Mình vẫn giữ phương án bạn đang xem.');
+    }
+    const {movie,slot}=selected;
+    return result([movie.title,slot.time+' ('+slot.date+')',slot.roomName,scope.party&&scope.party+' người'].filter(Boolean).join(' · '),
+      INTENTS.SHOWTIME_SEARCH,[selected]);
+  }
   if(formatUnavailable){
     return result('Chưa có suất chiếu phim '+explicitFormat+' phù hợp. '+(maps&&formatBackup.length
       ? 'Bạn có thể chọn một suất 2D bên dưới để xem sơ đồ và bấm **Xem góc nhìn 3D** sau khi chọn vị trí xem. Góc nhìn phòng 3D là mô phỏng, độc lập với định dạng phim.'
@@ -242,14 +278,20 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     }
     const list=combos.filter(item=>matchesConcession(item,requirements));
     const amount=preferred.quote.totalPrice;
-    const opts=(list.length?list:conditional?combos:[]).map(item=>({item,total:amount+item.price}));
+    const opts=(list.length?list:conditional?combos:[]).map(item=>({
+      item,total:amount+item.price,spent:budgetedAmount(scope.budgetScope,amount,item.price),
+    }));
     if(conditional || !opts.length) return result('Vé: '+formatVND(amount)+'. '+(!opts.length?'Chưa xác minh được combo theo thành phần đã yêu cầu. ' : '')+
-      opts.map(({item,total})=>comboLine(item)+' → '+formatVND(total)+(scope.budget&&total>scope.budget?' (vượt mức đã nêu)':'')).join('\n')+
+      opts.map(({item,total,spent})=>comboLine(item)+' → '+formatVND(total)+(scope.budget&&spent>scope.budget?' (vượt mức đã nêu)':'')).join('\n')+
       (conditional?'\nBạn có thể xác nhận phương án sau khi xem giá.':''),INTENTS.TICKET_PRICE,[preferred],preferred.seats);
-    const option=opts.find(item=>!scope.budget||item.total<=scope.budget);
-    if(!option)return result('Phương án thấp nhất đã xác minh '+formatVND(opts[0].total)+' vượt ngân sách '+formatVND(scope.budget)+'.',INTENTS.TICKET_PRICE);
+    const option=opts.find(item=>!scope.budget||item.spent<=scope.budget);
+    if(!option)return result('Khoản '+budgetScopeLabel(scope.budgetScope)+' thấp nhất đã xác minh '+formatVND(opts[0].spent)+' vượt ngân sách '+formatVND(scope.budget)+'.',INTENTS.TICKET_PRICE);
     if(!alternative)scope.showtimeId=preferred.slot.showtimeId;
-    return result((alternative ? 'Suất cũ chưa đáp ứng. Bạn có thể cân nhắc phương án khác sau đây. ' : '')+`${preferred.movie.title} · ${preferred.slot.time} (${preferred.slot.date}) · ${preferred.slot.roomName}\n${qty} vé: ${formatVND(amount)}; ${comboLine(option.item)}. **Tổng: ${formatVND(option.total)}**.${preferred.seats.aisle&&aisle?' Ghế cạnh lối đi: '+preferred.seats.codes.join(', ')+'.':''} Chỉ báo giá tham khảo.`,INTENTS.TICKET_PRICE,[preferred],preferred.seats);
+    const balance=scope.budget?' Còn '+formatVND(scope.budget-option.spent)+' cho '+budgetScopeLabel(scope.budgetScope)+'.':'';
+    const unitPrice=preferred.quote.unitPrice;
+    const ticketLine=unitPrice==null ? `${qty} vé: ${formatVND(amount)}` :
+      `${qty} vé × ${formatVND(unitPrice)} = ${formatVND(amount)}`;
+    return result((alternative ? 'Suất cũ chưa đáp ứng. Bạn có thể cân nhắc phương án khác sau đây. ' : '')+`${preferred.movie.title} · ${preferred.slot.time} (${preferred.slot.date}) · ${preferred.slot.roomName}\n${ticketLine}; ${comboLine(option.item)}. **Tổng: ${formatVND(option.total)}**.${balance}${preferred.seats.aisle&&aisle?' Ghế cạnh lối đi: '+preferred.seats.codes.join(', ')+'.':''} Chỉ báo giá tham khảo.`,INTENTS.TICKET_PRICE,[preferred],preferred.seats);
   }
   if(seatRequest || (scope.party && scope.adjacent && !summary && matching.some(({slot})=>slot.rawSeats?.length))){
     if(pinned&&!selected)return result('Suất bạn hỏi không còn đủ điều kiện mở sơ đồ. Bạn có muốn xem suất khác không?',INTENTS.SEAT_AVAILABILITY);

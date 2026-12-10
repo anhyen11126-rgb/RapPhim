@@ -7,6 +7,7 @@ import {
 } from './cinemaContextService.js';
 import { filterShowtimesByEntities, buildSafeMovieCard } from './responseBuilder.js';
 import { SEAT_GRID_CONFIG } from '../../utils/roomLayoutConfig.js';
+import { budgetedAmount, budgetScopeLabel } from './quoteBudget.js';
 
 const MAX_BUDGET_HEADCOUNT = 8;
 
@@ -115,6 +116,7 @@ const evaluateShowtimeCandidate = ({
   showtime,
   headcount,
   budget,
+  budgetScope,
   seatPref,
   concessions,
   comboQuantity,
@@ -144,13 +146,14 @@ const evaluateShowtimeCandidate = ({
 
     const suggestedSeats = blocks[0].map(normalizeSeatCode);
     const ticketTotal = quote.totalPrice;
-    const remainingAfterTickets = budget - ticketTotal;
+    const remainingAfterTickets = budgetScope === 'TICKETS' ? Infinity : budget - budgetedAmount(budgetScope, ticketTotal, 0);
     const combo = comboQuantity ? pickBestComboWithinRemaining(concessions.filter(c => c.stock == null || c.stock >= comboQuantity), remainingAfterTickets / comboQuantity) : null;
     if (combo) combo.quantity = comboQuantity;
     const comboPrice = combo ? combo.price * combo.quantity : 0;
     const totalCost = ticketTotal + comboPrice;
-    const remainingBudget = budget - totalCost;
-    const withinBudget = totalCost <= budget;
+    const spentWithinScope = budgetedAmount(budgetScope, ticketTotal, comboPrice);
+    const remainingBudget = budget - spentWithinScope;
+    const withinBudget = spentWithinScope <= budget;
 
     options.push({
       movie,
@@ -297,6 +300,7 @@ export const buildBudgetPlan = ({
           showtime,
           headcount,
           budget: plan.budgetExclusive ? budget - 1 : budget,
+          budgetScope: plan.budgetScope,
           seatPref,
           concessions,
           comboQuantity: plan.comboQuantity || 0,
@@ -428,6 +432,7 @@ export const buildBudgetPlan = ({
     type: 'BUDGET_PLAN',
     withinBudget: best.withinBudget,
     budget,
+    budgetScope: plan.budgetScope || 'TOTAL',
     budgetFormatted: formatVND(budget),
     headcount,
     movie: {
@@ -483,8 +488,9 @@ export const buildBudgetPlan = ({
       : `- 🍿 **Combo:** Không kèm combo để tối ưu ngân sách`;
 
   const statusLine = isEn
-    ? '**Total estimate:** ' + richCard.totalCostFormatted + ' (remaining ' + richCard.remainingBudgetFormatted + ')'
-    : '**Tổng dự kiến:** ' + richCard.totalCostFormatted + ' (còn dư ' + richCard.remainingBudgetFormatted + ')';
+    ? '**Total estimate:** ' + richCard.totalCostFormatted + ' (remaining ' + richCard.remainingBudgetFormatted +
+      ' for ' + (plan.budgetScope === 'TICKETS' ? 'tickets' : plan.budgetScope === 'CONCESSIONS' ? 'concessions' : 'the trip') + ')'
+    : '**Tổng dự kiến:** ' + richCard.totalCostFormatted + ' (còn dư ' + richCard.remainingBudgetFormatted + ' cho ' + budgetScopeLabel(plan.budgetScope) + ')';
 
   const reply = isEn
     ? [

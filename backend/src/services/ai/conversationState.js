@@ -126,6 +126,7 @@ export function mergeBudgetConstraints(plan, previous, { comboChanged, cleared }
     ...plan,
     headcount: plan.headcount || previous.headcount,
     budget: plan.budget || previous.budget,
+    budgetScope: plan.budgetScope || previous.budgetScope,
     perPerson: plan.budget ? plan.perPerson : previous.perPerson,
     budgetExclusive: plan.budget ? plan.budgetExclusive : previous.budgetExclusive,
     date: plan.date || previous.date,

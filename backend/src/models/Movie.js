@@ -9,6 +9,8 @@ const movieSchema = new mongoose.Schema(
       required: [true, 'Tên phim không được để trống'],
       trim: true,
     },
+    alternateTitles: { type: [{ type: String, trim: true, maxlength: 100 }], default: undefined,
+      validate: value => value.length <= 12 },
     slug: {
       type: String,
       trim: true,

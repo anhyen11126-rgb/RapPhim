@@ -158,10 +158,15 @@ export const getDashboardStats = async (req, res) => {
 };
 
 // Quản lý Phim: Tạo phim mới
+const validAlternateTitles = value => value === undefined ||
+  (Array.isArray(value) && value.length <= 12 && value.every(title =>
+    typeof title === 'string' && title.trim().length > 0 && title.trim().length <= 100));
+
 export const createMovie = async (req, res) => {
   try {
     const {
       title,
+      alternateTitles,
       posterUrl,
       poster,
       bannerUrl,
@@ -180,6 +185,7 @@ export const createMovie = async (req, res) => {
       releaseMonth,
       price,
     } = req.body;
+    if (!validAlternateTitles(alternateTitles)) return res.status(400).json({ message: 'Danh sách tên khác của phim không hợp lệ.' });
     const month = releaseMonth || (typeof releaseDate === 'string' ? releaseDate.slice(0, 7) : '');
     if (!isReleaseMonth(month) || month < businessDate(new Date()).slice(0, 7)) {
       return res.status(400).json({ message: 'Chọn tháng phát hành hiện tại hoặc tương lai.' });
@@ -223,6 +229,7 @@ export const createMovie = async (req, res) => {
 
     const movie = await Movie.create({
       title,
+      alternateTitles,
       slug,
       posterUrl: resolvedPoster,
       poster: resolvedPoster,
@@ -261,6 +268,7 @@ export const updateMovie = async (req, res) => {
   try {
     const { id } = req.params;
     const data = { ...req.body };
+    if (!validAlternateTitles(data.alternateTitles)) return res.status(400).json({ message: 'Danh sách tên khác của phim không hợp lệ.' });
 
     if (data.duration) data.duration = parseInt(data.duration, 10);
     delete data.releaseDate;

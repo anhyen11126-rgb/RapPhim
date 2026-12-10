@@ -1961,11 +1961,11 @@ const ChatWidget = () => {
                                               }}
                                               className="flex items-center space-x-2.5 cursor-pointer group min-w-0 flex-1"
                                             >
-                                              <img
+                                              {card.poster && <img
                                                 src={card.poster}
                                                 alt={card.title}
                                                 className="w-10 h-14 rounded-lg object-cover border border-[#AA9BFF]/25 shrink-0"
-                                              />
+                                              />}
                                               <div className="min-w-0 flex-1">
                                                 <span className="font-extrabold text-[#F8F7FF] text-xs block truncate group-hover:text-[#42DFFF] transition-colors">
                                                   {card.title}

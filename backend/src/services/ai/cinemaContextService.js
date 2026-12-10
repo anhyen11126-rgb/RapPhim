@@ -455,6 +455,7 @@ export const buildNormalizedCinemaContext = ({
     return {
       _id: movieIdStr,
       title: m.title,
+      alternateTitles: Array.isArray(m.alternateTitles) ? m.alternateTitles : [],
       genre: m.genre || 'Đang cập nhật',
       duration: m.duration || 120,
       verifiedDuration: Number.isFinite(m.duration) && m.duration > 0 ? m.duration : null,
@@ -468,7 +469,8 @@ export const buildNormalizedCinemaContext = ({
       releaseDateKey: releaseParts?.dateKey,
       releaseMonth: releaseParts ? releaseParts.month : null,
       releaseYear: releaseParts ? releaseParts.year : null,
-      posterUrl: m.posterUrl || '',
+      posterUrl: [m.posterUrl, m.poster].find(value => typeof value === 'string' && value.trim()
+        && !/(?:^|\/)aven-avatar(?:[.-]|$)/i.test(value)) || '',
       description: m.description || '',
       director: m.director || '',
       cast: Array.isArray(m.cast) ? m.cast : [],
@@ -670,7 +672,7 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
     // 1. Đọc song song danh mục và cấu hình hiện hành.
     const [movies, { cinemas, rooms, systemFaqs, promotions }, bookingPolicy, concessions, pricingConfig] = await Promise.all([
       Movie.find(movieQuery)
-        .select('title genre duration language reviews releaseDate releaseEndDate releaseMonths status ageRating posterUrl description director cast')
+        .select('title alternateTitles genre duration language reviews releaseDate releaseEndDate releaseMonths status ageRating posterUrl poster description director cast')
         .sort({ releaseDate: 1, _id: 1 })
         .limit(60)
         .lean().then(verifyMovieReviewAttendance),

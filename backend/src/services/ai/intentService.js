@@ -1,4 +1,5 @@
 import { parseVietnameseDateFromText, parseTimeFilterFromText, getVNDateParts } from './timezoneUtils.js';
+import { readBudgetScope } from './quoteBudget.js';
 
 export const INTENTS = {
   MOVIE_SEARCH: 'MOVIE_SEARCH',
@@ -1692,6 +1693,7 @@ export const extractEntities = (
   const comboMention = /\b(combo|combos|bap (?:nuoc|nc)|popcorn)\b/.test(noTone) && !/\b(khong|bo|without|no)\s+(?:them\s+|can\s+)?(?:combo|bap (?:nuoc|nc)|popcorn)/.test(noTone);
   const comboQuantity = comboMention ? Number(quantityText.match(/\b(\d+)\s*combos?\b/)?.[1] || 1) : 0;
   const budgetPlan = {
+    budgetScope: readBudgetScope(noTone),
     cheaper: /\b(re hon|cheaper|more affordable)\b/.test(noTone),
     seatLines: [...quantityText.matchAll(/\b(\d+)\s*(?:(?:ghe|ve|seats?|tickets?)\s+)?(vip(?: prime)?|thuong|regular|standard)\b/g)]
       .map(match => ({ quantity: Number(match[1]), tier: match[2].startsWith('vip') ? 'VIP' : 'STANDARD' })),
