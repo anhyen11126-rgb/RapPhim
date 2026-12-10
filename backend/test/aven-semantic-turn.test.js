@@ -26,6 +26,18 @@ test('Semantic exclusions and running-time constraints must be evidenced by the 
   assert.equal(validateTurnPlan({ ...plan({}), intents: ['BOOKING_LOOKUP'] }, question), null);
 });
 
+test('an inferred genre stays optional while an explicit genre requirement is preserved', () => {
+  const question = 'Something lighthearted, but only adventure.';
+  const candidate = validateTurnPlan({ ...plan({}), preferences: [
+    { key: 'comedy', direction: 'prefer', strength: 'strict', evidence: 'Something lighthearted' },
+    { key: 'adventure', direction: 'prefer', strength: 'strict', evidence: 'only adventure' },
+  ] }, question);
+  assert.deepEqual(candidate.preferences, [
+    { key: 'comedy', direction: 'prefer', strength: 'normal' },
+    { key: 'adventure', direction: 'prefer', strength: 'strict' },
+  ]);
+});
+
 test('Continuation snapshots isolate mutations and reject an unknown version', () => {
   const original = { continuation: 'old', budgetPlan: { headcount: 2, comboQuantity: 1 } };
   const snapshot = snapshotConversation(original);

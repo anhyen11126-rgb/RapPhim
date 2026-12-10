@@ -2,7 +2,7 @@ import { INTENTS, removeVietnameseTones } from './intentService.js';
 import { READ_ONLY_QUESTIONS, needsSemanticRouting } from './conversationPlan.js';
 import { providerConfig, requestStructured } from './llmProvider.js';
 import { redactAvenText } from './privacy.js';
-import { preferenceKeys } from './moviePreferences.js';
+import { canonicalGenres, preferenceKeys } from './moviePreferences.js';
 import { getVNDateParts } from './timezoneUtils.js';
 
 const intents = [...READ_ONLY_QUESTIONS, INTENTS.BUDGET_PLANNER, INTENTS.GENERAL_CHAT];
@@ -272,7 +272,12 @@ export function validateTurnPlan(candidate, question) {
     preferences: Array.isArray(candidate.preferences) ? candidate.preferences.slice(0, 4)
       .filter(preference => preference && preferenceKeys.includes(preference.key) &&
         preferenceDirections.includes(preference.direction) && preferenceStrengths.includes(preference.strength) && supported(preference.evidence))
-      .map(({ key, direction, strength }) => ({ key, direction, strength })) : [],
+      .map(({ key, direction, strength, evidence }) => ({
+        key, direction,
+        strength: canonicalGenres(key).includes(key) && !canonicalGenres(evidence).includes(key)
+          ? direction === 'avoid' ? 'mild' : strength === 'strict' ? 'normal' : strength
+          : strength,
+      })) : [],
     clear: Array.isArray(candidate.clear) ? [...new Set(candidate.clear)].filter(field =>
       clearFields.includes(field) && evidence[field === 'movie' ? 'exclude' : field]) : [],
     socialReply: typeof candidate.socialReply === 'string' && safeSocialCopy(candidate.socialReply.normalize('NFKC').trim())

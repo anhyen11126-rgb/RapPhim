@@ -405,6 +405,7 @@ export const buildVerifiedDatabaseResponse = ({
   tasteProfile = null,
   accountVoucherUses = null,
   localizedSynopsis,
+  groundedAdvice = false,
 }) => {
   const {
     movies = [],
@@ -444,11 +445,11 @@ export const buildVerifiedDatabaseResponse = ({
     const field = /dao dien/.test(question) ? movie.director : /dien vien/.test(question) ? movie.cast?.join(', ') : /gioi han tuoi/.test(question) ? movie.ageRating : movie.duration && movie.duration + ' phút';
     return { reply: field ? movie.title + ' — ' + field + '.' : 'Mình chưa có thông tin này cho ' + movie.title + '.' };
   }
-  if (intent === INTENTS.MOVIE_RECOMMENDATION && !entities.moviePreferences?.length && /chill chill|nhe nhang/.test(question)) {
+  if (!groundedAdvice && intent === INTENTS.MOVIE_RECOMMENDATION && !entities.moviePreferences?.length && /chill chill|nhe nhang/.test(question)) {
     const gentle = movies.filter(m => m.status === 'NOW_SHOWING' && /hai|tinh cam|gia dinh/.test(removeVietnameseTones(m.genre)));
     return { reply: gentle.length ? 'Nếu muốn xem nhẹ nhàng, bạn thử ' + gentle.slice(0, 2).map(m => m.title + ' (' + m.genre + ')').join(' hoặc ') + ' nhé.' : 'Mình chưa thấy phim hài hay tình cảm trong lịch hiện tại. Bạn có muốn xem lịch sắp tới không?' };
   }
-  if (intent === INTENTS.MOVIE_RECOMMENDATION && /thoi luong duoi/.test(question)) {
+  if (!groundedAdvice && intent === INTENTS.MOVIE_RECOMMENDATION && /thoi luong duoi/.test(question)) {
     const minutes = Number(question.match(/duoi (\d+) phut/)?.[1]);
     const matches = movies.filter(m => m.status === 'NOW_SHOWING' && m.duration > 0 && m.duration < minutes && (!entities.genres?.length || entities.genres.some(g => removeVietnameseTones(m.genre).includes(removeVietnameseTones(g)))));
     return { reply: matches.length ? matches.map(m => m.title + ' (' + m.duration + ' phút)').join(', ') : 'Hiện mình chưa tìm được phim đang chiếu khớp thể loại và thời lượng bạn muốn.' };

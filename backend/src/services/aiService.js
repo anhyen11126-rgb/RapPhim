@@ -554,7 +554,7 @@ const generateChatResponseInternal = async (
       movieCard: null, movieCards: [], quickReplies: [], sessionContext: prevSession,
     };
   }
-  const fallbackPreferences = semantic.plan ? [] : fallbackMoviePreferences(query);
+  const fallbackPreferences = fallbackMoviePreferences(query);
   const aMoviePreference = semantic.plan?.preferences?.length || fallbackPreferences.length;
   const socialInterpretation = semantic.plan?.goal === 'talk' && !cinemaMentioned && !titleMatch?.movie &&
     !rawEntities.movieDetailAspect && !asksMovieComparison(query);
@@ -1471,6 +1471,7 @@ const generateChatResponseInternal = async (
     return buildVerifiedDatabaseResponse({
       accountVoucherUses, userMessage: question, intent: answerType,
       entities: answerEntities, contextData, userInfo: safeUserInfo, nowDate, localizedSynopsis,
+      groundedAdvice: Boolean(options.aiFirst),
       tasteProfile: includePrimaryContext ? tasteProfile : null,
     });
   };

@@ -3,7 +3,9 @@ import { reduceMoviePreferences } from './moviePreferences.js';
 export function resolveMovieConversation(previous, plan, signals) {
   const established = ['choose_movie', 'lookup', 'plan_budget'].includes(previous?.goal) || Boolean(previous?.selectionGoal);
   const considering = previous?.goal === 'consider_visit';
-  const preferenceUpdates = plan?.preferences?.length ? plan.preferences : signals.fallbackPreferences || [];
+  const explicitPreferences = signals.fallbackPreferences || [];
+  const explicitKeys = new Set(explicitPreferences.map(preference => preference.key));
+  const preferenceUpdates = [...(plan?.preferences || []).filter(preference => !explicitKeys.has(preference.key)), ...explicitPreferences];
   const validFilmNeed = signals.cinema || (signals.ruleRecommendation && signals.invitation) || ((established || considering) &&
     (signals.invitation || preferenceUpdates.length || plan?.referenceMovieId || signals.hasBudget));
   let goal = plan?.goal || previous?.goal || 'talk';
