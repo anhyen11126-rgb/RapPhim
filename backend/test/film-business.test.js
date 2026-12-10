@@ -226,6 +226,13 @@ test('report reconciles idle and booked cost without mixing payment sources or r
   await workbook.xlsx.load(excel.buffer);
   assert.equal(workbook.getWorksheet('Tổng hợp').getCell('B1').value,'SIMULATED');
   assert.equal(workbook.getWorksheet('Tổng hợp').getCell('B3').value,expected.revenue+500_000);
+  const ranking=workbook.getWorksheet('Đóng góp doanh thu');
+  const rankingRows=ranking.getRows(2,ranking.rowCount-1);
+  assert.equal(rankingRows.reduce((sum,row)=>sum+row.getCell(3).value,0),expected.revenue+500_000);
+  assert.ok(Math.abs(rankingRows.reduce((sum,row)=>sum+row.getCell(4).value,0)-1)<1e-7);
+  const month=workbook.getWorksheet('Theo tháng trong kỳ').getRow(2);
+  assert.ok(Math.abs(month.getCell(10).value+month.getCell(5).value-month.getCell(3).value)<1e-7);
+  assert.ok(Math.abs(month.getCell(11).value-month.getCell(5).value-month.getCell(4).value)<1e-7);
   assert.ok(Math.abs(workbook.getWorksheet('Tổng hợp').getCell('B4').value-(expected.cost+5000))<1e-7);
   assert.ok(Math.abs(workbook.getWorksheet('Tổng hợp').getCell('B7').value-(expected.profit+495_000))<1e-7);
   const recovery=response.body.data.recovery;
@@ -405,6 +412,19 @@ test('report reconciles idle and booked cost without mixing payment sources or r
     const facts=await readBookingSales({_id:{$in:[exchangedId,voidId]}});
     assert.equal(facts.find(row=>String(row._id)===String(exchangedId)).salesNet,120000);
     assert.equal(facts.find(row=>String(row._id)===String(voidId)).salesNet,0);
+
+    for(const amount of [40000,30000,20000]){
+      const movieId=id(),showtimeId=id();
+      await insert('Movie',[{_id:movieId,title:`Rank ${amount}`,duration:100}]);
+      await insert('Showtime',[{_id:showtimeId,cinemaId,roomId,movieId,startTime:new Date('2026-12-10T11:00:00+07:00')}]);
+      await insert('Booking',[{bookingCode:`RANK-${amount}`,showtimeId,status:'PAID',paymentStatus:'SIMULATED',
+        totalAmount:amount,createdAt:new Date('2026-12-07T11:00:00+07:00')}]);
+    }
+    await readFilmBusinessYear({query:{...dailyQueryClosed,movieId:undefined}},response);
+    const rank=response.body.data.revenueRanking.SIMULATED;
+    assert.equal(rank.length,4);
+    assert.deepEqual(rank.map(movie=>movie.revenue),[290000,40000,30000,20000]);
+    assert.equal(rank[0].share,290000/380000);
   }finally{t.mock.timers.reset();}
 
   const cashAccount=mongoose.model('CinemaCashAccount').collection;

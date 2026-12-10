@@ -102,7 +102,15 @@ export async function exportFilmBusiness(req,res){
       ['Doanh thu khai thác theo ngày chiếu',report.completedRevenue?.[report.source]],
       ['Vé bán theo ngày mua',report.soldTickets?.[report.source]],
       ['Chi phí biến đổi tạm tính',values?.variable],
+      ['Tổng chi phí quy về phim',values?.filmCost],
+      ['Tổng lợi nhuận quy về phim',values?.filmProfit],
     ]);
+    const ranking=book.addWorksheet('Đóng góp doanh thu');
+    ranking.addRow(['Movie ID','Phim','Doanh thu bán thuần theo ngày mua','Đóng góp doanh thu (%)','Lợi nhuận tạm tính trước khấu hao']);
+    for(const movie of report.revenueRanking?.[report.source]??[]){
+      ranking.addRow([movie.id,movie.title,movie.revenue,movie.share,movie.profit]);
+    }
+    ranking.getColumn(4).numFmt='0.00%';
     const films=book.addWorksheet('Từng phim');
     films.addRow(['Kỳ','Movie ID','Phim','Vé gộp','Combo gộp','Đã chiếu thuần','Bán trước thuần',
       'Bản quyền lũy kế','Vận hành phân bổ lũy kế','Khấu hao tham chiếu (ngoài chi phí khai thác)','Chi phí lũy kế','Lợi nhuận khai thác trước khấu hao','Tỷ suất',
@@ -121,12 +129,14 @@ export async function exportFilmBusiness(req,res){
     films.getColumn(13).numFmt='0.00%';
     const months=book.addWorksheet('Theo tháng trong kỳ');
     months.addRow(['Tháng','Doanh thu bán thuần','Chi phí lũy kế','Lợi nhuận tạm tính trước khấu hao','Chi phí chung chưa phân bổ',
-      'Mục tiêu thu hồi chi phí cố định','Doanh thu hòa vốn','Chi phí biến đổi tại hòa vốn','Doanh thu khai thác theo ngày chiếu']);
+      'Mục tiêu thu hồi chi phí cố định','Doanh thu hòa vốn','Chi phí biến đổi tại hòa vốn','Doanh thu khai thác theo ngày chiếu',
+      'Tổng chi phí quy về phim','Tổng lợi nhuận quy về phim']);
     for(const month of report.monthly){
       if(range&&(month.month<range.start.slice(0,7)||month.month>range.end.slice(0,7)))continue;
       const item=month.hasData&&month.status!=='FUTURE'?metrics(month):null;
       months.addRow([month.month,item?.revenue,item?.cost,item?.profit,item?.common,metrics(month)?.target,
-        simulated?month.recovery?.threshold:null,simulated?month.recovery?.estimatedVariable:null,month.completedRevenue?.[report.source]]);
+        simulated?month.recovery?.threshold:null,simulated?month.recovery?.estimatedVariable:null,month.completedRevenue?.[report.source],
+        item?.filmCost,item?.filmProfit]);
     }
     if(report.daily?.length){
       const daily=book.addWorksheet('Theo ngày');

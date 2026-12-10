@@ -243,6 +243,11 @@ function annualResult({annual,now,rows,model,expenses,plannedExpenses,knownMonth
     const profit=cost!=null&&status!=='FUTURE'?revenue-cost:null;
     return {revenue,cost,common,profit,margin:profit!=null&&revenue>0?profit/revenue:null};
   };
+  const reconcile=(values,films,costField)=>{
+    const filmCost=values.cost!=null&&films.every(film=>film[costField]!=null)?total(films,costField):null;
+    const filmProfit=values.profit!=null&&films.every(film=>film.profit!=null)?total(films,'profit'):null;
+    return {...values,filmCost,filmProfit};
+  };
   const monthly=annual.months.filter(month=>!model.officialStart||nextMonth(month)>midnight(model.officialStart)).map(month=>{
     const films=byMonth.get(month)??[], actualItems=actual.get(month)??[], plannedItems=planned.get(month)??[];
     const actualFilms=Map.groupBy(actualItems,item=>String(item.movieId)), plannedFilms=Map.groupBy(plannedItems,item=>String(item.movieId));
@@ -273,7 +278,7 @@ function annualResult({annual,now,rows,model,expenses,plannedExpenses,knownMonth
         ? films.reduce((sum,row)=>sum+row.operatingResult[source].totalCost,common):null;
       const target=covered&&!incompleteCosts.has(month)&&films.every(row=>row.targetFixed!=null)
         ? wholeRoom?(roomTargets.get(month)??0)+total(films,'targetLicense')+total(prep,'amount'):total(films,'targetFixed'):null;
-      return {...metrics(revenue,cost,covered?common:null,status),fixed,preparation,
+      return {...reconcile(metrics(revenue,cost,covered?common:null,status),films.map(row=>row.operatingResult[source]),'totalCost'),fixed,preparation,
         license:fixed==null?null:total(films,'license'),allocated:fixed==null?null:total(films,'allocatedCost'),
         variable:cost==null?null:cost-fixed,target};
     };
@@ -285,8 +290,9 @@ function annualResult({annual,now,rows,model,expenses,plannedExpenses,knownMonth
       completedRevenue:Object.fromEntries(sources.map(source=>[source,films.reduce((sum,row)=>sum+row.revenue[source].completed,0)])),
       hasData:durationShare(month)>0&&Boolean(films.length||actualItems.length||plannedItems.length||knownMonths.has(month)||prep.length),
       reserve:wholeRoom&&reserves.has(month)?reserves.get(month)*durationShare(month):null,
-      actual:metrics(actualRevenue,totals(actualItems),
+      actual:reconcile(metrics(actualRevenue,totals(actualItems),
         actualItems.length?total(actualItems.filter(item=>!attached.has(String(item.movieId))),'amount'):null,status),
+        films.map(row=>row.actual),'cost'),
       plannedLedger:totals(plannedItems),
       recovery:recoveryEstimate(simulated.target,assumptions,simulated.revenue,simulated.variable,films,salesBasis),
       model:{SIMULATED:simulated,VERIFIED:aggregateModel('VERIFIED')}};
@@ -299,7 +305,7 @@ function annualResult({annual,now,rows,model,expenses,plannedExpenses,knownMonth
     const knownCommon=elapsed.filter(item=>item.common!=null);
     const targets=monthly.filter(item=>item.hasData).map(selector);
     return {...metrics(revenue,cost,knownCommon.length?total(knownCommon,'common'):null,'CLOSED'),
-      ...Object.fromEntries(['fixed','license','allocated','variable','preparation'].map(field=>[field,
+      ...Object.fromEntries(['fixed','license','allocated','variable','preparation','filmCost','filmProfit'].map(field=>[field,
         elapsed.length&&elapsed.every(item=>item[field]!=null)?total(elapsed,field):null])),
       target:targets.length&&targets.every(item=>item.target!=null)?total(targets,'target'):null,
       profitMonths:closed.filter(item=>item.profit>0).length,lossMonths:closed.filter(item=>item.profit<0).length,
@@ -400,7 +406,25 @@ function annualResult({annual,now,rows,model,expenses,plannedExpenses,knownMonth
       return [source,points];
     })),
   }:null;
-  return {year:annual.year,asOf:day(now),revenueBasis:salesBasis?'BOOKING_DATE':'COMPLETED_SHOWTIME',
+  const elapsedMonths=new Set(monthly.filter(item=>item.status!=='FUTURE').map(item=>item.month));
+  const revenueRanking=Object.fromEntries(sources.map(source=>{
+    const movies=new Map();
+    for(const row of rows){
+      if(!elapsedMonths.has(row.month))continue;
+      const sale=row.sales[source];
+      const profit=source==='SIMULATED'?row.operatingResult[source].profit:row.actual.profit;
+      const movie=movies.get(row.movieId)??{id:row.movieId,title:row.title,revenue:0,profit:0,orders:0};
+      movie.revenue+=sale.net;
+      movie.profit=movie.profit==null||profit==null?null:movie.profit+profit;
+      movie.orders+=sale.orders;
+      movies.set(row.movieId,movie);
+    }
+    const netRevenue=total([...movies.values()],'revenue');
+    return [source,[...movies.values()].filter(movie=>movie.orders>0)
+      .sort((a,b)=>b.revenue-a.revenue||a.title.localeCompare(b.title,'vi'))
+      .map(movie=>({...movie,share:netRevenue>0?movie.revenue/netRevenue:null}))];
+  }));
+  return {year:annual.year,asOf:day(now),revenueBasis:salesBasis?'BOOKING_DATE':'COMPLETED_SHOWTIME',revenueRanking,
     completedRevenue:Object.fromEntries(sources.map(source=>[source,monthly.reduce((sum,item)=>sum+item.completedRevenue[source],0)])),
     soldTickets:Object.fromEntries(sources.map(source=>[source,monthly.reduce((sum,item)=>sum+item.tickets[source],0)])),
     operationStart:model.operationStart??null,officialStart:model.officialStart??null,

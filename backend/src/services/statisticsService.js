@@ -2845,7 +2845,7 @@ class StatisticsService {
         const stCap = seatInfo?.totalSeats || 0;
         const stSold = (seatInfo?.bookedSeatsFromSeatDoc || 0);
         const stHold = seatInfo?.holdingSeats || 0;
-        if(lifecycle!=='UPCOMING'||seatInfo?.withinSalesWindow||stSold>0){
+        if(lifecycle!=='UPCOMING'||seatInfo?.isWithinImmediateSalesWindow||stSold>0){
           openedCapacity+=stCap;
           openedSold+=stSold;
           openedMissing ||= !seatInfo?.hasSeatRecords;
@@ -3010,6 +3010,8 @@ class StatisticsService {
         upcomingOccupancyRate,
         performanceStatus,
         openedOccupancyRate,
+        openedCapacity,
+        openedSold,
         performanceLabel,
         ordersCount: bookingData.orders,
         grossRevenue: bookingData.grossRevenue,
@@ -3150,8 +3152,8 @@ class StatisticsService {
         const aActive = a.showtimesCount > 0 ? 0 : 1;
         const bActive = b.showtimesCount > 0 ? 0 : 1;
         if (aActive !== bActive) return aActive - bActive;
-        return (a.completedOccupancyRate==null)-(b.completedOccupancyRate==null)
-          || (a.completedOccupancyRate??0)-(b.completedOccupancyRate??0) || a.ticketsSold-b.ticketsSold;
+        return (a.openedOccupancyRate==null)-(b.openedOccupancyRate==null)
+          || (a.openedOccupancyRate??0)-(b.openedOccupancyRate??0) || a.ticketsSold-b.ticketsSold;
       }
       const rawA = a[sortBy];
       const rawB = b[sortBy];
@@ -4274,10 +4276,10 @@ class StatisticsService {
       csvContent += `Thời điểm xuất: ${nowStr}\n\n`;
       csvContent += movieScopeCsv;
       if (filters.financeMode === 'SYSTEM') csvContent += `Nguồn chi tiết,${data.financialPresentation.source}\n`;
-      csvContent += `Hạng,Tên phim,Thể loại,Trạng thái,Số suất chiếu,Suất đã chiếu,Suất sắp chiếu,Suất cháy vé,Tổng ghế mở bán,Vé giao dịch trong kỳ,Ghế đã đặt (Suất trong kỳ),Ghế không bán được (Đã chiếu),Ghế thực sự còn đặt được (Sắp chiếu),Tỷ lệ bán vé toàn kỳ (%),Tỷ lệ lấp đầy suất đã chiếu (%),Tỷ lệ đặt trước suất sắp chiếu (%)${operationalOnly?"":",Doanh thu thuần (đ),Doanh thu xác minh (đ),Doanh thu mô phỏng (đ),Chi phí trực tiếp (đ),Chi phí phân bổ (đ),Tổng chi phí (đ),Lợi nhuận (đ),Biên LN (%),ROI (%),Trạng thái LN"}\n`;
+      csvContent += `Hạng,Tên phim,Thể loại,Trạng thái,Số suất chiếu,Suất đã chiếu,Suất sắp chiếu,Suất cháy vé,Tổng ghế mở bán,Vé giao dịch trong kỳ,Ghế đã đặt (Suất trong kỳ),Ghế không bán được (Đã chiếu),Ghế thực sự còn đặt được (Sắp chiếu),Tỷ lệ bán vé toàn kỳ (%),Tỷ lệ lấp đầy suất đã chiếu (%),Tỷ lệ đặt trước suất sắp chiếu (%),Ghế đã bán trên suất đã mở bán,Tổng ghế trên suất đã mở bán,Tỷ lệ bán ghế trên suất đã mở bán (%)${operationalOnly?"":",Doanh thu thuần (đ),Doanh thu xác minh (đ),Doanh thu mô phỏng (đ),Chi phí trực tiếp (đ),Chi phí phân bổ (đ),Tổng chi phí (đ),Lợi nhuận (đ),Biên LN (%),ROI (%),Trạng thái LN"}\n`;
 
       data.items.forEach((m) => {
-        csvContent += `${m.salesRank || ''},${csvTitle(m.title)},"${m.genre}","${m.status}",${m.showtimesCount},${m.screenedShowtimesCount},${m.upcomingShowtimesCount},${m.soldOutShowtimesCount},${m.totalSellableSeats},${m.transactionTicketsSold},${m.showtimeBookedSeats},${m.completedUnsoldSeats},${m.upcomingAvailableSeats},${m.occupancyRate}%,${m.completedOccupancyRate ?? 0}%,${m.upcomingOccupancyRate ?? 0}%${operationalOnly?"":`,${m.revenue},${m.verifiedRevenue},${m.simulatedRevenue},${m.hasExpenseData ? m.directExpenses : 'N/A'},${m.hasExpenseData ? m.allocatedExpenses : 'N/A'},${m.hasExpenseData ? m.totalExpenses : 'N/A'},${m.profit ?? 'N/A'},${m.profitMargin != null ? m.profitMargin + '%' : 'N/A'},${m.roi != null ? m.roi + '%' : 'N/A'},"${m.statusLabel}"`}\n`;
+        csvContent += `${m.salesRank || ''},${csvTitle(m.title)},"${m.genre}","${m.status}",${m.showtimesCount},${m.screenedShowtimesCount},${m.upcomingShowtimesCount},${m.soldOutShowtimesCount},${m.totalSellableSeats},${m.transactionTicketsSold},${m.showtimeBookedSeats},${m.completedUnsoldSeats},${m.upcomingAvailableSeats},${m.occupancyRate}%,${m.completedOccupancyRate ?? 0}%,${m.upcomingOccupancyRate ?? 0}%,${m.openedSold},${m.openedCapacity},${m.openedOccupancyRate==null?'':m.openedOccupancyRate.toFixed(2)+'%'}${operationalOnly?"":`,${m.revenue},${m.verifiedRevenue},${m.simulatedRevenue},${m.hasExpenseData ? m.directExpenses : 'N/A'},${m.hasExpenseData ? m.allocatedExpenses : 'N/A'},${m.hasExpenseData ? m.totalExpenses : 'N/A'},${m.profit ?? 'N/A'},${m.profitMargin != null ? m.profitMargin + '%' : 'N/A'},${m.roi != null ? m.roi + '%' : 'N/A'},"${m.statusLabel}"`}\n`;
       });
     } else if (type === 'showtimes') {
       const data = await this.getShowtimesStats(filters, { paginate: false });

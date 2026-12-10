@@ -1701,6 +1701,8 @@ test('STAT Phase 02: sale today for a screening tomorrow keeps both date bases i
     customEnd: formatVietnamDateKey(later.startTime, 'YYYY-MM-DD') });
   assert.equal(withUnopened.items[0].occupancyRate, 7.69);
   assert.equal(withUnopened.items[0].openedOccupancyRate, 100);
+  assert.equal(withUnopened.items[0].openedSold, 1);
+  assert.equal(withUnopened.items[0].openedCapacity, 1);
   assert.equal(withUnopened.items[0].performanceStatus, 'HIGH');
   assert.equal(current.kpis.netRevenue.value, 123456);
   assert.equal(current.cinemaCapacity.periodSoldSeats, 0);

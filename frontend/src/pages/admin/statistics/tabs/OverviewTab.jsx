@@ -1,30 +1,14 @@
 import { ChartNoAxesCombined, Film, Receipt, Wallet } from 'lucide-react';
 import StatisticCard from '../components/StatisticCard';
 import { formatNumber, formatPercent } from '../utils/statisticsFormatter';
-import { currency, financeBasis, financeTone, percent } from './AnnualFinanceOverview';
+import { currency, financeBasis, financeTone, percent, ProfitReconciliation } from './AnnualFinanceOverview';
 import LiveFinanceChart from './LiveFinanceChart';
 
 const periodDate = value => value?.split('-').reverse().join('/');
 
 function RevenueRanking({ report, periodMovies, limit, loading }) {
   const posters = new Map((periodMovies ?? []).map(movie => [movie.movieId, movie.poster]));
-  const futureMonths = new Set(report?.monthly?.filter(month => month.status === 'FUTURE').map(month => month.month));
-  const movies = new Map();
-  if (report?.source) {
-    for (const row of report.rows ?? []) {
-      if (futureMonths.has(row.month)) continue;
-      const sales = row.sales[report.source];
-      const profit = report.source === 'SIMULATED' ? row.operatingResult.SIMULATED.profit : row.actual.profit;
-      const total = movies.get(row.movieId) ?? { id: row.movieId, title: row.title, revenue: 0, profit: 0, hasSales: false };
-      total.revenue += sales.net;
-      total.profit = total.profit == null || profit == null ? null : total.profit + profit;
-      total.hasSales ||= sales.orders > 0;
-      movies.set(row.movieId, total);
-    }
-  }
-  const ranked = [...movies.values()].filter(movie => movie.hasSales)
-    .sort((a, b) => b.revenue - a.revenue || a.title.localeCompare(b.title, 'vi'));
-  const positiveRevenue = ranked.reduce((sum, movie) => sum + Math.max(0, movie.revenue), 0);
+  const ranked = report?.revenueRanking?.[report.source] ?? [];
 
   return (
     <section className="min-w-0 space-y-3 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4"
@@ -39,14 +23,14 @@ function RevenueRanking({ report, periodMovies, limit, loading }) {
                 <th scope="col" className="pb-2 pr-3">Hạng</th>
                 <th scope="col" className="pb-2 pr-3">Phim</th>
                 <th scope="col" className="pb-2 pr-3 text-right">Doanh thu theo ngày mua</th>
-                <th scope="col" className="w-1/5 pb-2 pr-3" title="Tỷ trọng trên tổng doanh thu dương của các phim trong kỳ">Tỷ trọng</th>
+                <th scope="col" className="w-1/5 pb-2 pr-3" title="Doanh thu thuần của phim chia cho tổng doanh thu thuần của tất cả phim trong phạm vi lọc">Đóng góp doanh thu (%)</th>
                 <th scope="col" className="pb-2 text-right">Lợi nhuận trước khấu hao</th>
               </tr>
             </thead>
             <tbody>
               {ranked.slice(0, limit).map((movie, index) => {
                 const poster = posters.get(movie.id);
-                const share = positiveRevenue > 0 ? Math.max(0, movie.revenue) / positiveRevenue : null;
+                const { share } = movie;
                 return <tr key={movie.id} className="border-t border-[var(--border-default)] tabular-nums">
                   <td className="py-2 pr-3 font-semibold text-cyan-300">{index + 1}</td>
                   <th scope="row" className="py-2 pr-3 font-medium text-white">
@@ -123,7 +107,7 @@ export default function OverviewTab({data,loading,error,onRetry,financeMode,peri
   return <div className="space-y-5">
     <section aria-label="KPI tài chính" className="space-y-3">
       {start&&<p className="text-xs text-slate-300">
-        Kỳ báo cáo {start===end?start:`${start} – ${end}`}
+        KPI kỳ báo cáo {start===end?start:`${start} – ${end}`}
         {report.asOf&&period.end>report.asOf&&` · Số liệu đến ${periodDate(report.asOf)}`}
         {source&&` · ${planned?'Doanh thu mô phỏng':'Doanh thu đã xác minh'}`}
       </p>}
@@ -132,6 +116,7 @@ export default function OverviewTab({data,loading,error,onRetry,financeMode,peri
         detail={detail} icon={icon} accent={accent+' via-[var(--bg-secondary)] to-[var(--bg-secondary)]'}
         valueColor={valueColor} loading={periodFinance.loading} missingLabel="Chưa đủ dữ liệu"/>)}
       </div>
+      <ProfitReconciliation values={summary} />
     </section>
     {periodFinance.error&&<p role="alert" className="text-[#F87171]">{periodFinance.error}</p>}
     <section className="space-y-3 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4">

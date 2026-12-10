@@ -2,7 +2,7 @@ import { Fragment, useState } from 'react';
 import api from '../../../../services/api';
 import FilmBusinessConfigEditor from './FilmBusinessConfigEditor';
 import CinemaCash from './CinemaCash';
-import { currency, percent, field, financeBasis, financeTone, monthState } from './AnnualFinanceOverview';
+import { currency, percent, field, financeBasis, financeTone, monthState, ProfitReconciliation } from './AnnualFinanceOverview';
 
 const configEndpoint='/admin/statistics/film-business/config';
 const panel='rounded-2xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4';
@@ -20,6 +20,7 @@ function Result({ title, values }) {
       ].map(([label,value],index)=><div key={label}><dt className="text-slate-400">{label}</dt>
         <dd className={index===2?financeTone(value):'text-white'}>{currency(value)}</dd></div>)}
     </dl>
+    <ProfitReconciliation values={values} />
   </div>;
 }
 

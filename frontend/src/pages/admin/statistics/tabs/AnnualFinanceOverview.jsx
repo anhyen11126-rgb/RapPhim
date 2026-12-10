@@ -37,3 +37,12 @@ export function useAnnualFinance(filters,revision,scope='year',enabled=true,incl
 }
 
 export const financeTone = value => value > 0 ? 'text-[#34D399]' : value < 0 ? 'text-[#F87171]' : 'text-slate-300';
+
+export function ProfitReconciliation({values}) {
+  if(values?.common==null)return null;
+  return <p className="mt-3 text-xs text-slate-300">
+    {values.filmProfit!=null&&<>Tổng lợi nhuận phim {currency(values.filmProfit)} − </>}
+    Chi phí chung chưa phân bổ {currency(values.common)}
+    {values.filmProfit!=null&&values.profit!=null&&<> = Lợi nhuận toàn phạm vi lọc {currency(values.profit)}</>}
+  </p>;
+}

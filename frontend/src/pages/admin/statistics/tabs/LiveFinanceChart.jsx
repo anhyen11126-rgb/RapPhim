@@ -6,6 +6,14 @@ const series=[['revenue','Doanh thu bán thuần','#22D3EE'],['cost','Chi phí',
 const loss='#F87171';
 const compact=new Intl.NumberFormat('vi-VN',{notation:'compact',maximumFractionDigits:1});
 const clock=new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',hour:'2-digit',minute:'2-digit'});
+const calendarDate=new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',dateStyle:'short'});
+function chartPeriod(date,time){
+  if(!date)return '';
+  if(time!=null)return `Lũy kế đến ${clock.format(time)} · ${calendarDate.format(time)}`;
+  if(date.length===7)return `Tháng ${date.split('-').reverse().join('/')}`;
+  if(date.length===10)return `Ngày ${date.split('-').reverse().join('/')}`;
+  return `${clock.format(new Date(date))} · ${calendarDate.format(new Date(date))}`;
+}
 const tone=(key,value,color)=>key==='profit'?(value<0?loss:value===0?'#94A3B8':color):color;
 
 function axis(groups,points){
@@ -149,6 +157,7 @@ export default function LiveFinanceChart({days,live,source,monthlyLine}){
     ?livePoints.findLast(point=>point.time<=inspected.time):null;
   const values=selected?(selectedPoint??selected.values):(livePoints.at(-1)??groups.at(-1)?.values);
   const shownDay=selected?.day??days.at(-1);
+  const inspectedPeriod=chartPeriod(shownDay?.date,selectedPoint?.time??(!selected?livePoints.at(-1)?.time:null));
   const inspect=(date,time,event)=>{
     const bounds=chart.current.getBoundingClientRect();
     const target=event.currentTarget.getBoundingClientRect();
@@ -227,14 +236,14 @@ export default function LiveFinanceChart({days,live,source,monthlyLine}){
     {scroll.max>0&&<Minimap groups={groups} live={live&&{...live,points:livePoints}} scroll={scroll}
       onSeek={value=>{setInspected(null);goTo(value);}}/>}
     {selected&&<div role="tooltip" className="finance-chart-tooltip" style={{'--tooltip-anchor':`${inspected.x}px`}}>
-      <p className="font-semibold text-cyan-100">{shownDay.dateLabel}{selectedPoint&&` · ${clock.format(selectedPoint.time)}`}</p>
+      <p className="font-semibold text-cyan-100">{inspectedPeriod}</p>
       <dl>{series.map(([key,label,color])=><div key={key}>
         <dt><i style={{background:tone(key,values?.[key],color)}}/>{label}</dt><dd>{currency(values?.[key])}</dd>
       </div>)}</dl>
       {shownDay.completedRevenue&&<p className="text-slate-400">Khai thác theo ngày chiếu {currency(shownDay.completedRevenue[source])}</p>}
     </div>}
     <p className="min-h-5 text-xs text-slate-300">
-      {shownDay?.dateLabel}{selectedPoint&&` · ${clock.format(selectedPoint.time)}`}
+      Đang xem trên biểu đồ · {inspectedPeriod}
       {values?` · ${series.map(([key,label])=>label+' '+currency(values[key])).join(' · ')}`:null}
       {shownDay?.completedRevenue&&` · Khai thác ${currency(shownDay.completedRevenue[source])}`}
       {values?.profit==null&&<span className="text-[#FBBF24]"> · Chưa đủ dữ liệu lợi nhuận</span>}

@@ -4,6 +4,7 @@ import { formatNumber } from '../utils/statisticsFormatter';
 
 const SORT_OPTIONS = [
   { value: 'ticketsSold:desc', label: 'Bán nhiều vé nhất' },
+  { value: 'openedOccupancyRate:desc', label: 'Bán ghế trên suất đã mở bán cao nhất' },
   { value: 'completedOccupancyRate:desc', label: 'Lấp đầy suất hoàn tất cao nhất' },
   { value: 'showtimesCount:desc', label: 'Nhiều suất chiếu nhất' },
   { value: 'lowestPerformance:asc', label: 'Hiệu suất thấp nhất' },
@@ -165,7 +166,7 @@ const MoviesTab = ({
                   <th className="py-3 px-2.5 text-center font-bold text-cyan-300">Vé giao dịch</th>
                   <th className="py-3 px-2.5 text-center">Ghế trống</th>
                   <th className="py-3 px-2.5 text-center">Suất cháy vé</th>
-                  <th className="py-3 px-3 min-w-[140px]">Lấp đầy suất hoàn tất</th>
+                  <th className="py-3 px-3 min-w-[140px]">Bán ghế trên suất đã mở bán</th>
                   <th className="py-3 px-3 text-center">Trạng thái</th>
                   <th className="py-3 px-2.5 text-right">Chi tiết</th>
                 </tr>
@@ -253,21 +254,21 @@ const MoviesTab = ({
                           <span className="text-[10px] text-slate-500 block">({m.soldOutRate || 0}%)</span>
                         </td>
 
-                        {/* Lấp đầy suất hoàn tất — Phân biệt rõ Toàn kỳ / Suất đã chiếu / Suất sắp chiếu */}
+                        {/* Bán ghế trên suất đã mở bán */}
                         <td className="py-3 px-3">
                           <div className="space-y-1">
                             <div className="flex items-center justify-between text-[11px]">
                               <strong className="text-cyan-300 font-bold">
-                                {m.completedOccupancyRate==null?'—':m.completedOccupancyRate+'%'}
+                                {m.openedOccupancyRate==null?'—':m.openedOccupancyRate.toLocaleString('vi-VN',{maximumFractionDigits:2})+'%'}
                               </strong>
                               <span className="text-[9px] text-slate-500">
-                                {formatNumber(m.seatScope?.completed.sold)}/{formatNumber(m.seatScope?.completed.capacity)}
+                                {formatNumber(m.openedSold)}/{formatNumber(m.openedCapacity)}
                               </span>
                             </div>
                             <div className="h-2 bg-[var(--bg-surface)] rounded-full overflow-hidden">
                               <div
                                 className="h-full rounded-full bg-cyan-400"
-                                style={{ width: `${m.completedOccupancyRate??0}%` }}
+                                style={{ width: `${m.openedOccupancyRate??0}%` }}
                               ></div>
                             </div>
                             <div className="text-[9px] text-slate-400 flex items-center justify-between">
@@ -278,7 +279,7 @@ const MoviesTab = ({
                                 !Object.values(m.seatScope??{}).some(bucket=>bucket.missingShowtimes)?m.occupancyRate+'%':'—'}
                             </div>
                             <div className="text-[9px] text-slate-400">
-                              Trên suất đã mở bán: {m.openedOccupancyRate==null?'—':m.openedOccupancyRate.toLocaleString('vi-VN',{maximumFractionDigits:2})+'%'}
+                              Lấp đầy suất hoàn tất: {m.completedOccupancyRate==null?'—':m.completedOccupancyRate+'%'}
                             </div>
                           </div>
                         </td>
