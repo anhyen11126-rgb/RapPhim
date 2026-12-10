@@ -471,7 +471,8 @@ test('11. Lặp lịch vượt giờ đóng cửa 02:00 sáng hôm sau bị từ
 });
 
 // 12. Lặp lịch có suất chiếu qua nửa đêm 00:00–02:00 của ngày trước
-test('12. Lặp lịch phát hiện đúng va chạm với suất chiếu qua nửa đêm 00:00–02:00 của ngày trước', async () => {
+test('12. Lặp lịch phát hiện đúng va chạm với suất chiếu qua nửa đêm 00:00–02:00 của ngày trước', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+07:00') });
   // Existing showtime on 2026-12-09 at 22:30 (120m + 20m cleaning -> ends 00:50 on 2026-12-10)
   await Showtime.create({
     movieId: movieActive._id,
@@ -859,7 +860,8 @@ test('24. Idempotency: Gửi lặp lại cùng một requestId khi double-click 
 });
 
 // 25. Khung giờ hoặc thứ bị trùng lặp trong cùng payload được loại trùng chính xác
-test('25. Khung giờ hoặc thứ bị trùng lặp trong cùng payload được loại trùng chính xác', async () => {
+test('25. Khung giờ hoặc thứ bị trùng lặp trong cùng payload được loại trùng chính xác', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+07:00') });
   const preview = await apiReq('/api/admin/showtimes/recurring/preview', {
     account: admin,
     method: 'POST',
@@ -1054,7 +1056,8 @@ test('29. Múi giờ nhất quán: startTime lưu chính xác theo giờ Việt 
 });
 
 // 30. REC-01: Đối chiếu 1-1 toàn bộ 88 ghế (seatNumber, row, col, type, status) giữa suất tạo đơn lẻ và suất tạo lặp trên tất cả loại phòng
-test('30. REC-01: So sánh 1-1 từng ghế (seatNumber, row, col, type, status) giữa suất tạo đơn lẻ và suất tạo lặp', async () => {
+test('30. REC-01: So sánh 1-1 từng ghế (seatNumber, row, col, type, status) giữa suất tạo đơn lẻ và suất tạo lặp', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+07:00') });
   const singleRes = await apiReq('/api/admin/showtimes', {
     account: admin,
     method: 'POST',
@@ -1137,7 +1140,8 @@ test('31. REC-03: Phân quyền API preview và commit trả về 401 khi không
 });
 
 // 32. REC-04 & REC-05: Đồng bộ quy tắc giờ mở suất cuối 22:30 và vệ sinh 15–20 phút giữa Lặp lịch, Xếp lịch hàng loạt và Available-Slots
-test('32. REC-04 & REC-05: Đồng bộ quy tắc giờ mở suất 08:00–22:30 và kết thúc vệ sinh <= 02:00 (+1 ngày)', async () => {
+test('32. REC-04 & REC-05: Đồng bộ quy tắc giờ mở suất 08:00–22:30 và kết thúc vệ sinh <= 02:00 (+1 ngày)', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+07:00') });
   // Recurring showtime at 23:00 (> 22:30) is flagged as CONFLICT in Preview
   const lateRecurring = await apiReq('/api/admin/showtimes/recurring/preview', {
     account: admin,
