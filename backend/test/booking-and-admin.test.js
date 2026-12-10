@@ -1689,6 +1689,19 @@ test('STAT Phase 02: sale today for a screening tomorrow keeps both date bases i
   assert.equal(efficiency.items[0].performanceStatus, 'HIGH');
   assert.equal(efficiency.items[0].completedOccupancyRate, null);
   assert.equal(efficiency.items[0].upcomingOccupancyRate, 100);
+  const later = await Showtime.create({
+    movieId: advanceMovie._id, roomId: room._id, roomName: room.name, cinemaId: cinema._id,
+    startTime: new Date(+tomorrow + 6 * 86400000 + 13 * 3600000), price: 123456,
+  });
+  await ShowtimeSeat.insertMany(Array.from({ length: 12 }, (_, i) => ({
+    showtimeId: later._id, roomId: room._id, seatNumber: 'A' + (i + 1), row: 'A', col: i + 1,
+    type: 'STANDARD', status: 'AVAILABLE',
+  })));
+  const withUnopened = await statistics.getMoviesStats({ ...tomorrowFilter,
+    customEnd: formatVietnamDateKey(later.startTime, 'YYYY-MM-DD') });
+  assert.equal(withUnopened.items[0].occupancyRate, 7.69);
+  assert.equal(withUnopened.items[0].openedOccupancyRate, 100);
+  assert.equal(withUnopened.items[0].performanceStatus, 'HIGH');
   assert.equal(current.kpis.netRevenue.value, 123456);
   assert.equal(current.cinemaCapacity.periodSoldSeats, 0);
   assert.equal(current.kpis.distinctMovies.value, 0);

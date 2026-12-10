@@ -7,6 +7,7 @@ import Room from '../models/Room.js';
 import PaymentIntent from '../models/PaymentIntent.js';
 import PaymentRefund from '../models/PaymentRefund.js';
 import { getMovieReleaseStatus } from '../services/bookingPolicy.js';
+import { bookingSalesStages } from '../services/bookingSalesService.js';
 
 const LIMIT = 30;
 const SORT = { createdAt: -1, _id: -1 };
@@ -133,6 +134,7 @@ function viewBooking(row, includeDetail = false) {
     cancelledAt: row.cancelledAt ?? null,
     status: row.status, paymentStatus: row.paymentStatus, paymentMethod: row.paymentMethod, paymentMode: row.paymentMode,
     seatCodes, totalAmount: row.totalAmount ?? null, refundStatus: row.refundStatus, refundAmount: row.refundAmount,
+    salesNet: row.salesNet ?? null,
     showtime: {
       id: row.showtimeId ? String(row.showtimeId) : null,
       startTime: row.showtimeStart ?? null,
@@ -213,9 +215,10 @@ export async function getAdminBookings(req, res) {
   try {
     const page = Math.min(100000, Math.max(1, parseInt(req.query.page, 10) || 1));
     const sum = (condition, value = 1) => ({ $sum: { $cond: [condition, value, 0] } });
-    const revenue = status => sum({ $and: [{ $eq: ['$status', 'PAID'] }, { $eq: ['$paymentStatus', status] }] }, '$totalAmount');
+    const revenue = status => sum({ $eq: ['$paymentStatus', status] }, '$salesNet');
     const [result] = await Booking.aggregate([
       ...bookingPipeline(req.query),
+      ...bookingSalesStages(),
       { $facet: {
         page: [{ $sort: SORT }, { $skip: (page - 1) * LIMIT }, { $limit: LIMIT }],
         stats: [{ $group: {
@@ -235,7 +238,7 @@ export async function getAdminBookings(req, res) {
 
 export async function getAdminBookingDetail(req, res) {
   try {
-    const [row] = await Booking.aggregate(bookingPipeline({ id: req.params.id }));
+    const [row] = await Booking.aggregate([...bookingPipeline({ id: req.params.id }), ...bookingSalesStages()]);
     if (!row) return res.sendStatus(404);
     const booking = viewBooking(row, true);
     booking.refunds = row.paymentIntentId ? await PaymentRefund.find({ bookingId: row._id, intentId: row.paymentIntentId })
@@ -252,7 +255,7 @@ const formatDate = value => {
 export async function exportAdminBookings(req, res) {
   try {
     const pipeline = bookingPipeline(req.query);
-    const cursor = Booking.aggregate([...pipeline, { $sort: SORT }]).allowDiskUse(true).cursor({ batchSize: 200 });
+    const cursor = Booking.aggregate([...pipeline, ...bookingSalesStages(), { $sort: SORT }]).allowDiskUse(true).cursor({ batchSize: 200 });
     res.once('close', () => { void cursor.close().catch(() => {}); });
     res.attachment('don-dat-ve.xlsx');
     res.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -260,7 +263,7 @@ export async function exportAdminBookings(req, res) {
     workbook.creator = 'D’AVENOR CINEMA';
     const headers = ['STT', 'Mã vé', 'Khách hàng', 'Điện thoại', 'Email', 'Phim', 'Ngày đặt (VN)',
       'Giờ chiếu (VN)', 'Showtime ID', 'Phòng', 'Room ID', 'Loại phòng', 'Ghế', 'Số ghế', 'Combo', 'Tổng tiền (VND)',
-      'Phương thức', 'Trạng thái đơn', 'Trạng thái thanh toán', 'Ngày hủy (VN)', 'Trạng thái hoàn tiền', 'Số tiền hoàn (VND)'];
+      'Phương thức', 'Trạng thái đơn', 'Trạng thái thanh toán', 'Ngày hủy (VN)', 'Trạng thái hoàn tiền', 'Số tiền hoàn (VND)', 'Doanh thu bán thuần (VND)'];
     let index = 0;
     let sheet;
     let paid = 0, cancelled = 0, verifiedRevenue = 0, simulatedRevenue = 0;
@@ -277,14 +280,14 @@ export async function exportAdminBookings(req, res) {
       if (b.status === 'CANCELLED') cancelled++;
       if (b.status === 'PAID') {
         paid++;
-        if (b.paymentStatus === 'VERIFIED') verifiedRevenue += b.totalAmount ?? 0;
-        if (b.paymentStatus === 'SIMULATED') simulatedRevenue += b.totalAmount ?? 0;
+        if (b.paymentStatus === 'VERIFIED') verifiedRevenue += b.salesNet;
+        if (b.paymentStatus === 'SIMULATED') simulatedRevenue += b.salesNet;
       }
       sheet.addRow([++index, b.bookingCode, b.customerName, b.customerPhone, b.customerEmail, b.showtime.movie?.title,
         formatDate(b.createdAt), formatDate(b.showtime.startTime), b.showtime.id, b.showtime.roomName,
         b.showtime.roomId, b.showtime.roomType, b.seatCodes.join(', '), b.seatCodes.length,
         row.concessions, b.totalAmount, b.paymentMethod, b.status, b.paymentStatus,
-        formatDate(b.cancelledAt), b.refundStatus, b.refundAmount]).commit();
+        formatDate(b.cancelledAt), b.refundStatus, b.refundAmount, b.salesNet]).commit();
     }
     sheet.commit();
     const summary = workbook.addWorksheet('Tổng hợp');

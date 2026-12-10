@@ -27,7 +27,7 @@ export function useAnnualFinance(filters,revision,scope='year',enabled=true,incl
         if(!controller.signal.aborted)setResult(previous=>({key:requestKey,data:previous?.key===requestKey?previous.data:null,
           error:error.response?.data?.message||'Không tải được báo cáo tài chính.',loading:false}));
       }finally{
-        if(timeline&&!controller.signal.aborted)timer=setTimeout(refresh,15000);
+        if(!controller.signal.aborted)timer=setTimeout(refresh,5000);
       }
     }
     refresh();

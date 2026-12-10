@@ -6,7 +6,7 @@ import Booking from '../../models/Booking.js';
 import { getVNDateParts, createVNDate } from './timezoneUtils.js';
 import { formatVND } from './pricingService.js';
 import { removeVietnameseTones, detectMessageLanguage } from './intentService.js';
-import { countSeatsFromString } from '../../utils/statisticsUtils.js';
+import { attachBookingSales, bookingRevenueBreakdown } from '../bookingSalesService.js';
 import { roomUnavailable } from '../roomMaintenance.js';
 import { computeShowtimeLifecycle } from '../showtimeLifecycleService.js';
 import {
@@ -142,39 +142,6 @@ export const resolveCopilotTurn = (message = '', safeSession = {}) => {
   return { intent: directIntent, isFollowUp: false };
 };
 
-/**
- * Tách doanh thu vé và combo khớp chính xác logic `resolveBookingSplit` trong statisticsService.js.
- */
-const resolveCopilotBookingSplit = (booking) => {
-  const netAmount = ['VERIFIED', 'SIMULATED'].includes(booking.paymentStatus)
-    ? Number(booking.totalAmount || 0)
-    : 0;
-  const snapshot = booking.priceSnapshot;
-  const discountAmount = Number(snapshot?.discount || 0);
-  const combos = Array.isArray(snapshot?.combos) ? snapshot.combos : [];
-  const tickets = Array.isArray(snapshot?.tickets) ? snapshot.tickets : [];
-  const hasConcessions = Boolean(booking.concessions?.trim() || combos.length);
-  const completeSnapshot =
-    tickets.length === countSeatsFromString(booking.seats) &&
-    tickets.length > 0 &&
-    tickets.every(({ price }) => Number.isFinite(price)) &&
-    (!hasConcessions ||
-      (combos.length > 0 &&
-        combos.every(({ price, quantity }) => Number.isFinite(price) && Number.isFinite(quantity))));
-
-  const comboAmount = combos.reduce((sum, combo) => sum + combo.price * combo.quantity, 0);
-  const ticketAmount = tickets.reduce((sum, ticket) => sum + ticket.price, 0);
-  const reconciles = completeSnapshot && ticketAmount + comboAmount - discountAmount === netAmount;
-  const concessionRev = reconciles ? Math.min(netAmount, comboAmount) : 0;
-  const ticketRev = !hasConcessions || reconciles ? netAmount - concessionRev : 0;
-
-  return {
-    netAmount,
-    ticketRev,
-    concessionRev,
-    combos: reconciles ? combos : [],
-  };
-};
 
 /**
  * 1. Đọc & tổng hợp tỷ lệ lấp đầy theo phòng và dòng phòng từ dữ liệu Room + Showtime + ShowtimeSeat thật.
@@ -366,6 +333,8 @@ export const getRevenueAndComboAnalytics = async ({ startDate, endDate, scanLimi
   const truncated = rawBookings.length > scanLimit;
   const bookings = truncated ? rawBookings.slice(0, scanLimit) : rawBookings;
 
+  await attachBookingSales(bookings);
+
   let verifiedRevenue = 0;
   let simulatedRevenue = 0;
   let verifiedOrders = 0;
@@ -376,7 +345,7 @@ export const getRevenueAndComboAnalytics = async ({ startDate, endDate, scanLimi
   const comboMap = new Map();
 
   for (const b of bookings) {
-    const split = resolveCopilotBookingSplit(b);
+    const split = bookingRevenueBreakdown(b);
     const isVerified = b.paymentStatus === 'VERIFIED';
 
     if (isVerified) {

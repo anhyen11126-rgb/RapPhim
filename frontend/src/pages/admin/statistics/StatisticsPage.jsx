@@ -173,7 +173,7 @@ const StatisticsPage = () => {
     async (isManualRefresh = false, background = false) => {
       if (!catalogReady) return;
       const inFlight = requestControllerRef.current;
-      if (activeTab === 'efficiency' && isManualRefresh && inFlight && !inFlight.signal.aborted) return;
+      if (background && inFlight && !inFlight.signal.aborted) return;
       requestControllerRef.current?.abort();
       const controller = new AbortController();
       requestControllerRef.current = controller;
@@ -269,16 +269,16 @@ const StatisticsPage = () => {
   }, [fetchTabData]);
 
   useEffect(() => {
-    if (activeTab !== 'efficiency' || !catalogReady) return;
+    if (!catalogReady) return;
     let timer;
     let stopped = false;
     const schedule = () => {
       const now = Date.now();
-      const nextBoundary = efficiencyBoundaries.find(at => at > now) ?? Infinity;
+      const nextBoundary = activeTab === 'efficiency' ? efficiencyBoundaries.find(at => at > now) ?? Infinity : Infinity;
       timer = window.setTimeout(async () => {
         await fetchTabData(true, true);
         if (!stopped) schedule();
-      }, Math.min(15_000, nextBoundary - now));
+      }, Math.min(5000, nextBoundary - now));
     };
     schedule();
     return () => {

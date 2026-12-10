@@ -208,12 +208,25 @@ const ShowtimeManagePage = () => {
     const clockInterval = setInterval(() => {
       setLiveNowMs(Date.now());
     }, 15000);
-    const syncInterval = setInterval(() => {
-      loadData(true);
-    }, 60000);
+    const controller = new AbortController();
+    let timer;
+    const sync = async () => {
+      try {
+        const { data } = await api.get('/admin/showtimes', {
+          params: { viewDate, includeCancelled: 'true' }, signal: controller.signal,
+        });
+        if (!controller.signal.aborted && Array.isArray(data)) setShowtimes(data);
+      } catch {
+        // Preserve the last schedule until the next successful refresh.
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(sync, 5000);
+      }
+    };
+    timer = setTimeout(sync, 5000);
     return () => {
       clearInterval(clockInterval);
-      clearInterval(syncInterval);
+      controller.abort();
+      clearTimeout(timer);
     };
   }, [viewDate]);
 

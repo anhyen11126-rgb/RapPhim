@@ -12,6 +12,7 @@ const MyTicketsPage = () => {
   const [loading, setLoading] = useState(true);
   const [selectedBooking, setSelectedBooking] = useState(null);
   const [copied, setCopied] = useState(false);
+  const [revision, setRevision] = useState(0);
 
   useEffect(() => {
     try {
@@ -19,7 +20,6 @@ const MyTicketsPage = () => {
       if (stored) {
         const u = JSON.parse(stored);
         setCurrentUser(u);
-        fetchMyBookings();
       } else {
         setLoading(false);
       }
@@ -28,22 +28,29 @@ const MyTicketsPage = () => {
     }
   }, []);
 
-  const fetchMyBookings = async (refreshInBackground = false) => {
-    try {
-      if (!refreshInBackground) setLoading(true);
-      const res = await api.get('/bookings/my-bookings');
-      const data = Array.isArray(res.data) ? res.data : [];
-      setBookings(data);
-      if (data.length > 0) {
-        setSelectedBooking(current => data.find(booking => booking.id === current?.id) || data[0]);
+  useEffect(() => {
+    if (!currentUser) return;
+    const controller = new AbortController();
+    let timer;
+    async function refresh() {
+      try {
+        const res = await api.get('/bookings/my-bookings', { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        const data = Array.isArray(res.data) ? res.data : [];
+        setBookings(data);
+        setSelectedBooking(current => data.find(booking => booking.id === current?.id) || data[0] || null);
+      } catch {
+        // Keep the last successful response during a background refresh.
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          timer = setTimeout(refresh, 5000);
+        }
       }
-    } catch (err) {
-      console.warn('Lỗi tải danh sách vé:', err);
-      setBookings([]);
-    } finally {
-      setLoading(false);
     }
-  };
+    refresh();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [currentUser, revision]);
 
   const handleCopyCode = (code) => {
     if (!code) return;
@@ -355,7 +362,7 @@ const MyTicketsPage = () => {
                   </div>
                 )}
 
-                <TicketChanges key={selectedBooking.id} booking={selectedBooking} onChanged={() => fetchMyBookings(true)} />
+                <TicketChanges key={selectedBooking.id} booking={selectedBooking} onChanged={() => setRevision(value => value + 1)} />
 
                 {/* Mã QR Check-in */}
                 {selectedBooking.status === 'PAID' && ['VERIFIED', 'SIMULATED', 'SANDBOX'].includes(selectedBooking.paymentStatus) ? <div className="text-center pt-2 space-y-3">

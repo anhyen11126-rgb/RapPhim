@@ -277,6 +277,9 @@ const MoviesTab = ({
                               Bán ghế toàn kỳ: {m.totalSellableSeats&&
                                 !Object.values(m.seatScope??{}).some(bucket=>bucket.missingShowtimes)?m.occupancyRate+'%':'—'}
                             </div>
+                            <div className="text-[9px] text-slate-400">
+                              Trên suất đã mở bán: {m.openedOccupancyRate==null?'—':m.openedOccupancyRate.toLocaleString('vi-VN',{maximumFractionDigits:2})+'%'}
+                            </div>
                           </div>
                         </td>
 

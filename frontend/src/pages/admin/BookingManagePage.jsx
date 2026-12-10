@@ -243,9 +243,10 @@ export default function BookingManagePage() {
 
   useEffect(() => {
     const controller = new AbortController();
-    const timeout = setTimeout(async () => {
+    let timeout;
+    const refresh = async (initial = false) => {
       try {
-        setLoading(true);
+        if (initial) setLoading(true);
         const params = { ...queryParams, page };
         const { data } = await api.get('/admin/bookings', { params, signal: controller.signal });
         if (!controller.signal.aborted) {
@@ -257,9 +258,13 @@ export default function BookingManagePage() {
           setError(err?.response?.data?.message || 'Không tải được đơn đặt vé.');
         }
       } finally {
-        if (!controller.signal.aborted) setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          timeout = setTimeout(refresh, 5000);
+        }
       }
-    }, 200);
+    };
+    timeout = setTimeout(() => refresh(true), 200);
     return () => { clearTimeout(timeout); controller.abort(); };
   }, [queryParams, page, retry]);
 
@@ -493,7 +498,12 @@ export default function BookingManagePage() {
                           </div>
                           <div className="text-[10px] text-slate-400 mt-0.5">{seats.length} ghế</div>
                         </td>
-                        <td className="p-3 text-right font-mono font-bold text-white whitespace-nowrap">{money.format(b.totalAmount || 0)}</td>
+                        <td className="p-3 text-right font-mono font-bold text-white whitespace-nowrap">
+                          {money.format(b.totalAmount || 0)}
+                          {b.status === 'PAID' && ['VERIFIED','SIMULATED'].includes(b.paymentStatus) &&
+                            b.salesNet != null && b.salesNet !== b.totalAmount &&
+                            <div className="text-[10px] font-normal text-slate-400">Thuần: {money.format(b.salesNet)}</div>}
+                        </td>
                         <td className="p-3">
                           <div className="text-slate-200">{paymentMethods[b.paymentMethod] || '—'}</div>
                           <div className="text-[10px] text-amber-300 whitespace-nowrap">{paymentLabels[b.paymentStatus] || '—'}</div>

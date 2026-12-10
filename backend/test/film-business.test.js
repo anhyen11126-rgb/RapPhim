@@ -7,6 +7,7 @@ import { getFilmBusinessRevision, saveFilmBusinessRevision } from '../src/servic
 import { exportFilmBusiness, readFilmBusinessYear, readMovieLicenses, writeMovieLicense } from '../src/controllers/filmBusinessController.js';
 import ExcelJS from 'exceljs';
 import { configureCash, postCash, readCash } from '../src/services/cinemaCashService.js';
+import { readBookingSales } from '../src/services/bookingSalesService.js';
 
 const assumptions = {
   ticketPrice: 150000, comboPrice: 100000, comboRate: 0.5,
@@ -44,8 +45,10 @@ test('report reconciles idle and booked cost without mixing payment sources or r
     ]),
     insert('ShowtimeSeat', [{ showtimeId, seatNumber: 'A1' }, { showtimeId, seatNumber: 'A2' }]),
     insert('Booking', [
-      { _id: verifiedId, bookingCode: 'VER', showtimeId, status: 'PAID', paymentStatus: 'VERIFIED', seats: 'A1', totalAmount: 150000, priceSnapshot: { tickets } },
+      { _id: verifiedId, bookingCode: 'VER', showtimeId, status: 'PAID', paymentStatus: 'VERIFIED', seats: 'A1', totalAmount: 150000,
+        createdAt: new Date('2020-01-01T00:05:00+07:00'), priceSnapshot: { tickets } },
       { bookingCode: 'SIM', showtimeId, status: 'PAID', paymentStatus: 'SIMULATED', seats: 'A2', totalAmount: 240000,
+        createdAt: new Date('2020-01-01T00:06:00+07:00'),
         priceSnapshot: { tickets, combos: [{ quantity: 1, price: 100000 }], discount: 10000 } },
       { bookingCode: 'PENDING', showtimeId, status: 'PENDING', paymentStatus: 'VERIFIED', seats: 'A3', totalAmount: 150000 },
     ]),
@@ -181,7 +184,8 @@ test('report reconciles idle and booked cost without mixing payment sources or r
   const register=(kind,amount,id,date=cashDate,reference='')=>postCash({kind,amount,requestId:id,note:kind,
     reference,confirmed:true},'admin','SIMULATED',date);
   await insert('Booking',[{bookingCode:'CASH-PAID',showtimeId:future,status:'PAID',paymentStatus:'SIMULATED',
-    totalAmount:500_000,createdAt:new Date('2020-01-01T10:00:00+07:00')}]);
+    totalAmount:500_000,seats:'A1',priceSnapshot:{tickets:[{seatNumber:'A1',price:500_000}]},
+    createdAt:new Date('2020-01-01T10:00:00+07:00')}]);
   const payable=()=>register('PAYABLE',300_000,'test-payable-00001');
   const duplicate=await Promise.all([payable(),payable()]);
   assert.equal(String(duplicate[0]._id),String(duplicate[1]._id));
@@ -191,9 +195,9 @@ test('report reconciles idle and booked cost without mixing payment sources or r
   await assert.rejects(register('PAYMENT',300_000,'test-payment-00002','2020-01-02','test-payable-00001'),{status:409});
   await register('RESERVE_OUT',40_000,'test-reserve-00002','2020-01-02');
   const cash=await readCash({start:cashDate,end:'2020-01-31'},'SIMULATED','2020-01-31');
-  assert.deepEqual(cash.totals,{opening:20_000_000_000,received:500_000,refunds:0,due:300_000,paid:100_000,remaining:200_000,
-    operating:20_000_340_000,shortfall:0,reserveOpening:40_000_000_000,added:100_000,used:40_000,reserve:40_000_060_000});
-  assert.equal((await readCash({start:'2020-01-02',end:'2020-01-02'},'SIMULATED','2020-01-31')).totals.opening,20_000_400_000);
+  assert.deepEqual(cash.totals,{opening:20_000_000_000,received:740_000,refunds:0,due:300_000,paid:100_000,remaining:200_000,
+    operating:20_000_580_000,shortfall:0,reserveOpening:40_000_000_000,added:100_000,used:40_000,reserve:40_000_060_000});
+  assert.equal((await readCash({start:'2020-01-02',end:'2020-01-02'},'SIMULATED','2020-01-31')).totals.opening,20_000_640_000);
   assert.equal((await readCash({start:cashDate,end:'2020-12-31'},'SIMULATED')).totals.reserve,cash.totals.reserve);
   assert.equal((await readCash({start:cashDate,end:'2020-01-31'},'VERIFIED')).totals,null);
   const cashVerified=id(),cashSandbox=id();
@@ -221,18 +225,21 @@ test('report reconciles idle and booked cost without mixing payment sources or r
   const workbook=new ExcelJS.Workbook();
   await workbook.xlsx.load(excel.buffer);
   assert.equal(workbook.getWorksheet('Tổng hợp').getCell('B1').value,'SIMULATED');
-  assert.equal(workbook.getWorksheet('Tổng hợp').getCell('B4').value,expected.cost);
-  assert.equal(workbook.getWorksheet('Tổng hợp').getCell('B7').value,expected.profit);
+  assert.equal(workbook.getWorksheet('Tổng hợp').getCell('B3').value,expected.revenue+500_000);
+  assert.ok(Math.abs(workbook.getWorksheet('Tổng hợp').getCell('B4').value-(expected.cost+5000))<1e-7);
+  assert.ok(Math.abs(workbook.getWorksheet('Tổng hợp').getCell('B7').value-(expected.profit+495_000))<1e-7);
   const recovery=response.body.data.recovery;
   assert(recovery.threshold>expected.target);
   assert.equal(workbook.getWorksheet('Tổng hợp').getCell('B11').value,recovery.threshold);
   assert.equal(workbook.getWorksheet('Tổng hợp').getCell('B12').value,recovery.estimatedVariable);
   assert.equal(workbook.getWorksheet('Theo ngày').rowCount,32);
   assert.equal(workbook.getWorksheet('Nguồn tiền toàn rạp').getCell('B15').value,cash.totals.reserve);
-  assert.equal(workbook.getWorksheet('Sổ tiền toàn rạp').rowCount,6);
+  assert.equal(workbook.getWorksheet('Sổ tiền toàn rạp').rowCount,7);
   const dailyQuery={...query,...day('2020-01-01')};
   await readFilmBusinessYear({query:dailyQuery},response);
-  assert.equal(response.body.data.monthToDate.model.SIMULATED.cost,dayReport.summary.model.SIMULATED.cost);
+  assert.equal(response.body.data.monthToDate.model.SIMULATED.cost,dayReport.summary.model.SIMULATED.cost+5000);
+  assert.equal(response.body.data.summary.model.SIMULATED.revenue,740000);
+  assert.equal(response.body.data.completedRevenue.SIMULATED,240000);
   assert.equal(response.body.data.recovery.threshold,recovery.threshold);
   process.env.PAYMENT_MODE='production';
   await readFilmBusinessYear({query},response);
@@ -337,11 +344,14 @@ test('report reconciles idle and booked cost without mixing payment sources or r
     assert.equal(empty.live.date,'2026-12-07');
     assert.equal(empty.live.points.SIMULATED.at(-1).revenue,0);
     await insert('Booking',[
-      {bookingCode:'LIVE-RECOGNIZED',showtimeId:first,status:'PAID',paymentStatus:'SIMULATED',totalAmount:150000,seats:'A1',priceSnapshot:{tickets}},
-      {bookingCode:'LIVE-ADVANCE',showtimeId:last,status:'PAID',paymentStatus:'SIMULATED',totalAmount:150000,seats:'A1',priceSnapshot:{tickets}},
+      {bookingCode:'LIVE-RECOGNIZED',showtimeId:first,status:'PAID',paymentStatus:'SIMULATED',totalAmount:150000,seats:'A1',
+        createdAt:new Date('2026-12-07T06:00:00+07:00'),priceSnapshot:{tickets}},
+      {bookingCode:'LIVE-ADVANCE',showtimeId:last,status:'PAID',paymentStatus:'SIMULATED',totalAmount:150000,seats:'A1',
+        createdAt:new Date('2026-12-07T11:00:00+07:00'),priceSnapshot:{tickets}},
     ]);
     const active=await liveReport(),points=active.live.points.SIMULATED;
-    assert.equal(points.at(-1).revenue,150000);
+    assert.equal(points.at(-1).revenue,300000);
+    assert.equal(active.completedRevenue.SIMULATED,150000);
     const today=active.daily.find(row=>row.date===active.live.date);
     assert.equal(today.advance.SIMULATED,150000);
     assert(Math.abs(today.model.SIMULATED.cost-points.at(-1).cost)<1e-7);
@@ -349,24 +359,26 @@ test('report reconciles idle and booked cost without mixing payment sources or r
     await exportFilmBusiness({query:liveQuery},excel);
     await workbook.xlsx.load(excel.buffer);
     const liveSheet=workbook.getWorksheet('Trong ngày hoạt động');
-    assert.equal(liveSheet.getRow(liveSheet.rowCount).getCell(2).value,150000);
+    assert.equal(liveSheet.getRow(liveSheet.rowCount).getCell(2).value,300000);
     t.mock.timers.setTime(+new Date('2026-12-08T00:10:00+07:00'));
-    assert.equal((await liveReport()).live.date,'2026-12-07');
+    assert.equal((await liveReport()).live.date,'2026-12-08');
     t.mock.timers.setTime(+new Date('2026-12-08T01:00:00+07:00'));
     const closed=await liveReport();
-    assert.equal(closed.live,null);
+    assert.equal(closed.completedRevenue.SIMULATED,300000);
+    assert.equal(closed.summary.model.SIMULATED.revenue,300000);
     assert.equal(closed.daily.find(row=>row.date==='2026-12-07').model.SIMULATED.revenue,300000);
     t.mock.timers.setTime(+new Date('2026-12-08T08:00:00+07:00'));
     const nextDay=await liveReport();
     assert.equal(nextDay.live.date,'2026-12-08');
     assert.equal(nextDay.live.points.SIMULATED.at(-1).revenue,0);
-    assert.equal(nextDay.live.start,+new Date('2026-12-08T08:00:00+07:00'));
+    assert.equal(nextDay.live.start,+new Date('2026-12-08T00:00:00+07:00'));
     const dailyQueryClosed={...liveQuery,timeRange:'custom',customStart:'2026-12-07',customEnd:'2026-12-07'};
     await readFilmBusinessYear({query:dailyQueryClosed},response);
     const hourly=response.body.data.hourly;
-    assert.equal(hourly.length,18);
+    assert.equal(hourly.length,24);
     assert.equal(hourly.reduce((sum,row)=>sum+row.model.SIMULATED.revenue,0),300000);
-    assert.equal(hourly[16].model.SIMULATED.revenue,150000);
+    assert.equal(hourly[6].model.SIMULATED.revenue,150000);
+    assert.equal(hourly[11].model.SIMULATED.revenue,150000);
     await mongoose.connection.db.collection('bookings').updateOne({bookingCode:'LIVE-RECOGNIZED'},
       {$set:{refundStatus:'SIMULATED',refundAmount:10000}});
     const adjusted=await liveReport();
@@ -376,6 +388,23 @@ test('report reconciles idle and booked cost without mixing payment sources or r
     const annual=response.body.data;
     assert.equal(annual.yearLive.date,'2026-12');
     assert.equal(annual.yearLive.points.SIMULATED.at(-1).revenue,290000);
+    const exchangedId=id(), voidId=id();
+    await insert('Booking',[
+      {_id:exchangedId,bookingCode:'ACCOUNTING-EXCHANGE',showtimeId:last,status:'PAID',paymentStatus:'VERIFIED',
+        totalAmount:130000,createdAt:new Date('2026-12-07T11:00:00+07:00'),
+        exchangeHistory:[{priceDiff:-20000}],refundStatus:'REFUNDED',refundAmount:20000},
+      {_id:voidId,bookingCode:'ACCOUNTING-VOID',showtimeId:last,status:'CANCELLED',paymentStatus:'VERIFIED',
+        totalAmount:130000,createdAt:new Date('2026-12-07T11:00:00+07:00')},
+    ]);
+    await insert('PaymentRefund',[
+      {bookingId:exchangedId,status:'REFUNDED',operation:'exchange:accounting-test',amount:20000},
+      {bookingId:exchangedId,status:'REFUNDED',operation:'partial:accounting-test',amount:10000},
+      {bookingId:exchangedId,status:'REFUND_PENDING',operation:'pending:accounting-test',amount:10000},
+      {bookingId:voidId,status:'REFUNDED',operation:'cancel:accounting-test',amount:130000},
+    ]);
+    const facts=await readBookingSales({_id:{$in:[exchangedId,voidId]}});
+    assert.equal(facts.find(row=>String(row._id)===String(exchangedId)).salesNet,120000);
+    assert.equal(facts.find(row=>String(row._id)===String(voidId)).salesNet,0);
   }finally{t.mock.timers.reset();}
 
   const cashAccount=mongoose.model('CinemaCashAccount').collection;

@@ -16,7 +16,7 @@ function Result({ title, values }) {
       {[
         ['Tổng doanh thu',values?.revenue],
         [values?.cost==null&&values?.fixed!=null?'Chi phí cố định đã xác định':'Tổng chi phí',values?.cost??values?.fixed],
-        ['Lợi nhuận khai thác trước khấu hao',values?.profit],
+        ['Lợi nhuận tạm tính trước khấu hao',values?.profit],
       ].map(([label,value],index)=><div key={label}><dt className="text-slate-400">{label}</dt>
         <dd className={index===2?financeTone(value):'text-white'}>{currency(value)}</dd></div>)}
     </dl>
@@ -77,17 +77,20 @@ export default function FilmBusinessReport({filters,report,onRefresh}) {
 
   const filmTable=rows=><div className="overflow-x-auto"><table className="w-full text-left text-xs text-slate-200">
       <thead className="bg-[var(--bg-surface)] text-slate-300"><tr>
-        {['Kỳ / phim','Đã chiếu thuần','Bán trước thuần','Chi phí lũy kế','Lãi / lỗ trước khấu hao','Tỷ suất','Vé hòa vốn cả kỳ'].map(label=><th key={label} scope="col" className={cell}>{label}</th>)}
+        {['Kỳ / phim','Bán thuần theo ngày mua','Khai thác theo ngày chiếu','Chi phí lũy kế','Lãi / lỗ tạm tính','Tỷ suất','Vé hòa vốn cả kỳ'].map(label=><th key={label} scope="col" className={cell}>{label}</th>)}
       </tr></thead>
       <tbody>
         {rows.map(row=>{
           const id=row.movieId+'/'+row.month, active=opened===id;
           const revenue=row.revenue[source], result=simulated?row.operatingResult.SIMULATED:row.actual;
+          const sales=row.sales[source];
           const status=monthResults.get(row.month);
           const values=[
-            ['Doanh thu vé gộp',currency(revenue.completedMissingSplit?null:revenue.completedTicketRevenue)],
-            ['Doanh thu combo gộp',currency(revenue.completedMissingSplit?null:revenue.completedComboRevenue)],
-            ['Doanh thu thuần',currency(revenue.completed)],
+            ['Doanh thu vé gộp',currency(sales.missingSplit?null:sales.ticketGross)],
+            ['Doanh thu combo gộp',currency(sales.missingSplit?null:sales.comboGross)],
+            ['Doanh thu bán thuần',currency(sales.net)],['Vé bán theo ngày mua',count(sales.tickets)],
+            ['Bán trước theo ngày chiếu',currency(revenue.advance)],
+            ['Chi phí biến đổi tạm tính',currency(result.variable)],
             ...(simulated?[
               ['Bản quyền lũy kế',currency(row.license)],['Bản quyền dự toán trong kỳ',currency(row.targetLicense)],
               ['Vận hành phân bổ lũy kế',currency(row.operatingCost)],
@@ -95,14 +98,14 @@ export default function FilmBusinessReport({filters,report,onRefresh}) {
             ]:[['Bản quyền đã ghi nhận',currency(row.actual.license)]]),
             ['Chi phí biến đổi tại hòa vốn',currency(simulated?row.recovery?.estimatedVariable:null)],
             ['Chi phí',currency(result.cost??result.totalCost)],
-            ['Lợi nhuận khai thác trước khấu hao',currency(result.profit)],['Tỷ suất lợi nhuận',percent(result.margin)],
+            ['Lợi nhuận tạm tính trước khấu hao',currency(result.profit)],['Tỷ suất lợi nhuận',percent(result.margin)],
             ...(simulated?[['Hòa vốn dự toán',count(row.model?.breakEven)],['Hòa vốn theo số ghế lịch',percent(row.scheduledBreakEvenFill)]]:[]),
           ];
           return <Fragment key={id}>
             <tr className="border-t border-slate-800">
               <th scope="row" className="min-w-52 p-3"><button type="button" aria-expanded={active} className="text-left font-semibold text-white hover:text-cyan-300"
                 onClick={()=>setOpened(active?null:id)}>{row.title}</button><div className="text-slate-400">{row.month} · {monthState(status??{})}</div></th>
-              {[currency(revenue.completed),currency(revenue.advance),currency(result.cost??result.totalCost),currency(result.profit),
+              {[currency(sales.net),currency(revenue.completed),currency(result.cost??result.totalCost),currency(result.profit),
                 percent(result.margin),count(simulated?row.model?.breakEven:null)].map((value,i)=><td key={i} className={cell+(i===3?" "+financeTone(result.profit):"")}>{value}</td>)}
             </tr>
             {active&&<tr><td colSpan={7} className="bg-[var(--bg-surface)] p-4"><dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

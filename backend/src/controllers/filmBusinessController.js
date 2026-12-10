@@ -38,6 +38,7 @@ export const writeCinemaCashEntry = cashWrite(postCash);
 async function systemFinanceReport(filters){
   const year=Number(filters.year);
   if(!Number.isInteger(year)||year<1||year>9999)throw Object.assign(new Error('Năm báo cáo không hợp lệ.'),{status:400});
+  filters={...filters,revenueBasis:'sales'};
   const source=cashSource();
   const configured=await getYearFinanceConfiguration(year);
   const timeline=filters.timeline==='true';
@@ -75,9 +76,9 @@ export async function exportFilmBusiness(req,res){
     summary.addRows([
       ['Nguồn',report.source,simulated?'Chi phí dự toán':'Chi phí thực tế'],
       ['Kỳ báo cáo',range?.start??report.year,range?.end],
-      ['Doanh thu đã chiếu lũy kế',values?.revenue],['Chi phí lũy kế',values?.cost],
+      ['Doanh thu bán thuần theo ngày mua',values?.revenue],['Chi phí lũy kế',values?.cost],
       ['Chi phí cố định lũy kế đã xác định',values?.fixed],['Chi phí chung chưa phân bổ',values?.common],
-      ['Lợi nhuận khai thác trước khấu hao',values?.profit],['Tỷ suất lợi nhuận',values?.margin],
+      ['Lợi nhuận tạm tính trước khấu hao',values?.profit],['Tỷ suất lợi nhuận',values?.margin],
       ['Ngày đối soát (Việt Nam)',report.asOf],['Mục tiêu thu hồi chi phí cố định cả kỳ',values?.target],
       ['Doanh thu hòa vốn cuối kỳ',simulated?report.recovery?.threshold:null],
       ['Chi phí biến đổi dự kiến tại hòa vốn',simulated?report.recovery?.estimatedVariable:null],
@@ -98,48 +99,55 @@ export async function exportFilmBusiness(req,res){
       ['Ngày bắt đầu báo cáo và sổ tiền chính thức',report.officialStart??'Chưa cấu hình'],
       ['Ngày bắt đầu khấu hao',report.depreciationStart??'Chưa cấu hình'],
       ['Chi phí chuẩn bị',values?.preparation],
+      ['Doanh thu khai thác theo ngày chiếu',report.completedRevenue?.[report.source]],
+      ['Vé bán theo ngày mua',report.soldTickets?.[report.source]],
+      ['Chi phí biến đổi tạm tính',values?.variable],
     ]);
     const films=book.addWorksheet('Từng phim');
     films.addRow(['Kỳ','Movie ID','Phim','Vé gộp','Combo gộp','Đã chiếu thuần','Bán trước thuần',
       'Bản quyền lũy kế','Vận hành phân bổ lũy kế','Khấu hao tham chiếu (ngoài chi phí khai thác)','Chi phí lũy kế','Lợi nhuận khai thác trước khấu hao','Tỷ suất',
-      'Vé hòa vốn dự toán','Mục tiêu thu hồi chi phí cố định','Doanh thu hòa vốn','Chi phí biến đổi tại hòa vốn','Bản quyền dự toán trong kỳ']);
+      'Vé hòa vốn dự toán','Mục tiêu thu hồi chi phí cố định','Doanh thu hòa vốn','Chi phí biến đổi tại hòa vốn','Bản quyền dự toán trong kỳ',
+      'Doanh thu bán thuần theo ngày mua','Vé bán theo ngày mua','Chi phí biến đổi tạm tính']);
     for(const row of report.rows){
       const revenue=row.revenue[report.source], result=simulated?row.operatingResult.SIMULATED:row.actual;
-      films.addRow([row.month,row.movieId,row.title,revenue.completedMissingSplit?null:revenue.completedTicketRevenue,
-        revenue.completedMissingSplit?null:revenue.completedComboRevenue,revenue.completed,revenue.advance,
+      const sales=row.sales[report.source];
+      films.addRow([row.month,row.movieId,row.title,sales.missingSplit?null:sales.ticketGross,
+        sales.missingSplit?null:sales.comboGross,revenue.completed,revenue.advance,
         simulated?row.license:row.actual.license,simulated?row.operatingCost:null,simulated?row.depreciation:null,
         simulated?result.totalCost:result.cost,result.profit,result.margin,simulated?row.model?.breakEven:null,simulated?row.targetFixed:null,
-        simulated?row.recovery?.threshold:null,simulated?row.recovery?.estimatedVariable:null,simulated?row.targetLicense:null]);
+        simulated?row.recovery?.threshold:null,simulated?row.recovery?.estimatedVariable:null,simulated?row.targetLicense:null,
+        sales.net,sales.tickets,simulated?result.variable:null]);
     }
     films.getColumn(13).numFmt='0.00%';
     const months=book.addWorksheet('Theo tháng trong kỳ');
-    months.addRow(['Tháng','Doanh thu lũy kế','Chi phí lũy kế','Lợi nhuận khai thác trước khấu hao','Chi phí chung chưa phân bổ',
-      'Mục tiêu thu hồi chi phí cố định','Doanh thu hòa vốn','Chi phí biến đổi tại hòa vốn']);
+    months.addRow(['Tháng','Doanh thu bán thuần','Chi phí lũy kế','Lợi nhuận tạm tính trước khấu hao','Chi phí chung chưa phân bổ',
+      'Mục tiêu thu hồi chi phí cố định','Doanh thu hòa vốn','Chi phí biến đổi tại hòa vốn','Doanh thu khai thác theo ngày chiếu']);
     for(const month of report.monthly){
       if(range&&(month.month<range.start.slice(0,7)||month.month>range.end.slice(0,7)))continue;
       const item=month.hasData&&month.status!=='FUTURE'?metrics(month):null;
       months.addRow([month.month,item?.revenue,item?.cost,item?.profit,item?.common,metrics(month)?.target,
-        simulated?month.recovery?.threshold:null,simulated?month.recovery?.estimatedVariable:null]);
+        simulated?month.recovery?.threshold:null,simulated?month.recovery?.estimatedVariable:null,month.completedRevenue?.[report.source]]);
     }
     if(report.daily?.length){
       const daily=book.addWorksheet('Theo ngày');
-      daily.addRow(['Ngày','Doanh thu đã ghi nhận','Chi phí','Lợi nhuận khai thác trước khấu hao','Bán trước thuần','Trạng thái']);
+      daily.addRow(['Ngày','Doanh thu bán thuần','Chi phí','Lợi nhuận tạm tính trước khấu hao','Bán trước theo ngày chiếu','Trạng thái','Doanh thu khai thác']);
       for(const day of report.daily){
         const item=day.hasData&&day.status!=='FUTURE'?metrics(day):null;
         daily.addRow([day.date,item?.revenue,item?.cost,item?.profit,day.advance?.[report.source],
-          day.date===report.live?.date?'Đang hoạt động':day.date>report.timelineThrough?'Chưa vào chu kỳ':'Đã chốt ngày']);
+          day.date===report.live?.date?'Đang hoạt động':day.date>report.timelineThrough?'Chưa vào chu kỳ':'Đã qua ngày',
+          day.completedRevenue?.[report.source]]);
       }
     }
     const trace=report.yearLive??report.live;
     if(trace){
       const live=book.addWorksheet(report.yearLive?'Trong tháng hiện tại':'Trong ngày hoạt động');
       const time=new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',dateStyle:'short',timeStyle:'short'});
-      live.addRow(['Giờ Việt Nam','Doanh thu đã ghi nhận','Chi phí','Lợi nhuận khai thác trước khấu hao']);
+      live.addRow(['Giờ Việt Nam','Doanh thu bán thuần','Chi phí','Lợi nhuận tạm tính trước khấu hao']);
       live.addRows(trace.points[report.source].map(point=>[time.format(point.time),point.revenue,point.cost,point.profit]));
     }
     if(report.hourly&&!report.live){
       const hours=book.addWorksheet('Theo giờ');
-      hours.addRow(['Giờ Việt Nam','Doanh thu đã ghi nhận','Chi phí','Lợi nhuận khai thác trước khấu hao']);
+      hours.addRow(['Giờ Việt Nam','Doanh thu bán thuần','Chi phí','Lợi nhuận tạm tính trước khấu hao']);
       hours.addRows(report.hourly.map(row=>{
         const values=row.hasData?metrics(row):null;
         return [row.dateLabel,values?.revenue,values?.cost,values?.profit];

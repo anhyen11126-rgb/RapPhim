@@ -74,7 +74,7 @@ export async function readAdminOperations({ message, window, now }) {
     const reports = await Promise.all(years.map(async year => {
       const configuration = await getYearFinanceConfiguration(year);
       return getFilmBusinessYearReport({ year, ...configuration,
-        filters: { timeRange: 'custom', customStart, customEnd, timeline: false }, respectPeriod: true });
+        filters: { timeRange: 'custom', customStart, customEnd, timeline: false, revenueBasis: 'sales' }, respectPeriod: true });
     }));
     const elapsed = reports.filter(report => report.monthly.some(month => month.hasData && month.status !== 'FUTURE'));
     if (!elapsed.length) return 'Kỳ báo cáo chưa có dữ liệu tài chính để kết luận.';
@@ -83,11 +83,13 @@ export async function readAdminOperations({ message, window, now }) {
       const label = source === 'SIMULATED' ? 'Mô phỏng · chi phí dự toán' : 'Xác minh · chi phí ghi nhận';
       const revenue = values.reduce((sum, value) => sum + value.revenue, 0);
       const cost = values.every(value => value.cost != null) ? values.reduce((sum, value) => sum + value.cost, 0) : null;
-      return label + ': Doanh thu đã ghi nhận ' + formatVND(revenue) + '. ' + (cost == null
+      const completed = elapsed.reduce((sum, report) => sum + report.completedRevenue[source], 0);
+      return label + ': Doanh thu bán thuần ' + formatVND(revenue) +
+        ', doanh thu khai thác theo ngày chiếu ' + formatVND(completed) + '. ' + (cost == null
         ? 'Chưa đủ dữ liệu chi phí để kết luận lợi nhuận.'
-        : 'Chi phí ' + formatVND(cost) + ', lợi nhuận khai thác trước khấu hao ' + formatVND(revenue - cost) + '.');
+        : 'Chi phí ' + formatVND(cost) + ', lợi nhuận tạm tính trước khấu hao ' + formatVND(revenue - cost) + '.');
     });
-    return ['Tài chính ' + window.label + ' · doanh thu theo suất đã hoàn tất', ...result,
+    return ['Tài chính ' + window.label + ' · doanh thu bán theo ngày mua', ...result,
       'Xem Thống kê & Báo cáo để đối soát và xem mục tiêu hòa vốn chi tiết.'].join('\n');
   }
   if (/\b(don (?:dat )?ve|hoan tien|huy ve|doi ve|booking|refund|ticket orders?)\b/.test(query)) {
