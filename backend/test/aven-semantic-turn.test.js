@@ -8,6 +8,7 @@ import { fallbackMoviePreferences, fitsFallbackMood, matchesGenre, violatesMovie
 import { buildMovieComparison, comparisonMovies, referToRecommendation } from '../src/services/ai/movieComparison.js';
 import { classifyIntent, extractEntities, INTENTS } from '../src/services/ai/intentService.js';
 import { resolveVisitQuery } from '../src/services/ai/visitQueryService.js';
+import { readVisitFoodNeeds, quoteVisitBasket } from '../src/services/ai/visitConcessionBasket.js';
 
 const movies = [{ _id: '1', title: 'Mufasa' }, { _id: '2', title: 'Moana 2' }];
 const read = text => extractEntities(text, movies);
@@ -125,6 +126,26 @@ test('Vietnamese visit revisions preserve the group and exclude early or undersi
   const revision='Có bạn bận rồi, còn 2 thôi.';
   assert.equal(readVisitChanges({message:revision,parsed:parse(revision),parse,visit,nowDate:now}).party,2);
   assert.equal(readVisitLanguage('Mở góc nhìn 3D từ ghế vừa chọn',now).party,undefined);
+});
+
+test('per-person bắp nước quote uses verified combos and loose stock, then reprices fewer guests', () => {
+  const needs=readVisitFoodNeeds('Mỗi người một phần bắp và hai ly nước',[]);
+  const menu=[
+    {_id:'c',name:'Combo nhỏ',category:'COMBO',stock:3,price:65000,components:[
+      {kind:'POPCORN',name:'Bắp',quantity:1},{kind:'DRINK',name:'Nước',quantity:1},
+    ]},
+    {_id:'p',name:'Bắp lẻ',category:'POPCORN',stock:10,price:52000},
+    {_id:'d',name:'Nước lẻ',category:'DRINK',stock:3,price:25000},
+    {_id:'unknown',name:'Combo rẻ',category:'COMBO',stock:10,price:1000},
+  ];
+  const quote=quoteVisitBasket(menu,needs,3);
+  assert.equal(quote.price,270000);
+  assert.deepEqual(quote.lines.map(row=>[row.product._id,row.quantity]),[['c',3],['d',3]]);
+  assert.equal(quoteVisitBasket(menu,needs,2).price,180000);
+  assert.equal(quoteVisitBasket(menu.filter(item=>item._id!=='d'),needs,3).state,'UNAVAILABLE');
+  assert.equal(quoteVisitBasket(menu,readVisitFoodNeeds('Mỗi người một bắp và nước',[]),3).state,'MISSING_QUANTITY');
+  const mixed=readVisitFoodNeeds('Mỗi người một bắp, cả nhóm hai ly nước',[]);
+  assert.deepEqual(quoteVisitBasket(menu,mixed,3).requested.map(row=>row.quantity),[3,2]);
 });
 
 test('Continuation snapshots isolate mutations and reject an unknown version', () => {
