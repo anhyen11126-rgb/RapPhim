@@ -129,7 +129,7 @@ export function currentTurnIntent(message, entities, ruleIntent, plan, groundedT
   }
   if (cinema || entities.bookingLookupMode || entities.ticketChangeType || entities.movieDetailAspect) return null;
   const text = removeVietnameseTones(message);
-  const statusUpdate = /\b(?:minh|toi|tui|em|anh|chi|i)\s+(?:(?:dang|rat|hoi|qua|thay|cam thay|van|that su|am|feel|really|very|so|a bit)\s+)*(?:vui|buon|met|chan|hanh phuc|hao hung|lo lang|that vong|phan khoi|stress|happy|sad|tired|excited|upset|worried|thrilled|relieved)\b/i.test(text);
+  const statusUpdate = /\b(?:minh|toi|tui|em|anh|chi|i)\s+(?:(?:dang|rat|kha|hoi|qua|thay|cam thay|van|that su|cuc ky|khong|am|feel|really|very|so|quite|a bit|not)\s+)*(?:vui|buon|met|chan|hanh phuc|hao hung|lo lang|that vong|phan khoi|stress|happy|sad|tired|excited|upset|worried|thrilled|relieved)\b/i.test(text);
   const modelSocial = !entities.dateFilter && !entities.timeFilter &&
     plan?.goal === 'talk' && plan.intents?.[0] === INTENTS.GENERAL_CHAT &&
     [INTENTS.UNKNOWN, INTENTS.GENERAL_CHAT].includes(ruleIntent);

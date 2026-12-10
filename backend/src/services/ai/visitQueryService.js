@@ -80,7 +80,9 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const date=changes.date || parsed.dateFilter || (fromText && /^mai\b/.test(t) ? parseVietnameseDateFromText('ngày mai',now) : null);
   const aisle=/\b(?:loi di|aisle)\b/.test(t) && /\b(?:canh|sat|next to|near)\b/.test(t);
   const total=t.match(/\b(?:tong cong|tong so|total of|in total)\s+(\d+|mot|hai|ba|bon|nam|sau|bay|tam)\s+(?:nguoi|khach|people|guests)\b/);
-  const party=total ? Number(total[1])||namedCounts[total[1]] : changes.party;
+  const seatRequest=maps || intent===INTENTS.SEAT_AVAILABILITY || parsed.requireContiguousSeats;
+  const party=total ? Number(total[1])||namedCounts[total[1]] :
+    changes.party || (seatRequest ? parsed.ticketQuantity || old?.party || previous?.party : null);
   const age=changes.childAge;
   const combos=(context.concessions || []).filter(eligibleCombo).sort((a,b)=>a.price-b.price);
   const simple=(reply,intent=INTENTS.GENERAL_CHAT)=>({reply,intent});
@@ -115,7 +117,6 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   }
   const roomType=resolveCanonicalRoomType(parsed.budgetPlan?.roomType);
   const clockBound=endBefore==null ? parseClockBound(t) : null;
-  const seatRequest=maps || intent===INTENTS.SEAT_AVAILABILITY || /\b(?:ghe lien nhau|ghe chung hang|adjacent seats)\b/.test(t);
   const summary=semantic?.operation==='summarize'||/\b(?:tom tat|tong hop|noi lai|nhac lai|recap|summari[sz]e|remind me)\b/.test(t);
   const rawSchedule=intent===INTENTS.SHOWTIME_SEARCH||intent===INTENTS.SHOWTIME_3D||/\b(?:lich|suat|showtimes?|screenings?)\b/.test(t);
   const scopeReference = /\b(?:phim|bo|suat|phuong an)\s+(?:do|ay|nay)|\b(?:that|this)\s+(?:film|movie|showtime|option)\b/.test(t);
@@ -154,7 +155,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   if(Object.hasOwn(changes,'childAge')&&age===null)delete scope.age;
   if(party)scope.party=party;
   if(Object.hasOwn(changes,'adjacent')&&changes.adjacent===null)delete scope.adjacent;
-  if(seatRequest && /\b(?:lien nhau|chung hang|contiguous|adjacent|together)\b/.test(t))scope.adjacent=true;
+  else if(seatRequest && (changes.adjacent || parsed.requireContiguousSeats))scope.adjacent=true;
   if(Object.hasOwn(changes,'budget')&&changes.budget===null){
     delete scope.budget;
     delete scope.budgetScope;
