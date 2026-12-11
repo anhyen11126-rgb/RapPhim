@@ -185,7 +185,8 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     return simple(options.map(({label,quote})=>label+' · '+formatVND(quote.price)).join('\n')+
       '\nRẻ nhất trong các cách đã so là '+best.label.toLowerCase()+'.\n'+describeVisitBasket(best.quote),INTENTS.CONCESSION_COMBO);
   }
-  if (!tickets && !old?.showtimeId && !parsed.matchedMovie && !parsed.dateFilter && !parsed.timeFilter &&
+  if (!tickets && !old?.showtimeId && !old?.movieId && !previous?.movieId &&
+      !parsed.matchedMovie && !parsed.dateFilter && !parsed.timeFilter &&
       foodNeeds.length && (party || foodNeeds.every(need=>!need.perGuest)) && !specificIngredients) {
     const basket=quoteVisitBasket((context.concessions||[]).filter(eligibleFood),foodNeeds,party);
     if(basket.state==='QUOTED')return simple(describeVisitBasket(basket)+'\nTổng bắp nước: '+formatVND(basket.price)+'.',INTENTS.CONCESSION_COMBO);
