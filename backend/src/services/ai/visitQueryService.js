@@ -67,10 +67,19 @@ function findSeatGroup(slot, party, tier, preference, allowNear, now) {
   return null;
 }
 
+export function resumesScopedTickets(message, visit) {
+  const scope = visit?.conditions?.consultation;
+  if (!scope?.showtimeId || !scope.seatCodes?.length || scope.foodNeeds?.length || scope.quoteComboId) return false;
+  const text = normalizeGenZVietnamese(message);
+  return /\b(?:tiep tuc dat ve|mo trang dat ve|sang trang dat ve|continue booking|proceed to booking)\b/.test(text) &&
+    !/\b(?:doi|thay|khac|them|bot|giam|switch|change|different|instead|more|fewer)\b/.test(text);
+}
+
 /** Resolve constrained customer queries against one session scope and verified inventory. */
 export function resolveVisitQuery({message, parsed, previous, changes, context, now, semantic, intent, language, needSeatDetails}) {
   const t=normalizeGenZVietnamese(message);
   const old=previous?.conditions?.consultation;
+  const resumesTickets = resumesScopedTickets(message, previous);
   const capabilities=/\b(?:giup (?:duoc )?(?:nhung )?gi|co the lam gi|what can you (?:do|help))\b/.test(t);
   const rating=t.match(/\b(t11|t13|t16|t18)\b/)?.[1]?.toUpperCase();
   const policy=rating && !parsed.matchedMovie && (/\b(?:phan loai|quy dinh|age rating|age restriction)\b/.test(t) ||
@@ -101,7 +110,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const backCleared=/\b(?:khong (?:can|muon|uu tien)|bo uu tien)\s+(?:ngoi\s+)?(?:xa man hinh|hang sau|phia sau|cuoi phong)\b/.test(t);
   const backRequested=!backCleared&&/\b(?:xa man hinh|hang sau|phia sau|cuoi phong|xa san khau)\b/.test(t);
   const total=t.match(/\b(?:tong cong|tong so|total of|in total)\s+(\d+|mot|hai|ba|bon|nam|sau|bay|tam)\s+(?:nguoi|khach|people|guests)\b/);
-  const seatRequest=maps || backRequested || backCleared || aisle || intent===INTENTS.SEAT_AVAILABILITY || parsed.requireContiguousSeats ||
+  const seatRequest=resumesTickets || maps || backRequested || backCleared || aisle || intent===INTENTS.SEAT_AVAILABILITY || parsed.requireContiguousSeats ||
     parsed.seatAdviceMode==='SEAT_ADVICE';
   let party=total ? Number(total[1])||namedCounts[total[1]] :
     changes.party || (seatRequest ? parsed.ticketQuantity || old?.party || previous?.party : null);
@@ -331,6 +340,23 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
       ...(suggestion ? {seatSuggestion:{showtimeId:choices[0].slot.showtimeId,codes:suggestion.codes}} : {}),
     };
   };
+  if (resumesTickets) {
+    if (!selected || selected.slot.showtimeId!==old.showtimeId) {
+      return result('Suất trước đó chưa xác minh được là còn mở bán. Bạn muốn kiểm tra suất khác không?',INTENTS.SEAT_AVAILABILITY);
+    }
+    needSeatDetails?.([selected.slot]);
+    const seats = old.seatCodes.map(code=>selected.slot.rawSeats?.find(seat=>seat.seatNumber===code));
+    if (!seats.every(seat=>seat&&isSeatAvailableAt(seat,now)&&seat.type===seats[0].type)) {
+      return result('Các ghế trước đó chưa xác minh được là còn trống. Bạn muốn mình kiểm tra cụm ghế khác trong suất này không?',INTENTS.SEAT_AVAILABILITY,[selected]);
+    }
+    const quote=calculateTicketQuote(selected.slot,seats.length,seats[0].type);
+    if (!quote.hasValidPrice || !selected.slot.bookingLink) {
+      return result('Mình chưa xác minh được giá hiện tại để tiếp tục đặt vé.',INTENTS.TICKET_PRICE,[selected]);
+    }
+    return result('Mình đã kiểm tra lại '+selected.movie.title+' · '+selected.slot.time+' ('+selected.slot.date+') · ghế '+
+      old.seatCodes.join(', ')+'. Tổng tiền vé '+formatVND(quote.totalPrice)+'. [Tiếp tục đặt vé]('+selected.slot.bookingLink+
+      '). Bạn có thể xác nhận tại trang đặt vé; ghế chưa được giữ.',INTENTS.SEAT_AVAILABILITY,[selected],{codes:old.seatCodes});
+  }
   const scopedMovie = scope.movieId && context.movies.find(movie=>String(movie._id)===scope.movieId)?.title;
   const description=[scopedMovie,scope.date?.label,scope.time?.label,scope.roomType,scope.party&&scope.party+' ghế',
     scope.seatPreference==='back_required'?'hàng xa màn hình':null,scope.genres?.join('/'),scope.format,scope.dubbed?'lồng tiếng':null,

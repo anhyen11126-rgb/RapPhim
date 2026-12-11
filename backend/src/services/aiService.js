@@ -1,6 +1,6 @@
 import { localizeCatalogSynopsis } from './ai/catalogSynopsis.js';
 import { catalogueTitleSpan, resolveCatalogueTitle } from './ai/catalogueTitle.js';
-import { resolveVisitQuery } from './ai/visitQueryService.js';
+import { resolveVisitQuery, resumesScopedTickets } from './ai/visitQueryService.js';
 import { customerPaymentProblem, customerRequestClauses, customerTurnBoundary, refusesThirdPartyCustomerData } from './ai/customerTurnBoundary.js';
 import { createScopedSeatDetails } from './ai/scopedSeatDetails.js';
 import { providerConfig } from './ai/llmProvider.js';
@@ -554,7 +554,8 @@ const generateChatResponseInternal = async (
     : { attempted: false, plan: null };
   const currentIntent = localTurnIntent || (aiFirst
     ? currentTurnIntent(query, rawEntities, rawIntent, semantic.plan, titleMatch?.movie) : null);
-  const currentSocial = currentIntent === INTENTS.GENERAL_CHAT;
+  const scopedResume = options.aiFirst && resumesScopedTickets(query,visit);
+  const currentSocial = currentIntent === INTENTS.GENERAL_CHAT && !scopedResume;
   const currentSeats = currentIntent === INTENTS.SEAT_AVAILABILITY;
   if (currentIntent) {
     console.info('[AVEN decision]', { stage: 'current_turn', rule: rawIntent, model: semantic.plan?.intents[0],
@@ -573,7 +574,7 @@ const generateChatResponseInternal = async (
       !rawEntities.ticketChangeType && !prevSession.bookingFlow?.active &&
       !detectTasteOptIn(cleanMessage) && !detectTasteOptOut(cleanMessage)) {
     const scopedEntities = { ...completeEntities, budgetPlan: { ...completeEntities.budgetPlan } };
-    if (semantic.plan && ['lookup', 'plan_budget'].includes(semantic.plan.goal)) {
+    if (!scopedResume && semantic.plan && ['lookup', 'plan_budget'].includes(semantic.plan.goal)) {
       const plan = { ...semantic.plan, evidence: { ...semantic.plan.evidence } };
       if (temporalMai && removeVietnameseTones(plan.evidence.movie || '') === 'mai') delete plan.evidence.movie;
       applyTurnEvidence(scopedEntities, plan, entitiesFor, contextData.movies, { strictTitles: true });
@@ -585,7 +586,7 @@ const generateChatResponseInternal = async (
       scopedEntities.movieTitle = null;
     }
     const queryChanges = readVisitChanges({ message: turn.query, parsed: scopedEntities,
-      parse: entitiesFor, semantic: semantic.plan, visit, intent: currentIntent || completeIntent, nowDate });
+      parse: entitiesFor, semantic: scopedResume ? null : semantic.plan, visit, intent: currentIntent || completeIntent, nowDate });
     const answer = await withSeatDetails(needSeatDetails=>resolveVisitQuery({
       message: turn.query, parsed: scopedEntities, previous: visit, changes: queryChanges, context: contextData,
       now: nowDate, semantic: semantic.plan, intent: currentIntent || completeIntent, language: detectedLang, needSeatDetails,
