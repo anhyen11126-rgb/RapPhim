@@ -1,6 +1,7 @@
 import { INTENTS, normalizeGenZVietnamese } from './intentService.js';
 import { redactAvenText } from './privacy.js';
 import { moviePermittedForAge, readVisitLanguage } from './visitConditions.js';
+import { getVNDateParts } from './timezoneUtils.js';
 
 const questionWords = new Set('cho minh toi tui em biet hoi muon can gi co la cua mot cac nhung nao hay the vay khong duoc o rap phim voi va thi giup'.split(' '));
 const words = text => new Set(normalizeGenZVietnamese(text).split(/[^a-z0-9]+/).filter(word=>word.length>1&&!questionWords.has(word)));
@@ -74,6 +75,35 @@ function venueSpecifications(text, context, cinemaId) {
 /** Public descriptions come from the current cinema snapshot, independent of provider routing. */
 export function resolveCustomerKnowledge({message,context,movie,cinemaId,entities}) {
   const text=normalizeGenZVietnamese(message);
+  const privateRequest=entities?.bookingLookupMode || entities?.ticketChangeType;
+  if (!privateRequest && /\b(?:otp|ma xac thuc)\b/.test(text) && /\b(?:het han|qua han)\b/.test(text)) {
+    return {intent:INTENTS.GENERAL_CHAT,reply:'Bạn có thể yêu cầu gửi mã mới ở bước xác thực đang mở. Nếu nút gửi lại chưa khả dụng, hãy chờ hết thời gian hiển thị trên trang. Bạn chỉ cần nhập mã trên trang xác thực của rạp, không gửi mã qua chat.'};
+  }
+  if (!privateRequest && /\b(?:nhan vien|cskh)\b/.test(text) && /\b(?:chua online|ngoai gio|khong truc|khong online)\b/.test(text) &&
+      /\b(?:o dau|gui yeu cau|gui phieu)\b/.test(text)) {
+    return {intent:INTENTS.CUSTOMER_SUPPORT,reply:'Bạn có thể mở [Trung tâm hỗ trợ](/support) để gửi yêu cầu. Mình chưa xác minh trạng thái trực tuyến của nhân viên. Bạn sẽ biết yêu cầu đã gửi khi trang hiển thị xác nhận.'};
+  }
+  if (!privateRequest && /\b(?:poster|cong bo|gioi thieu phim)\b/.test(text) &&
+      /\b(?:chua mua|chua mo ban|sao khong mua|khong dat duoc)\b/.test(text)) {
+    const prefix='Có poster chỉ nghĩa là phim đã được giới thiệu. Lịch chiếu và trạng thái mở bán được cập nhật theo từng suất.';
+    if (!movie) return {intent:INTENTS.SHOWTIME_SEARCH,reply:prefix+' Bạn muốn kiểm tra phim nào?'};
+    const openings=(movie.showtimes||[]).filter(slot=>slot.saleStatus==='COMING_SOON'&&slot.seatsInitialized&&!slot.isRoomUnavailable)
+      .map(slot=>Date.parse(slot.bookingOpenTime)).filter(Number.isFinite);
+    const soonest=openings.length?getVNDateParts(new Date(Math.min(...openings))):null;
+    const available=movie.showtimes?.some(slot=>slot.bookingLink);
+    const detail=available?' '+movie.title+' có suất đặt được. Bạn muốn xem lịch ngày nào?':soonest?
+      ' Suất tiếp theo của '+movie.title+' có mốc mở bán '+soonest.timeStr+' ngày '+soonest.displayDate+'.':
+      ' Mình chưa xác minh được suất đang bán hoặc mốc mở bán của '+movie.title+'.';
+    return {intent:INTENTS.SHOWTIME_SEARCH,reply:prefix+detail};
+  }
+  if (!privateRequest && /\b(?:mot|1|cung mot)\s+(?:bo )?phim\b.*\bvua\b.*\bvua\b/.test(text) &&
+      !/\b(?:co phim nao|tim phim|goi y|co suat|gio chieu)\b/.test(text)) {
+    return {intent:INTENTS.MOVIE_DETAIL,reply:'Một phim có thể thuộc nhiều thể loại cùng lúc. Khi xem phim cụ thể, mình dùng các thể loại được lưu trong danh mục và có thể đối chiếu thêm mô tả công khai.'};
+  }
+  if (!privateRequest && /\blan dau\s+(?:den|toi|di)\s+rap\b/.test(text) &&
+      /\b(?:lam gi|bat dau|huong dan|can chuan bi)\b/.test(text)) {
+    return {intent:INTENTS.GENERAL_CHAT,reply:'Bạn có thể chọn phim ở [trang chủ](/), rồi chọn suất và ghế. Trang đặt vé sẽ kiểm tra lại ghế, hiển thị tổng trước khi thanh toán. Khi đặt vé thành công, vào [Vé của tôi](/my-tickets) và mở mã vé để xuất trình tại rạp.'};
+  }
   if (!entities?.bookingLookupMode && !entities?.ticketChangeType &&
       /\b(?:mo phong|thu nghiem|simulated)\b/.test(text) &&
       /\b(?:tien that|giao dich that|thanh toan that|nhan tien that)\b/.test(text)) {
@@ -85,6 +115,13 @@ export function resolveCustomerKnowledge({message,context,movie,cinemaId,entitie
   }
   const pricingOrAction=/\b(?:gia ve|bao gia|ngan sach|giu ghe|nhan qr|huy ve|doi ve|hoan tien|tra cuu don|dat ngay|con ghe|ghe trong|con suat|co suat|lich chieu|gio chieu)\b/.test(text);
   if (pricingOrAction || entities?.bookingLookupMode || entities?.ticketChangeType) return null;
+
+  if (/\bmang\b.*\b(?:do an|thuc an|do uong|tra sua|nuoc)\b.*\b(?:ngoai|vao)\b/.test(text) &&
+      /\b(?:phong chieu|rap)\b/.test(text)) {
+    const faq=findPublicFaq(message,context.systemFaqs||[]);
+    return {intent:INTENTS.GENERAL_CHAT,reply:faq ? redactAvenText(faq.answer) :
+      'Mình chưa xác minh được nội quy đồ ăn, thức uống mang từ ngoài vào. Bạn có thể [hỏi nhân viên rạp](/support) trước khi mang vào phòng chiếu.'};
+  }
 
   if (/\b(?:co gi an|do an nao|thuc an nao|co mon gi|mon gi dang ban)\b/.test(text) &&
       !/\b(?:bao nhieu|tinh ca|tinh luon|di ung|thanh phan)\b/.test(text)) {

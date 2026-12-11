@@ -51,6 +51,9 @@ test('screening knowledge separates room equipment, ticket date and sale state',
   assert.doesNotMatch(ask('Ở rạp có món gì đang bán?').reply,/Đã hết/);
   assert.equal(ask('Cho mình kiểm tra ghế trống ở suất 20h.'),null);
   assert.match(ask('Đơn thử nghiệm thành công có phải thanh toán thật không?').reply,/SIMULATED.*mô phỏng.*đúng đơn/);
+  assert.match(ask('Mã xác thực email của mình đã hết hạn.').reply,/gửi mã mới.*không gửi mã qua chat/);
+  assert.match(ask('Nhân viên chưa online thì mình gửi yêu cầu ở đâu?').reply,/\(\/support\).*chưa xác minh/);
+  assert.match(ask('Một bộ phim vừa là hành động vừa có hài được không?').reply,/nhiều thể loại/);
 });
 
 test('concession-only value comparison uses verified components without opening a ticket quote', () => {

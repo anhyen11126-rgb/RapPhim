@@ -2,6 +2,12 @@ import mongoose from 'mongoose';
 import ShowtimeSeat from '../../models/ShowtimeSeat.js';
 import { buildValidBookingLink, isSeatAvailableAt } from './cinemaContextService.js';
 
+export class SeatVerificationUnavailable extends Error {
+  constructor(cause) {
+    super('Could not verify current seat inventory', {cause});
+  }
+}
+
 // The existing synchronous planners identify candidates before evaluating layouts.
 // Pause at that boundary, fetch the missing layouts, then resume against the same snapshot.
 export function createScopedSeatDetails(now) {
@@ -24,8 +30,14 @@ export function createScopedSeatDetails(now) {
       } catch (error) {
         if (error !== requested) throw error;
       }
-      const seats = await ShowtimeSeat.find({ showtimeId: { $in: [...requested.keys()] } })
-        .select('showtimeId seatNumber row col type status holdExpiresAt -_id').lean();
+      let seats;
+      try {
+        seats = await ShowtimeSeat.find({ showtimeId: { $in: [...requested.keys()] } })
+          .select('showtimeId seatNumber row col type status holdExpiresAt -_id')
+          .setOptions({timeoutMS:2500}).lean();
+      } catch(error) {
+        throw new SeatVerificationUnavailable(error);
+      }
       for (const id of requested.keys()) layouts.set(id, []);
       for (const seat of seats) layouts.get(String(seat.showtimeId))?.push(seat);
       for (const [id, slot] of requested) {

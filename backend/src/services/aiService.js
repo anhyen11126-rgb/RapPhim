@@ -3,7 +3,7 @@ import { catalogueTitleSpan, resolveCatalogueTitle } from './ai/catalogueTitle.j
 import { resolveVisitQuery, resumesScopedTickets } from './ai/visitQueryService.js';
 import { resolveCustomerKnowledge } from './ai/customerKnowledgeService.js';
 import { customerPaymentProblem, customerRequestClauses, customerTurnBoundary, refusesThirdPartyCustomerData, requestsRecentTicket } from './ai/customerTurnBoundary.js';
-import { createScopedSeatDetails } from './ai/scopedSeatDetails.js';
+import { createScopedSeatDetails, SeatVerificationUnavailable } from './ai/scopedSeatDetails.js';
 import { providerConfig } from './ai/llmProvider.js';
 import { applyTurnEvidence, catalogueExclusions, currentTurnIntent, customerFeeling, explainVerifiedAdvice, hasCinemaRequest, invitesRecommendations, parseClockBound,
   shouldUnderstandTurn, understandTurn,
@@ -195,9 +195,18 @@ export async function generateChatResponse(message, history = [], userInfo, opti
   if (!options.aiFirst) return generateChatResponseInternal(message, history, userInfo, options);
   const previous = restoreVisitSession(options.sessionContext || {});
   const visitCommand = {};
-  const result = await generateChatResponseInternal(message, history, userInfo,
-    { ...options, sessionContext: previous, visitCommand });
-  return finishVisitTurn(previous, result, visitCommand);
+  try {
+    const result = await generateChatResponseInternal(message, history, userInfo,
+      { ...options, sessionContext: previous, visitCommand });
+    return finishVisitTurn(previous, result, visitCommand);
+  } catch(error) {
+    if (!(error instanceof SeatVerificationUnavailable)) throw error;
+    const language=detectMessageLanguage(message,previous.activeLanguage||'vi');
+    return {success:true,intent:INTENTS.SEAT_AVAILABILITY,source:'DB_UNAVAILABLE',
+      reply:language==='en' ? 'I could not verify current seats. Your previous selection remains. Please try again.' :
+        'Mình chưa xác minh được ghế hiện tại. Phương án trước vẫn được giữ trong cuộc trò chuyện. Bạn có thể thử kiểm tra lại.',
+      movieCard:null,movieCards:[],quickReplies:[],sessionContext:previous};
+  }
 }
 
 const generateChatResponseInternal = async (
