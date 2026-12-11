@@ -121,7 +121,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     !/\b(?:thich|uu tien|prefer|ideally|neu co|if possible)\b/.test(clause));
   const genre=canonicalGenres(genreClauses.join(' ')).filter(key=>!exclusions.includes(key));
   const date=changes.date || parsed.dateFilter || (fromText && /^mai\b/.test(t) ? parseVietnameseDateFromText('ngày mai',now) : null);
-  const aisle=/\b(?:loi di|aisle)\b/.test(t) && /\b(?:canh|sat|next to|near)\b/.test(t);
+  const aisle=/\b(?:loi di|aisle)\b/.test(t) && /\b(?:canh|sat|gan|next to|near)\b/.test(t);
   const backCleared=/\b(?:khong (?:can|muon|uu tien)|bo uu tien)\s+(?:ngoi\s+)?(?:xa man hinh|hang sau|phia sau|cuoi phong)\b/.test(t);
   const backRequested=!backCleared&&/\b(?:xa man hinh|hang sau|phia sau|cuoi phong|xa san khau)\b/.test(t);
   const total=t.match(/\b(?:tong cong|tong so|total of|in total)\s+(\d+|mot|hai|ba|bon|nam|sau|bay|tam)\s+(?:nguoi|khach|people|guests)\b/);
@@ -206,6 +206,8 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const summary=semantic?.operation==='summarize'||/\b(?:tom tat|tong hop|noi lai|nhac lai|recap|summari[sz]e|remind me)\b/.test(t);
   const rawSchedule=intent===INTENTS.SHOWTIME_SEARCH||intent===INTENTS.SHOWTIME_3D||/\b(?:lich|suat|showtimes?|screenings?)\b/.test(t);
   const scopeReference = /\b(?:phim|bo|suat|phuong an)\s+(?:do|ay|nay)|\b(?:that|this)\s+(?:film|movie|showtime|option)\b/.test(t);
+  const continueSearch = Boolean(old?.movieId || old?.date || old?.party) &&
+    /^(?:(?:vay|the)\s+)?(?:tim|kiem tra|tra cuu)\s+(?:(?:ho|giup)\s+)?(?:minh|toi|tui)(?:\s+nhe|\s+voi)?[.!?]*$/.test(t);
   const dateFollowUp = Boolean(date && /^\s*(?:con|the con|vay con|what about|how about)\s+(?:(?:toi|chieu|sang|ngay)\s+)?(?:mai|kia|hom nay|thu\s+\w+|tomorrow|tonight)\b/.test(t));
   const asksLater = semantic?.operation === 'later' || /\b(?:muon hon|tre hon|later|next (?:showtime|screening))\b/.test(t);
   const followUp = scopeReference || dateFollowUp || asksLater ||
@@ -223,7 +225,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const restoreRequest = /\b(?:quay lai|tro lai|restore|go back to)\b.*\b(?:phuong an|suat|option|showtime)\b/.test(t);
   const restore = restoreRequest && old?.history?.at(-1);
   const revision=referentScope && (restore || summary || seatRequest || (parsed.matchedMovie && /\b(?:doi|thay|instead|switch)\b/.test(t)) ||
-    date || clockBound || changes.time || changes.party || changes.budget || changes.tier || recalculate ||
+    date || clockBound || changes.time || changes.party || changes.budget || changes.tier || recalculate || continueSearch ||
     fromText || roomType || (rawSchedule && (tickets||followUp)));
   if(!opensScope && !revision && !(referentScope&&(snack||maps))) return null;
 
@@ -349,6 +351,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     }
     delete scope.showtimeId;
   }
+  if (!restore && (changedSlotConstraints || scope.party !== old?.party)) delete scope.seatCodes;
   const selected=matching.find(({slot})=>slot.showtimeId===scope.showtimeId);
   const pinned=Boolean(scope.showtimeId);
   const recalculatesExistingBasket = recalculate && old?.foodNeeds?.length && !foodNeeds.length;

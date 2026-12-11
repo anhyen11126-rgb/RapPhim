@@ -691,7 +691,8 @@ const generateChatResponseInternal = async (
       });
       return { success:true, source:'DATABASE_RAG', ...payload, messageId,
         quickReplies:[], sessionContext: { ...prevSession, lastIntent:payload.intent,
-          ...(!keepSelection && scope?.showtimeId && { activeShowtimeId:scope.showtimeId }) } };
+          ...(!keepSelection && scope && (scope.showtimeId || visit?.conditions?.consultation?.showtimeId) &&
+            { activeShowtimeId:scope.showtimeId || null }) } };
     }
   }
   const sideLookup = visit?.movieId && rawEntities.matchedMovie &&

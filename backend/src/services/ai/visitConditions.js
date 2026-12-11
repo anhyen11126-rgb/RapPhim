@@ -28,7 +28,7 @@ export function readVisitLanguage(message, nowDate = new Date()) {
     quantity + ')\\s+(?:anh em|chi em|of us)\\b').exec(text);
   const seatCount = new RegExp('\\b(' + seatQuantity +
     ')\\s+(?:(?:adjacent|nearby|contiguous|standard|vip)\\s+)*(?:ghe|ve|seats?|tickets?)\\b').exec(text);
-  const statedParty = new RegExp('(?:^|[,;]\\s*|\\b(?:nhom(?: minh)?(?: co)?|di|tong cong|tong so|con|chi con|con lai)\\s+(?:la\\s+)?)(' +
+  const statedParty = new RegExp('(?:^\\s*(?:thoi\\s+)?|[,;]\\s*|\\b(?:nhom(?: minh)?(?: co)?|di|tong cong|tong so|con|chi con|con lai)\\s+(?:la\\s+)?)(' +
     quantity + ')\\s+(?:nguoi|khach|dua)\\b').exec(text);
   const total = relationship ? asCount(relationship[1]) + 1 : collective ? asCount(collective[1]) :
     statedParty ? asCount(statedParty[1]) : seatCount ? asCount(seatCount[1]) : null;
