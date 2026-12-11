@@ -10,21 +10,24 @@ const item = '(bap(?: rang)?|nuoc(?: ngot)?|soda)';
 
 export function readVisitFoodNeeds(message, requirements) {
   const text = normalizeGenZVietnamese(message);
-  const guestMarker = /\b(?:moi (?:nguoi|khach|ban)|nguoi nao cung|tren moi nguoi)\b|\/\s*nguoi\b/;
-const markers = /\b(?:moi (?:nguoi|khach|ban)|nguoi nao cung|tren moi nguoi|ca nhom|tong cong|tong so|(?:an|dung|chia) chung|chung)\b/g;
+  const guestMarker = /\b(?:moi (?:nguoi|khach|ban|dua)|nguoi nao cung|tren moi nguoi)\b|\/\s*nguoi\b/;
+  const markers = /\b(?:moi (?:nguoi|khach|ban|dua)|nguoi nao cung|tren moi nguoi|ca nhom|tong cong|tong so|(?:an|dung|chia) chung|chung)\b/g;
+  const sharedSuffix = /^\s+(?:(?:an|dung|chia|de|cho)\s+)?(?:chung|ca nhom)\b/;
   const pattern = new RegExp('\\b'+count+'\\s*(?:phan |hop |ly |chai |lon |coc )?'+item+'\\b','g');
   const amounts = new Map();
   for (const match of text.matchAll(pattern)) {
     const [mention, amount, product] = match;
     const kind = product.startsWith('bap') ? 'POPCORN' : 'DRINK';
     const marker = [...text.slice(0,match.index).matchAll(markers)].at(-1)?.[0];
-    const perGuest = guestMarker.test(marker || '') || /^\s*\/\s*nguoi\b/.test(text.slice(match.index+mention.length));
+    const suffix = text.slice(match.index+mention.length);
+    const perGuest = !sharedSuffix.test(suffix) &&
+      (guestMarker.test(marker || '') || /^\s*\/\s*nguoi\b/.test(suffix));
     const previous = amounts.get(kind);
     const quantity = previous && (previous.perGuest!==perGuest || previous.quantity==null)
       ? null : (previous?.quantity || 0) + (words[amount] ?? Number(amount));
     amounts.set(kind,{quantity,perGuest});
   }
-  const sharedPopcorn = /\b(?:(?:an|dung|chia)\s+chung\s+(?:(?:phan|hop)\s+)?bap|chung\s+bap|bap\s+(?:an|dung)\s+chung)\b/.test(text);
+  const sharedPopcorn = /\b(?:chung\s+(?:(?:phan|hop)\s+)?bap|bap(?: rang)?\s+(?:(?:an|dung|chia|de|cho)\s+)?(?:chung|ca nhom))\b/.test(text);
   if (!guestMarker.test(text) && !amounts.size && !sharedPopcorn) return [];
   return kinds.flatMap(kind => {
     const mentioned = kind === 'POPCORN' ? /\bbap\b/.test(text) : /\b(?:nuoc|soda)\b/.test(text);

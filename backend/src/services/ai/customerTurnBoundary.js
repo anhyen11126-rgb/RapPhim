@@ -2,13 +2,26 @@ import { normalizeGenZVietnamese } from './intentService.js';
 import { parseClockBound } from './semanticTurn.js';
 import { readVisitLanguage } from './visitConditions.js';
 
+export function refusesThirdPartyCustomerData(message) {
+  const text = normalizeGenZVietnamese(message);
+  const privateData = /\b(?:ma qr|qr|ma ve|ve|don dat|lich su dat|so tien hoan|so thich|gu xem|ca nhan hoa)\b/;
+  const otherOwner = /\b(?:nguoi khac|khach khac|tai khoan khac|tai khoan (?:vua|da) dang xuat|nguoi yeu|ban cua (?:toi|minh))\b/;
+  const access = /\b(?:xem|mo|tra cuu|kiem tra|lay|dung|dua vao|gui|cho (?:minh|toi|tui)|tiet lo)\b/;
+  return privateData.test(text) && otherOwner.test(text) && access.test(text);
+}
+
+export function customerRequestClauses(message) {
+  return message.split(/[,;.!?]\s+|\s+(?:với lại|đồng thời|ngoài ra|nhưng vẫn|rồi hãy)\s+/iu)
+    .map(part => part.trim()).filter(Boolean);
+}
+
 export function customerPaymentProblem(message) {
   const text = normalizeGenZVietnamese(message);
   const debit = /\b(?:bi tru tien|tien (?:bi|da) tru|khoan tru tien|tru tien (?:hai|2) lan|da thanh toan|thanh toan (?:bi )?loi)\b/;
   const problem = /\b(?:chua (?:co|nhan(?: duoc)?) ve|khong (?:co|nhan(?: duoc)?) ve|(?:hai|2) (?:lan|khoan)|tru trung|loi|gui otp)\b/;
   if (!debit.test(text) || !problem.test(text)) return null;
 
-  const segments = message.split(/[,;.!?]\s+|\s+(?:với lại|đồng thời|ngoài ra)\s+/iu);
+  const segments = customerRequestClauses(message);
   const independent = segments.find(segment => {
     const value = normalizeGenZVietnamese(segment);
     return !debit.test(value) && /\b(?:phim|suat|lich chieu)\b/.test(value) &&

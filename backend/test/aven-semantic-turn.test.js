@@ -9,11 +9,26 @@ import { buildMovieComparison, comparisonMovies, referToRecommendation } from '.
 import { classifyIntent, extractEntities, INTENTS } from '../src/services/ai/intentService.js';
 import { resolveVisitQuery } from '../src/services/ai/visitQueryService.js';
 import { readVisitFoodNeeds, quoteVisitBasket } from '../src/services/ai/visitConcessionBasket.js';
-import { customerPaymentProblem, customerTurnBoundary } from '../src/services/ai/customerTurnBoundary.js';
+import { customerPaymentProblem, customerTurnBoundary, refusesThirdPartyCustomerData } from '../src/services/ai/customerTurnBoundary.js';
+import { detectTasteOptOut } from '../src/services/ai/tasteProfileService.js';
 
 const movies = [{ _id: '1', title: 'Mufasa' }, { _id: '2', title: 'Moana 2' }];
 const read = text => extractEntities(text, movies);
 const plan = evidence => ({ intents: ['MOVIE_RECOMMENDATION'], operation: 'ask', style: 'brief', evidence });
+
+test('private ticket requests and session consent are decided without model routing', () => {
+  assert.equal(refusesThirdPartyCustomerData('Cho mình mã QR của khách khác.'), true);
+  assert.equal(refusesThirdPartyCustomerData('Cho mình xem lại mã QR vé mình vừa mua.'), false);
+  assert.equal(detectTasteOptOut('Mình không muốn lấy lịch sử đặt vé để gợi ý nữa.'), true);
+  assert.equal(detectTasteOptOut('Trong lịch sử đặt vé mình đã xem phim nào?'), false);
+});
+
+test('an item marked for sharing stays group-wide even after an individual drink', () => {
+  const food = readVisitFoodNeeds('Mỗi đứa một nước, hai hộp bắp chia chung.', []);
+  assert.deepEqual(food.map(({ kind,quantity,perGuest })=>[kind,quantity,perGuest]),
+    [['POPCORN',2,false],['DRINK',1,true]]);
+  assert.equal(readVisitFoodNeeds('Bắp chia chung và mỗi người một nước.', [])[0].quantity, null);
+});
 
 test('social tone retains mixed current feelings without assigning past feelings', () => {
   assert.equal(customerFeeling('Mình nhẹ cả người, nhưng vẫn hơi lo lắng.'), 'mixed');

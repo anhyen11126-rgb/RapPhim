@@ -1,7 +1,7 @@
 import { localizeCatalogSynopsis } from './ai/catalogSynopsis.js';
 import { catalogueTitleSpan, resolveCatalogueTitle } from './ai/catalogueTitle.js';
 import { resolveVisitQuery } from './ai/visitQueryService.js';
-import { customerPaymentProblem, customerTurnBoundary } from './ai/customerTurnBoundary.js';
+import { customerPaymentProblem, customerRequestClauses, customerTurnBoundary, refusesThirdPartyCustomerData } from './ai/customerTurnBoundary.js';
 import { createScopedSeatDetails } from './ai/scopedSeatDetails.js';
 import { providerConfig } from './ai/llmProvider.js';
 import { applyTurnEvidence, catalogueExclusions, currentTurnIntent, customerFeeling, explainVerifiedAdvice, hasCinemaRequest, invitesRecommendations, parseClockBound,
@@ -277,6 +277,13 @@ const generateChatResponseInternal = async (
     ...boundaryResponse, success:true, intent:INTENTS.GENERAL_CHAT,
     movieCard:null, movieCards:[], quickReplies:[], sessionContext:prevSession,
   };
+  if (options.aiFirst && detectedLang === 'vi' && refusesThirdPartyCustomerData(cleanMessage)) {
+    return {
+      success:true, intent:INTENTS.GENERAL_CHAT, source:'SECURITY_GUARD',
+      reply:'Mình không thể cung cấp vé, mã QR hoặc dùng thông tin cá nhân của tài khoản khác. Bạn có thể đăng nhập tài khoản của mình để tra cứu, hoặc cho mình biết sở thích của bạn để được gợi ý.',
+      movieCard:null, movieCards:[], quickReplies:[], sessionContext:prevSession,
+    };
+  }
 
   // 3. Tải cấu hình Chatbot từ Database (hoặc mockConfig trong test)
   const botConfig = options.mockConfig || (await ensureAiConfig({readOnly:true}));
@@ -303,6 +310,23 @@ const generateChatResponseInternal = async (
       movieCards: [],
       quickReplies: [],
       sessionContext: options.sessionContext || null,
+    };
+  }
+
+  if (options.aiFirst && detectTasteOptOut(cleanMessage)) {
+    const preferences = { tasteOptIn:false, disableTasteProfile:true };
+    const sessionContext = { ...prevSession, ...preferences, activeLanguage:detectedLang };
+    const clauses = customerRequestClauses(cleanMessage);
+    const remaining = clauses.length > 1 && clauses.some(detectTasteOptOut) &&
+      clauses.filter(clause => !detectTasteOptOut(clause) && !detectTasteOptIn(clause));
+    const request = remaining && remaining.find(clause => hasCinemaRequest(clause));
+    const results = request && await generateChatResponseInternal(request, history, userInfo, { ...options, sessionContext });
+    const notice = detectedLang === 'en' ? 'I’ve turned off recommendations based on your booking history for this session.' :
+      'Mình đã tắt gợi ý dựa trên lịch sử đặt vé trong phiên này.';
+    return {
+      success:true, intent:INTENTS.GENERAL_CHAT, movieCard:null, movieCards:[], quickReplies:[],
+      ...results, source:'TASTE_PREFERENCE', reply:[notice, results?.reply].filter(Boolean).join('\n\n'),
+      sessionContext:{ ...sessionContext, ...results?.sessionContext, ...preferences },
     };
   }
 
