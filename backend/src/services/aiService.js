@@ -2,6 +2,7 @@ import { localizeCatalogSynopsis } from './ai/catalogSynopsis.js';
 import { catalogueTitleSpan, findExplicitVisitTitle, resolveCatalogueTitle } from './ai/catalogueTitle.js';
 import { rechecksScopedSeats, resolveVisitQuery, resumesScopedTickets } from './ai/visitQueryService.js';
 import { resolveCustomerKnowledge } from './ai/customerKnowledgeService.js';
+import { selectCustomerGuidance } from './ai/customerCapabilityGuidance.js';
 import { describeOwnSupportStatus } from './ai/supportStatusService.js';
 import { customerPaymentProblem, customerRequestClauses, customerTurnBoundary, refusesThirdPartyCustomerData, requestsRecentTicket } from './ai/customerTurnBoundary.js';
 import { createScopedSeatDetails, SeatVerificationUnavailable } from './ai/scopedSeatDetails.js';
@@ -587,7 +588,7 @@ const generateChatResponseInternal = async (
   const aiFirst = Boolean(options.aiFirst && !options.customGeminiCaller &&
     useCustomerInterpreter(completeIntent, completeEntities, prevSession) &&
     !detectTasteOptIn(turn.query) && !detectTasteOptOut(turn.query));
-  let independent = independentlyParsed && !aiFirst;
+  const independent = independentlyParsed;
   const query = independent ? clauses[0].question : turn.query;
   const rawEntities = independent ? clauses[0].entities : completeEntities;
   rawEntities.correctedTurn = turn.corrected;
@@ -620,13 +621,16 @@ const generateChatResponseInternal = async (
     ((rawIntent === INTENTS.SHOWTIME_SEARCH && (rawEntities.dateFilter || rawEntities.timeFilter || parseClockBound(query))) ||
       (rawIntent === INTENTS.SEAT_AVAILABILITY && rawEntities.requireContiguousSeats && rawEntities.ticketQuantity)));
   const singleKnownChoice = options.aiFirst && prevSession.lastMovieIds?.length === 1 && asksMovieComparison(query);
+  const socialOnly = localTurnIntent === INTENTS.GENERAL_CHAT ||
+    (socialTurn && !rawEntities.matchedMovie && !rawEntities.unmatchedMovieTitle);
   let semantic = !independent && !options.customGeminiCaller &&
     !namedFactLookup && !knownVisitLookup && !singleKnownChoice && (aiFirst || shouldUnderstandTurn(query, rawIntent, rawEntities, prevSession))
     ? await understandTurn(aiFirst && turn.corrected ? cleanMessage : query, safeHistory, { ...safeUserInfo, verifiedName: suppliedIdentity?.name },
       prevSession, contextData.movies.find(movie => String(movie._id) === prevSession.activeMovieId),
       rawEntities.matchedMovie ? [] : contextData.movies,
-      { aiFirst, socialOnly: localTurnIntent === INTENTS.GENERAL_CHAT ||
-        (socialTurn && !rawEntities.matchedMovie && !rawEntities.unmatchedMovieTitle),
+      { aiFirst, socialOnly, guidance: aiFirst ? selectCustomerGuidance({
+        socialOnly, hasVisit: Boolean(visit?.movieId || visit?.conditions), multipleRequests: questions.length > 1,
+      }) : [],
         language: detectedLang, nowDate })
     : { attempted: false, plan: null };
   const currentIntent = localTurnIntent || (aiFirst
@@ -640,14 +644,13 @@ const generateChatResponseInternal = async (
     rawIntent = currentIntent;
   }
   if (currentSeats && semantic.plan?.goal === 'talk') semantic = { ...semantic, plan: null };
-  if (aiFirst && !semantic.plan?.intents.length) independent = independentlyParsed;
   const explicitBudget = rawIntent === INTENTS.BUDGET_PLANNER && rawEntities.budgetPlan?.hasBudgetSignal;
   const changes = options.aiFirst && !currentSocial ? readVisitChanges({
     message: query, parsed: rawEntities, parse: entitiesFor, semantic: semantic.plan, visit, intent: rawIntent, nowDate,
   }) : {};
   const clockBound = options.aiFirst && !currentSocial && (parseClockBound(query) || parseClockBound(semantic.plan?.evidence.time, visit?.time));
   if (clockBound) changes.time = clockBound;
-  if (options.aiFirst && !options.customGeminiCaller && !currentSocial && !rawEntities.bookingLookupMode &&
+  if (options.aiFirst && !independent && !options.customGeminiCaller && !currentSocial && !rawEntities.bookingLookupMode &&
       !rawEntities.ticketChangeType && !prevSession.bookingFlow?.active &&
       !detectTasteOptIn(cleanMessage) && !detectTasteOptOut(cleanMessage)) {
     const scopedEntities = { ...completeEntities, budgetPlan: { ...completeEntities.budgetPlan } };

@@ -28,6 +28,20 @@ const movies = [{ _id: '1', title: 'Mufasa' }, { _id: '2', title: 'Moana 2' }];
 const read = text => extractEntities(text, movies);
 const plan = evidence => ({ intents: ['MOVIE_RECOMMENDATION'], operation: 'ask', style: 'brief', evidence });
 
+test('two independent catalogue questions retain their own film and requested fact', async () => {
+  const result = await generateChatResponse(
+    'Phim Mùa Gió dài bao nhiêu phút? Phim Đồi Mây do ai đạo diễn?', [], {}, {
+      aiFirst: true, skipLog: true, mockConfig: { isEnabled: true }, nowDate: new Date('2026-12-11T07:00:00Z'),
+      mockContext: { movies: [
+        { _id: '000000000000000000000101', title: 'Mùa Gió', duration: 117, status: 'NOW_SHOWING', releaseDate: '2026-12-01' },
+        { _id: '000000000000000000000102', title: 'Đồi Mây', director: 'Lê An', status: 'NOW_SHOWING', releaseDate: '2026-12-01' },
+      ] },
+    },
+  );
+  assert.match(result.reply, /117 phút/);
+  assert.match(result.reply, /Lê An/);
+});
+
 test('a coded eligibility question uses the owned booking policy snapshot', async () => {
   const nowDate=new Date('2026-12-10T12:00:00+07:00');
   const fixture={bookingCode:'DVN-900101',userId:'customer-a',status:'PAID',paymentStatus:'SIMULATED',

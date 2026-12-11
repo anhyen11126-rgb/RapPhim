@@ -201,6 +201,7 @@ export function catalogueExclusions(message, movies) {
 
 export async function understandTurn(message, history, identity, session, movie, movies = [], {
   aiFirst = false, socialOnly = false, language = session.activeLanguage || 'vi', nowDate = new Date(),
+  guidance = [],
 } = {}) {
   const config = providerConfig();
   if (!config) return { attempted: false, plan: null };
@@ -237,7 +238,7 @@ export async function understandTurn(message, history, identity, session, movie,
     choice: index + 1, title: sanitize(item.title).slice(0, 80),
     genre: sanitize(item.genre || '').slice(0, 60), synopsis: sanitize(item.description).slice(0, 220),
   }));
-  const prompt = instructions + (socialOnly ?
+  const prompt = [instructions, ...guidance].join(' ') + (socialOnly ?
     ' This turn has no cinema request. Reply as a conversational listener. Never bring up movies, cinema, tickets, or buying anything in socialReply.' : '') +
     (aiFirst ? ' Write socialReply in the language given by replyLanguage, regardless of the language used in previous turns.' : '');
   const result = await requestStructured(prompt, JSON.stringify({ question, previous,
