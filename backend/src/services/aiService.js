@@ -650,7 +650,7 @@ const generateChatResponseInternal = async (
   }) : {};
   const clockBound = options.aiFirst && !currentSocial && (parseClockBound(query) || parseClockBound(semantic.plan?.evidence.time, visit?.time));
   if (clockBound) changes.time = clockBound;
-  if (options.aiFirst && !independent && !options.customGeminiCaller && !currentSocial && !rawEntities.bookingLookupMode &&
+  if (options.aiFirst && !options.customGeminiCaller && !currentSocial && !rawEntities.bookingLookupMode &&
       !rawEntities.ticketChangeType && !prevSession.bookingFlow?.active &&
       !detectTasteOptIn(cleanMessage) && !detectTasteOptOut(cleanMessage)) {
     const scopedEntities = { ...completeEntities, budgetPlan: { ...completeEntities.budgetPlan } };
