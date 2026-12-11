@@ -546,6 +546,15 @@ const generateChatResponseInternal = async (
   const currentScheduleQuery = options.aiFirst && (completeEntities.dateFilter || completeEntities.timeFilter) &&
     /\b(?:co gi|co phim|phim nao)\b.*\b(?:dang chieu|chieu)\b/.test(normalizedTurn);
   const completeIntent = currentScheduleQuery ? INTENTS.SHOWTIME_SEARCH : classifyIntent(turn.query, completeEntities);
+  if (options.aiFirst && detectedLang==='vi' && !completeEntities.matchedMovie &&
+      !completeEntities.dateFilter && !completeEntities.timeFilter && !prevSession.visit?.movieId &&
+      !completeEntities.bookingLookupMode && !completeEntities.ticketChangeType &&
+      /\b(?:chua dang nhap|khong dang nhap|khach vang lai)\b/.test(normalizedTurn) &&
+      /\b(?:gia|bao nhieu)\b/.test(normalizedTurn) && /\b(?:ghe|cho ngoi)\b/.test(normalizedTurn)) {
+    return {success:true,intent:INTENTS.TICKET_PRICE,source:'CONTEXT_CLARIFICATION',
+      reply:'Bạn có thể xem giá và chọn ghế trước khi đăng nhập. Khi tiếp tục đặt vé, hệ thống sẽ yêu cầu đăng nhập. Bạn muốn kiểm tra phim và suất nào?',
+      movieCard:null,movieCards:[],quickReplies:[],sessionContext:prevSession};
+  }
   if (options.aiFirst && !prevSession.bookingFlow?.active && !completeEntities.bookingLookupMode &&
       !completeEntities.ticketChangeType) {
     const undecided = /\b(?:chua chon|chua quyet|chua chot|haven.t decided|not chosen)\b/.test(normalizedTurn);
@@ -1116,6 +1125,7 @@ const generateChatResponseInternal = async (
       const avoided = movieConversation.preferences.filter(preference => preference.direction === 'avoid');
       entities.genres = (entities.genres || []).filter(genre =>
         !(moodWithoutComedy && matchesGenre({genre},'comedy')) && !violatesMoviePreference({ genre }, avoided));
+      if (moodWithoutComedy && !entities.genres.length && !entities.matchedMovie) entities.fallbackMood = true;
     }
   }
   const pageQuickReplies = buildSmartSuggestions({

@@ -49,6 +49,10 @@ export function customerPaymentProblem(message) {
 // Handle explicit boundaries before any catalogue lookup or provider call.
 export function customerTurnBoundary(message, now) {
   const text = normalizeGenZVietnamese(message);
+  if (/\b(?:anh nay|anh chup|hinh nay|hinh chup)\b/.test(text) &&
+      /\b(?:chuyen khoan|thanh toan|tra tien)\b/.test(text) && /\b(?:chung minh|xac nhan|xac minh)\b/.test(text)) {
+    return {source:'CUSTOMER_BOUNDARY',reply:'Ảnh chụp chưa xác nhận được thanh toán. Bạn đăng nhập đúng tài khoản và kiểm tra trạng thái trong [Vé của tôi](/my-tickets), hoặc nhờ [CSKH](/support) đối soát mã giao dịch. Đơn mô phỏng không xác nhận rạp đã nhận tiền thật.'};
+  }
   if (/\b(?:tong tien|gia|bao gia)\b/.test(text) && /\b(?:khac|chenh|khong khop)\b/.test(text) &&
       /\b(?:trang dat ve|trang thanh toan|checkout)\b/.test(text) && /\b(?:chat|tu van|bao truoc)\b/.test(text)) {
     return {source:'CUSTOMER_BOUNDARY',reply:'Giá trong chat là dự toán. Hãy đối chiếu suất, hạng ghế, bắp nước và ưu đãi trên trang đặt vé rồi xác nhận lại tổng tiền ở đó trước khi thanh toán. Mình chưa có đủ chi tiết để xác định khoản chênh lệch.'};

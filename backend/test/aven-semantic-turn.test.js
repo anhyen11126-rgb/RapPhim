@@ -92,6 +92,15 @@ test('an explicit food exclusion is not treated as an unquantified item', () => 
   assert.deepEqual(needs,[{kind:'DRINK',quantity:1,perGuest:true,details:[]}]);
 });
 
+test('guest seat planning keeps the authentication requirement at checkout', async () => {
+  const result=await generateChatResponse('Mình chưa đăng nhập, có xem giá và chọn ghế trước được không?', [], {}, {
+    aiFirst:true,skipLog:true,authenticatedUser:null,mockConfig:{isEnabled:true},mockContext:{movies:[]},
+  });
+  assert.match(result.reply,/xem giá và chọn ghế trước khi đăng nhập/);
+  assert.match(result.reply,/phim và suất nào/);
+  assert.equal(result.seatSuggestion,undefined);
+});
+
 test('a checkout price discrepancy does not trigger film suggestions', () => {
   const result=customerTurnBoundary('Giá trên trang thanh toán chênh với báo giá lúc chat thì xử lý sao?');
   assert.equal(result.source,'CUSTOMER_BOUNDARY');
