@@ -137,6 +137,7 @@ test('customer constraints distinguish contradictory times, ambiguity and a clea
   assert.equal(customerTurnBoundary('Bắp này có chứa sữa không?', now)?.source, 'KNOWLEDGE_UNVERIFIED');
   assert.equal(customerTurnBoundary('Ở rạp đang bốc khói, làm sao đây?', now)?.source, 'CUSTOMER_SAFETY');
   assert.equal(customerTurnBoundary('Rạp có phim nào cháy vé không?', now), null);
+  assert.match(customerTurnBoundary('Mình đang nói chuyện với người thật hay trợ lý tự động?', now)?.reply,/AVEN.*trợ lý AI/);
 });
 
 test('current speech act takes priority over incidental dates and conflicting model routing', () => {

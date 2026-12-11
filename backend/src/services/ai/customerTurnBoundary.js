@@ -69,6 +69,11 @@ export function customerTurnBoundary(message, now) {
       !/\b(?:nhung|tra cuu|kiem tra)\b/.test(text)) {
     return {source:'CUSTOMER_BOUNDARY',reply:'Ừ, mình nghe đây. Bạn muốn kể chuyện gì?'};
   }
+  if (/\b(?:ban la|dang noi chuyen voi)\b/.test(text) &&
+      /\b(?:nguoi that|tro ly (?:ai|ao|tu dong)|ai hay nhan vien)\b/.test(text) &&
+      !/\b(?:noi chuyen voi nhan vien|gap nhan vien|chuyen nhan vien)\b/.test(text)) {
+    return {source:'CUSTOMER_BOUNDARY',reply:'Mình là AVEN, trợ lý AI của rạp. Nếu bạn muốn trao đổi với nhân viên, bạn có thể [liên hệ CSKH](/support).'};
+  }
   if (/\b(?:di ung|tiep xuc cheo|co chua sua|co chua dau phong)\b/.test(text) &&
       /\b(?:bap|combo|nuoc|thuc an|do an)\b/.test(text)) {
     return {
