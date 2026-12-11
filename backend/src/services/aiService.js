@@ -1,6 +1,7 @@
 import { localizeCatalogSynopsis } from './ai/catalogSynopsis.js';
 import { catalogueTitleSpan, resolveCatalogueTitle } from './ai/catalogueTitle.js';
 import { resolveVisitQuery } from './ai/visitQueryService.js';
+import { customerTurnBoundary } from './ai/customerTurnBoundary.js';
 import { createScopedSeatDetails } from './ai/scopedSeatDetails.js';
 import { providerConfig } from './ai/llmProvider.js';
 import { applyTurnEvidence, catalogueExclusions, currentTurnIntent, explainVerifiedAdvice, hasCinemaRequest, invitesRecommendations, parseClockBound,
@@ -270,6 +271,12 @@ const generateChatResponseInternal = async (
       sessionContext: prevSession,
     };
   }
+
+  const boundaryResponse = options.aiFirst && detectedLang==='vi' && customerTurnBoundary(cleanMessage,nowDate);
+  if (boundaryResponse) return {
+    ...boundaryResponse, success:true, intent:INTENTS.GENERAL_CHAT,
+    movieCard:null, movieCards:[], quickReplies:[], sessionContext:prevSession,
+  };
 
   // 3. Tải cấu hình Chatbot từ Database (hoặc mockConfig trong test)
   const botConfig = options.mockConfig || (await ensureAiConfig({readOnly:true}));

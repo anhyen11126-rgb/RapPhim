@@ -9,10 +9,21 @@ import { buildMovieComparison, comparisonMovies, referToRecommendation } from '.
 import { classifyIntent, extractEntities, INTENTS } from '../src/services/ai/intentService.js';
 import { resolveVisitQuery } from '../src/services/ai/visitQueryService.js';
 import { readVisitFoodNeeds, quoteVisitBasket } from '../src/services/ai/visitConcessionBasket.js';
+import { customerTurnBoundary } from '../src/services/ai/customerTurnBoundary.js';
 
 const movies = [{ _id: '1', title: 'Mufasa' }, { _id: '2', title: 'Moana 2' }];
 const read = text => extractEntities(text, movies);
 const plan = evidence => ({ intents: ['MOVIE_RECOMMENDATION'], operation: 'ask', style: 'brief', evidence });
+
+test('customer constraints distinguish contradictory times, ambiguity and a clear refusal', () => {
+  const now = new Date('2026-12-11T12:00:00+07:00');
+  assert.equal(customerTurnBoundary('Chỉ đúng 20h nhưng phải sau 21h', now)?.source, 'CONTEXT_CLARIFICATION');
+  assert.equal(customerTurnBoundary('Mai muốn xem suất 8h', now)?.source, 'CONTEXT_CLARIFICATION');
+  assert.equal(customerTurnBoundary('Mai muốn xem Moana 2 lúc 18h', now), null);
+  assert.equal(readVisitLanguage('Mai muốn xem Moana 2 lúc 18h', now).date.dateKey, '2026-12-12');
+  assert.equal(customerTurnBoundary('Thôi, đừng giới thiệu thêm phim', now)?.source, 'CUSTOMER_BOUNDARY');
+  assert.equal(customerTurnBoundary('Bắp này có chứa sữa không?', now)?.source, 'KNOWLEDGE_UNVERIFIED');
+});
 
 test('current speech act takes priority over incidental dates and conflicting model routing', () => {
   const route = (text, model) => {
@@ -146,6 +157,8 @@ test('per-person bắp nước quote uses verified combos and loose stock, then 
   assert.equal(quoteVisitBasket(menu,readVisitFoodNeeds('Mỗi người một bắp và nước',[]),3).state,'MISSING_QUANTITY');
   const mixed=readVisitFoodNeeds('Mỗi người một bắp, cả nhóm hai ly nước',[]);
   assert.deepEqual(quoteVisitBasket(menu,mixed,3).requested.map(row=>row.quantity),[3,2]);
+  assert.equal(quoteVisitBasket(menu,readVisitFoodNeeds('Mỗi người một nước, ăn chung bắp',[]),3).state,'MISSING_QUANTITY');
+  assert.deepEqual(quoteVisitBasket(menu,readVisitFoodNeeds('Mỗi người một nước, ăn chung một bắp',[]),3).requested.map(row=>row.quantity),[1,3]);
 });
 
 test('Continuation snapshots isolate mutations and reject an unknown version', () => {

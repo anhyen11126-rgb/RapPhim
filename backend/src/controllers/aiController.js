@@ -46,7 +46,7 @@ function rememberTurn(owner, history, message, result, identity) {
     continuations.delete(id);
   }
   const id = randomUUID();
-  const privateLookup = ['MEMBERSHIP_LOOKUP','BOOKING_AUTH_LOOKUP','BOOKING_POLICY_CHECK','SECURITY_GUARD','SUPPORT_HANDOFF'].includes(result.source) ||
+  const privateLookup = ['MEMBERSHIP_LOOKUP','BOOKING_AUTH_LOOKUP','BOOKING_POLICY_CHECK','SECURITY_GUARD','SUPPORT_HANDOFF','CUSTOMER_SAFETY'].includes(result.source) ||
     ['PROMOTION_VOUCHER','BOOKING_LOOKUP','CUSTOMER_SUPPORT'].includes(result.intent);
   const nextHistory = privateLookup ? history : [...history, {sender:'user',text:redactAvenText(message, identity).slice(0,500)}, {sender:'bot',text:redactAvenText(result.reply, identity).slice(0,1000)}].slice(-8);
   continuations.set(id, {owner, expires:now + SESSION_TTL, snapshot:snapshotConversation(result.sessionContext), history:nextHistory});

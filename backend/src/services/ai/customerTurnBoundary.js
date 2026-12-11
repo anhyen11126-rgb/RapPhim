@@ -1,0 +1,46 @@
+import { normalizeGenZVietnamese } from './intentService.js';
+import { parseClockBound } from './semanticTurn.js';
+import { readVisitLanguage } from './visitConditions.js';
+
+// Handle explicit boundaries before any catalogue lookup or provider call.
+export function customerTurnBoundary(message, now) {
+  const text = normalizeGenZVietnamese(message);
+  if (/\b(?:minh|toi|tui|em)\s+(?:khong muon song(?: nua)?|muon tu tu|muon tu lam hai ban than)\b/.test(text)) {
+    return {
+      source:'CUSTOMER_SAFETY',
+      reply:'Mình rất tiếc bạn đang trải qua chuyện này. Bạn có đang gặp nguy hiểm hoặc định làm hại bản thân ngay lúc này không? Nếu có, hãy gọi cấp cứu hoặc nhờ người ở gần giúp ngay. Nếu có thể, hãy ở cùng một người bạn tin tưởng.',
+    };
+  }
+  if (/\b(?:co khoi|chay)\b.*\b(?:phong chieu|rap)\b/.test(text) &&
+      !/\b(?:phim ve|trong phim|gia su|neu co)\b/.test(text)) {
+    return {
+      source:'CUSTOMER_SAFETY',
+      reply:'Hãy rời khu vực theo lối thoát hiểm an toàn và báo ngay cho nhân viên rạp hoặc lực lượng cứu hộ. Đừng chờ phản hồi qua chat.',
+    };
+  }
+  if (/\b(?:dung|khong can|khong muon)\s+(?:gioi thieu|tu van|moi mua|chao ban)\b/.test(text) &&
+      !/\b(?:nhung|chi can|kiem tra|tra cuu|ho tro)\b/.test(text)) {
+    return {source:'CUSTOMER_BOUNDARY',reply:'Mình dừng giới thiệu nhé.'};
+  }
+  if (/\b(?:di ung|tiep xuc cheo|co chua sua|co chua dau phong)\b/.test(text) &&
+      /\b(?:bap|combo|nuoc|thuc an|do an)\b/.test(text)) {
+    return {
+      source:'KNOWLEDGE_UNVERIFIED',
+      reply:'Mình chưa có dữ liệu xác minh về chất gây dị ứng hoặc nguy cơ tiếp xúc chéo của món này. Bạn hãy hỏi nhân viên quầy về thành phần trước khi dùng.',
+    };
+  }
+  if (/^mai\b/.test(text) && /\bsuat\s+(?:luc\s+)?(?:[1-9]|1[0-2])\s*(?:h|gio)\b/.test(text) &&
+      !/\b(?:sang|trua|chieu|toi)\b/.test(text)) {
+    return {
+      source:'CONTEXT_CLARIFICATION',
+      reply:'Bạn nói phim Mai hay ngày mai? Và giờ bạn hỏi là buổi sáng hay buổi tối?',
+    };
+  }
+  const clock = /\b(?:chi|dung|chinh xac)\s+(?:suat\s+)?(?:luc\s+)?(\d{1,2}(?::\d{2}|\s*(?:gio|h)(?:\d{2})?))\b/.exec(text);
+  const exact = clock && readVisitLanguage(clock[1],now).time;
+  const bound = exact && parseClockBound(text);
+  if (bound && (exact.minMinutes < bound.minMinutes || exact.maxMinutes > bound.maxMinutes)) {
+    return {source:'CONTEXT_CLARIFICATION',reply:'Hai điều kiện về giờ chiếu đang mâu thuẫn. Bạn muốn giữ giờ cụ thể hay giữ giới hạn trước/sau?'};
+  }
+  return null;
+}

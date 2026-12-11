@@ -11,7 +11,7 @@ const item = '(bap(?: rang)?|nuoc(?: ngot)?|soda)';
 export function readVisitFoodNeeds(message, requirements) {
   const text = normalizeGenZVietnamese(message);
   const guestMarker = /\b(?:moi (?:nguoi|khach|ban)|nguoi nao cung|tren moi nguoi)\b|\/\s*nguoi\b/;
-  const markers = /\b(?:moi (?:nguoi|khach|ban)|nguoi nao cung|tren moi nguoi|ca nhom|tong cong|tong so)\b/g;
+const markers = /\b(?:moi (?:nguoi|khach|ban)|nguoi nao cung|tren moi nguoi|ca nhom|tong cong|tong so|(?:an|dung|chia) chung|chung)\b/g;
   const pattern = new RegExp('\\b'+count+'\\s*(?:phan |hop |ly |chai |lon |coc )?'+item+'\\b','g');
   const amounts = new Map();
   for (const match of text.matchAll(pattern)) {
@@ -24,12 +24,14 @@ export function readVisitFoodNeeds(message, requirements) {
       ? null : (previous?.quantity || 0) + (words[amount] ?? Number(amount));
     amounts.set(kind,{quantity,perGuest});
   }
-  if (!guestMarker.test(text) && !amounts.size) return [];
+  const sharedPopcorn = /\b(?:(?:an|dung|chia)\s+chung\s+(?:(?:phan|hop)\s+)?bap|chung\s+bap|bap\s+(?:an|dung)\s+chung)\b/.test(text);
+  if (!guestMarker.test(text) && !amounts.size && !sharedPopcorn) return [];
   return kinds.flatMap(kind => {
     const mentioned = kind === 'POPCORN' ? /\bbap\b/.test(text) : /\b(?:nuoc|soda)\b/.test(text);
     if (!mentioned) return [];
     const details = [...new Set(requirements.filter(row=>row.kind===kind&&row.detail).map(row=>row.detail))];
-    return [{kind, ...(amounts.get(kind) || {quantity:null,perGuest:guestMarker.test(text)}), details}];
+    const shared = kind === 'POPCORN' && sharedPopcorn;
+    return [{kind, ...(amounts.get(kind) || {quantity:null,perGuest:!shared && guestMarker.test(text)}), details}];
   });
 }
 
