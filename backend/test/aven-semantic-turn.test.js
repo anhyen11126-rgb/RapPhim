@@ -27,6 +27,7 @@ test('public knowledge uses current rooms and verified review counts rather than
   assert.match(resolve('Phim này được bao nhiêu sao?',{title:'Phim thử',rating:5,verifiedRatingCount:1}).reply,/5.*1 lượt chấm.*chưa đủ/);
   assert.doesNotMatch(resolve('Phim này được bao nhiêu sao?',{title:'Phim thử',rating:4.8,verifiedRatingCount:0}).reply,/4,8/);
   assert.equal(resolve('Còn bao nhiêu phòng chiếu phim lúc 20h, có suất không?'),null);
+  assert.match(resolve('Bé 8 tuổi xem được phim hoạt hình này không?',{title:'Phim thử',verifiedAgeRating:'T16'}).reply,/T16.*8 tuổi chưa đủ/);
 });
 
 test('public FAQ uses a specific match and stays out of booking and payment', () => {

@@ -1,5 +1,6 @@
 import { INTENTS, normalizeGenZVietnamese } from './intentService.js';
 import { redactAvenText } from './privacy.js';
+import { moviePermittedForAge, readVisitLanguage } from './visitConditions.js';
 
 const questionWords = new Set('cho minh toi tui em biet hoi muon can gi co la cua mot cac nhung nao hay the vay khong duoc o rap phim voi va thi giup'.split(' '));
 const words = text => new Set(normalizeGenZVietnamese(text).split(/[^a-z0-9]+/).filter(word=>word.length>1&&!questionWords.has(word)));
@@ -21,6 +22,25 @@ export function resolveCustomerKnowledge({message,context,movie,cinemaId,entitie
   const text=normalizeGenZVietnamese(message);
   const pricingOrAction=/\b(?:gia ve|bao gia|ngan sach|giu ghe|nhan qr|huy ve|doi ve|hoan tien|tra cuu don|dat ngay|con ghe|ghe trong|con suat|co suat|lich chieu|gio chieu)\b/.test(text);
   if (pricingOrAction || entities?.bookingLookupMode || entities?.ticketChangeType) return null;
+
+  if (movie && /\b(?:xem duoc|duoc xem|phu hop|hop voi|vao duoc)\b/.test(text)) {
+    const ages=readVisitLanguage(message).childAges;
+    if (ages?.length && !entities?.dateFilter && !entities?.timeFilter) {
+      const age=Math.min(...ages);
+      const rating=movie.verifiedAgeRating;
+      if (!rating || !/^(?:P|T(?:11|13|16|18))$/.test(rating)) {
+        return {intent:INTENTS.MOVIE_DETAIL,reply:'Mình chưa xác minh được điều kiện độ tuổi cho '+movie.title+'.'};
+      }
+      if (moviePermittedForAge(movie,age)) {
+        return {intent:INTENTS.MOVIE_DETAIL,reply:movie.title+' có nhãn '+rating+', phù hợp với độ tuổi bạn nêu.'};
+      }
+      const choices=(context.movies||[]).filter(candidate=>candidate._id!==movie._id&&moviePermittedForAge(candidate,age)&&
+        candidate.showtimes?.some(slot=>slot.bookingLink && slot.availableSeats>0)).slice(0,3);
+      const alternatives=choices.length?' Có thể xem thêm '+choices.map(choice=>choice.title).join(' hoặc ')+'.':
+        ' Bạn muốn mình tìm phim phù hợp với bé không?';
+      return {intent:INTENTS.MOVIE_DETAIL,reply:movie.title+' có nhãn '+rating+' nên bé '+age+' tuổi chưa đủ tuổi xem.'+alternatives};
+    }
+  }
 
   if (/\b(?:gui xe|do xe|giu xe|bai xe)\b/.test(text) && /\b(?:mien phi|phi|gia)\b/.test(text)) {
     const faq=findPublicFaq(message,context.systemFaqs||[]);

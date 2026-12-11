@@ -483,7 +483,7 @@ const generateChatResponseInternal = async (
       movieCard:null, movieCards:[], quickReplies:[], sessionContext:prevSession};
   }
   if (options.aiFirst && detectedLang === 'vi' && questions.length === 1 && !prevSession.bookingFlow?.active) {
-    const referencesMovie = /\b(?:phim|bo)\s+(?:nay|do|ay|moi chua ai danh gia)\b/.test(normalizedTurn);
+    const referencesMovie = /\b(?:phim|bo)\s+(?:(?:hoat hinh)\s+)?(?:nay|do|ay|moi chua ai danh gia)\b/.test(normalizedTurn);
     const movieId = referencesMovie && (verifiedPageContext.movieId || prevSession.visit?.movieId || prevSession.activeMovieId);
     const focus = completeEntities.matchedMovie || (movieId && contextData.movies.find(movie=>String(movie._id)===String(movieId)));
     const knowledge = resolveCustomerKnowledge({
