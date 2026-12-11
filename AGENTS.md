@@ -62,5 +62,11 @@
 
 ## Kiểm thử
 
+### Chống hồi quy AVEN theo từng ca
+
+- Sau mỗi lần sửa AVEN, chạy lại và đối chiếu toàn bộ ID đã PASS ở baseline gần nhất đã xác minh. Ghi SHA, phiên bản bộ ca, chế độ Gemini hoặc fallback và điều kiện fixture của hai lượt. Đối chiếu từng ID kể cả khi tổng số PASS tăng.
+- Với mỗi ca mất PASS, ghi ID, kết quả trước/sau, bằng chứng và nguyên nhân. Phân biệt lỗi runtime với timeout, quota, lỗi hạ tầng, fixture thiếu hoặc sai và thiếu tín hiệu chấm. Khôi phục điều kiện kiểm thử và chạy lại các ca bị chặn khi có thể.
+- Khắc phục và kiểm thử lại mọi lỗi hồi quy runtime đã xác nhận trước khi tiếp tục nâng cấp. Giữ nguyên tiêu chí nghiệp vụ và bộ evaluation độc lập. Chỉ ghi PASS khi có bằng chứng mới trên SHA đang chấm. Các ca chưa đủ bằng chứng giữ trạng thái BLOCKED và lý do cụ thể.
+
 - Chọn kiểm thử theo thay đổi. Backend chạy `node --test test/<file>.test.js` hoặc `npm test` từ `backend/` khi cần hồi quy rộng. Frontend chạy `npm run build` từ `frontend/` khi thay đổi có ảnh hưởng tới build.
 - Đổi luồng qua giao diện, API hoặc dữ liệu thì xác minh đường đi thực tế tương ứng. Việc chỉ sửa tài liệu dùng kiểm tra diff và nội dung, bỏ qua test và build. Báo rõ phần chưa xác minh.
