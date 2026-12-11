@@ -80,6 +80,11 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const t=normalizeGenZVietnamese(message);
   const old=previous?.conditions?.consultation;
   const resumesTickets = resumesScopedTickets(message, previous);
+  const reactsToOption = /^(?:(?:suat|phuong an|lua chon)\s+(?:do|ay|nay)\s+)?(?:nghe|co ve)\s+(?:cung |kha )?(?:on|hay|hop ly|duoc)\b/.test(t) &&
+    !/\b(?:dat|chot|lay|doi|xac nhan|nhung)\b/.test(t);
+  if (old?.movieId && reactsToOption) {
+    return {intent:INTENTS.GENERAL_CHAT,reply:'Bạn muốn mình kiểm tra ghế trống cho suất đó không?',keepSelection:true};
+  }
   const capabilities=/\b(?:giup (?:duoc )?(?:nhung )?gi|co the lam gi|what can you (?:do|help))\b/.test(t);
   const rating=t.match(/\b(t11|t13|t16|t18)\b/)?.[1]?.toUpperCase();
   const policy=rating && !parsed.matchedMovie && (/\b(?:phan loai|quy dinh|age rating|age restriction)\b/.test(t) ||

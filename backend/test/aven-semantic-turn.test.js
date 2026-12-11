@@ -11,10 +11,31 @@ import { resolveVisitQuery } from '../src/services/ai/visitQueryService.js';
 import { readVisitFoodNeeds, quoteVisitBasket } from '../src/services/ai/visitConcessionBasket.js';
 import { customerPaymentProblem, customerTurnBoundary, refusesThirdPartyCustomerData } from '../src/services/ai/customerTurnBoundary.js';
 import { detectTasteOptOut } from '../src/services/ai/tasteProfileService.js';
+import { resolveCustomerKnowledge } from '../src/services/ai/customerKnowledgeService.js';
 
 const movies = [{ _id: '1', title: 'Mufasa' }, { _id: '2', title: 'Moana 2' }];
 const read = text => extractEntities(text, movies);
 const plan = evidence => ({ intents: ['MOVIE_RECOMMENDATION'], operation: 'ask', style: 'brief', evidence });
+
+test('public knowledge uses current rooms and verified review counts rather than catalogue defaults', () => {
+  const cinema={_id:'local',name:'Rạp thử'};
+  const context={primaryCinema:cinema,cinemas:[cinema],rooms:[
+    {cinemaId:'local',roomType:'Loại A'}, {cinemaId:'local',roomType:'Loại B'}, {cinemaId:'other',roomType:'Loại A'},
+  ],systemFaqs:[]};
+  const resolve=(message,movie)=>resolveCustomerKnowledge({message,context,movie});
+  assert.match(resolve('Rạp có bao nhiêu phòng chiếu?').reply,/2 phòng vật lý thuộc 2 loại/);
+  assert.match(resolve('Phim này được bao nhiêu sao?',{title:'Phim thử',rating:5,verifiedRatingCount:1}).reply,/5.*1 lượt chấm.*chưa đủ/);
+  assert.doesNotMatch(resolve('Phim này được bao nhiêu sao?',{title:'Phim thử',rating:4.8,verifiedRatingCount:0}).reply,/4,8/);
+  assert.equal(resolve('Còn bao nhiêu phòng chiếu phim lúc 20h, có suất không?'),null);
+});
+
+test('public FAQ uses a specific match and stays out of booking and payment', () => {
+  const context={systemFaqs:[{question:'Rạp có hỗ trợ gửi hành lý tại quầy không?',answer:'Liên hệ quầy thông tin để kiểm tra.'}]};
+  const resolve=message=>resolveCustomerKnowledge({message,context});
+  assert.equal(resolve('Ở rạp có hỗ trợ gửi hành lý tại quầy không?').reply,'Liên hệ quầy thông tin để kiểm tra.');
+  assert.equal(resolve('Gửi hành lý tại quầy và hoàn tiền vé được không?'),null);
+  assert.equal(resolve('Rạp có gì?'),null);
+});
 
 test('private ticket requests and session consent are decided without model routing', () => {
   assert.equal(refusesThirdPartyCustomerData('Cho mình mã QR của khách khác.'), true);

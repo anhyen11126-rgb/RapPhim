@@ -1,6 +1,7 @@
 import { localizeCatalogSynopsis } from './ai/catalogSynopsis.js';
 import { catalogueTitleSpan, resolveCatalogueTitle } from './ai/catalogueTitle.js';
 import { resolveVisitQuery, resumesScopedTickets } from './ai/visitQueryService.js';
+import { resolveCustomerKnowledge } from './ai/customerKnowledgeService.js';
 import { customerPaymentProblem, customerRequestClauses, customerTurnBoundary, refusesThirdPartyCustomerData } from './ai/customerTurnBoundary.js';
 import { createScopedSeatDetails } from './ai/scopedSeatDetails.js';
 import { providerConfig } from './ai/llmProvider.js';
@@ -480,6 +481,18 @@ const generateChatResponseInternal = async (
     return {success:true, intent:INTENTS.UNKNOWN, source:'CONTEXT_CLARIFICATION',
       reply: detectedLang === 'en' ? 'Which film do you mean, '+choices+'?' : 'Bạn muốn hỏi phim '+choices+'?',
       movieCard:null, movieCards:[], quickReplies:[], sessionContext:prevSession};
+  }
+  if (options.aiFirst && detectedLang === 'vi' && questions.length === 1 && !prevSession.bookingFlow?.active) {
+    const referencesMovie = /\b(?:phim|bo)\s+(?:nay|do|ay)\b/.test(normalizedTurn);
+    const movieId = referencesMovie && (verifiedPageContext.movieId || prevSession.visit?.movieId || prevSession.activeMovieId);
+    const focus = completeEntities.matchedMovie || (movieId && contextData.movies.find(movie=>String(movie._id)===String(movieId)));
+    const knowledge = resolveCustomerKnowledge({
+      message:turn.query, context:contextData, entities:completeEntities,
+      movie:focus, cinemaId:verifiedPageContext.cinemaId,
+    });
+    if (knowledge) return {
+      ...knowledge, success:true, source:'DATABASE_RAG', movieCard:null, movieCards:[], quickReplies:[], sessionContext:prevSession,
+    };
   }
   if (options.aiFirst && !prevSession.bookingFlow?.active && !completeEntities.bookingLookupMode &&
       !completeEntities.ticketChangeType) {
