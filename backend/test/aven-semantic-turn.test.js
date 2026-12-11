@@ -10,7 +10,16 @@ import { classifyIntent, extractEntities, INTENTS } from '../src/services/ai/int
 import { resolveVisitQuery } from '../src/services/ai/visitQueryService.js';
 import { readVisitFoodNeeds, quoteVisitBasket } from '../src/services/ai/visitConcessionBasket.js';
 import { customerPaymentProblem, customerTurnBoundary, refusesThirdPartyCustomerData, requestsRecentTicket } from '../src/services/ai/customerTurnBoundary.js';
-import { detectTasteOptOut } from '../src/services/ai/tasteProfileService.js';
+import { detectTasteOptIn, detectTasteOptOut } from '../src/services/ai/tasteProfileService.js';
+
+test('booking history requires affirmative consent rather than a hypothetical or a question', () => {
+  assert.equal(detectTasteOptIn('Mình cho phép dùng lịch sử đặt vé để gợi ý trong phiên này.'), true);
+  assert.equal(detectTasteOptIn('Nếu bật lại lịch sử đặt vé thì bạn sẽ dùng những gì?'), false);
+  assert.equal(detectTasteOptIn('Chưa cho phép dùng lịch sử đặt vé nhé.'), false);
+  assert.equal(detectTasteOptIn('Đừng dùng lại lịch sử đặt vé.'), false);
+  assert.equal(detectTasteOptOut('Đừng dùng lại lịch sử đặt vé.'), true);
+  assert.equal(detectTasteOptIn('Should I use my booking history'), false);
+});
 import { buildOwnRefundStatusReply, buildTicketEligibilityReply, lookupUserBookings } from '../src/services/ai/bookingLookupService.js';
 import { generateChatResponse } from '../src/services/aiService.js';
 import { resolveCustomerKnowledge } from '../src/services/ai/customerKnowledgeService.js';
