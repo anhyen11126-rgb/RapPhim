@@ -384,9 +384,9 @@ const generateChatResponseInternal = async (
         const mode = paymentProblem.interruptedCheckout ? 'LATEST' : 'HISTORY';
         const attempt = paymentProblem.interruptedCheckout && !bookingCode
           ? await describeRecentPaymentAttempt({authUser,nowDate,mockAttempts:options.mockPaymentAttempts}) : null;
-        const lookup = !attempt && await lookupUserBookings({authUser,bookingCode,mode,userMessage:cleanMessage,
+        const lookup = attempt ? null : await lookupUserBookings({authUser,bookingCode,mode,userMessage:cleanMessage,
           nowDate,mockBookings:options.mockBookings||null});
-        const booking = lookup?.bookings.length === 1 && lookup.bookings[0];
+        const booking = lookup?.bookings?.length === 1 && lookup.bookings[0];
         const relevant = booking && (!paymentProblem.interruptedCheckout || bookingCode ||
           (booking.createdAt && nowDate-new Date(booking.createdAt) <= 15*60000 && nowDate>=new Date(booking.createdAt)));
         const context = paymentProblem.interruptedCheckout ? 'Bạn khoan thanh toán lại.' : paymentProblem.receiptClaim

@@ -88,6 +88,8 @@ test('customer service routes checkout interruptions, staff feedback, and suspec
   assert.match(customerTurnBoundary('Mình muốn phản ánh thái độ của nhân viên.', now)?.reply, /thời gian.*vị trí.*hỗ trợ/);
   assert.match(customerTurnBoundary('Bắp có mùi bất thường, mình muốn được hỗ trợ.', now)?.reply, /ngừng dùng.*nhân viên/s);
   assert.match(customerTurnBoundary('Rạp hủy suất mình đã mua, xử lý sao?', now)?.reply, /rạp hủy.*Vé của tôi.*CSKH/s);
+  assert.match(customerTurnBoundary('Máy chiếu hỏng giữa phim, rạp bồi thường sao?', now)?.reply, /sự cố.*CSKH.*chưa xác nhận khoản bồi thường/s);
+  assert.equal(customerTurnBoundary('Máy chiếu không hỏng, phim đã chiếu xong.', now), null);
   assert.equal(customerTurnBoundary('Trang chọn ghế có hiển thị rõ hàng D không?', now), null);
 });
 
@@ -124,6 +126,13 @@ test('an interrupted checkout checks the signed-in customer order without author
   assert.match((await ask(question, null)).reply, /đăng nhập/);
   const evidence = await ask('Mình vừa chuyển khoản, ảnh chụp này xác nhận đã trả tiền đúng không?', owner);
   assert.match(evidence.reply, /Ảnh chụp.*DVN-901001.*chờ xác nhận/s);
+  const attempt = await generateChatResponse(question, [], {}, {
+    aiFirst:true,skipLog:true,authenticatedUser:owner,mockBookings,
+    nowDate:new Date('2026-12-10T07:20:00Z'),mockConfig:{isEnabled:true},mockContext:{movies:[]},
+    mockPaymentAttempts:[{userId:'owner',createdAt:'2026-12-10T07:15:00Z',status:'PENDING',mode:'SANDBOX'}],
+  });
+  assert.match(attempt.reply,/khoan thanh toán lại.*thử nghiệm.*chờ xác nhận/s);
+  assert.doesNotMatch(attempt.reply,/DVN-901001/);
 });
 
 test('payment-attempt verification only describes a unique recent attempt of the authenticated customer', async () => {
