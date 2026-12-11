@@ -286,6 +286,13 @@ test('compound seat quote retains exact time through an unavailable room change'
   };
   const pair = turn('20h cho mình 2 ghế cạnh nhau',previous);
   assert.equal(pair.scope.showtimeId,'st_20');
+  const initialQuote = turn('20h Dolby, 2 người, tối đa 300k cả bắp nước.', previous);
+  assert.equal(initialQuote.intent, 'TICKET_PRICE');
+  assert.equal(initialQuote.scope.budget, 300000);
+  assert.equal(initialQuote.scope.showtimeId, 'st_20');
+  const repeatedQuote = turn('Vậy kiểm tra hộ mình nhé.', { ...previous, conditions:{ consultation:initialQuote.scope } });
+  assert.equal(repeatedQuote.intent, 'TICKET_PRICE');
+  assert.match(repeatedQuote.reply, /265\.000/);
   const chosen = {...previous,conditions:{consultation:pair.scope}};
   const resumed = turn('Vậy kiểm tra hộ mình nhé.', chosen);
   assert.equal(resumed.scope.showtimeId, 'st_20');

@@ -150,7 +150,9 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     party=old?.party||previous?.party||null;
   }
   const specificIngredients=/\b(?:co chua|chua thanh phan|contains?|ingredients?|tuy chon|options?|thanh phan)\b/.test(t);
-  const totalSpending=/\b(?:tong|ca nhom|tinh luon|tinh ca|bao gom|gom ca|kem theo|ngan sach)\b/.test(t);
+  const totalSpending=/\b(?:tong|ca nhom|tinh luon|tinh ca|bao gom|gom ca|kem theo|ngan sach)\b/.test(t) ||
+    Boolean(menuCap && (parsed.matchedMovie || parsed.dateFilter || parsed.timeFilter || old?.movieId) &&
+      /\bca\s+(?:bap nuoc|combo)\b/.test(t));
   const menuOnly=!tickets&&!totalSpending&&/\b(?:combo nao|combo co gi|menu|thuc don)\b/.test(t);
   const comparesFoodOnly=!tickets&&!totalSpending&&foodNeeds.length&&
     /\b(?:tiet kiem(?: nhat)?|re nhat|re hon|gia thap nhat)\b/.test(t);
@@ -249,6 +251,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     scope.ticketsOnly=false;
   }
   if (excludeCombo) scope.excludeCombo=true;
+  if (groupQuote && !foodNeeds.length && changes.comboQuantity > 0) scope.quoteComboQuantity=changes.comboQuantity;
   if(Object.hasOwn(changes,'date')&&changes.date===null)delete scope.date;
   else if(date?.dateKey)scope.date=date;
   const explicitFormat=t.match(/\b(?:chi|sang|dinh dang|phim|only|in)\s+(2d|3d)\b/)?.[1]?.toUpperCase();
@@ -358,7 +361,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const retainsCombo = old?.quoteComboId && !foodNeeds.length && !specificIngredients &&
     /\bcombo\b/.test(t) && /\b(?:giu|van|nhu cu|nhu truoc)\b/.test(t);
   const reuseQuote=Boolean((old?.quoteComboId || vietnameseQuote&&(old?.foodNeeds?.length || old?.foodQuotePending || old?.ticketsOnly)) &&
-    (changedSlotConstraints || scope.party!==old.party || backRequested || backCleared || aisle ||
+    (continueSearch || changedSlotConstraints || scope.party!==old.party || backRequested || backCleared || aisle ||
       vietnameseQuote&&(scope.budget!==old.budget || scope.tier!==old.tier || recalculate)) &&
     (!snack || recalculatesExistingBasket || retainsCombo) && changes.comboQuantity!==0);
   const pricingSignal=Boolean(menuCap)||[INTENTS.BUDGET_PLANNER,INTENTS.TICKET_PRICE].includes(intent) ||
@@ -479,8 +482,8 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
       return result(qty?question:question+' Nhóm mình có bao nhiêu người?',INTENTS.TICKET_PRICE);
     }
     if(!qty)return result('Bạn muốn mình báo giá cho bao nhiêu người?',INTENTS.TICKET_PRICE);
-    const comboQuantity=changes.comboQuantity || parsed.budgetPlan?.comboQuantity || (reuseQuote?old.quoteComboQuantity:0) || 1;
-    const stocked=combos.filter(item=>!scope.excludeCombo&&(!reuseQuote||String(item._id)===old.quoteComboId) &&
+    const comboQuantity=changes.comboQuantity || parsed.budgetPlan?.comboQuantity || scope.quoteComboQuantity || 1;
+    const stocked=combos.filter(item=>!scope.excludeCombo&&(!reuseQuote||!old.quoteComboId||String(item._id)===old.quoteComboId) &&
       (item.stock==null||item.stock>=comboQuantity));
     const list=stocked.filter(item=>matchesConcession(item,requirements));
     const basket=scope.foodNeeds?.length?quoteVisitBasket(
