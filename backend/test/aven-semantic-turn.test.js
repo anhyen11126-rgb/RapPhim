@@ -109,6 +109,12 @@ test('a checkout price discrepancy does not trigger film suggestions', () => {
   assert.equal(customerTurnBoundary('Có giá vé nào khác không?'),null);
 });
 
+test('occasion and companion preferences clarify without inventing inventory or sound levels', () => {
+  assert.match(customerTurnBoundary('Mình định chuẩn bị một buổi kỷ niệm.').reply,/đi ngày nào/);
+  assert.equal(customerTurnBoundary('Mình muốn một buổi hẹn, có suất 20h không?'),null);
+  assert.equal(customerTurnBoundary('Mình không muốn hẹn hò.'),null);
+});
+
 test('a film tone preference is distinct from the customer feeling', async () => {
   const result=await generateChatResponse('Mình không buồn, mình chỉ thích phim buồn thôi.', [], {}, {
     aiFirst:true, skipLog:true, mockConfig:{isEnabled:true}, mockContext:{movies:[]},

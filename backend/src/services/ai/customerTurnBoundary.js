@@ -49,6 +49,16 @@ export function customerPaymentProblem(message) {
 // Handle explicit boundaries before any catalogue lookup or provider call.
 export function customerTurnBoundary(message, now) {
   const text = normalizeGenZVietnamese(message);
+  const planning = /\b(?:muon|dinh|tinh|chuan bi)\b/.test(text);
+  const namedSchedule = /\b(?:suat|ghe|gia|ngan sach|hom nay|ngay mai|toi mai|\d+\s*(?:h|gio))\b/.test(text);
+  if (planning && !namedSchedule && /\b(?:buoi hen|hen ho|ky niem|sinh nhat)\b/.test(text) &&
+      !/\b(?:khong muon|chua muon|dung tu van)\b/.test(text)) {
+    return {source:'CONTEXT_CLARIFICATION',reply:'Nếu bạn muốn đưa một bộ phim vào kế hoạch, mình có thể giúp tìm suất và không gian phù hợp. Bạn dự định đi ngày nào, và muốn trải nghiệm thư thái hay sôi động?'};
+  }
+  if (/\b(?:me|bo|ba|ban|nguoi di cung)\s+(?:(?:minh|toi|tui)\s+)?(?:so|ngai|nhay cam voi)\s+(?:tieng lon|am luong|tieng on)\b/.test(text) &&
+      /\b(?:minh|toi|tui)\s+(?:thi\s+)?(?:thich|muon xem|uu tien)\s+phim\b/.test(text)) {
+    return {source:'KNOWLEDGE_UNVERIFIED',reply:'Mình hiểu bạn có sở thích phim riêng, còn người đi cùng cần tránh âm thanh lớn. Mình chưa xác minh được âm lượng của từng suất. Bạn muốn ưu tiên một bộ ít cảnh ồn hơn, hay hỏi nhân viên về âm lượng của suất bạn định xem?'};
+  }
   if (/\b(?:anh nay|anh chup|hinh nay|hinh chup)\b/.test(text) &&
       /\b(?:chuyen khoan|thanh toan|tra tien)\b/.test(text) && /\b(?:chung minh|xac nhan|xac minh)\b/.test(text)) {
     return {source:'CUSTOMER_BOUNDARY',reply:'Ảnh chụp chưa xác nhận được thanh toán. Bạn đăng nhập đúng tài khoản và kiểm tra trạng thái trong [Vé của tôi](/my-tickets), hoặc nhờ [CSKH](/support) đối soát mã giao dịch. Đơn mô phỏng không xác nhận rạp đã nhận tiền thật.'};
