@@ -12,11 +12,28 @@ import { readVisitFoodNeeds, quoteVisitBasket } from '../src/services/ai/visitCo
 import { customerPaymentProblem, customerTurnBoundary, refusesThirdPartyCustomerData, requestsRecentTicket } from '../src/services/ai/customerTurnBoundary.js';
 import { detectTasteOptOut } from '../src/services/ai/tasteProfileService.js';
 import { buildOwnRefundStatusReply, buildTicketEligibilityReply, lookupUserBookings } from '../src/services/ai/bookingLookupService.js';
+import { generateChatResponse } from '../src/services/aiService.js';
 import { resolveCustomerKnowledge } from '../src/services/ai/customerKnowledgeService.js';
 
 const movies = [{ _id: '1', title: 'Mufasa' }, { _id: '2', title: 'Moana 2' }];
 const read = text => extractEntities(text, movies);
 const plan = evidence => ({ intents: ['MOVIE_RECOMMENDATION'], operation: 'ask', style: 'brief', evidence });
+
+test('a coded eligibility question uses the owned booking policy snapshot', async () => {
+  const nowDate=new Date('2026-12-10T12:00:00+07:00');
+  const fixture={bookingCode:'DVN-900101',userId:'customer-a',status:'PAID',paymentStatus:'SIMULATED',
+    startTime:'2026-12-11T06:00:00+07:00',policySnapshot:{cancelCutoffHours:12,exchangeCutoffHours:24}};
+  const ask=id=>generateChatResponse('Mã vé DVN-900101 còn kịp hủy đơn được không?',[],{},{
+    aiFirst:true,skipLog:true,nowDate,mockConfig:{isEnabled:true},mockContext:{movies:[],cinemas:[]},
+    authenticatedUser:{id,role:'CUSTOMER'},mockBookings:[fixture],
+  });
+  const owned=await ask('customer-a');
+  assert.equal(owned.source,'BOOKING_POLICY_CHECK');
+  assert.match(owned.reply,/12 giờ/);
+  const other=await ask('customer-b');
+  assert.doesNotMatch(other.reply,/12 giờ/);
+  assert.match(other.reply,/không tìm thấy/);
+});
 
 test('ticket eligibility asks for the booking code when more than one owned order matches', () => {
   const bookings=[{bookingCode:'DVN-111111'},{bookingCode:'DVN-222222'}];
@@ -138,6 +155,7 @@ test('a failed payment separates safe support from an independent film lookup', 
   assert.match(problem.reply, /chưa xác nhận giao dịch/);
   assert.match(problem.independent, /còn phim nào/);
   assert.equal(customerPaymentProblem('Thanh toán vé bằng phương thức nào?'), null);
+  assert.match(customerPaymentProblem('Mạng mất lúc bấm trả tiền, giờ mình bấm lại được không?').reply,/khoan thanh toán lại/);
   assert.match(customerPaymentProblem('Chat bảo đã hoàn, sao mình chưa thấy tiền hoàn?').reply,/chưa xác minh khoản hoàn tiền/);
 });
 

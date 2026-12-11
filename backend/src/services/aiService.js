@@ -465,6 +465,15 @@ const generateChatResponseInternal = async (
     if (options.aiFirst && !entities.bookingLookupMode && requestsRecentTicket(question)) {
       entities.bookingLookupMode='LATEST';
     }
+    if (options.aiFirst && entities.bookingCode && entities.bookingLookupMode!=='OTHER_USER') {
+      const text=normalizeGenZVietnamese(question);
+      const cancel=/\b(?:huy (?:ve|don|duoc)|duoc huy|han huy)\b/.test(text);
+      const exchange=/\b(?:doi (?:ve|suat|duoc)|duoc doi|han doi)\b/.test(text);
+      if ((cancel || exchange) && /\b(?:co the|duoc khong|dieu kien|chinh sach|con kip|kiem tra|han)\b/.test(text)) {
+        entities.ticketChangeType='CHECK_TICKET_ELIGIBILITY';
+        entities.ticketChangeAction=cancel&&exchange?'BOTH':cancel?'CANCEL':'EXCHANGE';
+      }
+    }
     return entities;
   };
   const questions = prevSession.bookingFlow?.active ? [turn.query] : splitIndependentQuestions(turn.query);
