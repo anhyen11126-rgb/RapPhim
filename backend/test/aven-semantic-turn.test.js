@@ -45,6 +45,15 @@ test('an unresolved film shortlist never becomes a selected film from a bare ref
   assert.equal(follow.sessionContext.activeMovieId, null);
 });
 
+test('a quantity in a scoped trip quote is not fuzzy film-title evidence', async () => {
+  const result = await generateChatResponse('Chọn 2 vé Dolby tối mai, đúng 2 combo, ngân sách 500k.', [], {}, {
+    aiFirst:true, skipLog:true, nowDate:new Date('2026-12-10T07:20:00Z'), mockConfig:{isEnabled:true},
+    mockContext:{movies:[{_id:'000000000000000000000103',title:'Dune 2',releaseDate:'2026-12-01'}]},
+  });
+  assert.equal(result.sessionContext.visit.movieId, null);
+  assert.doesNotMatch(result.reply, /Dune 2/);
+});
+
 test('two independent catalogue questions retain their own film and requested fact', async () => {
   const result = await generateChatResponse(
     'Phim Mùa Gió dài bao nhiêu phút? Phim Đồi Mây do ai đạo diễn?', [], {}, {

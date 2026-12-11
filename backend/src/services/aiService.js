@@ -514,7 +514,10 @@ const generateChatResponseInternal = async (
     }
   }
   if (options.aiFirst && completeEntities.matchedMovie && !titleMatch?.movie &&
-      !cinemaMentioned && !completeEntities.movieDetailAspect && !asksMovieComparison(turn.query)) {
+      !completeEntities.movieDetailAspect && !asksMovieComparison(turn.query) &&
+      (!cinemaMentioned || (completeEntities.budgetPlan?.hasBudgetSignal &&
+        (completeEntities.dateFilter || completeEntities.timeFilter) &&
+        !comparisonMovies(turn.query, [completeEntities.matchedMovie]).length))) {
     completeEntities.matchedMovie = null;
     completeEntities.movieTitle = completeEntities.unmatchedMovieTitle || null;
   }
