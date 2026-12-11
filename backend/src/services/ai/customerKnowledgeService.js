@@ -22,11 +22,20 @@ export function resolveCustomerKnowledge({message,context,movie,cinemaId,entitie
   const pricingOrAction=/\b(?:gia ve|bao gia|ngan sach|giu ghe|nhan qr|huy ve|doi ve|hoan tien|tra cuu don|dat ngay|con ghe|ghe trong|con suat|co suat|lich chieu|gio chieu)\b/.test(text);
   if (pricingOrAction || entities?.bookingLookupMode || entities?.ticketChangeType) return null;
 
-  if (/\b(?:diem danh gia|luot danh gia|duoc may sao|bao nhieu sao|nguoi cham)\b/.test(text)) {
+  if (/\b(?:gui xe|do xe|giu xe|bai xe)\b/.test(text) && /\b(?:mien phi|phi|gia)\b/.test(text)) {
+    const faq=findPublicFaq(message,context.systemFaqs||[]);
+    return {intent:INTENTS.CINEMA_LOCATION,reply:faq ? redactAvenText(faq.answer) :
+      'Mình chưa có thông tin xác minh phí gửi xe. Bạn có thể hỏi quầy thông tin của rạp trước khi đến.'};
+  }
+
+  if (/\b(?:diem danh gia|luot danh gia|duoc may sao|bao nhieu sao|nguoi cham|chua ai danh gia|chua co danh gia)\b/.test(text)) {
     if (!movie) return {intent:INTENTS.MOVIE_DETAIL,reply:'Bạn muốn mình kiểm tra đánh giá của phim nào?'};
     const count=movie.verifiedRatingCount;
     if (!Number.isSafeInteger(count)||count<=0||!Number.isFinite(movie.rating)) {
-      return {intent:INTENTS.MOVIE_DETAIL,reply:movie.title+' chưa có điểm đánh giá từ lượt chấm đã xác minh.'};
+      const description=typeof movie.description==='string' ? redactAvenText(movie.description).split(/(?<=[.!?])\s+/)[0] : '';
+      const detail=/\b(?:dang xem|nen xem|chua ai danh gia|chua co danh gia)\b/.test(text)&&description&&description.length<=280
+        ? ' Mô tả công khai: '+description : '';
+      return {intent:INTENTS.MOVIE_DETAIL,reply:movie.title+' chưa có điểm đánh giá từ lượt chấm đã xác minh.'+detail};
     }
     const rating=new Intl.NumberFormat('vi-VN',{maximumFractionDigits:2}).format(movie.rating);
     const sampleNote=count===1?' Mới có một lượt chấm nên chưa đủ để kết luận đây là phim hay nhất.':'';
@@ -34,7 +43,8 @@ export function resolveCustomerKnowledge({message,context,movie,cinemaId,entitie
   }
 
   const roomCount=/\b(?:bao nhieu|may|tong so)\s+(?:loai\s+)?(?:phong chieu|phong vat ly|phong)\b/.test(text) ||
-    /\bphan biet\b.*\bloai phong\b.*\bphong vat ly\b/.test(text);
+    /\bloai phong\b.*\b(?:nghia la|chi co|phong vat ly)\b/.test(text) ||
+    /\b(?:mo them|them|mo moi)\s+phong\s+thu\s+\d+\b/.test(text);
   if (roomCount && !entities?.dateFilter && !entities?.timeFilter) {
     const cinema=(context.cinemas||[]).find(item=>String(item._id)===String(cinemaId))||context.primaryCinema;
     const rooms=(context.rooms||[]).filter(room=>String(room.cinemaId)===String(cinema?._id));

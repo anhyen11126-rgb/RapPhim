@@ -35,6 +35,7 @@ test('public FAQ uses a specific match and stays out of booking and payment', ()
   assert.equal(resolve('Ở rạp có hỗ trợ gửi hành lý tại quầy không?').reply,'Liên hệ quầy thông tin để kiểm tra.');
   assert.equal(resolve('Gửi hành lý tại quầy và hoàn tiền vé được không?'),null);
   assert.equal(resolve('Rạp có gì?'),null);
+  assert.match(resolve('Bãi đỗ xe ở rạp có miễn phí không?').reply,/chưa có thông tin xác minh phí/);
 });
 
 test('private ticket requests and session consent are decided without model routing', () => {
