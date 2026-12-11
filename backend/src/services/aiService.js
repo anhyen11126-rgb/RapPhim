@@ -2,6 +2,7 @@ import { localizeCatalogSynopsis } from './ai/catalogSynopsis.js';
 import { catalogueTitleSpan, findExplicitVisitTitle, resolveCatalogueTitle } from './ai/catalogueTitle.js';
 import { rechecksScopedSeats, resolveVisitQuery, resumesScopedTickets } from './ai/visitQueryService.js';
 import { resolveCustomerKnowledge } from './ai/customerKnowledgeService.js';
+import { describeOwnSupportStatus } from './ai/supportStatusService.js';
 import { customerPaymentProblem, customerRequestClauses, customerTurnBoundary, refusesThirdPartyCustomerData, requestsRecentTicket } from './ai/customerTurnBoundary.js';
 import { createScopedSeatDetails, SeatVerificationUnavailable } from './ai/scopedSeatDetails.js';
 import { providerConfig } from './ai/llmProvider.js';
@@ -342,6 +343,15 @@ const generateChatResponseInternal = async (
   }
 
   const normalizedTurn = normalizeGenZVietnamese(cleanMessage);
+  const supportCode = options.aiFirst && detectedLang==='vi' &&
+    /\b(?:trang thai|kiem tra|tra cuu|xu ly|tiep nhan)\b/.test(normalizedTurn) &&
+    /\bSPT-[A-Z0-9]{4,18}(?:-[A-Z0-9]{2,8})?\b/i.exec(cleanMessage)?.[0];
+  if (supportCode) {
+    const authUser=suppliedIdentity===undefined ? await extractAuthenticatedUserFromHeader(options.authHeader||'') : suppliedIdentity;
+    return {success:true,intent:INTENTS.CUSTOMER_SUPPORT,source:'SUPPORT_HANDOFF',
+      reply:await describeOwnSupportStatus(supportCode.toUpperCase(),authUser),
+      movieCard:null,movieCards:[],quickReplies:[],sessionContext:prevSession};
+  }
   const refundClaim = options.aiFirst && detectedLang==='vi' &&
     /\b(?:hoan tien|tien hoan|tien da ve)\b/.test(normalizedTurn);
   if (refundClaim) {

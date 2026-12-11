@@ -125,7 +125,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const backCleared=/\b(?:khong (?:can|muon|uu tien)|bo uu tien)\s+(?:ngoi\s+)?(?:xa man hinh|hang sau|phia sau|cuoi phong)\b/.test(t);
   const backRequested=!backCleared&&/\b(?:xa man hinh|hang sau|phia sau|cuoi phong|xa san khau)\b/.test(t);
   const total=t.match(/\b(?:tong cong|tong so|total of|in total)\s+(\d+|mot|hai|ba|bon|nam|sau|bay|tam)\s+(?:nguoi|khach|people|guests)\b/);
-  const seatRequest=resumesTickets || rechecksSeats || maps || backRequested || backCleared || aisle || intent===INTENTS.SEAT_AVAILABILITY || parsed.requireContiguousSeats ||
+  const seatRequest=resumesTickets || rechecksSeats || maps || backRequested || backCleared || aisle || intent===INTENTS.SEAT_AVAILABILITY || parsed.requireContiguousSeats || changes.adjacent===true ||
     parsed.seatAdviceMode==='SEAT_ADVICE';
   let party=total ? Number(total[1])||namedCounts[total[1]] :
     changes.party || (seatRequest ? parsed.ticketQuantity || old?.party || previous?.party : null);
@@ -580,6 +580,19 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     const candidates=(selected?[selected]:matching).map(pair=>({...pair,group:seatOptions(pair.slot,count,near)[0]}));
     const best=candidates.find(pair=>pair.group);
     if(!best){
+      const acceptsOnlySelectedTime=/\b(?:khong (?:doi|thay) gio|giu (?:dung|nguyen) gio|chi suat|chi dung gio)\b/.test(t);
+      if (candidates.length && scope.adjacent && count > 1) {
+        const canSplit=candidates.some(({slot})=>(slot.rawSeats||[]).filter(seat=>isSeatAvailableAt(seat,now) &&
+          (!scope.tier || seat.type===scope.tier)).length>=count);
+        if (canSplit) {
+          const reply='Mình chưa tìm được '+count+' ghế liền nhau trong suất phù hợp. Bạn có chấp nhận tách nhóm trong cùng suất không?';
+          return dateChanged?keepCurrent(reply,INTENTS.SEAT_AVAILABILITY,null):result(reply,INTENTS.SEAT_AVAILABILITY);
+        }
+        if (acceptsOnlySelectedTime) {
+          const reply='Mình chưa tìm được '+count+' ghế liền nhau vào giờ đã chọn. Bạn muốn kiểm tra lại sau không?';
+          return dateChanged?keepCurrent(reply,INTENTS.SEAT_AVAILABILITY,null):result(reply,INTENTS.SEAT_AVAILABILITY);
+        }
+      }
       const alternatives=otherTimes();
       needSeatDetails?.(alternatives.map(({slot})=>slot));
       const proposed=alternatives.map(pair=>({...pair,seats:seatOptions(pair.slot,count,near)[0]})).find(pair=>pair.seats);

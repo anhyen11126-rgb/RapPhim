@@ -79,10 +79,18 @@ function venueSpecifications(text, context, cinemaId) {
 export function resolveCustomerKnowledge({message,context,movie,cinemaId,entities}) {
   const text=normalizeGenZVietnamese(message);
   const privateRequest=entities?.bookingLookupMode || entities?.ticketChangeType;
+  const ticketPolicyQuestion=/\b(?:huy|doi|chuyen)\s+(?:ve|suat|duoc khong)\b/.test(text);
+  if (!entities?.bookingCode && ticketPolicyQuestion &&
+      /\b(?:dung (?:mot|1) ngay|dung\s+\d+\s*gio|chinh sach (?:moi|cu)|mua truoc khi|luc dat ve)\b/.test(text)) {
+    return {intent:INTENTS.GENERAL_CHAT,reply:'Điều kiện cần kiểm tra theo chính sách gắn với đơn và giờ bắt đầu suất của bạn. Bạn có thể đăng nhập, mở [Vé của tôi](/my-tickets) hoặc cho mình mã đơn để đối chiếu đúng vé.'};
+  }
   if (!entities?.bookingCode && /\b(?:email|mail|thu)\b/.test(text) &&
       /\b(?:chua toi|chua den|chua nhan|khong nhan)\b/.test(text) &&
       /\b(?:lay|xem|mo|tim)\s+(?:ma\s+)?ve\b/.test(text)) {
     return {intent:INTENTS.GENERAL_CHAT,reply:'Nếu đơn đã được xác nhận, bạn có thể đăng nhập đúng tài khoản đã đặt và mở [Vé của tôi](/my-tickets) để xem vé. Nếu đơn chưa có trên trang đó, hãy liên hệ [CSKH](/support) để đối chiếu.'};
+  }
+  if (!entities?.bookingCode && /\b(?:van|chua)\b.*\b(?:khong (?:mo|xem|tai) duoc ve|chua xem duoc ve)\b/.test(text)) {
+    return {intent:INTENTS.CUSTOMER_SUPPORT,reply:'Mình chưa xác minh vì sao vé chưa mở được. Bạn có thể [nhắn nhân viên](#live-staff-chat) để kiểm tra đơn hoặc theo dõi yêu cầu tại [Trung tâm hỗ trợ](/support).'};
   }
   if (!privateRequest && /\b(?:otp|ma xac thuc)\b/.test(text) && /\b(?:het han|qua han)\b/.test(text)) {
     return {intent:INTENTS.GENERAL_CHAT,reply:'Bạn có thể yêu cầu gửi mã mới ở bước xác thực đang mở. Nếu nút gửi lại chưa khả dụng, hãy chờ hết thời gian hiển thị trên trang. Bạn chỉ cần nhập mã trên trang xác thực của rạp, không gửi mã qua chat.'};

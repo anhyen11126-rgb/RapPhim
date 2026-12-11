@@ -103,7 +103,7 @@ export function readVisitChanges({ message, parsed, parse, semantic, visit, inte
     if (Number.isInteger(count) && count > 0 && count <= 8) changes.party = count;
   } else if (budgetTurn && parsed.ticketQuantity) changes.party = parsed.ticketQuantity;
   if (parsed.requireContiguousSeats || plan.seats ||
-      /\b(?:cung (?:mot )?hang|same row|sit together|seats? together)\b/.test(text)) {
+      /\b(?:ghe lien(?: nhau| ke)?|cung (?:mot )?hang|same row|sit together|seats? together)\b/.test(text)) {
     changes.adjacent = !/\b(?:khong can|khong nhat thiet|need not|no need|does not have to)\b/.test(text);
   }
   if (parsed.seatType && (hasExplicitEdit || plan.tier || (active && intent !== INTENTS.TICKET_PRICE))) {
