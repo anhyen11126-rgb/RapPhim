@@ -451,7 +451,8 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
         (alternative.total!=null?' với tổng '+formatVND(alternative.total):'')+'.'
       : '';
     scope=old;
-    return {...result(reply+proposed+' Mình giữ phương án đang chọn.',intent,
+    const clarification = !alternative && !reply.includes('?') ? ' Bạn có muốn mình kiểm tra một giờ hoặc loại phòng khác không?' : '';
+    return {...result(reply+proposed+' Mình giữ phương án đang chọn.'+clarification,intent,
       alternative?[alternative]:[],alternative?.seats),keepSelection:true};
   };
   const seatOptions=(slot,count,near)=>{

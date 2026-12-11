@@ -534,6 +534,14 @@ const generateChatResponseInternal = async (
     completeEntities.unmatchedMovieTitle = null;
     completeEntities.movieTitle = null;
   }
+  if (options.aiFirst && detectedLang==='vi' && explicitFilmTaste && !recommendationRequested &&
+      !completeEntities.matchedMovie && !completeEntities.unmatchedMovieTitle && !completeEntities.dateFilter &&
+      !completeEntities.timeFilter && !completeEntities.budgetPlan?.hasBudgetSignal &&
+      fallbackMoviePreferences(turn.query).some(preference=>preference.key==='melancholic' && preference.direction==='prefer')) {
+    return { success:true, intent:INTENTS.GENERAL_CHAT, source:'CONTEXT_CLARIFICATION',
+      reply:'Mình hiểu bạn thích phim có tông trầm buồn. Bạn muốn mình tìm một phim có sắc thái đó không?',
+      movieCard:null, movieCards:[], quickReplies:[], sessionContext:prevSession };
+  }
   const currentScheduleQuery = options.aiFirst && (completeEntities.dateFilter || completeEntities.timeFilter) &&
     /\b(?:co gi|co phim|phim nao)\b.*\b(?:dang chieu|chieu)\b/.test(normalizedTurn);
   const completeIntent = currentScheduleQuery ? INTENTS.SHOWTIME_SEARCH : classifyIntent(turn.query, completeEntities);

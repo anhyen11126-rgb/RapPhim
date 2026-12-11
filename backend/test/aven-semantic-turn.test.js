@@ -86,6 +86,14 @@ test('a checkout price discrepancy does not trigger film suggestions', () => {
   assert.equal(customerTurnBoundary('Có giá vé nào khác không?'),null);
 });
 
+test('a film tone preference is distinct from the customer feeling', async () => {
+  const result=await generateChatResponse('Mình không buồn, mình chỉ thích phim buồn thôi.', [], {}, {
+    aiFirst:true, skipLog:true, mockConfig:{isEnabled:true}, mockContext:{movies:[]},
+  });
+  assert.match(result.reply, /thích phim có tông trầm buồn/);
+  assert.equal(result.movieCards.length,0);
+});
+
 test('two independent catalogue questions retain their own film and requested fact', async () => {
   const result = await generateChatResponse(
     'Phim Mùa Gió dài bao nhiêu phút? Phim Đồi Mây do ai đạo diễn?', [], {}, {
@@ -369,6 +377,7 @@ test('compound seat quote retains exact time through an unavailable room change'
   const moved = turn('Dời sang mai.', chosen);
   assert.match(moved.reply, /11\/12/);
   assert.equal(moved.keepSelection, true);
+  assert.match(moved.reply, /muốn mình kiểm tra một giờ hoặc loại phòng khác/);
   assert.equal(moved.scope.date.dateKey, '2026-12-10');
   assert.equal(moved.scope.time.exactTime, '20:00');
   assert.equal(moved.scope.showtimeId, 'st_20');
