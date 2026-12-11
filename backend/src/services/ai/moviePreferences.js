@@ -24,7 +24,7 @@ export function matchesGenre(movie, requested) {
     removeVietnameseTones(movie.genre || '').includes(removeVietnameseTones(requested));
 }
 
-const uplifting = /\b(vui ve|vui tuoi|vui nhon|lac quan|yeu doi|thu gian|thoai mai|nhe nhang|feel good|uplifting|cheerful|lighthearted|relaxing)\b/;
+const uplifting = /\b(vui ve|vui tuoi|vui nhon|vui vui|lac quan|yeu doi|thu gian|thoai mai|nhe nhang|feel good|uplifting|cheerful|lighthearted|relaxing)\b/;
 const themeSignals = {
   uplifting,
   melancholic: /\b(?:buon|tram buon|man mac|melancholy|bittersweet)\b/,

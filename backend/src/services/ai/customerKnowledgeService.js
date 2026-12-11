@@ -2,6 +2,7 @@ import { INTENTS, normalizeGenZVietnamese } from './intentService.js';
 import { redactAvenText } from './privacy.js';
 import { moviePermittedForAge, readVisitLanguage } from './visitConditions.js';
 import { getVNDateParts } from './timezoneUtils.js';
+import { formatVND } from './pricingService.js';
 
 const questionWords = new Set('cho minh toi tui em biet hoi muon can gi co la cua mot cac nhung nao hay the vay khong duoc o rap phim voi va thi giup'.split(' '));
 const words = text => new Set(normalizeGenZVietnamese(text).split(/[^a-z0-9]+/).filter(word=>word.length>1&&!questionWords.has(word)));
@@ -79,6 +80,20 @@ function venueSpecifications(text, context, cinemaId) {
 export function resolveCustomerKnowledge({message,context,movie,cinemaId,entities}) {
   const text=normalizeGenZVietnamese(message);
   const privateRequest=entities?.bookingLookupMode || entities?.ticketChangeType;
+  if (!privateRequest && /\bvip(?: prime)?\b/.test(text) &&
+      /\b(?:standard|ghe thuong|nang cap|dang tien|dang khong|dang mua)\b/.test(text) &&
+      !entities?.dateFilter && !entities?.timeFilter) {
+    const slots=(movie ? [movie] : context.movies || []).flatMap(item=>item.showtimes || [])
+      .filter(slot=>slot.bookingLink && (!cinemaId || String(slot.cinemaId)===String(cinemaId)) &&
+        Number.isFinite(slot.priceStandard) && slot.priceStandard>0 &&
+        Number.isFinite(slot.priceVip) && slot.priceVip>=slot.priceStandard);
+    const differences=slots.map(slot=>slot.priceVip-slot.priceStandard);
+    const low=Math.min(...differences),high=Math.max(...differences);
+    const price=differences.length ? ` Trên các suất đang mở bán có đủ hai mức giá, VIP chênh ${formatVND(low)}${low===high?'':' – '+formatVND(high)} mỗi vé.` :
+      ' Mình chưa xác minh được chênh lệch giá từ cùng một suất mở bán.';
+    return {intent:INTENTS.TICKET_PRICE,reply:'STANDARD là ghế thường. VIP PRIME là hạng ghế riêng, vị trí cụ thể xem trên sơ đồ từng phòng.'+price+
+      ' Nếu vị trí VIP hợp góc nhìn bạn thích thì có thể cân nhắc. Bạn muốn so sánh trên suất nào?'};
+  }
   const ticketPolicyQuestion=/\b(?:huy|doi|chuyen)\s+(?:ve|suat|duoc khong)\b/.test(text);
   if (!entities?.bookingCode && ticketPolicyQuestion &&
       /\b(?:dung (?:mot|1) ngay|dung\s+\d+\s*gio|chinh sach (?:moi|cu)|mua truoc khi|luc dat ve)\b/.test(text)) {

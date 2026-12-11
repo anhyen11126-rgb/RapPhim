@@ -78,6 +78,20 @@ test('a guest asking to move a paid ticket is directed to verified eligibility',
   assert.doesNotMatch(result.reply,/đã đổi|đã hủy/i);
 });
 
+test('price differences compare tiers within the same verified showtime', () => {
+  const result=resolveCustomerKnowledge({ message:'Ghế VIP PRIME khác ghế STANDARD, có đáng nâng cấp không?',
+    context:{ movies:[{showtimes:[{bookingLink:'/booking/seat/fixture',priceStandard:98000,priceVip:123000},
+      {bookingLink:null,priceStandard:80000,priceVip:250000}]}] }, entities:{} });
+  assert.match(result.reply,/25\.000/);
+  assert.doesNotMatch(result.reply,/170\.000/);
+  assert.match(result.reply,/sơ đồ từng phòng/);
+});
+
+test('an explicit food exclusion is not treated as an unquantified item', () => {
+  const needs=readVisitFoodNeeds('Mỗi người một ly nước, không thêm bắp.',[]);
+  assert.deepEqual(needs,[{kind:'DRINK',quantity:1,perGuest:true,details:[]}]);
+});
+
 test('a checkout price discrepancy does not trigger film suggestions', () => {
   const result=customerTurnBoundary('Giá trên trang thanh toán chênh với báo giá lúc chat thì xử lý sao?');
   assert.equal(result.source,'CUSTOMER_BOUNDARY');

@@ -8,6 +8,10 @@ const words = { mot: 1, hai: 2, ba: 3, bon: 4, nam: 5, sau: 6, bay: 7, tam: 8, c
 const count = '(\\d{1,2}|' + Object.keys(words).join('|') + ')';
 const item = '(bap(?: rang)?|nuoc(?: ngot)?|soda)';
 
+export function excludesPopcorn(message) {
+  return /\b(?:khong|dung)\s+(?:lay |them |mua |kem )?bap\b/.test(normalizeGenZVietnamese(message));
+}
+
 export function readVisitFoodNeeds(message, requirements) {
   const text = normalizeGenZVietnamese(message);
   const guestMarker = /\b(?:moi (?:nguoi|khach|ban|dua)|nguoi nao cung|tren moi nguoi)\b|\/\s*nguoi\b/;
@@ -30,6 +34,7 @@ export function readVisitFoodNeeds(message, requirements) {
   const sharedPopcorn = /\b(?:chung\s+(?:(?:phan|hop)\s+)?bap|bap(?: rang)?\s+(?:(?:an|dung|chia|de|cho)\s+)?(?:chung|ca nhom))\b/.test(text);
   if (!guestMarker.test(text) && !amounts.size && !sharedPopcorn) return [];
   return kinds.flatMap(kind => {
+    if (kind==='POPCORN' && excludesPopcorn(text)) return [];
     const mentioned = kind === 'POPCORN' ? /\bbap\b/.test(text) : /\b(?:nuoc|soda)\b/.test(text);
     if (!mentioned) return [];
     const details = [...new Set(requirements.filter(row=>row.kind===kind&&row.detail).map(row=>row.detail))];

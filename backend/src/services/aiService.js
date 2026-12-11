@@ -475,7 +475,8 @@ const generateChatResponseInternal = async (
         /\b(?:co the|duoc khong|dieu kien|chinh sach|con kip|kiem tra|han)\b/.test(text);
       const paidTicketChange=/\b(?:ve|don)\b/.test(text) && /\b(?:da thanh toan|thanh toan roi|da mua)\b/.test(text) &&
         /\b(?:muon|can|xin|giup)\s+(?:huy|doi)\b/.test(text);
-      if (eligibility || paidTicketChange) {
+      const conditionalExchange=/\b(?:neu|mien la)\s+(?:co the\s+)?doi ve\b.*\b(?:thi|moi)\b/.test(text);
+      if (eligibility || paidTicketChange || conditionalExchange) {
         entities.ticketChangeType='CHECK_TICKET_ELIGIBILITY';
         entities.ticketChangeAction=cancel&&exchange?'BOTH':cancel||/\b(?:muon|can|xin|giup)\s+huy\b/.test(text)?'CANCEL':'EXCHANGE';
       }

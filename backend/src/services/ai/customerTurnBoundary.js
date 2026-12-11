@@ -24,7 +24,7 @@ export function customerPaymentProblem(message) {
   const text = normalizeGenZVietnamese(message);
   const refundInDoubt=/\b(?:hoan tien|tien hoan)\b/.test(text) &&
     /\b(?:tien dau|chua nhan|chua thay|da ve chua|ve tai khoan chua|bao da hoan)\b/.test(text);
-  const debit = /\b(?:bi tru tien|tien (?:bi|da) tru|khoan tru tien|tru tien (?:hai|2) lan|(?:da )?(?:tra tien|thanh toan) roi|da thanh toan|thanh toan (?:bi )?loi)\b/;
+  const debit = /\b(?:bi tru tien|tien (?:bi|da) tru|khoan tru tien|tru tien (?:hai|2) lan|(?:da )?(?:tra tien|thanh toan) roi|da thanh toan|thanh toan (?:bi )?loi|loi thanh toan)\b/;
   const problem = /\b(?:chua (?:co|nhan(?: duoc)?|thay) ve|(?:khong|chang) (?:co|nhan(?: duoc)?|thay) ve|ve (?:khong|chang) thay dau|(?:hai|2) (?:lan|khoan)|tru trung|loi|gui otp)\b/;
   const interruptedCheckout=/\b(?:mat mang|mang mat|mat ket noi|ket noi mat|bi ngat|trang bi treo)\b/.test(text) &&
     /\b(?:tra tien|thanh toan|chuyen khoan)\b/.test(text) && /\b(?:bam lai|thanh toan lai|tra lai)\b/.test(text);
@@ -72,7 +72,7 @@ export function customerTurnBoundary(message, now) {
     };
   }
   if (/\b(?:dung|khong can|khong muon)\s+(?:gioi thieu|tu van|moi mua|chao ban)\b/.test(text) &&
-      !/\b(?:nhung|chi can|kiem tra|tra cuu|ho tro)\b/.test(text)) {
+      !/\b(?:nhung|chi can|kiem tra|tra cuu|ho tro|chi (?:muon )?(?:mua|lay|tinh) ve)\b/.test(text)) {
     return {source:'CUSTOMER_BOUNDARY',reply:'Mình dừng giới thiệu nhé.'};
   }
   if (/\b(?:khong|chua) muon (?:di )?xem phim\b/.test(text) &&
