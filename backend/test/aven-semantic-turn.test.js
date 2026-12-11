@@ -275,12 +275,12 @@ test('an inferred genre stays optional while an explicit genre requirement is pr
 
 test('compound seat quote retains exact time through an unavailable room change', () => {
   const now = new Date('2026-12-10T14:00:00+07:00');
-  const seats = ['A1', 'A2', 'A3', 'A4'].map((seatNumber,index)=>({seatNumber,row:'A',col:index+1,type:'STANDARD',status:'AVAILABLE'}));
+  const seats = ['A1', 'A2', 'A3', 'A4', 'A5', 'A6'].map((seatNumber,index)=>({seatNumber,row:'A',col:index+1,type:'STANDARD',status:'AVAILABLE'}));
   const slot = (showtimeId,time,roomType) => ({
     showtimeId,time,dayMinutes:Number(time.slice(0,2))*60,roomType,roomName:roomType,
     startTime:`2026-12-10T${time}:00+07:00`,date:'10/12/2026',dateKey:'2026-12-10',
     rawSeats:seats,bookingLink:'/booking/seat/'+showtimeId,priceStandard:roomType==='IMAX Laser'?110000:100000,
-    format:roomType==='IMAX Laser'?'IMAX':'2D',availableSeats:4,availableByTier:{STANDARD:4},
+    format:roomType==='IMAX Laser'?'IMAX':'2D',availableSeats:seats.length,availableByTier:{STANDARD:seats.length},
   });
   const movie = {_id:'m',title:'Sandbox Feature',genre:'Adventure',
     showtimes:[slot('st_20','20:00','Dolby Atmos'),slot('st_22','22:00','IMAX Laser')]};
@@ -302,6 +302,13 @@ test('compound seat quote retains exact time through an unavailable room change'
   const repeatedQuote = turn('Vậy kiểm tra hộ mình nhé.', { ...previous, conditions:{ consultation:initialQuote.scope } });
   assert.equal(repeatedQuote.intent, 'TICKET_PRICE');
   assert.match(repeatedQuote.reply, /265\.000/);
+  const twoCombos = { ...initialQuote.scope, budget:500000, quoteComboQuantity:2 };
+  const revised = turn('Thêm một người, combo vẫn giữ nguyên.', {
+    ...previous, party:2, conditions:{ consultation:twoCombos },
+  });
+  assert.equal(revised.scope.party, 3);
+  assert.equal(revised.scope.quoteComboQuantity, 2);
+  assert.match(revised.reply, /430\.000/);
   const chosen = {...previous,conditions:{consultation:pair.scope}};
   const resumed = turn('Vậy kiểm tra hộ mình nhé.', chosen);
   assert.equal(resumed.scope.showtimeId, 'st_20');
