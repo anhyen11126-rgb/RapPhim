@@ -580,8 +580,12 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     const option=opts.find(item=>fitsCap(item.spent));
     if(!option){
       const minimum=opts.reduce((best,item)=>Math.min(best,item.spent),Infinity);
+      const fixedShowtime=/\b(?:khong (?:doi|thay) (?:gio|suat)|giu (?:dung|nguyen) (?:gio|suat))\b/.test(t);
       const failure='Khoản '+budgetScopeLabel(scope.budgetScope)+' thấp nhất đã xác minh '+formatVND(minimum)+
-        (scope.budgetExclusive?' không thấp hơn giới hạn ':' vượt ngân sách ')+formatVND(scope.budget)+'.';
+        (scope.budgetExclusive?' không thấp hơn giới hạn ':' vượt ngân sách ')+formatVND(scope.budget)+'.'+
+        (fixedShowtime && minimum>scope.budget?' Chênh '+formatVND(minimum-scope.budget)+'.':'');
+      if(fixedShowtime) return unavailableQuote(failure+' Mình giữ nguyên suất. Bạn muốn điều chỉnh '+
+        (scope.ticketsOnly?'ngân sách':'khẩu phần hay ngân sách')+'?');
       if(dateChanged) {
         const alternative = pickDateAlternative();
         return keepCurrent(alternative?failure:failure+' Bạn muốn điều chỉnh giờ, giỏ đồ ăn hay ngân sách?',
