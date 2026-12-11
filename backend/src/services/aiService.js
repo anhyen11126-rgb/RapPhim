@@ -312,9 +312,10 @@ const generateChatResponseInternal = async (
       paymentProblem.independent, history, userInfo, options
     );
     return {
-      success: true, intent: INTENTS.CUSTOMER_SUPPORT, source: 'SUPPORT_HANDOFF',
+      success: true, intent: INTENTS.CUSTOMER_SUPPORT,
       movieCard: null, movieCards: [], quickReplies: [], sessionContext: prevSession,
       ...(other || {}),
+      source: 'SUPPORT_HANDOFF',
       reply: paymentProblem.reply + (other?.reply ? '\n\n' + other.reply : ''),
     };
   }
