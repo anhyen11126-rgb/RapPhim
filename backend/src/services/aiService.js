@@ -1,6 +1,6 @@
 import { localizeCatalogSynopsis } from './ai/catalogSynopsis.js';
 import { catalogueTitleSpan, findExplicitVisitTitle, resolveCatalogueTitle } from './ai/catalogueTitle.js';
-import { rechecksScopedSeats, resolveVisitQuery, resumesScopedTickets } from './ai/visitQueryService.js';
+import { readShowtimeChoice, rechecksScopedSeats, resolveVisitQuery, resumesScopedTickets } from './ai/visitQueryService.js';
 import { resolveCustomerKnowledge } from './ai/customerKnowledgeService.js';
 import { selectCustomerGuidance } from './ai/customerCapabilityGuidance.js';
 import { describeOwnSupportStatus } from './ai/supportStatusService.js';
@@ -777,8 +777,7 @@ const generateChatResponseInternal = async (
     !/\b(?:phuong an khac|suat khac|other option|different showtime)\b/.test(normalizedTurn);
   const revisesOptionConditions = explicitBudget || ['budget', 'date', 'time', 'room', 'party', 'comboQuantity', 'tier']
     .some(key => Object.hasOwn(changes, key) && JSON.stringify(changes[key]) !== JSON.stringify(visit?.conditions?.[key]));
-  const ordinal = /\b(?:lay|chon|chot)\s+(?:phuong an|lua chon|suat)\s+(?:so\s+|thu\s+)?([1-8]|nhat|hai|ba|tu|nam|sau|bay|tam)\b/.exec(normalizedTurn)?.[1];
-  const optionIndex = ordinal && (Number(ordinal) || ['nhat','hai','ba','tu','nam','sau','bay','tam'].indexOf(ordinal) + 1);
+  const optionIndex = readShowtimeChoice(normalizedTurn);
   const action = !aiFirst ? null :
     proceedsWithCurrent ? 'confirm' :
     visit?.options?.length && restoresOption ? 'restore' :

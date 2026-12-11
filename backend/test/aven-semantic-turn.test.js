@@ -311,6 +311,18 @@ test('compound seat quote retains exact time through an unavailable room change'
   };
   const pair = turn('20h cho mình 2 ghế cạnh nhau',previous);
   assert.equal(pair.scope.showtimeId,'st_20');
+  const listed = turn('Hôm nay có suất nào cho 2 người?', previous);
+  assert.deepEqual(listed.scope.shownShowtimeIds, ['st_20','st_22']);
+  const choice = turn('Lấy lựa chọn thứ hai.', { ...previous, conditions:{consultation:listed.scope} });
+  assert.equal(choice.scope.showtimeId, 'st_22');
+  assert.equal(choice.seatSuggestion, undefined);
+  const view = turn('Mở góc nhìn ghế đó giúp mình.', { ...previous, conditions:{consultation:pair.scope} });
+  assert.deepEqual(view.seatSuggestion, pair.seatSuggestion);
+  const disappeared = movie.showtimes.pop();
+  const unavailable = turn('Chọn suất số 2.', { ...previous, conditions:{consultation:listed.scope} });
+  assert.equal(unavailable.keepSelection, true);
+  assert.match(unavailable.reply, /chưa xác minh/);
+  movie.showtimes.push(disappeared);
   const initialQuote = turn('20h Dolby, 2 người, tối đa 300k cả bắp nước.', previous);
   assert.equal(initialQuote.intent, 'TICKET_PRICE');
   assert.equal(initialQuote.scope.budget, 300000);
