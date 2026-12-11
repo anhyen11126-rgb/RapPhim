@@ -402,6 +402,14 @@ const generateChatResponseInternal = async (
   const visitLanguage = options.aiFirst ? readVisitLanguage(turn.query, nowDate) : {};
   const explicitVisitDetails = Boolean(visitLanguage.date && (visitLanguage.party || visitLanguage.childAges?.length));
   const recommendationRequested = invitesRecommendations(cleanMessage);
+  if (options.aiFirst && detectedLang==='vi' && !prevSession.bookingFlow?.active &&
+      /\b(?:dan|dua|ru)\s+(?:ban ay|co ay|anh ay|nguoi ay|me|minh di cung)\s+(?:di\s+)?xem phim\b/.test(normalizedTurn) &&
+      /\b(?:dang|hoi|rat)\s+(?:buon|met|lo lang)\b/.test(normalizedTurn) &&
+      !/\b(?:suat|ghe|gia|ngan sach)\b/.test(normalizedTurn)) {
+    return {success:true,intent:INTENTS.GENERAL_CHAT,source:'CONTEXT_CLARIFICATION',
+      reply:'Đi xem cùng có thể là một cách để bạn ấy thư giãn. Bạn ấy thường thích phim nhẹ nhàng, vui tươi hay một kiểu phim khác?',
+      movieCard:null,movieCards:[],quickReplies:[],sessionContext:prevSession};
+  }
   const explicitFilmTaste = /\b(?:thich|uu tien|prefer)\s+(?:phim|films?|movies?)\b/.test(normalizedTurn);
   const priorMovieConversation = prevSession.movieConversation;
   const localIntent = options.aiFirst &&
@@ -631,6 +639,14 @@ const generateChatResponseInternal = async (
       clarification = detectedLang === 'en'
         ? quoteForGroup ? 'Which showtime and how many people should I include?' : 'Which film or showtime would you like a price for?'
         : quoteForGroup ? 'Bạn muốn tính cho suất nào và bao nhiêu người?' : 'Bạn muốn xem giá vé cho phim hoặc suất nào?';
+      if (detectedLang==='vi' && /\bcombo\b/.test(normalizedTurn) && completeEntities.ticketQuantity > 0) {
+        const count=completeEntities.ticketQuantity;
+        const choices=(contextData.concessions || []).filter(item=>item.category==='COMBO' && item.stock>0 &&
+          item.components?.filter(component=>component.kind==='DRINK').reduce((total,component)=>total+component.quantity,0)>=count);
+        const menu=choices.length ? choices.slice(0,4).map(item=>`${item.name}: ${formatVND(item.price)}`).join('; ') :
+          'Mình chưa xác minh được combo đang bán có đủ nước cho cả nhóm.';
+        clarification=`Bạn muốn xem phim hoặc suất nào để mình tính ${count} vé? ${menu}`;
+      }
     }
     if (clarification) return {success:true, source:'CONTEXT_CLARIFICATION', intent:INTENTS.GENERAL_CHAT,
       reply:clarification, movieCard:null, movieCards:[], quickReplies:[], sessionContext:prevSession};
@@ -877,7 +893,7 @@ const generateChatResponseInternal = async (
     const acceptedCopy = feeling !== 'mixed' && socialCopy && (!currentSocial || semantic.plan.goal === 'talk') &&
       (considered || !hasCinemaRequest(socialCopy));
     const feelingReply = feeling === 'mixed' ? 'Mình nghe bạn đang có hai cảm xúc cùng lúc, vừa vui vừa có điều bận lòng. Bạn muốn kể thêm chuyện nào trước?' :
-      feeling === 'positive' ? 'Mình vui khi nghe bạn kể vậy. Có chuyện gì khiến bạn thấy dễ chịu hơn hôm nay không?' : null;
+      feeling === 'positive' ? 'Nghe bạn kể, mình thấy vui cùng bạn. Nếu muốn thư giãn bằng một bộ phim, mình có thể giúp bạn chọn theo sở thích.' : null;
     const emotionalTurn = !cinemaMentioned &&
       /\b(?:met|chan|buon|stress|ap luc|tam su|noi chuyen|muon nghi|ngay dai|long day|rough|tired|sad|overwhelmed|talk)\b/.test(normalizedTurn);
     const wish = !cinemaMentioned && /\b(?:chuc|good night|take care)\b/.test(normalizedTurn);

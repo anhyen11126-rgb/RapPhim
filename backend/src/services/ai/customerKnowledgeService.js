@@ -3,6 +3,7 @@ import { redactAvenText } from './privacy.js';
 import { moviePermittedForAge, readVisitLanguage } from './visitConditions.js';
 import { getVNDateParts } from './timezoneUtils.js';
 import { formatVND } from './pricingService.js';
+import { describeConcession } from './concessionQuery.js';
 
 const questionWords = new Set('cho minh toi tui em biet hoi muon can gi co la cua mot cac nhung nao hay the vay khong duoc o rap phim voi va thi giup'.split(' '));
 const words = text => new Set(normalizeGenZVietnamese(text).split(/[^a-z0-9]+/).filter(word=>word.length>1&&!questionWords.has(word)));
@@ -80,6 +81,14 @@ function venueSpecifications(text, context, cinemaId) {
 export function resolveCustomerKnowledge({message,context,movie,cinemaId,entities}) {
   const text=normalizeGenZVietnamese(message);
   const privateRequest=entities?.bookingLookupMode || entities?.ticketChangeType;
+  if (!privateRequest && /\b(?:doi vi|tuy chon|thanh phan|may ly|kich co)\b/.test(text) &&
+      !entities?.dateFilter && !entities?.timeFilter && !/\b(?:ve|suat|ngan sach)\b/.test(text)) {
+    const named=(context.concessions||[]).filter(item=>item.category==='COMBO' && item.stock>0 &&
+      (' '+text.replace(/[^a-z0-9]+/g,' ')+' ').includes(' '+normalizeGenZVietnamese(item.name)+' '));
+    if(named.length) return {intent:INTENTS.CONCESSION_COMBO,
+      reply:named.map(item=>describeConcession(item)).join('\n') + (named.some(item=>item.components?.some(part=>part.options?.length)) ?
+        '\nBạn có thể hỏi quầy về tùy chọn đã liệt kê trước khi chọn món.' : '\nMình chưa xác minh được tùy chọn đổi vị.')};
+  }
   if (!privateRequest && /\bvip(?: prime)?\b/.test(text) &&
       /\b(?:standard|ghe thuong|nang cap|dang tien|dang khong|dang mua)\b/.test(text) &&
       !entities?.dateFilter && !entities?.timeFilter) {
