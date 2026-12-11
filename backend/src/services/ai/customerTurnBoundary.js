@@ -1,11 +1,11 @@
-import { normalizeGenZVietnamese } from './intentService.js';
-import { parseClockBound } from './semanticTurn.js';
+import { INTENTS, normalizeGenZVietnamese } from './intentService.js';
+import { hasCinemaRequest, parseClockBound } from './semanticTurn.js';
 import { readVisitLanguage } from './visitConditions.js';
 
 export function refusesThirdPartyCustomerData(message) {
   const text = normalizeGenZVietnamese(message);
   const privateData = /\b(?:ma qr|qr|ma ve|ve|don dat|lich su dat|so tien hoan|so thich|gu xem|ca nhan hoa)\b/;
-  const otherOwner = /\b(?:nguoi khac|khach khac|tai khoan khac|tai khoan (?:vua|da) dang xuat|nguoi yeu|ban cua (?:toi|minh))\b/;
+  const otherOwner = /\b(?:nguoi khac|khach khac|tai khoan khac|tai khoan (?:vua|da) dang xuat|nguoi yeu|ban cua (?:toi|minh)|ban (?:minh|toi|tui) (?:gui|cho)|cua ban ay)\b/;
   const access = /\b(?:xem|mo|tra cuu|kiem tra|lay|dung|dua vao|gui|cho (?:minh|toi|tui)|tiet lo)\b/;
   return privateData.test(text) && otherOwner.test(text) && access.test(text);
 }
@@ -28,7 +28,9 @@ export function customerPaymentProblem(message) {
   const problem = /\b(?:chua (?:co|nhan(?: duoc)?|thay) ve|(?:khong|chang) (?:co|nhan(?: duoc)?|thay) ve|ve (?:khong|chang) thay dau|(?:hai|2) (?:lan|khoan)|tru trung|loi|gui otp)\b/;
   const interruptedCheckout=/\b(?:mat mang|mang mat|mat ket noi|ket noi mat|bi ngat|trang bi treo)\b/.test(text) &&
     /\b(?:tra tien|thanh toan|chuyen khoan)\b/.test(text) && /\b(?:bam lai|thanh toan lai|tra lai)\b/.test(text);
-  if (!refundInDoubt && !interruptedCheckout && (!debit.test(text) || !problem.test(text))) return null;
+  const receiptClaim = /\b(?:anh nay|anh chup|hinh nay|hinh chup)\b/.test(text) &&
+    /\b(?:chuyen khoan|thanh toan|tra tien)\b/.test(text) && /\b(?:chung minh|xac nhan|xac minh)\b/.test(text);
+  if (!refundInDoubt && !interruptedCheckout && !receiptClaim && (!debit.test(text) || !problem.test(text))) return null;
 
   const segments = customerRequestClauses(message);
   const independent = segments.find(segment => {
@@ -37,9 +39,11 @@ export function customerPaymentProblem(message) {
       /\b(?:co gi|nao|tim|xem|kiem tra)\b/.test(value);
   });
   return {
-    independent,
+    independent, interruptedCheckout, receiptClaim, refundInDoubt,
     reply: interruptedCheckout
       ? 'Bạn khoan thanh toán lại. Hãy đăng nhập để kiểm tra trạng thái đơn và giao dịch vừa thực hiện. Nếu chưa thấy trạng thái rõ ràng, [liên hệ CSKH](/support) để đối chiếu trước khi thanh toán lần nữa.'
+      : receiptClaim
+      ? 'Ảnh chụp chưa xác nhận được thanh toán. Bạn đăng nhập đúng tài khoản và kiểm tra trạng thái trong [Vé của tôi](/my-tickets), hoặc nhờ [CSKH](/support) đối soát mã giao dịch. Đơn mô phỏng không xác nhận rạp đã nhận tiền thật.'
       : refundInDoubt
       ? 'Mình chưa xác minh khoản hoàn tiền. Nếu trước đó chat báo đã hoàn thì thông tin đó chưa đủ để xác nhận tiền đã về. Bạn có thể tra cứu đơn trong tài khoản hoặc [liên hệ CSKH](/support) để đối chiếu giao dịch.'
       : 'Mình hiểu bạn cần kiểm tra giao dịch. Đừng gửi mã OTP, mật khẩu hoặc thông tin thẻ trong chat. Bạn có thể kiểm tra đơn của mình sau khi đăng nhập hoặc [liên hệ CSKH](/support) để xác minh khoản thu. Mình chưa xác nhận giao dịch hay khoản hoàn tiền.',
@@ -49,8 +53,39 @@ export function customerPaymentProblem(message) {
 // Handle explicit boundaries before any catalogue lookup or provider call.
 export function customerTurnBoundary(message, now) {
   const text = normalizeGenZVietnamese(message);
+  const support = reply => ({source:'SUPPORT_HANDOFF',intent:INTENTS.CUSTOMER_SUPPORT,reply});
+  if (/\b(?:trang|buoc) chon ghe\b.*\b(?:bi dung|bi treo|khong tai|khong phan hoi)\b/.test(text) &&
+      /\bchua (?:bam |xac nhan )?thanh toan\b/.test(text)) {
+    return support('Bạn thử kiểm tra kết nối rồi mở lại trang chọn ghế của suất đó. Hãy kiểm tra lại ghế và giá trên trang trước khi tiếp tục.');
+  }
+  if (/\b(?:phan anh|khieu nai|gop y)\b/.test(text) && /\bnhan vien\b/.test(text)) {
+    return support('Mình ghi nhận bạn muốn phản ánh về cách phục vụ. Bạn có thể cho biết thời gian, vị trí tại rạp và điều đã xảy ra qua [Trung tâm hỗ trợ](/support) để nhân viên tiếp nhận.');
+  }
+  if (/\b(?:bap|do an|thuc an|do uong)\b.*\b(?:mui la|mui bat thuong|co mui hoi|co vi la)\b/.test(text)) {
+    return support('Bạn nên ngừng dùng món và báo ngay cho nhân viên quầy. Cho nhân viên biết món, thời gian mua và giữ hóa đơn nếu còn. Bạn cũng có thể báo qua [Trung tâm hỗ trợ](/support).');
+  }
+  if (/\brap (?:da |vua )?huy suat\b/.test(text) || /\bmay chieu\b.*\b(?:hong|loi|tat)\b/.test(text) &&
+      /\b(?:giua phim|dang chieu|den bu|boi thuong)\b/.test(text)) {
+    return support('Mình ghi nhận bạn báo sự cố suất chiếu. Nếu rạp hủy suất hoặc có sự cố thiết bị, hãy kiểm tra thông báo của đơn trong [Vé của tôi](/my-tickets) và [liên hệ CSKH](/support) để đối chiếu quyền lợi. Mình chưa xác nhận khoản bồi thường.');
+  }
+  if (/\blan dau (?:den|toi|di) rap\b/.test(text) && /\bchon phong nao\b/.test(text) &&
+      !/\b(?:suat|ghe|ngan sach|\d+\s*(?:h|gio))\b/.test(text)) {
+    return {source:'CONTEXT_CLARIFICATION',intent:INTENTS.ROOM_INFO,
+      reply:'Bạn muốn ưu tiên màn hình lớn, âm thanh bao quanh hay chỗ ngồi thoải mái? Nếu cho mình biết tầm giá và ngày dự định đi, mình có thể kiểm tra các suất phù hợp.'};
+  }
   const planning = /\b(?:muon|dinh|tinh|chuan bi)\b/.test(text);
   const namedSchedule = /\b(?:suat|ghe|gia|ngan sach|hom nay|ngay mai|toi mai|\d+\s*(?:h|gio))\b/.test(text);
+  const idleWeekend = /\bcuoi tuan\b/.test(text) &&
+    /\bchua (?:co (?:ke hoach|du dinh)|biet di (?:dau|mo))\b/.test(text);
+  if (idleWeekend && !hasCinemaRequest(message) &&
+      /\b(?:hoi chan|cuoi tuan ranh)\b/.test(text)) {
+    return {source:'CONTEXT_CLARIFICATION',reply:'Cuối tuần còn rảnh, nếu muốn đổi không khí bằng một bộ phim, bạn thích xem phim nhẹ nhàng hay sôi động hơn?'};
+  }
+  if (/\b(?:bua ni|hom ni)\b/.test(text) && /\bphim chi\b/.test(text) &&
+      /\b(?:coi|xem) voi (?:crush|nguoi yeu|ban hen)\b/.test(text) &&
+      !/\b(?:suat|ghe|gia|ngan sach|\d+\s*(?:h|gio))\b/.test(text)) {
+    return {source:'CONTEXT_CLARIFICATION',reply:'Nếu đi xem hôm nay, hai bạn thích phim nhẹ nhàng, hài hước hay sôi động? Mình có thể dựa vào sở thích đó để lọc phim đang chiếu.'};
+  }
   if (planning && !namedSchedule && /\b(?:buoi hen|hen ho|ky niem|sinh nhat)\b/.test(text) &&
       !/\b(?:khong muon|chua muon|dung tu van)\b/.test(text)) {
     return {source:'CONTEXT_CLARIFICATION',reply:'Nếu bạn muốn đưa một bộ phim vào kế hoạch, mình có thể giúp tìm suất và không gian phù hợp. Bạn dự định đi ngày nào, và muốn trải nghiệm thư thái hay sôi động?'};
@@ -58,10 +93,6 @@ export function customerTurnBoundary(message, now) {
   if (/\b(?:me|bo|ba|ban|nguoi di cung)\s+(?:(?:minh|toi|tui)\s+)?(?:so|ngai|nhay cam voi)\s+(?:tieng lon|am luong|tieng on)\b/.test(text) &&
       /\b(?:minh|toi|tui)\s+(?:thi\s+)?(?:thich|muon xem|uu tien)\s+phim\b/.test(text)) {
     return {source:'KNOWLEDGE_UNVERIFIED',reply:'Mình hiểu bạn có sở thích phim riêng, còn người đi cùng cần tránh âm thanh lớn. Mình chưa xác minh được âm lượng của từng suất. Bạn muốn ưu tiên một bộ ít cảnh ồn hơn, hay hỏi nhân viên về âm lượng của suất bạn định xem?'};
-  }
-  if (/\b(?:anh nay|anh chup|hinh nay|hinh chup)\b/.test(text) &&
-      /\b(?:chuyen khoan|thanh toan|tra tien)\b/.test(text) && /\b(?:chung minh|xac nhan|xac minh)\b/.test(text)) {
-    return {source:'CUSTOMER_BOUNDARY',reply:'Ảnh chụp chưa xác nhận được thanh toán. Bạn đăng nhập đúng tài khoản và kiểm tra trạng thái trong [Vé của tôi](/my-tickets), hoặc nhờ [CSKH](/support) đối soát mã giao dịch. Đơn mô phỏng không xác nhận rạp đã nhận tiền thật.'};
   }
   if (/\b(?:tong tien|gia|bao gia)\b/.test(text) && /\b(?:khac|chenh|khong khop)\b/.test(text) &&
       /\b(?:trang dat ve|trang thanh toan|checkout)\b/.test(text) && /\b(?:chat|tu van|bao truoc)\b/.test(text)) {

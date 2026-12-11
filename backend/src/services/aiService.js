@@ -1,6 +1,6 @@
 import { localizeCatalogSynopsis } from './ai/catalogSynopsis.js';
 import { catalogueTitleSpan, findExplicitVisitTitle, resolveCatalogueTitle } from './ai/catalogueTitle.js';
-import { readShowtimeChoice, rechecksScopedSeats, resolveVisitQuery, resumesScopedTickets } from './ai/visitQueryService.js';
+import { asksScopedAvailability, readShowtimeChoice, rechecksScopedSeats, resolveVisitQuery, resumesScopedTickets } from './ai/visitQueryService.js';
 import { resolveCustomerKnowledge } from './ai/customerKnowledgeService.js';
 import { selectCustomerGuidance } from './ai/customerCapabilityGuidance.js';
 import { describeOwnSupportStatus } from './ai/supportStatusService.js';
@@ -18,6 +18,7 @@ import mongoose from 'mongoose';
 import { resolveUserTier } from '../models/User.js';
 import AiConfig from '../models/AiConfig.js';
 import AiChatLog from '../models/AiChatLog.js';
+import { DEFAULT_BOOKING_POLICY } from './bookingPolicy.js';
 import { redactAvenText } from './ai/privacy.js';
 import { accountUses } from './voucherUsage.js';
 import {
@@ -287,7 +288,7 @@ const generateChatResponseInternal = async (
 
   const boundaryResponse = options.aiFirst && detectedLang==='vi' && customerTurnBoundary(cleanMessage,nowDate);
   if (boundaryResponse) return {
-    ...boundaryResponse, success:true, intent:INTENTS.GENERAL_CHAT,
+    success:true, intent:INTENTS.GENERAL_CHAT, ...boundaryResponse,
     movieCard:null, movieCards:[], quickReplies:[], sessionContext:prevSession,
   };
   if (options.aiFirst && detectedLang === 'vi' && refusesThirdPartyCustomerData(cleanMessage)) {
@@ -353,31 +354,80 @@ const generateChatResponseInternal = async (
       reply:await describeOwnSupportStatus(supportCode.toUpperCase(),authUser),
       movieCard:null,movieCards:[],quickReplies:[],sessionContext:prevSession};
   }
+  const cancelledRefundQuestion = /\b(?:(?:don|ve) (?:da )?huy|huy (?:don|ve))\b/.test(normalizedTurn) &&
+    /\btien (?:da |co )?ve\b/.test(normalizedTurn);
   const refundClaim = options.aiFirst && detectedLang==='vi' &&
-    /\b(?:hoan tien|tien hoan|tien da ve)\b/.test(normalizedTurn);
+    (cancelledRefundQuestion || /\b(?:hoan tien|tien hoan|tien da ve)\b/.test(normalizedTurn));
   if (refundClaim) {
     const {bookingCode}=extractEntities(cleanMessage,[],[],nowDate);
     const asksStatus=/\b(?:trang thai|chua nhan|chua thay|tien dau|da ve|khi nao|kiem tra|tra cuu)\b/.test(normalizedTurn);
-    if (bookingCode && asksStatus) {
+    if ((bookingCode && asksStatus) || cancelledRefundQuestion) {
       const authUser=suppliedIdentity===undefined ? await extractAuthenticatedUserFromHeader(options.authHeader||'') : suppliedIdentity;
-      const result=await lookupUserBookings({authUser,bookingCode,mode:'LATEST',userMessage:cleanMessage,
+      const result=await lookupUserBookings({authUser,bookingCode,mode:bookingCode?'LATEST':'HISTORY',userMessage:cleanMessage,
         nowDate,mockBookings:options.mockBookings||null});
+      const cancelled = !bookingCode && result.bookings.filter(booking => booking.status==='CANCELLED');
       return {success:true,intent:INTENTS.BOOKING_LOOKUP,source:'BOOKING_AUTH_LOOKUP',
-        reply:buildOwnRefundStatusReply(result),movieCard:null,movieCards:[],quickReplies:[],sessionContext:prevSession};
+        reply:cancelled?.length>1 ? 'Bạn cho mình mã đơn trong [Vé của tôi](/my-tickets) để kiểm tra khoản hoàn của đúng vé.' :
+          buildOwnRefundStatusReply(cancelled ? {...result,bookings:cancelled} : result),
+        movieCard:null,movieCards:[],quickReplies:[],sessionContext:prevSession};
     }
   }
   const paymentProblem = options.aiFirst && detectedLang === 'vi' && customerPaymentProblem(cleanMessage);
   if (paymentProblem) {
-    const other = paymentProblem.independent && await generateChatResponseInternal(
-      paymentProblem.independent, history, userInfo, options
-    );
+    let reply = paymentProblem.reply;
+    if (!paymentProblem.refundInDoubt) {
+      const authUser = suppliedIdentity === undefined
+        ? await extractAuthenticatedUserFromHeader(options.authHeader || '') : suppliedIdentity;
+      if (authUser?.role === 'CUSTOMER') {
+        const { bookingCode } = extractEntities(cleanMessage,[],[],nowDate);
+        const mode = paymentProblem.interruptedCheckout ? 'LATEST' : 'HISTORY';
+        const lookup = await lookupUserBookings({authUser,bookingCode,mode,userMessage:cleanMessage,
+          nowDate,mockBookings:options.mockBookings||null});
+        const booking = lookup.bookings.length === 1 && lookup.bookings[0];
+        const context = paymentProblem.interruptedCheckout ? 'Bạn khoan thanh toán lại.' : paymentProblem.receiptClaim
+          ? 'Ảnh chụp chưa xác nhận được thanh toán.'
+          : 'Mình sẽ ưu tiên kiểm tra đơn. Đừng gửi mã OTP, mật khẩu hoặc thông tin thẻ trong chat.';
+        const verified = booking ? `Trạng thái đơn \`${booking.bookingCode}\` trên hệ thống: ${booking.statusLabelVi}.` :
+          'Mình chưa xác minh được đơn cần đối chiếu. Bạn có thể chọn đúng đơn trong [Vé của tôi](/my-tickets).';
+        reply = `${context} ${verified} Nếu cần đối chiếu giao dịch, hãy [liên hệ CSKH](/support).`;
+      }
+    }
+    const deferredFilmRequest = paymentProblem.independent
+      ? redactAvenText(paymentProblem.independent).slice(0, 240)
+      : prevSession.deferredFilmRequest;
     return {
       success: true, intent: INTENTS.CUSTOMER_SUPPORT,
-      movieCard: null, movieCards: [], quickReplies: [], sessionContext: prevSession,
-      ...(other || {}),
+      movieCard: null, movieCards: [], quickReplies: [],
+      sessionContext: { ...prevSession, deferredFilmRequest },
       source: 'SUPPORT_HANDOFF',
-      reply: paymentProblem.reply + (other?.reply ? '\n\n' + other.reply : ''),
+      reply: reply + (paymentProblem.independent
+        ? '\n\nMình giữ lại câu hỏi về phim để hỗ trợ bạn sau khi giao dịch được xử lý.'
+        : ''),
     };
+  }
+  if (options.aiFirst && prevSession.deferredFilmRequest &&
+      /\b(?:da|vua) xu ly xong\b/.test(normalizedTurn) &&
+      !/\b(?:chua|van chua|khong) xu ly xong\b/.test(normalizedTurn) &&
+      /\b(?:xem|hoi|tra cuu)\b.*\bphim\b.*\b(?:luc nay|hoi nay|khi nay|truoc do)\b/.test(normalizedTurn)) {
+    const { deferredFilmRequest, ...sessionContext } = prevSession;
+    return generateChatResponseInternal(deferredFilmRequest, history, userInfo, { ...options, sessionContext });
+  }
+  const missingTicketMail = /\b(?:email|mail|thu)\b.*\b(?:chua toi|chua den|chua nhan)\b/.test(normalizedTurn) &&
+    /\b(?:lay|xem|mo|tim) (?:ma )?ve\b/.test(normalizedTurn);
+  const ticketStillInaccessible = /\b(?:van|chua)\b.*\b(?:khong (?:mo|xem|tai) duoc ve|chua xem duoc ve)\b/.test(normalizedTurn);
+  if (options.aiFirst && detectedLang==='vi' && (missingTicketMail || ticketStillInaccessible)) {
+    const authUser=suppliedIdentity===undefined ? await extractAuthenticatedUserFromHeader(options.authHeader||'') : suppliedIdentity;
+    const {bookingCode}=extractEntities(cleanMessage,[],[],nowDate);
+    const lookup=await lookupUserBookings({authUser,bookingCode,mode:'HISTORY',userMessage:cleanMessage,
+      nowDate,mockBookings:options.mockBookings||null});
+    const booking=lookup.bookings.length===1 && lookup.bookings[0];
+    const path='[Vé của tôi](/my-tickets)';
+    const guidance=lookup.requiresAuth ? 'Bạn đăng nhập bằng tài khoản đã đặt để kiểm tra vé trong '+path+'.' :
+      booking ? 'Trạng thái đơn '+booking.bookingCode+': '+booking.statusLabelVi+'. Bạn có thể mở '+path+' để xem vé nếu đã được cấp.' :
+      'Bạn cho mình mã đơn trên trang '+path+' để kiểm tra đúng vé.';
+    return {success:true,intent:INTENTS.CUSTOMER_SUPPORT,source:'SUPPORT_HANDOFF',
+      reply:'Mình chưa xác minh được vì sao bạn chưa nhận hoặc chưa mở được vé. '+guidance+' Nếu vẫn gặp lỗi, hãy [nhắn nhân viên](#live-staff-chat) để kiểm tra.',
+      movieCard:null,movieCards:[],quickReplies:[],sessionContext:prevSession};
   }
 
   if (asksAboutOwnMembership(cleanMessage)) {
@@ -478,15 +528,24 @@ const generateChatResponseInternal = async (
     if (options.aiFirst && entities.bookingLookupMode!=='OTHER_USER') {
       const text=normalizeGenZVietnamese(question);
       const cancel=/\b(?:huy (?:ve|don|duoc)|duoc huy|han huy)\b/.test(text);
-      const exchange=/\b(?:doi (?:ve|suat|duoc)|duoc doi|han doi)\b/.test(text);
+      const exchange=/\b(?:doi (?:ve|suat|duoc|sang (?:ngay|suat))|duoc doi|han doi)\b/.test(text);
       const eligibility=entities.bookingCode && (cancel || exchange) &&
         /\b(?:co the|duoc khong|dieu kien|chinh sach|con kip|kiem tra|han)\b/.test(text);
       const paidTicketChange=/\b(?:ve|don)\b/.test(text) && /\b(?:da thanh toan|thanh toan roi|da mua)\b/.test(text) &&
         /\b(?:muon|can|xin|giup)\s+(?:huy|doi)\b/.test(text);
       const conditionalExchange=/\b(?:neu|mien la)\s+(?:co the\s+)?doi ve\b.*\b(?:thi|moi)\b/.test(text);
-      if (eligibility || paidTicketChange || conditionalExchange) {
+      const ownEligibility=/\b(?:ve|don) cua (?:minh|toi|tui)\b/.test(text) && (cancel || exchange) &&
+        /\b(?:con|duoc khong|con kip)\b/.test(text);
+      const exchangePricing=exchange && /\b(?:ve|don)\b/.test(text) &&
+        /\b(?:re hon|tra them|chenh lech|bao gia)\b/.test(text);
+      const policySnapshotQuestion=/\b(?:han huy|chinh sach)\b/.test(text) &&
+        /\b(?:luc mua|don cu|ve mua truoc)\b/.test(text) && /\b(?:doi|thay|moi|thieu)\b/.test(text);
+      if (eligibility || paidTicketChange || conditionalExchange || ownEligibility || exchangePricing || policySnapshotQuestion) {
         entities.ticketChangeType='CHECK_TICKET_ELIGIBILITY';
-        entities.ticketChangeAction=cancel&&exchange?'BOTH':cancel||/\b(?:muon|can|xin|giup)\s+huy\b/.test(text)?'CANCEL':'EXCHANGE';
+        entities.ticketChangeAction=cancel&&exchange || (policySnapshotQuestion&&!cancel&&!exchange) ? 'BOTH' :
+          cancel||/\b(?:muon|can|xin|giup)\s+huy\b/.test(text)?'CANCEL':'EXCHANGE';
+        entities.exchangePricing=exchangePricing;
+        entities.policySnapshotQuestion=policySnapshotQuestion;
       }
     }
     return entities;
@@ -607,8 +666,28 @@ const generateChatResponseInternal = async (
   }
   if (options.aiFirst && detectedLang === 'vi' && questions.length === 1 && !prevSession.bookingFlow?.active) {
     const referencesMovie = /\b(?:phim|bo)\s+(?:(?:hoat hinh)\s+)?(?:nay|do|ay|moi chua ai danh gia)\b/.test(normalizedTurn);
-    const movieId = referencesMovie && (verifiedPageContext.movieId || prevSession.visit?.movieId || prevSession.activeMovieId);
+    const asksToRate = /\b(?:muon|cach|lam sao|co the)\s+(?:cham diem|danh gia|cho sao)\b/.test(normalizedTurn);
+    const movieId = (referencesMovie || asksToRate) && (verifiedPageContext.movieId || prevSession.visit?.movieId || prevSession.activeMovieId);
     const focus = completeEntities.matchedMovie || (movieId && contextData.movies.find(movie=>String(movie._id)===String(movieId)));
+    if (asksToRate) {
+      const viewer=suppliedIdentity===undefined ? await extractAuthenticatedUserFromHeader(options.authHeader||'') : suppliedIdentity;
+      let reply='Để chấm điểm, bạn cần đăng nhập bằng tài khoản có vé hợp lệ cho suất đã kết thúc.';
+      if (!focus) reply+=' Bạn muốn chấm điểm phim nào?';
+      else {
+        const movieUrl='/movie/'+encodeURIComponent(focus.slug || String(focus._id));
+        if (viewer?.role==='CUSTOMER' && mongoose.isObjectIdOrHexString(viewer.id) && !options.mockContext) {
+          const {resolveViewerMovieEligibility}=await import('../controllers/movieController.js');
+          const eligibility=await resolveViewerMovieEligibility(focus._id,viewer.id,[],focus.verifiedDuration,nowDate).catch(()=>null);
+          reply=eligibility?.canRate ? 'Bạn có thể chấm điểm phim này.' :
+            eligibility?.ratingRestriction==='SHOWTIME_NOT_ENDED' ? 'Bạn có vé nhưng suất chưa kết thúc.' :
+            eligibility?.ratingRestriction==='NO_TICKET' ? 'Mình chưa thấy vé hợp lệ cho phim này trong tài khoản của bạn.' :
+            'Mình chưa xác minh được quyền chấm điểm lúc này.';
+        }
+        reply+=' Mở mục Đánh giá trên [trang phim]('+movieUrl+').';
+      }
+      return {success:true,intent:INTENTS.MOVIE_DETAIL,source:'CUSTOMER_REVIEW_GUIDANCE',
+        reply,movieCard:null,movieCards:[],quickReplies:[],sessionContext:prevSession};
+    }
     const knowledge = resolveCustomerKnowledge({
       message:turn.query, context:contextData, entities:completeEntities,
       movie:focus, cinemaId:verifiedPageContext.cinemaId,
@@ -701,7 +780,8 @@ const generateChatResponseInternal = async (
     : { attempted: false, plan: null };
   const currentIntent = localTurnIntent || (aiFirst
     ? currentTurnIntent(query, rawEntities, rawIntent, semantic.plan, titleMatch?.movie) : null);
-  const scopedResume = options.aiFirst && (resumesScopedTickets(query,visit) || rechecksScopedSeats(query,visit));
+  const scopedResume = options.aiFirst &&
+    (resumesScopedTickets(query,visit) || rechecksScopedSeats(query,visit) || asksScopedAvailability(query,visit));
   const currentSocial = currentIntent === INTENTS.GENERAL_CHAT && !scopedResume;
   const currentSeats = currentIntent === INTENTS.SEAT_AVAILABILITY;
   if (currentIntent) {
@@ -1247,6 +1327,13 @@ const generateChatResponseInternal = async (
     if (/hoàn tiền|refund/i.test(cleanMessage)) {
       eligibilityResponse.reply += activeReplyLang === 'en' ? '\nFor the refund status, check the payment details in My Tickets.' :
         '\nĐủ điều kiện hủy chưa xác nhận khoản tiền sẽ được hoàn. Để kiểm tra trạng thái hoàn tiền của đơn, bạn mở Vé của tôi hoặc liên hệ nhân viên CSKH.';
+    }
+    if (entities.exchangePricing) {
+      eligibilityResponse.reply += '\nKết quả kiểm tra dựa trên chính sách lưu trên đơn. Nếu vé đủ điều kiện đổi, hãy chọn suất và ghế mới trong [Vé của tôi](/my-tickets) để hệ thống báo giá. Suất rẻ hơn chưa đủ để xác nhận có khoản hoàn.';
+    }
+    if (entities.policySnapshotQuestion) {
+      const {cancelCutoffHours,exchangeCutoffHours}=DEFAULT_BOOKING_POLICY;
+      eligibilityResponse.reply += `\nHệ thống đối chiếu chính sách lưu lúc mua. Với đơn cũ thiếu thông tin này, hạn mặc định là ${cancelCutoffHours} giờ để hủy và ${exchangeCutoffHours} giờ để đổi.`;
     }
     const eligMessageId = await saveChatLogSafe({
       userId: verifiedUserId,

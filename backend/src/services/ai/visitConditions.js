@@ -30,8 +30,9 @@ export function readVisitLanguage(message, nowDate = new Date()) {
     ')\\s+(?:(?:adjacent|nearby|contiguous|standard|vip)\\s+)*(?:ghe|ve|seats?|tickets?)\\b').exec(text);
   const statedParty = new RegExp('(?:^\\s*(?:thoi\\s+)?|[,;]\\s*|\\b(?:nhom(?: minh)?(?: co)?|di|tong cong|tong so|con|chi con|con lai)\\s+(?:la\\s+)?)(' +
     quantity + ')\\s+(?:nguoi|khach|dua)\\b').exec(text);
+  const reducedGroup = new RegExp('\\bnhom(?: minh)? giam tu '+quantity+' xuong ('+quantity+')\\b').exec(text);
   const total = relationship ? asCount(relationship[1]) + 1 : collective ? asCount(collective[1]) :
-    statedParty ? asCount(statedParty[1]) : seatCount ? asCount(seatCount[1]) : null;
+    reducedGroup ? asCount(reducedGroup[1]) : statedParty ? asCount(statedParty[1]) : seatCount ? asCount(seatCount[1]) : null;
   const ages = [...text.matchAll(/\b(\d{1,2}(?:\s*(?:,|va|and|&)\s*\d{1,2})*)(?:\s+|-)(?:tuoi|years?[- ]old)\b/g)]
     .flatMap(match => match[1].match(/\d+/g).map(Number)).filter(age => age <= 17);
   const relativeTomorrow = /(?:^|[,.;!?]\s*)mai\s+(?:(?:tam|khoang|luc|vao|do)\s+)?(?:\d{1,2}(?::\d{2}|\s*(?:gio|h)\b)|(?:sang|trua|chieu|toi)\b|(?:muon|dinh|tinh|se)\s+(?:di\s+)?xem\s+(?!suat\b)\S)/.test(text);

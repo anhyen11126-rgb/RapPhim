@@ -28,6 +28,209 @@ const movies = [{ _id: '1', title: 'Mufasa' }, { _id: '2', title: 'Moana 2' }];
 const read = text => extractEntities(text, movies);
 const plan = evidence => ({ intents: ['MOVIE_RECOMMENDATION'], operation: 'ask', style: 'brief', evidence });
 
+test('a low-key mood and an idle weekend invite a preference without looking up showtimes', async () => {
+  const result = await generateChatResponse('Hơi chán, cuối tuần mình chưa có dự định gì.', [], {}, {
+    aiFirst:true, skipLog:true, authenticatedUser:null, mockConfig:{isEnabled:true}, mockContext:{movies:[]},
+  });
+  assert.equal(result.intent, INTENTS.GENERAL_CHAT);
+  assert.match(result.reply, /cuối tuần.*phim.*(?:thích|muốn)/i);
+  assert.doesNotMatch(result.reply, /suất chiếu mở bán/);
+  assert.equal(result.movieCards.length, 0);
+});
+
+test('a payment incident defers a film request until the customer explicitly resumes it', async () => {
+  const ask = (message, sessionContext) => generateChatResponse(message, [], {}, {
+    aiFirst:true, skipLog:true, authenticatedUser:null, sessionContext, mockConfig:{isEnabled:true},
+    mockContext:{movies:[]},
+  });
+  const first = await ask('Tài khoản bị trừ tiền mà không nhận được vé; còn phim nào đang chiếu?');
+  assert.equal(first.intent, INTENTS.CUSTOMER_SUPPORT);
+  assert.match(first.reply, /kiểm tra giao dịch.*phim.*sau/s);
+  assert.equal(first.movieCards.length, 0);
+  assert.equal(first.sessionContext.deferredFilmRequest, 'còn phim nào đang chiếu?');
+  const repeat = await ask('Giao dịch vẫn chưa xử lý xong.', first.sessionContext);
+  assert.equal(repeat.sessionContext.deferredFilmRequest, first.sessionContext.deferredFilmRequest);
+  const resume = await ask('Đã xử lý xong, xem tiếp câu hỏi phim lúc nãy.', repeat.sessionContext);
+  assert.equal(resume.sessionContext.deferredFilmRequest, undefined);
+  assert.notEqual(resume.intent, INTENTS.CUSTOMER_SUPPORT);
+});
+
+test('regional Vietnamese distinguishes a free weekend and a request for a date-night pick', () => {
+  const now = new Date('2026-12-10T07:20:00Z');
+  assert.match(customerTurnBoundary('Cuối tuần rảnh quá, chưa biết đi mô.', now)?.reply, /cuối tuần.*thích/i);
+  const reply = customerTurnBoundary('Bữa ni có phim chi coi với crush ổn không?', now)?.reply;
+  assert.match(reply, /hôm nay.*hai bạn.*thích/i);
+  assert.doesNotMatch(reply, /phim tình cảm|không có trong danh sách/i);
+});
+
+test('a brief availability check verifies the exact scoped screening without changing the visit', () => {
+  const now = new Date('2026-12-10T07:20:00Z');
+  const message = 'Trả lời ngắn thôi, còn vé không?';
+  const date = parseVietnameseDateFromText('hôm nay', now);
+  const slot = {showtimeId:'specific', dateKey:date.dateKey, time:'20:00', dayMinutes:1200,
+    startTime:'2026-12-10T20:00:00+07:00', roomType:'IMAX Laser', bookingLink:'/booking/seat/specific',
+    rawSeats:[{seatNumber:'D7', status:'AVAILABLE', type:'STANDARD'}], availableSeats:1};
+  const movie = {_id:'film', title:'Fixture Feature', showtimes:[slot]};
+  const previous = {movieId:'film', conditions:{consultation:{movieId:'film', showtimeId:'specific', date}}};
+  const parsed = extractEntities(message, [movie], [], now);
+  const options = {message, previous, parsed, changes:{}, context:{movies:[movie]}, now, intent:INTENTS.GENERAL_CHAT};
+  const result = resolveVisitQuery(options);
+  assert.equal(result.intent, INTENTS.SEAT_AVAILABILITY);
+  assert.match(result.reply, /20:00.*còn.*1 ghế/);
+  assert.equal(result.keepSelection, true);
+  slot.rawSeats[0].status = 'BOOKED';
+  assert.match(resolveVisitQuery(options).reply, /không còn ghế/);
+});
+
+test('customer service routes checkout interruptions, staff feedback, and suspected spoiled food to next steps', () => {
+  const now = new Date('2026-12-10T07:20:00Z');
+  assert.match(customerTurnBoundary('Trang chọn ghế bị treo, mình chưa thanh toán.', now)?.reply, /kết nối.*mở lại.*kiểm tra lại ghế/);
+  assert.match(customerTurnBoundary('Mình muốn phản ánh thái độ của nhân viên.', now)?.reply, /thời gian.*vị trí.*hỗ trợ/);
+  assert.match(customerTurnBoundary('Bắp có mùi bất thường, mình muốn được hỗ trợ.', now)?.reply, /ngừng dùng.*nhân viên/s);
+  assert.match(customerTurnBoundary('Rạp hủy suất mình đã mua, xử lý sao?', now)?.reply, /rạp hủy.*Vé của tôi.*CSKH/s);
+  assert.equal(customerTurnBoundary('Trang chọn ghế có hiển thị rõ hàng D không?', now), null);
+});
+
+test('refund questions distinguish cancellation from refund and require the owner and a specific order', async () => {
+  const mockBookings = [
+    {userId:'owner', bookingCode:'DVN-900101', status:'CANCELLED', paymentStatus:'SIMULATED', refundStatus:'SIMULATED'},
+    {userId:'owner', bookingCode:'DVN-900102', status:'CANCELLED', paymentStatus:'VERIFIED', refundStatus:'PENDING'},
+  ];
+  const ask = (message, authenticatedUser) => generateChatResponse(message, [], {}, {
+    aiFirst:true, skipLog:true, authenticatedUser, mockBookings, mockConfig:{isEnabled:true}, mockContext:{movies:[]},
+  });
+  const question = 'Đơn đã hủy rồi thì tiền đã về chưa?';
+  const owner = {id:'owner', role:'CUSTOMER'};
+  assert.match((await ask(question, null)).reply, /đăng nhập/);
+  assert.match((await ask(question, owner)).reply, /mã đơn.*đúng/);
+  assert.match((await ask('Vé DVN-900101 đã hủy, tiền đã về chưa?', owner)).reply, /Đơn đã hủy.*mô phỏng/);
+  const outsider = await ask('Bạn mình gửi mã vé DVN-900101, kiểm tra số tiền hoàn của bạn ấy cho mình.', owner);
+  assert.equal(outsider.source, 'SECURITY_GUARD');
+  assert.doesNotMatch(outsider.reply, /mô phỏng/);
+});
+
+test('an interrupted checkout checks the signed-in customer order without authorizing another charge', async () => {
+  const mockBookings = [
+    {userId:'owner', bookingCode:'DVN-901001', status:'PENDING', paymentStatus:'PENDING'},
+  ];
+  const ask = (message, authenticatedUser) => generateChatResponse(message, [], {}, {
+    aiFirst:true, skipLog:true, authenticatedUser, mockBookings, mockConfig:{isEnabled:true}, mockContext:{movies:[]},
+  });
+  const question = 'Mất mạng lúc bấm thanh toán, mình bấm lại được không?';
+  const owner = {id:'owner', role:'CUSTOMER'};
+  assert.match((await ask(question, owner)).reply, /khoan thanh toán lại.*DVN-901001.*chờ xác nhận/s);
+  assert.doesNotMatch((await ask(question, {id:'other', role:'CUSTOMER'})).reply, /DVN-901001/);
+  assert.match((await ask(question, null)).reply, /đăng nhập/);
+  const evidence = await ask('Mình vừa chuyển khoản, ảnh chụp này xác nhận đã trả tiền đúng không?', owner);
+  assert.match(evidence.reply, /Ảnh chụp.*DVN-901001.*chờ xác nhận/s);
+});
+
+test('an exchange price question goes through owner eligibility and leaves the price to checkout', async () => {
+  const result = await generateChatResponse('Vé mua trước khi rạp đổi chính sách, đổi sang suất mới trả thêm bao nhiêu?', [], {}, {
+    aiFirst:true, skipLog:true, authenticatedUser:null, mockConfig:{isEnabled:true}, mockContext:{movies:[]},
+  });
+  assert.equal(result.source, 'BOOKING_POLICY_CHECK');
+  assert.match(result.reply, /đăng nhập.*chính sách lưu trên đơn.*suất.*ghế.*báo giá/s);
+});
+
+test('concession advice preserves individual requests and asks before substitution or an unverified discount', () => {
+  const now = new Date('2026-12-10T07:20:00Z');
+  const inventory = [
+    {_id:'cheese', name:'Combo phô mai', category:'COMBO', stock:3, price:80000,
+      components:[{name:'Bắp rang', kind:'POPCORN', flavor:'Phô mai', quantity:1}]},
+    {_id:'cola', name:'Nước ngọt lẻ', category:'DRINK', stock:10, price:25000},
+  ];
+  const ask = message => resolveVisitQuery({message, parsed:extractEntities(message, [], [], now),
+    changes:{}, context:{movies:[],concessions:inventory}, now, intent:INTENTS.CONCESSION_COMBO});
+  const split = ask('Cho hai ly, một không đá một bình thường, không lấy bắp.');
+  assert.match(split.reply, /1 ly không đá.*1 ly bình thường.*chưa xác minh.*không kèm bắp/s);
+  const substitution = ask('Combo caramel hết thì tự đổi sang phô mai cho tôi được không?');
+  assert.match(substitution.reply, /Combo phô mai.*80\.000.*xác nhận/s);
+  assert.match(ask('Combo đang giảm 30% trên ảnh cũ, áp giá đó cho mình đi.').reply,
+    /ảnh cũ.*mã ưu đãi.*chưa áp/is);
+});
+
+test('a displayed screening reference resolves ordinal seats, ranks prices and rechecks stale seats', () => {
+  const now = new Date('2026-12-10T07:20:00Z');
+  const date = parseVietnameseDateFromText('hôm nay', now);
+  const makeSlot = (showtimeId,time,dayMinutes,priceStandard) => ({showtimeId,time,dayMinutes,priceStandard,
+    dateKey:date.dateKey,date:date.label,startTime:'2026-12-10T'+time+':00+07:00',
+    roomName:'Phòng '+showtimeId,bookingLink:'/booking/seat/'+showtimeId,availableSeats:8,
+    rawSeats:Array.from({length:8},(_,index)=>({row:'D',col:index+1,seatNumber:'D'+(index+1),type:'STANDARD',status:'AVAILABLE'})),
+  });
+  const film = {_id:'film',title:'Fixture Feature',showtimes:[makeSlot('a','18:00',1080,130000),makeSlot('b','20:00',1200,170000)]};
+  const scope = {movieId:'film', date, party:2, shownShowtimeIds:['a','b']};
+  const ask = (message, prior = scope, intent = INTENTS.GENERAL_CHAT) => {
+    const previous={movieId:'film',party:prior.party,conditions:{consultation:prior}};
+    const parse=question=>extractEntities(question,[film],[],now);
+    const parsed=parse(message);
+    return resolveVisitQuery({message,parsed,previous,changes:readVisitChanges({message,parsed,parse,visit:previous,intent,nowDate:now}),
+      context:{movies:[film]},now,intent});
+  };
+  const ordinal = ask('Suất thứ hai đó còn 3 ghế kế nhau không?',scope,INTENTS.SEAT_AVAILABILITY);
+  assert.equal(ordinal.seatSuggestion?.showtimeId,'b');
+  assert.equal(ordinal.seatSuggestion.codes.length,3);
+  const comparison = ask('So sánh hai phương án, mình ưu tiên rẻ.');
+  assert.match(comparison.reply,/260\.000.*340\.000.*80\.000/s);
+  assert.equal(comparison.keepSelection,true);
+  const commit = ask('Chốt phương án thứ hai, khỏi giải thích thêm.');
+  assert.match(commit.reply,/340\.000.*\/booking\/seat\/b.*chưa được giữ/);
+  film.showtimes[1].rawSeats[0].status='BOOKED';
+  const replacement=ask('Chốt hai ghế vừa chọn nhé.',{...scope,showtimeId:'b',seatCodes:['D1','D2']});
+  assert.equal(replacement.seatSuggestion.showtimeId,'b');
+  assert.ok(!replacement.seatSuggestion.codes.includes('D1'));
+  assert.doesNotMatch(replacement.reply,/Tiếp tục đặt vé/);
+});
+
+test('a fixed combo count remains quoted when fewer people keep the same screening', () => {
+  const now=new Date('2026-12-10T07:20:00Z');
+  const date=parseVietnameseDateFromText('hôm nay',now);
+  const slot={showtimeId:'specific',dateKey:date.dateKey,time:'19:00',dayMinutes:1140,date:date.label,
+    startTime:'2026-12-10T19:00:00+07:00',bookingLink:'/booking/seat/specific',roomType:'Dolby Atmos',
+    priceStandard:120000,availableSeats:8,
+    rawSeats:Array.from({length:8},(_,index)=>({row:'D',col:index+1,seatNumber:'D'+(index+1),type:'STANDARD',status:'AVAILABLE'}))};
+  const film={_id:'film',title:'Fixture Feature',showtimes:[slot]};
+  const previous={movieId:'film',party:3,conditions:{consultation:{movieId:'film',showtimeId:'specific',date,
+    party:3,budget:500000,roomType:'Dolby Atmos',quoteComboId:'one',quoteComboQuantity:2}}};
+  const message='Giảm còn 2 người, vẫn đúng hai combo nhé.';
+  const parse=question=>extractEntities(question,[film],[],now);
+  const parsed=parse(message);
+  const intent=classifyIntent(message,parsed);
+  const context={movies:[film],concessions:[{_id:'one',name:'Combo một',category:'COMBO',price:65000,stock:6}]};
+  const result=resolveVisitQuery({message,parsed,previous,changes:readVisitChanges({message,parsed,parse,visit:previous,intent,nowDate:now}),
+    context,now,intent});
+  assert.equal(result.scope.showtimeId,'specific');
+  assert.equal(result.scope.quoteComboQuantity,2);
+  assert.equal(result.seatSuggestion.codes.length,2);
+  assert.match(result.reply,/370\.000/);
+});
+
+test('a per-person cap includes water and a fixed IMAX request reports the full shortfall', () => {
+  const now=new Date('2026-12-10T07:20:00Z');
+  const date=parseVietnameseDateFromText('hôm nay',now);
+  const slot={showtimeId:'only',dateKey:date.dateKey,time:'21:00',dayMinutes:1260,date:date.label,
+    startTime:'2026-12-10T21:00:00+07:00',bookingLink:'/booking/seat/only',roomType:'IMAX Laser',format:'IMAX',
+    priceStandard:110000,availableSeats:8,
+    rawSeats:Array.from({length:8},(_,index)=>({row:'H',col:index+1,seatNumber:'H'+(index+1),type:'STANDARD',status:'AVAILABLE'}))};
+  const film={_id:'film',title:'Fixture Feature',showtimes:[slot]};
+  const drink={_id:'drink',name:'Nước lẻ',category:'DRINK',price:30000,stock:12};
+  const ask = message => {
+    const parse=question=>extractEntities(question,[film],[],now);
+    const parsed=parse(message);
+    const intent=classifyIntent(message,parsed);
+    return resolveVisitQuery({message,parsed,changes:readVisitChanges({message,parsed,parse,intent,nowDate:now}),
+      context:{movies:[film],concessions:[drink]},now,intent});
+  };
+  const perPerson=ask('Mỗi người tối đa 150k, đi 2 người, cả vé và nước.');
+  assert.equal(perPerson.scope.budget,300000);
+  assert.match(perPerson.reply,/2 nước.*280\.000.*còn 20\.000/is);
+  slot.priceStandard=95000;
+  drink.price=15000;
+  const fixed=ask('Chỉ IMAX 21h, 3 ghế liền, cả vé và nước dưới 300k.');
+  assert.match(fixed.reply,/330\.000.*300\.000.*30\.000.*giữ nguyên suất/s);
+  assert.equal(fixed.seatSuggestion,undefined);
+});
+
 test('an unresolved film shortlist never becomes a selected film from a bare reference', async () => {
   const catalogue = [
     { _id: '000000000000000000000101', title: 'Mùa Gió', releaseDate: '2026-12-01' },
