@@ -131,7 +131,10 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const groupQuote=Boolean((foodNeeds.length && (!specificIngredients || totalSpending) || snack && menuCap && totalSpending && !specificIngredients) &&
     (party||old?.party||previous?.party||menuCap&&foodNeeds.some(row=>row.perGuest)) &&
     !menuOnly&&!/\b(?:rieng (?:combo|bap)|chi (?:tinh|xem) (?:combo|bap)|chi combo)\b/.test(t));
-  const menu=snack&&!tickets&&!groupQuote&&(!old || !/\b(?:bo sung|them nguoi|doi phuong an)\b/.test(t))&&
+  const recalculate=/\b(?:tinh lai|bao gia lai|tong moi|het bao nhieu)\b/.test(t);
+  const revisingPricedVisit = !menuOnly && old?.showtimeId && (old.foodNeeds?.length || old.quoteComboId) &&
+    (recalculate || (party && party!==old.party));
+  const menu=snack&&!tickets&&!groupQuote&&!revisingPricedVisit&&(!old || !/\b(?:bo sung|them nguoi|doi phuong an)\b/.test(t))&&
     (requirements.length || menuCap || semantic?.intents?.includes(INTENTS.CONCESSION_COMBO) ||
       specificIngredients || /\b(?:gia|bao nhieu|price)\b/.test(t));
   const menuReference=snack&&!tickets&&/\b(?:combo (?:do|nay|ay)|that combo|this combo)\b/.test(t);
@@ -152,7 +155,6 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
       scope:{...old,menuItemId:verified.length===1?verified[0]._id:null}};
   }
   const roomType=resolveCanonicalRoomType(changes.room || parsed.budgetPlan?.roomType);
-  const recalculate=/\b(?:tinh lai|bao gia lai|tong moi|het bao nhieu)\b/.test(t);
   const vietnameseQuote=language!=='en';
   const clockBound=endBefore==null ? parseClockBound(t) : null;
   const summary=semantic?.operation==='summarize'||/\b(?:tom tat|tong hop|noi lai|nhac lai|recap|summari[sz]e|remind me)\b/.test(t);
