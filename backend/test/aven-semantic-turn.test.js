@@ -23,6 +23,14 @@ test('social tone retains mixed current feelings without assigning past feelings
   assert.equal(currentTurnIntent(message, read(message), INTENTS.SHOWTIME_SEARCH), INTENTS.GENERAL_CHAT);
 });
 
+test('moving a visit to tomorrow does not imply a morning showtime', () => {
+  const nowDate = new Date('2026-12-11T12:00:00+07:00');
+  const request = readVisitLanguage('Vậy đổi lịch sang mai.', nowDate);
+  assert.equal(request.date.dateKey, '2026-12-12');
+  assert.equal(request.dateOnlyRevision, true);
+  assert.equal(readVisitLanguage('Vậy chuyển sang sáng mai.', nowDate).dateOnlyRevision, false);
+});
+
 test('a failed payment separates safe support from an independent film lookup', () => {
   const problem = customerPaymentProblem('Tài khoản bị trừ tiền mà không nhận được vé; còn phim nào đang chiếu?');
   assert.match(problem.reply, /Đừng gửi mã OTP/);

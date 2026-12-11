@@ -21,6 +21,7 @@ const kin = '(?:anh em|chi em|em be|dua em|dua tre|chau|con|em|ban|siblings?|chi
 
 export function readVisitLanguage(message, nowDate = new Date()) {
   const text = normalizeGenZVietnamese(message);
+  const dateOnlyRevision = /(?<!\p{L})(?:đổi|dời|chuyển|lùi)\s+(?:lịch\s+)?sang\s+(?:ngày\s+)?mai\s*[.!?]*$/iu.test(message);
   const relationship = new RegExp('\\b(?:minh|toi|i)\\s+(?:dan|dua|di cung|di voi|am bringing|will bring|am taking|with)\\s+(' +
     quantity + ')\\s+(?:(?:of my|my)\\s+)?' + kin + '\\b').exec(text);
   const collective = new RegExp('(?:^|[,.;!?]\\s*|\\b(?:ca|chung minh|chung toi)\\s+)(' +
@@ -34,7 +35,7 @@ export function readVisitLanguage(message, nowDate = new Date()) {
   const ages = [...text.matchAll(/\b(\d{1,2}(?:\s*(?:,|va|and|&)\s*\d{1,2})*)(?:\s+|-)(?:tuoi|years?[- ]old)\b/g)]
     .flatMap(match => match[1].match(/\d+/g).map(Number)).filter(age => age <= 17);
   const relativeTomorrow = /(?:^|[,.;!?]\s*)mai\s+(?:(?:tam|khoang|luc|vao|do)\s+)?(?:\d{1,2}(?::\d{2}|\s*(?:gio|h)\b)|(?:sang|trua|chieu|toi)\b|(?:muon|dinh|tinh|se)\s+(?:di\s+)?xem\s+(?!suat\b)\S)/.test(text);
-  const date = relativeTomorrow ? parseVietnameseDateFromText('ngày mai', nowDate) : null;
+  const date = relativeTomorrow || dateOnlyRevision ? parseVietnameseDateFromText('ngày mai', nowDate) : null;
   const clock = /\b(?:(tam|khoang|around|about)\s+)?(\d{1,2})(?::(\d{2})|\s*(?:gio|h)\s*(\d{2})?)\s*(sang|trua|chieu|toi|dem|am|pm)?\b/.exec(text);
   let time = null;
   if (clock && (clock[5] || Number(clock[2]) > 12)) {
@@ -46,7 +47,7 @@ export function readVisitLanguage(message, nowDate = new Date()) {
     if (hour <= 23 && minute <= 59) time = makeTime(localHour * 60 + minute, Boolean(clock[1]));
   }
   return { party: total > 0 && total <= 8 ? total : undefined, childAges: ages.length ? ages : undefined,
-    date, time, relativeTomorrow };
+    date, time, relativeTomorrow, dateOnlyRevision };
 }
 
 function makeTime(minutes, approximate) {
@@ -136,7 +137,7 @@ export function readVisitChanges({ message, parsed, parse, semantic, visit, inte
   if (!Object.hasOwn(changes, 'time')) {
     if (language.time) changes.time = language.time;
     else if (facts.clockMinutes !== undefined) changes.time = makeTime(facts.clockMinutes, facts.approximateTime);
-    else if (parsed.timeFilter) changes.time = parsed.timeFilter;
+    else if (parsed.timeFilter && !language.dateOnlyRevision) changes.time = parsed.timeFilter;
   }
   if (parsed.budgetPlan.budget) changes.budget = parsed.budgetPlan.budget;
   if (parsed.budgetPlan.roomType && (budgetTurn || hasExplicitEdit)) changes.room = parsed.budgetPlan.roomType;

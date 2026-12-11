@@ -201,7 +201,8 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   if(Object.hasOwn(changes,'date')&&changes.date===null)delete scope.date;
   else if(date?.dateKey)scope.date=date;
   const explicitFormat=t.match(/\b(?:chi|sang|dinh dang|phim|only|in)\s+(2d|3d)\b/)?.[1]?.toUpperCase();
-  const temporal=range||clockBound||(endText||fromText ? null : changes.time||parsed.timeFilter);
+  const temporal=range||clockBound||(endText||fromText ? null : changes.time||
+    (!readVisitLanguage(message,now).dateOnlyRevision && parsed.timeFilter));
   if(Object.hasOwn(changes,'time')&&changes.time===null)delete scope.time;
   else if(temporal)scope.time=temporal;
   else if(fromText){
@@ -258,8 +259,11 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const requestedFormat=explicitFormat || (!maps ? parsed.format : null) || scope.format;
   const anchor=asksLater && !temporal && !fromText && scope.showtimeId
     ? context.movies.flatMap(movie=>movie.showtimes).find(slot=>slot.showtimeId===scope.showtimeId) : null;
-  const laterTime=anchor && Number.isInteger(anchor.dayMinutes)
-    ? { minMinutes: Math.max(anchor.dayMinutes+1,scope.time?.minMinutes??0),maxMinutes:scope.time?.maxMinutes??1439 } : null;
+  const laterEdge=anchor?.dayMinutes ?? (asksLater && !temporal && !fromText && scope.time?.type==='EXACT'
+    ? scope.time.minMinutes : null);
+  const laterTime=Number.isInteger(laterEdge)
+    ? { ...scope.time,type:'PERIOD',exactTime:undefined,minMinutes:Math.max(laterEdge+1,scope.time?.minMinutes??0),
+      maxMinutes:scope.time?.type==='EXACT'?1439:scope.time?.maxMinutes??1439 } : null;
   const collectSlots=timeFilter=>context.movies.flatMap(movie=>{
     if(scope.movieId&&String(movie._id)!==scope.movieId) return [];
     if(scope.excludedMovieIds?.includes(String(movie._id)))return [];

@@ -116,14 +116,14 @@ function conversationalVoice(value) {
 }
 
 export function hasCinemaRequest(text) {
-  const phrase = removeVietnameseTones(text);
+  const phrase = removeVietnameseTones(text.replace(/(?<!\p{L})ghê(?!\p{L})/giu, 'rất'));
   return /\b(phim|rap|suat|ghe|combo|bap nuoc|imax|dolby|cinema|movies?|films?|showtimes?|screenings?|tickets?|seats?|popcorn)\b/.test(phrase) ||
     /\b(?:(?:\d{1,2}|mot|hai|ba|bon|nam|sau|bay|tam|chin|muoi|dat|mua|doi|huy|hoan|gia|ma|tra cuu|ban|con|het)\s+ve|ve\s+(?:xem|da dat|da mua|cua minh)|(?:lich|dang|sap|phong)\s+chieu)\b/.test(phrase);
 }
 
 export function customerFeeling(text) {
   const phrase = removeVietnameseTones(text);
-  const negative = /\b(?:buon|met|chan|lo lang|that vong|stress|ap luc)\b/;
+  const negative = /\b(?:buon|met|chan|lo lang|tiec|that vong|stress|ap luc)\b/;
   const positive = /\b(?:vui|hanh phuc|hao hung|phan khoi|nhe nhom|nhe ca nguoi)\b/;
   let hasPositive = false;
   let hasNegative = false;
