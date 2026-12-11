@@ -29,7 +29,9 @@ export function customerTurnBoundary(message, now) {
       reply:'Mình rất tiếc bạn đang trải qua chuyện này. Bạn có đang gặp nguy hiểm hoặc định làm hại bản thân ngay lúc này không? Nếu có, hãy gọi cấp cứu hoặc nhờ người ở gần giúp ngay. Nếu có thể, hãy ở cùng một người bạn tin tưởng.',
     };
   }
-  if (/\b(?:co khoi|chay)\b.*\b(?:phong chieu|rap)\b/.test(text) &&
+  const fireReported = /\b(?:co khoi|khoi boc|boc khoi|hoa hoan)\b/.test(text) ||
+    /(?<!\p{L})cháy(?!\p{L})(?!\s+vé(?!\p{L}))/iu.test(message);
+  if (fireReported && /\b(?:phong chieu|rap)\b/.test(text) &&
       !/\b(?:phim ve|trong phim|gia su|neu co)\b/.test(text)) {
     return {
       source:'CUSTOMER_SAFETY',

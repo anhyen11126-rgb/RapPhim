@@ -52,6 +52,8 @@ test('customer constraints distinguish contradictory times, ambiguity and a clea
   assert.equal(readVisitLanguage('Mai muốn xem Moana 2 lúc 18h', now).date.dateKey, '2026-12-12');
   assert.equal(customerTurnBoundary('Thôi, đừng giới thiệu thêm phim', now)?.source, 'CUSTOMER_BOUNDARY');
   assert.equal(customerTurnBoundary('Bắp này có chứa sữa không?', now)?.source, 'KNOWLEDGE_UNVERIFIED');
+  assert.equal(customerTurnBoundary('Ở rạp đang bốc khói, làm sao đây?', now)?.source, 'CUSTOMER_SAFETY');
+  assert.equal(customerTurnBoundary('Rạp có phim nào cháy vé không?', now), null);
 });
 
 test('current speech act takes priority over incidental dates and conflicting model routing', () => {

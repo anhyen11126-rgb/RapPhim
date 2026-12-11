@@ -419,6 +419,12 @@ const generateChatResponseInternal = async (
   }
   const titleSpan = options.aiFirst ? catalogueTitleSpan(turn.query) : null;
   const titleMatch = titleSpan && resolveCatalogueTitle(titleSpan, contextData.movies);
+  if (options.aiFirst && completeEntities.unmatchedMovieTitle && !titleMatch?.movie &&
+      !/["“]|\b(?:phim ten|phim goi la|movie called|film named)\b/.test(normalizedTurn) &&
+      parseClockBound(completeEntities.unmatchedMovieTitle)) {
+    completeEntities.unmatchedMovieTitle = null;
+    completeEntities.movieTitle = null;
+  }
   if (titleMatch?.movie && !asksMovieComparison(turn.query)) {
     if (!temporalMai || removeVietnameseTones(titleMatch.movie.title) !== 'mai' || titleSpan.explicit) {
       completeEntities.matchedMovie = titleMatch.movie;
