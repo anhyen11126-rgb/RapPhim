@@ -28,6 +28,23 @@ const movies = [{ _id: '1', title: 'Mufasa' }, { _id: '2', title: 'Moana 2' }];
 const read = text => extractEntities(text, movies);
 const plan = evidence => ({ intents: ['MOVIE_RECOMMENDATION'], operation: 'ask', style: 'brief', evidence });
 
+test('an unresolved film shortlist never becomes a selected film from a bare reference', async () => {
+  const catalogue = [
+    { _id: '000000000000000000000101', title: 'Mùa Gió', releaseDate: '2026-12-01' },
+    { _id: '000000000000000000000102', title: 'Đồi Mây', releaseDate: '2026-12-01' },
+  ];
+  const ask = (message, sessionContext) => generateChatResponse(message, [], {}, {
+    aiFirst:true, skipLog:true, sessionContext, nowDate:new Date('2026-12-11T07:00:00Z'),
+    mockConfig:{isEnabled:true}, mockContext:{movies:catalogue},
+  });
+  const first = await ask('Đang cân nhắc Mùa Gió và Đồi Mây, mình chưa quyết.');
+  assert.deepEqual(first.sessionContext.pendingMovieChoices, catalogue.map(movie => movie._id));
+  const follow = await ask('Phim đó còn suất tối không?', first.sessionContext);
+  assert.equal(follow.source, 'CONTEXT_CLARIFICATION');
+  assert.match(follow.reply, /Mùa Gió.*Đồi Mây/);
+  assert.equal(follow.sessionContext.activeMovieId, null);
+});
+
 test('two independent catalogue questions retain their own film and requested fact', async () => {
   const result = await generateChatResponse(
     'Phim Mùa Gió dài bao nhiêu phút? Phim Đồi Mây do ai đạo diễn?', [], {}, {

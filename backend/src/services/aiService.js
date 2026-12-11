@@ -493,8 +493,9 @@ const generateChatResponseInternal = async (
   }
   const titleSpan = options.aiFirst ? catalogueTitleSpan(turn.query) : null;
   let titleMatch = titleSpan && resolveCatalogueTitle(titleSpan, contextData.movies);
-  if (options.aiFirst && !titleMatch?.movie && !titleMatch?.ambiguous?.length &&
-      (completeEntities.dateFilter || visitLanguage.date) && (visitLanguage.party || completeEntities.timeFilter)) {
+  if (options.aiFirst && !titleMatch?.ambiguous?.length &&
+      (completeEntities.dateFilter || visitLanguage.date) &&
+      (visitLanguage.party || completeEntities.ticketQuantity || completeEntities.timeFilter)) {
     const literal=findExplicitVisitTitle(turn.query,contextData.movies);
     if (literal && !catalogueExclusions(turn.query,[literal]).length) titleMatch={movie:literal};
   }
@@ -526,6 +527,27 @@ const generateChatResponseInternal = async (
     completeEntities.movieTitle = null;
   }
   const completeIntent = classifyIntent(turn.query, completeEntities);
+  if (options.aiFirst && !prevSession.bookingFlow?.active && !completeEntities.bookingLookupMode &&
+      !completeEntities.ticketChangeType) {
+    const undecided = /\b(?:chua chon|chua quyet|chua chot|haven.t decided|not chosen)\b/.test(normalizedTurn);
+    const candidates = undecided ? comparisonMovies(turn.query, contextData.movies) : [];
+    const refersToFilm = /\b(?:phim|bo)\s+(?:do|ay|nay)\b|\bthat (?:film|movie)\b/.test(normalizedTurn);
+    const priorCandidates = refersToFilm && !completeEntities.matchedMovie ?
+      comparisonMovies('', contextData.movies, prevSession.pendingMovieChoices || []) : [];
+    const pending = candidates.length > 1 ? candidates : priorCandidates;
+    if (pending.length > 1) {
+      const choices = pending.slice(0, 4);
+      const names = choices.map(movie => movie.title).join(detectedLang === 'en' ? ' or ' : ' hay ');
+      return { success:true, intent:INTENTS.UNKNOWN, source:'CONTEXT_CLARIFICATION',
+        reply:detectedLang === 'en' ? `Which film would you like me to check, ${names}?` : `Bạn muốn mình kiểm tra ${names}?`,
+        movieCard:null, movieCards:[], quickReplies:[],
+        sessionContext:{ ...prevSession, pendingMovieChoices:choices.map(movie => String(movie._id)) } };
+    }
+    if (completeEntities.matchedMovie && prevSession.pendingMovieChoices) {
+      const { pendingMovieChoices, ...resolvedSession } = prevSession;
+      prevSession = resolvedSession;
+    }
+  }
   if (options.aiFirst && detectedLang==='vi' && !prevSession.bookingFlow?.active &&
       !completeEntities.bookingLookupMode && !completeEntities.ticketChangeType &&
       /\bphong\s+(?:kia|do|ay)\b/.test(normalizedTurn) &&
@@ -752,18 +774,21 @@ const generateChatResponseInternal = async (
     !/\b(?:phuong an khac|suat khac|other option|different showtime)\b/.test(normalizedTurn);
   const revisesOptionConditions = explicitBudget || ['budget', 'date', 'time', 'room', 'party', 'comboQuantity', 'tier']
     .some(key => Object.hasOwn(changes, key) && JSON.stringify(changes[key]) !== JSON.stringify(visit?.conditions?.[key]));
+  const ordinal = /\b(?:lay|chon|chot)\s+(?:phuong an|lua chon|suat)\s+(?:so\s+|thu\s+)?([1-8]|nhat|hai|ba|tu|nam|sau|bay|tam)\b/.exec(normalizedTurn)?.[1];
+  const optionIndex = ordinal && (Number(ordinal) || ['nhat','hai','ba','tu','nam','sau','bay','tam'].indexOf(ordinal) + 1);
   const action = !aiFirst ? null :
     proceedsWithCurrent ? 'confirm' :
     visit?.options?.length && restoresOption ? 'restore' :
     revisesOptionConditions ? null :
-    semantic.plan?.optionAction || (visit?.activeOptionId && rawEntities.isConfirmAction ? 'confirm' : null);
+    optionIndex ? 'confirm' : semantic.plan?.optionAction || (visit?.activeOptionId && rawEntities.isConfirmAction ? 'confirm' : null);
   const saved = visit?.options || [];
-  const referencedOption = action && !proceedsWithCurrent && semantic.plan?.optionReference ? saved[semantic.plan.optionReference - 1] : null;
+  const referenceIndex = optionIndex || semantic.plan?.optionReference;
+  const referencedOption = action && !proceedsWithCurrent && referenceIndex ? saved[referenceIndex - 1] : null;
   const earlier = saved.filter(option => option.showtimeId !== visit.activeOptionId);
   const selectedOption = action === 'restore' ?
     (referencedOption && referencedOption.showtimeId !== visit.activeOptionId ? referencedOption : null) ||
       (earlier.length === 1 ? earlier[0] : null) :
-    action === 'confirm' ? referencedOption || saved.find(option => option.showtimeId === visit.activeOptionId) : null;
+    action === 'confirm' ? referenceIndex ? referencedOption : saved.find(option => option.showtimeId === visit.activeOptionId) : null;
   if (aiFirst) console.info('[AVEN decision]', {
     stage: 'interpret', goal: movieConversation.goal, ruleIntent: rawIntent, modelIntent: semantic.plan?.intents[0] || null,
     preferences: movieConversation.preferences, outcome: semantic.plan ? 'validated' : 'fallback',
