@@ -17,11 +17,82 @@ function findPublicFaq(message, faqs) {
   return matches[0] && (!matches[1] || matches[0].coverage-matches[1].coverage>=0.15) ? matches[0].faq : null;
 }
 
+function screeningConcept(text) {
+  const planningAction=/\b(?:chap nhan|chon|chuyen|doi|dat ngay|tim|kiem tra|cho minh|kiem cho)\b/.test(text);
+  if (planningAction) return null;
+  if (/\b(?:goc nhin|mo phong)\s+3d\b/.test(text) && /\b(?:phim|ve|suat)\s+3d\b/.test(text)) {
+    return 'Góc nhìn 3D mô phỏng vị trí ghế trong phòng. Định dạng phim 2D hay 3D được ghi trên suất chiếu; mở mô phỏng không đổi suất hay loại vé.';
+  }
+  if (/\b(?:cung|chung)\s+(?:so do ghe|tinh trang ban|ton ghe)\b/.test(text) && /\b(?:phong|suat)\b/.test(text)) {
+    return 'Sơ đồ được xác định theo phòng vật lý. Tình trạng bán được xác định theo từng suất và mã ghế, nên cùng một mã ghế ở hai phòng hoặc hai suất có thể có tình trạng khác nhau.';
+  }
+  if (/\b(?:lien tiep|ke tiep|canh nhau|ngoi chung|lien ghe)\b/.test(text) && /\b(?:hai ben|qua|ngan cach)\s+loi di\b/.test(text)) {
+    return 'Hai ghế có mã liên tiếp vẫn không được tính là một cụm liền nếu lối đi nằm giữa. Mình dùng sơ đồ của phòng để kiểm tra vị trí thực tế.';
+  }
+  if (/\b(?:ghe (?:con )?trong|con cho)\b/.test(text) && /\b(?:chac chan|dam bao|mua duoc)\b/.test(text)) {
+    return 'Sơ đồ phản ánh tình trạng ghế tại thời điểm tải. Khi tiếp tục đặt vé, hệ thống kiểm tra lại ghế và giá. Việc xem sơ đồ không giữ ghế.';
+  }
+  if (/\b(?:suat|phim)\b/.test(text) && /\b(?:ve|suat)\s+thuoc\s+ngay\s+nao\b/.test(text) &&
+      /\b(?:bat dau|khoi chieu)\b/.test(text) && /\b(?:ket thuc|qua nua dem|sang hom sau)\b/.test(text)) {
+    return 'Ngày chiếu trên vé là ngày giờ bắt đầu suất theo múi giờ Việt Nam. Suất bắt đầu tối hôm trước và kết thúc sau 00:00 vẫn thuộc ngày bắt đầu.';
+  }
+  return null;
+}
+
+function venueSpecifications(text, context, cinemaId) {
+  cinemaId ||= context.primaryCinema?._id;
+  const roomTypes=(context.rooms||[]).filter(room=>!cinemaId||String(room.cinemaId)===String(cinemaId));
+  const technology=roomTypes.filter(room=>{
+    const marker=normalizeGenZVietnamese(room.roomType||'').split(' ')[0];
+    return marker.length>=4&&text.split(/[^a-z0-9]+/).includes(marker);
+  });
+  if (!technology.length && !/\b(?:may chieu|man hinh|ghe|phong|atmos)\b/.test(text)) return null;
+  const spec=/\b(?:rong bao nhieu|kich thuoc|ty le|bao nhieu met|massage|nga lung|tan ghe|model may)\b/.test(text);
+  if (spec) {
+    const faq=findPublicFaq(text,context.systemFaqs||[]);
+    return faq ? redactAvenText(faq.answer) :
+      'Mình chưa xác minh được thông số hoặc tiện nghi cụ thể đó từ hồ sơ phòng. Bạn có thể hỏi nhân viên rạp trước khi chọn.';
+  }
+  if (/\blaser\b/.test(text) && /\b4k\b/.test(text) && /\b(?:phim|ban chieu)\b/.test(text)) {
+    const features=[...new Set(technology.map(room=>room.formatFeature).filter(Boolean))];
+    return 'Laser mô tả nguồn sáng của máy chiếu, còn 4K mô tả độ phân giải.'+
+      (features.length?' Hồ sơ phòng ghi '+features.join(', ')+'.':'')+
+      ' Thông số phòng không xác nhận bản phim của từng suất là 4K.';
+  }
+  if (/\batmos\b/.test(text) && /\b(?:nghe to|am luong|to hon)\b/.test(text)) {
+    return 'Dolby Atmos mô tả cách bố trí âm thanh trong không gian, không xác định âm lượng. Mình chưa có mức âm lượng đo được cho suất bạn hỏi.';
+  }
+  if (/\batmos\b/.test(text) && /\b(?:am thanh vom|surround)\b/.test(text)) {
+    return 'Âm thanh vòm theo kênh gửi âm tới các kênh loa. Với Dolby Atmos, bản phối còn có thể đặt và di chuyển từng đối tượng âm thanh trong không gian. Trải nghiệm phụ thuộc bản phối và hệ thống loa của phòng.';
+  }
+  if (/\bimax\b/.test(text) && /\b(?:chi chieu|gioi han)\b/.test(text) && /\b(?:the loai|bom tan)\b/.test(text)) {
+    return 'IMAX là nhãn công nghệ trình chiếu, không phải thể loại phim. Phim nào chiếu IMAX cần đối chiếu định dạng từng suất trên lịch.';
+  }
+  return null;
+}
+
 /** Public descriptions come from the current cinema snapshot, independent of provider routing. */
 export function resolveCustomerKnowledge({message,context,movie,cinemaId,entities}) {
   const text=normalizeGenZVietnamese(message);
+  if (!entities?.bookingLookupMode && !entities?.ticketChangeType) {
+    const explanation=screeningConcept(text);
+    if (explanation) return {intent:INTENTS.GENERAL_CHAT,reply:explanation};
+  }
   const pricingOrAction=/\b(?:gia ve|bao gia|ngan sach|giu ghe|nhan qr|huy ve|doi ve|hoan tien|tra cuu don|dat ngay|con ghe|ghe trong|con suat|co suat|lich chieu|gio chieu)\b/.test(text);
   if (pricingOrAction || entities?.bookingLookupMode || entities?.ticketChangeType) return null;
+
+  if (/\b(?:co gi an|do an nao|thuc an nao|co mon gi|mon gi dang ban)\b/.test(text) &&
+      !/\b(?:bao nhieu|tinh ca|tinh luon|di ung|thanh phan)\b/.test(text)) {
+    const items=(context.concessions||[]).filter(item=>item.category!=='DRINK' && item.isActive!==false &&
+      (item.stock==null||item.stock>0) && item.name).slice(0,5);
+    return {intent:INTENTS.CONCESSION_COMBO,reply:items.length
+      ? 'Quầy đang có '+items.map(item=>redactAvenText(item.name)).join(', ')+'.'
+      : 'Mình chưa có món ăn đang bán đã xác minh trong danh mục.'};
+  }
+  if (!entities?.dateFilter && !entities?.timeFilter) {
+    const specification=venueSpecifications(text,context,cinemaId);
+    if (specification) return {intent:INTENTS.ROOM_INFO,reply:specification};
+  }
 
   if (movie && /\b(?:xem duoc|duoc xem|phu hop|hop voi|vao duoc)\b/.test(text)) {
     const ages=readVisitLanguage(message).childAges;

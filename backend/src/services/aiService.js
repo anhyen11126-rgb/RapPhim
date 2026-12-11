@@ -2,7 +2,7 @@ import { localizeCatalogSynopsis } from './ai/catalogSynopsis.js';
 import { catalogueTitleSpan, resolveCatalogueTitle } from './ai/catalogueTitle.js';
 import { resolveVisitQuery, resumesScopedTickets } from './ai/visitQueryService.js';
 import { resolveCustomerKnowledge } from './ai/customerKnowledgeService.js';
-import { customerPaymentProblem, customerRequestClauses, customerTurnBoundary, refusesThirdPartyCustomerData } from './ai/customerTurnBoundary.js';
+import { customerPaymentProblem, customerRequestClauses, customerTurnBoundary, refusesThirdPartyCustomerData, requestsRecentTicket } from './ai/customerTurnBoundary.js';
 import { createScopedSeatDetails } from './ai/scopedSeatDetails.js';
 import { providerConfig } from './ai/llmProvider.js';
 import { applyTurnEvidence, catalogueExclusions, currentTurnIntent, customerFeeling, explainVerifiedAdvice, hasCinemaRequest, invitesRecommendations, parseClockBound,
@@ -427,7 +427,13 @@ const generateChatResponseInternal = async (
     showtimeId: verifiedPageContext.showtimeId,
   };
 
-  const entitiesFor = (question) => extractEntities(question, contextData.movies, contextData.cinemas, nowDate);
+  const entitiesFor = (question) => {
+    const entities=extractEntities(question,contextData.movies,contextData.cinemas,nowDate);
+    if (options.aiFirst && !entities.bookingLookupMode && requestsRecentTicket(question)) {
+      entities.bookingLookupMode='LATEST';
+    }
+    return entities;
+  };
   const questions = prevSession.bookingFlow?.active ? [turn.query] : splitIndependentQuestions(turn.query);
   const clauses = questions.length > 1 && questions.length <= 3 ? questions.map((question) => {
     const questionEntities = entitiesFor(question);

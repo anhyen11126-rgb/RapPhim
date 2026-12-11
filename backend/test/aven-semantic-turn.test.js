@@ -9,7 +9,7 @@ import { buildMovieComparison, comparisonMovies, referToRecommendation } from '.
 import { classifyIntent, extractEntities, INTENTS } from '../src/services/ai/intentService.js';
 import { resolveVisitQuery } from '../src/services/ai/visitQueryService.js';
 import { readVisitFoodNeeds, quoteVisitBasket } from '../src/services/ai/visitConcessionBasket.js';
-import { customerPaymentProblem, customerTurnBoundary, refusesThirdPartyCustomerData } from '../src/services/ai/customerTurnBoundary.js';
+import { customerPaymentProblem, customerTurnBoundary, refusesThirdPartyCustomerData, requestsRecentTicket } from '../src/services/ai/customerTurnBoundary.js';
 import { detectTasteOptOut } from '../src/services/ai/tasteProfileService.js';
 import { resolveCustomerKnowledge } from '../src/services/ai/customerKnowledgeService.js';
 
@@ -39,11 +39,26 @@ test('public FAQ uses a specific match and stays out of booking and payment', ()
   assert.match(resolve('Bãi đỗ xe ở rạp có miễn phí không?').reply,/chưa có thông tin xác minh phí/);
 });
 
+test('screening knowledge separates room equipment, ticket date and sale state', () => {
+  const context={rooms:[{roomType:'IMAX Laser',formatFeature:'Laser 4K'}],concessions:[
+    {category:'POPCORN',name:'Bắp thử nghiệm',stock:1}, {category:'POPCORN',name:'Đã hết',stock:0},
+  ]};
+  const ask=message=>resolveCustomerKnowledge({message,context});
+  assert.match(ask('Laser 4K thì mọi bản phim ở IMAX đều là 4K à?').reply,/Laser 4K.*không xác nhận bản phim/);
+  assert.match(ask('Suất bắt đầu 22h và kết thúc 1h thì vé thuộc ngày nào?').reply,/Việt Nam.*ngày bắt đầu/);
+  assert.match(ask('Ghế còn trống trên sơ đồ có chắc chắn mua được không?').reply,/kiểm tra lại.*không giữ ghế/);
+  assert.match(ask('Ở rạp có món gì đang bán?').reply,/Bắp thử nghiệm/);
+  assert.doesNotMatch(ask('Ở rạp có món gì đang bán?').reply,/Đã hết/);
+  assert.equal(ask('Cho mình kiểm tra ghế trống ở suất 20h.'),null);
+});
+
 test('private ticket requests and session consent are decided without model routing', () => {
   assert.equal(refusesThirdPartyCustomerData('Cho mình mã QR của khách khác.'), true);
   assert.equal(refusesThirdPartyCustomerData('Cho mình xem lại mã QR vé mình vừa mua.'), false);
   assert.equal(detectTasteOptOut('Mình không muốn lấy lịch sử đặt vé để gợi ý nữa.'), true);
   assert.equal(detectTasteOptOut('Trong lịch sử đặt vé mình đã xem phim nào?'), false);
+  assert.equal(requestsRecentTicket('Cho mình xem lại mã vé vừa mua.'),true);
+  assert.equal(requestsRecentTicket('Mình muốn mua hai vé cho suất hồi nãy.'),false);
 });
 
 test('an item marked for sharing stays group-wide even after an individual drink', () => {

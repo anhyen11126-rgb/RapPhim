@@ -10,6 +10,11 @@ export function refusesThirdPartyCustomerData(message) {
   return privateData.test(text) && otherOwner.test(text) && access.test(text);
 }
 
+export function requestsRecentTicket(message) {
+  const text=normalizeGenZVietnamese(message);
+  return /\b(?:xem|mo|tra cuu|kiem tra)\s+(?:lai\s+)?(?:ma\s+)?ve\s+(?:hoi nay|luc nay|vua (?:mua|dat)|moi (?:mua|dat)|gan nhat)\b/.test(text);
+}
+
 export function customerRequestClauses(message) {
   return message.split(/[,;.!?]\s+|\s+(?:với lại|đồng thời|ngoài ra|nhưng vẫn|rồi hãy)\s+/iu)
     .map(part => part.trim()).filter(Boolean);
@@ -17,8 +22,8 @@ export function customerRequestClauses(message) {
 
 export function customerPaymentProblem(message) {
   const text = normalizeGenZVietnamese(message);
-  const debit = /\b(?:bi tru tien|tien (?:bi|da) tru|khoan tru tien|tru tien (?:hai|2) lan|da thanh toan|thanh toan (?:bi )?loi)\b/;
-  const problem = /\b(?:chua (?:co|nhan(?: duoc)?) ve|khong (?:co|nhan(?: duoc)?) ve|(?:hai|2) (?:lan|khoan)|tru trung|loi|gui otp)\b/;
+  const debit = /\b(?:bi tru tien|tien (?:bi|da) tru|khoan tru tien|tru tien (?:hai|2) lan|(?:da )?(?:tra tien|thanh toan) roi|da thanh toan|thanh toan (?:bi )?loi)\b/;
+  const problem = /\b(?:chua (?:co|nhan(?: duoc)?|thay) ve|(?:khong|chang) (?:co|nhan(?: duoc)?|thay) ve|ve (?:khong|chang) thay dau|(?:hai|2) (?:lan|khoan)|tru trung|loi|gui otp)\b/;
   if (!debit.test(text) || !problem.test(text)) return null;
 
   const segments = customerRequestClauses(message);
@@ -54,6 +59,11 @@ export function customerTurnBoundary(message, now) {
   if (/\b(?:dung|khong can|khong muon)\s+(?:gioi thieu|tu van|moi mua|chao ban)\b/.test(text) &&
       !/\b(?:nhung|chi can|kiem tra|tra cuu|ho tro)\b/.test(text)) {
     return {source:'CUSTOMER_BOUNDARY',reply:'Mình dừng giới thiệu nhé.'};
+  }
+  if (/\b(?:khong|chua) muon (?:di )?xem phim\b/.test(text) &&
+      /\b(?:chi|muon) (?:noi chuyen|tro chuyen|tam su)\b/.test(text) &&
+      !/\b(?:nhung|tra cuu|kiem tra)\b/.test(text)) {
+    return {source:'CUSTOMER_BOUNDARY',reply:'Ừ, mình nghe đây. Bạn muốn kể chuyện gì?'};
   }
   if (/\b(?:di ung|tiep xuc cheo|co chua sua|co chua dau phong)\b/.test(text) &&
       /\b(?:bap|combo|nuoc|thuc an|do an)\b/.test(text)) {

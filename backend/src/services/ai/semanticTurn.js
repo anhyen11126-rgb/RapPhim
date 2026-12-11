@@ -124,14 +124,14 @@ export function hasCinemaRequest(text) {
 export function customerFeeling(text) {
   const phrase = removeVietnameseTones(text);
   const negative = /\b(?:buon|met|chan|lo lang|tiec|that vong|stress|ap luc)\b/;
-  const positive = /\b(?:vui|hanh phuc|hao hung|phan khoi|nhe nhom|nhe ca nguoi)\b/;
+  const positive = /\b(?:vui|hanh phuc|hao hung|phan khoi|nhe nhom|nhe ca nguoi|on roi|do hon)\b/;
   let hasPositive = false;
   let hasNegative = false;
   for (const part of phrase.split(/[,;.!?]|\b(?:nhung|tuy nhien|dong thoi)\b/)) {
     const thirdPerson = /^\s*(?:ban|me|ba|bo|anh|chi|co|cau|ho)\b(?!\s+long\b)/.test(part);
     if (thirdPerson) continue;
     const self = /\b(?:minh|toi|tui|em)\b/.test(part);
-    const impliedSelf = /^\s*(?:(?:hom nay|nay|luc nay|bay gio)\s+)?(?:(?:dang|rat|hoi|vua|thay|cam thay)\s+)*(?:vui|buon|met|hanh phuc|hao hung|lo lang|nhe nhom)\b/.test(part);
+    const impliedSelf = /^\s*(?:(?:hom nay|nay|luc nay|bay gio)\s+)?(?:(?:dang|rat|hoi|vua|thay|cam thay)\s+)*(?:vui|buon|met|hanh phuc|hao hung|lo lang|nhe nhom|on roi|do hon)\b/.test(part);
     if (!self && !impliedSelf && !hasPositive && !hasNegative) continue;
     if (/\b(?:hom qua|truoc day|hoi do|da tung)\b/.test(part)) continue;
     const affirmed = part.replace(/\b(?:khong|chang|chua)\s+(?:con |he |thay |cam thay )?(?:vui|buon|met|chan|that vong|lo lang)\b/g, '');
