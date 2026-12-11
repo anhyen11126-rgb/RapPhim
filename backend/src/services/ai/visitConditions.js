@@ -27,7 +27,7 @@ export function readVisitLanguage(message, nowDate = new Date()) {
     quantity + ')\\s+(?:anh em|chi em|of us)\\b').exec(text);
   const seatCount = new RegExp('\\b(' + seatQuantity +
     ')\\s+(?:(?:adjacent|nearby|contiguous|standard|vip)\\s+)*(?:ghe|ve|seats?|tickets?)\\b').exec(text);
-  const statedParty = new RegExp('\\b(?:nhom(?: minh)?(?: co)?|di|tong cong|tong so|con|chi con|con lai)\\s+(?:la\\s+)?(' +
+  const statedParty = new RegExp('(?:^|[,;]\\s*|\\b(?:nhom(?: minh)?(?: co)?|di|tong cong|tong so|con|chi con|con lai)\\s+(?:la\\s+)?)(' +
     quantity + ')\\s+(?:nguoi|khach|dua)\\b').exec(text);
   const total = relationship ? asCount(relationship[1]) + 1 : collective ? asCount(collective[1]) :
     statedParty ? asCount(statedParty[1]) : seatCount ? asCount(seatCount[1]) : null;
@@ -88,16 +88,18 @@ export function readVisitChanges({ message, parsed, parse, semantic, visit, inte
     ')(?:\\s+(?:nguoi|khach|dua)\\b|\\s*(?:thoi\\b|[,.!?]|$))').exec(text);
   const evidenceCount = plan.party ? parse(plan.party).budgetPlan.headcount : null;
   const relativeParty = new RegExp('\\b(bot|giam|them)\\s+(' + quantity + ')\\s+(?:nguoi|khach|dua|ban)\\b').exec(text);
-  if (revisedTotal || language.party || facts.partyTotal) {
-    changes.party = revisedTotal ? asCount(revisedTotal[1]) : language.party || facts.partyTotal;
+  if (revisedTotal || language.party) {
+    changes.party = revisedTotal ? asCount(revisedTotal[1]) : language.party;
+  } else if (relativeParty && visit?.party) {
+    const count = visit.party + (relativeParty[1] === 'them' ? 1 : -1) * asCount(relativeParty[2]);
+    if (count >= 1 && count <= 8) changes.party = count;
+  } else if (facts.partyTotal) {
+    changes.party = facts.partyTotal;
   } else if (counted || evidenceCount || (!visit?.party && parsed.ticketQuantity)) {
     const relative = !counted && evidenceCount && visit?.party && ['add', 'remove'].includes(semantic?.partyChange);
     const count = relative ? visit.party + (semantic.partyChange === 'add' ? evidenceCount : -evidenceCount) :
       counted || evidenceCount || parsed.ticketQuantity;
     if (Number.isInteger(count) && count > 0 && count <= 8) changes.party = count;
-  } else if (relativeParty && visit?.party) {
-    const count = visit.party + (relativeParty[1] === 'them' ? 1 : -1) * asCount(relativeParty[2]);
-    if (count >= 1 && count <= 8) changes.party = count;
   } else if (budgetTurn && parsed.ticketQuantity) changes.party = parsed.ticketQuantity;
   if (parsed.requireContiguousSeats || plan.seats ||
       /\b(?:cung (?:mot )?hang|same row|sit together|seats? together)\b/.test(text)) {

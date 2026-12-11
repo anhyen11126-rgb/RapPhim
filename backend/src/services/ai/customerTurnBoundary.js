@@ -2,6 +2,24 @@ import { normalizeGenZVietnamese } from './intentService.js';
 import { parseClockBound } from './semanticTurn.js';
 import { readVisitLanguage } from './visitConditions.js';
 
+export function customerPaymentProblem(message) {
+  const text = normalizeGenZVietnamese(message);
+  const debit = /\b(?:bi tru tien|tien (?:bi|da) tru|khoan tru tien|tru tien (?:hai|2) lan|da thanh toan|thanh toan (?:bi )?loi)\b/;
+  const problem = /\b(?:chua (?:co|nhan(?: duoc)?) ve|khong (?:co|nhan(?: duoc)?) ve|(?:hai|2) (?:lan|khoan)|tru trung|loi|gui otp)\b/;
+  if (!debit.test(text) || !problem.test(text)) return null;
+
+  const segments = message.split(/[,;.!?]\s+|\s+(?:với lại|đồng thời|ngoài ra)\s+/iu);
+  const independent = segments.find(segment => {
+    const value = normalizeGenZVietnamese(segment);
+    return !debit.test(value) && /\b(?:phim|suat|lich chieu)\b/.test(value) &&
+      /\b(?:co gi|nao|tim|xem|kiem tra)\b/.test(value);
+  });
+  return {
+    independent,
+    reply: 'Mình hiểu bạn cần kiểm tra giao dịch. Đừng gửi mã OTP, mật khẩu hoặc thông tin thẻ trong chat. Bạn có thể kiểm tra đơn của mình sau khi đăng nhập hoặc [liên hệ CSKH](/support) để xác minh khoản thu. Mình chưa xác nhận giao dịch hay khoản hoàn tiền.',
+  };
+}
+
 // Handle explicit boundaries before any catalogue lookup or provider call.
 export function customerTurnBoundary(message, now) {
   const text = normalizeGenZVietnamese(message);
@@ -27,6 +45,24 @@ export function customerTurnBoundary(message, now) {
     return {
       source:'KNOWLEDGE_UNVERIFIED',
       reply:'Mình chưa có dữ liệu xác minh về chất gây dị ứng hoặc nguy cơ tiếp xúc chéo của món này. Bạn hãy hỏi nhân viên quầy về thành phần trước khi dùng.',
+    };
+  }
+  if (/\b(?:xe lan|loi tiep can)\b/.test(text) && /\b(?:rap|phong|cho|ghe|loi di)\b/.test(text)) {
+    return {
+      source:'KNOWLEDGE_UNVERIFIED',
+      reply:'Mình chưa có dữ liệu xác minh lối đi và vị trí dành cho người dùng xe lăn ở phòng bạn định xem. Bạn có thể [hỏi nhân viên rạp](/support) để kiểm tra trước khi chọn vé.',
+    };
+  }
+  if (/\b(?:suat|phim|ban)\b.*\b2d\b/.test(text) && /\bkinh\s+3d\b/.test(text)) {
+    return {
+      source:'CONTEXT_CLARIFICATION',
+      reply:'Nếu suất được ghi là 2D thì bạn không cần kính 3D. IMAX là loại phòng, còn 2D hay 3D là định dạng của suất chiếu.',
+    };
+  }
+  if (/\b(?:ban phoi|ban stereo|am thanh goc)\b/.test(text) && /\b(?:atmos|dolby)\b/.test(text)) {
+    return {
+      source:'KNOWLEDGE_UNVERIFIED',
+      reply:'Tên phòng Dolby Atmos cho biết hệ thống âm thanh của phòng. Muốn biết phim có bản phối Atmos gốc hay không, cần xác minh bản chiếu của suất đó. Mình chưa có dữ liệu xác nhận bản phối.',
     };
   }
   if (/^mai\b/.test(text) && /\bsuat\s+(?:luc\s+)?(?:[1-9]|1[0-2])\s*(?:h|gio)\b/.test(text) &&

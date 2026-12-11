@@ -9,11 +9,24 @@ import { buildMovieComparison, comparisonMovies, referToRecommendation } from '.
 import { classifyIntent, extractEntities, INTENTS } from '../src/services/ai/intentService.js';
 import { resolveVisitQuery } from '../src/services/ai/visitQueryService.js';
 import { readVisitFoodNeeds, quoteVisitBasket } from '../src/services/ai/visitConcessionBasket.js';
-import { customerTurnBoundary } from '../src/services/ai/customerTurnBoundary.js';
+import { customerPaymentProblem, customerTurnBoundary } from '../src/services/ai/customerTurnBoundary.js';
 
 const movies = [{ _id: '1', title: 'Mufasa' }, { _id: '2', title: 'Moana 2' }];
 const read = text => extractEntities(text, movies);
 const plan = evidence => ({ intents: ['MOVIE_RECOMMENDATION'], operation: 'ask', style: 'brief', evidence });
+
+test('a failed payment separates safe support from an independent film lookup', () => {
+  const problem = customerPaymentProblem('Tài khoản bị trừ tiền mà không nhận được vé; còn phim nào đang chiếu?');
+  assert.match(problem.reply, /Đừng gửi mã OTP/);
+  assert.match(problem.reply, /chưa xác nhận giao dịch/);
+  assert.match(problem.independent, /còn phim nào/);
+  assert.equal(customerPaymentProblem('Thanh toán vé bằng phương thức nào?'), null);
+});
+
+test('a standalone group count is distinct from per-guest concession quantities', () => {
+  assert.equal(readVisitLanguage('4 người; mỗi người hai ly nước').party, 4);
+  assert.equal(readVisitLanguage('Mỗi người hai ly nước').party, undefined);
+});
 
 test('customer constraints distinguish contradictory times, ambiguity and a clear refusal', () => {
   const now = new Date('2026-12-11T12:00:00+07:00');

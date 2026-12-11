@@ -1,7 +1,7 @@
 import { localizeCatalogSynopsis } from './ai/catalogSynopsis.js';
 import { catalogueTitleSpan, resolveCatalogueTitle } from './ai/catalogueTitle.js';
 import { resolveVisitQuery } from './ai/visitQueryService.js';
-import { customerTurnBoundary } from './ai/customerTurnBoundary.js';
+import { customerPaymentProblem, customerTurnBoundary } from './ai/customerTurnBoundary.js';
 import { createScopedSeatDetails } from './ai/scopedSeatDetails.js';
 import { providerConfig } from './ai/llmProvider.js';
 import { applyTurnEvidence, catalogueExclusions, currentTurnIntent, explainVerifiedAdvice, hasCinemaRequest, invitesRecommendations, parseClockBound,
@@ -303,6 +303,19 @@ const generateChatResponseInternal = async (
       movieCards: [],
       quickReplies: [],
       sessionContext: options.sessionContext || null,
+    };
+  }
+
+  const paymentProblem = options.aiFirst && detectedLang === 'vi' && customerPaymentProblem(cleanMessage);
+  if (paymentProblem) {
+    const other = paymentProblem.independent && await generateChatResponseInternal(
+      paymentProblem.independent, history, userInfo, options
+    );
+    return {
+      success: true, intent: INTENTS.CUSTOMER_SUPPORT, source: 'SUPPORT_HANDOFF',
+      movieCard: null, movieCards: [], quickReplies: [], sessionContext: prevSession,
+      ...(other || {}),
+      reply: paymentProblem.reply + (other?.reply ? '\n\n' + other.reply : ''),
     };
   }
 
