@@ -402,6 +402,7 @@ const generateChatResponseInternal = async (
   const visitLanguage = options.aiFirst ? readVisitLanguage(turn.query, nowDate) : {};
   const explicitVisitDetails = Boolean(visitLanguage.date && (visitLanguage.party || visitLanguage.childAges?.length));
   const recommendationRequested = invitesRecommendations(cleanMessage);
+  const explicitFilmTaste = /\b(?:thich|uu tien|prefer)\s+(?:phim|films?|movies?)\b/.test(normalizedTurn);
   const priorMovieConversation = prevSession.movieConversation;
   const localIntent = options.aiFirst &&
     classifyIntent(cleanMessage, extractEntities(cleanMessage, [], [], nowDate));
@@ -466,13 +467,17 @@ const generateChatResponseInternal = async (
     if (options.aiFirst && !entities.bookingLookupMode && requestsRecentTicket(question)) {
       entities.bookingLookupMode='LATEST';
     }
-    if (options.aiFirst && entities.bookingCode && entities.bookingLookupMode!=='OTHER_USER') {
+    if (options.aiFirst && entities.bookingLookupMode!=='OTHER_USER') {
       const text=normalizeGenZVietnamese(question);
       const cancel=/\b(?:huy (?:ve|don|duoc)|duoc huy|han huy)\b/.test(text);
       const exchange=/\b(?:doi (?:ve|suat|duoc)|duoc doi|han doi)\b/.test(text);
-      if ((cancel || exchange) && /\b(?:co the|duoc khong|dieu kien|chinh sach|con kip|kiem tra|han)\b/.test(text)) {
+      const eligibility=entities.bookingCode && (cancel || exchange) &&
+        /\b(?:co the|duoc khong|dieu kien|chinh sach|con kip|kiem tra|han)\b/.test(text);
+      const paidTicketChange=/\b(?:ve|don)\b/.test(text) && /\b(?:da thanh toan|thanh toan roi|da mua)\b/.test(text) &&
+        /\b(?:muon|can|xin|giup)\s+(?:huy|doi)\b/.test(text);
+      if (eligibility || paidTicketChange) {
         entities.ticketChangeType='CHECK_TICKET_ELIGIBILITY';
-        entities.ticketChangeAction=cancel&&exchange?'BOTH':cancel?'CANCEL':'EXCHANGE';
+        entities.ticketChangeAction=cancel&&exchange?'BOTH':cancel||/\b(?:muon|can|xin|giup)\s+huy\b/.test(text)?'CANCEL':'EXCHANGE';
       }
     }
     return entities;
@@ -523,13 +528,15 @@ const generateChatResponseInternal = async (
   }
   // Descriptive phrases in a recommendation request are preferences, even if the
   // legacy parser produced an unmatched title candidate from the same words.
-  if (options.aiFirst && recommendationRequested && completeEntities.unmatchedMovieTitle &&
+  if (options.aiFirst && (recommendationRequested || explicitFilmTaste) && completeEntities.unmatchedMovieTitle &&
       !/["“]|\b(?:phim ten|phim goi la|movie called|film named|movie titled)\b/.test(normalizedTurn) &&
-      fallbackMoviePreferences(completeEntities.unmatchedMovieTitle).length) {
+      fallbackMoviePreferences('phim '+completeEntities.unmatchedMovieTitle).length) {
     completeEntities.unmatchedMovieTitle = null;
     completeEntities.movieTitle = null;
   }
-  const completeIntent = classifyIntent(turn.query, completeEntities);
+  const currentScheduleQuery = options.aiFirst && (completeEntities.dateFilter || completeEntities.timeFilter) &&
+    /\b(?:co gi|co phim|phim nao)\b.*\b(?:dang chieu|chieu)\b/.test(normalizedTurn);
+  const completeIntent = currentScheduleQuery ? INTENTS.SHOWTIME_SEARCH : classifyIntent(turn.query, completeEntities);
   if (options.aiFirst && !prevSession.bookingFlow?.active && !completeEntities.bookingLookupMode &&
       !completeEntities.ticketChangeType) {
     const undecided = /\b(?:chua chon|chua quyet|chua chot|haven.t decided|not chosen)\b/.test(normalizedTurn);
@@ -630,7 +637,7 @@ const generateChatResponseInternal = async (
       quickReplies:[], sessionContext:prevSession, reply:detectedLang === 'en'
         ? 'That date does not exist. Which date should I check?' : 'Ngày bạn nhập không có trong lịch. Bạn muốn mình kiểm tra ngày nào?' };
   }
-  let rawIntent = classifyIntent(query, rawEntities);
+  let rawIntent = independent ? clauses[0].intent : completeIntent;
   const visit = prevSession.visit;
   const localPartyEdit = options.aiFirst && visit?.party && readVisitChanges({
     message:query,parsed:rawEntities,parse:entitiesFor,visit,intent:rawIntent,nowDate,

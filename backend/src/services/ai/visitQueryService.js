@@ -107,8 +107,9 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     /\b\d{1,2}\s*(?:tuoi|years? old)\b/.test(t));
   const snack=/\b(?:combo|bap|popcorn|nuoc ngot|ly nuoc|chai nuoc|lon nuoc)\b/.test(t);
   const tickets=/\b(?:ve|tickets?|suat|showtimes?|ghe|seats?)\b/.test(t);
-  const ticketsOnly=language!=='en' && /\b(?:chi (?:mua|lay|tinh) (?:tien )?ve|chi (?:tien )?ve|ve thoi)\b/.test(t);
   const excludeCombo=language!=='en' && /\b(?:khong (?:(?:lay|mua|can|kem|them) )?combo|dung them combo|bo combo)\b/.test(t);
+  const removeBasket=excludeCombo && !/\b(?:van lay|them|giu)\s+(?:bap|nuoc|mon)\b/.test(t);
+  const ticketsOnly=language!=='en' && (removeBasket || /\b(?:chi (?:mua|lay|tinh) (?:tien )?ve|chi (?:tien )?ve|ve thoi)\b/.test(t));
   const asksSeatView=/\b(?:goc nhin|mo phong|seat view)\b/.test(t) && /\b(?:ghe|seats?|3d)\b/.test(t) ||
     Boolean(old?.showtimeId && /\b(?:xem|mo)\s+(?:goc\s+)?3d\b/.test(t) &&
       !/\b(?:phim|suat|dinh dang)\s+3d\b/.test(t));
@@ -188,7 +189,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const recalculate=/\b(?:tinh lai|bao gia lai|tong moi|het bao nhieu)\b/.test(t);
   const revisingPricedVisit = !menuOnly && old?.showtimeId && (old.foodNeeds?.length || old.quoteComboId) &&
     (recalculate || (party && party!==old.party));
-  const menu=snack&&!tickets&&!groupQuote&&!revisingPricedVisit&&(!old || !/\b(?:bo sung|them nguoi|doi phuong an)\b/.test(t))&&
+  const menu=snack&&!tickets&&!excludeCombo&&!groupQuote&&!revisingPricedVisit&&(!old || !/\b(?:bo sung|them nguoi|doi phuong an)\b/.test(t))&&
     (requirements.length || menuCap || semantic?.intents?.includes(INTENTS.CONCESSION_COMBO) ||
       specificIngredients || /\b(?:gia|bao nhieu|price)\b/.test(t));
   const menuReference=snack&&!tickets&&/\b(?:combo (?:do|nay|ay)|that combo|this combo)\b/.test(t);
@@ -232,10 +233,10 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     (age!=null&&date&&rawSchedule)||((date||clockBound||changes.time)&&(rawSchedule||seatRequest)&&!parsed.unmatchedMovieTitle));
   const restoreRequest = /\b(?:quay lai|tro lai|restore|go back to)\b.*\b(?:phuong an|suat|option|showtime)\b/.test(t);
   const restore = restoreRequest && old?.history?.at(-1);
-  const revision=referentScope && (choiceIndex || restore || summary || seatRequest || (parsed.matchedMovie && /\b(?:doi|thay|instead|switch)\b/.test(t)) ||
+  const revision=referentScope && (choiceIndex || removeBasket || restore || summary || seatRequest || (parsed.matchedMovie && /\b(?:doi|thay|instead|switch)\b/.test(t)) ||
     date || clockBound || changes.time || changes.party || changes.budget || changes.tier || recalculate || continueSearch ||
     fromText || roomType || (rawSchedule && (tickets||followUp)));
-  if(!opensScope && !revision && !(referentScope&&(snack||maps))) return null;
+  if(!opensScope && !revision && !removeBasket && !(referentScope&&(snack||maps))) return null;
 
   let scope={...(restore || referentScope || {}), ...(old?.menuItemId && { menuItemId: old.menuItemId })};
   if(old?.history)scope.history=old.history;
@@ -374,7 +375,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const pricingSignal=Boolean(menuCap)||[INTENTS.BUDGET_PLANNER,INTENTS.TICKET_PRICE].includes(intent) ||
     semantic?.intents?.includes(INTENTS.BUDGET_PLANNER) ||
     /\b(?:tien|gia|ngan sach|toi da|re nhat|vuot|cost|budget|total)\b/.test(t);
-  const queryQuote=reuseQuote || ticketsOnly && Boolean(menuCap||recalculate) ||
+  const queryQuote=reuseQuote || ticketsOnly && Boolean(menuCap||recalculate||removeBasket&&scope.showtimeId&&scope.party) ||
     groupQuote && (changes.comboQuantity!==0 || scope.foodNeeds?.length) ||
     changes.comboQuantity!==0 && snack&&(tickets||scope.budget||scope.party)&&pricingSignal;
   const result=(reply,intent=INTENTS.SHOWTIME_SEARCH,choices=[],suggestion=null)=>{
@@ -390,6 +391,9 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
       ...(suggestion ? {seatSuggestion:{showtimeId:choices[0].slot.showtimeId,codes:suggestion.codes}} : {}),
     };
   };
+  if (removeBasket && !queryQuote && !tickets && !date && !temporal && !roomType) {
+    return result('Mình bỏ combo khỏi phương án tư vấn và giữ các điều kiện vé hiện có.',INTENTS.TICKET_PRICE);
+  }
   if (choiceIndex && !changedSlotConstraints && !queryQuote && !seatRequest) {
     const choiceId=old.shownShowtimeIds[choiceIndex-1];
     const choice=matching.find(({slot})=>slot.showtimeId===choiceId);

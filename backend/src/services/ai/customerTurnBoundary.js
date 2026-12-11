@@ -49,6 +49,10 @@ export function customerPaymentProblem(message) {
 // Handle explicit boundaries before any catalogue lookup or provider call.
 export function customerTurnBoundary(message, now) {
   const text = normalizeGenZVietnamese(message);
+  if (/\b(?:tong tien|gia|bao gia)\b/.test(text) && /\b(?:khac|chenh|khong khop)\b/.test(text) &&
+      /\b(?:trang dat ve|trang thanh toan|checkout)\b/.test(text) && /\b(?:chat|tu van|bao truoc)\b/.test(text)) {
+    return {source:'CUSTOMER_BOUNDARY',reply:'Giá trong chat là dự toán. Hãy đối chiếu suất, hạng ghế, bắp nước và ưu đãi trên trang đặt vé rồi xác nhận lại tổng tiền ở đó trước khi thanh toán. Mình chưa có đủ chi tiết để xác định khoản chênh lệch.'};
+  }
   if (/^(?:(?:thoi|vay)\s+)?(?:de|lan)\s+sau(?:\s+(?:minh\s+)?(?:tinh(?:\s+sau)?|xem|noi tiep))?(?:\s+(?:nha|nhe))?[.!?]*$/.test(text)) {
     return {source:'CUSTOMER_BOUNDARY',reply:'Được nhé. Khi nào bạn muốn xem tiếp, mình sẽ hỗ trợ.'};
   }

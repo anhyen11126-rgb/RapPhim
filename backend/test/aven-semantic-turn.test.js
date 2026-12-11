@@ -70,6 +70,22 @@ test('aisle preference stays in the visit and deferral does not start a lookup',
   assert.deepEqual(deferred.sessionContext.visit.conditions, second.sessionContext.visit.conditions);
 });
 
+test('a guest asking to move a paid ticket is directed to verified eligibility', async () => {
+  const result=await generateChatResponse('Đơn vé mình thanh toán rồi, muốn đổi sang hôm khác.', [], {}, {
+    aiFirst:true,skipLog:true,authenticatedUser:null,mockConfig:{isEnabled:true},mockContext:{movies:[]},
+  });
+  assert.match(result.reply,/đăng nhập/i);
+  assert.doesNotMatch(result.reply,/đã đổi|đã hủy/i);
+});
+
+test('a checkout price discrepancy does not trigger film suggestions', () => {
+  const result=customerTurnBoundary('Giá trên trang thanh toán chênh với báo giá lúc chat thì xử lý sao?');
+  assert.equal(result.source,'CUSTOMER_BOUNDARY');
+  assert.match(result.reply,/xác nhận lại tổng tiền/);
+  assert.match(result.reply,/chưa có đủ chi tiết/);
+  assert.equal(customerTurnBoundary('Có giá vé nào khác không?'),null);
+});
+
 test('two independent catalogue questions retain their own film and requested fact', async () => {
   const result = await generateChatResponse(
     'Phim Mùa Gió dài bao nhiêu phút? Phim Đồi Mây do ai đạo diễn?', [], {}, {
@@ -330,6 +346,11 @@ test('compound seat quote retains exact time through an unavailable room change'
   const repeatedQuote = turn('Vậy kiểm tra hộ mình nhé.', { ...previous, conditions:{ consultation:initialQuote.scope } });
   assert.equal(repeatedQuote.intent, 'TICKET_PRICE');
   assert.match(repeatedQuote.reply, /265\.000/);
+  const noCombo = turn('Mình không mua combo nữa.', { ...previous, conditions:{ consultation:initialQuote.scope } });
+  assert.equal(noCombo.scope.showtimeId, 'st_20');
+  assert.equal(noCombo.scope.quoteComboId, undefined);
+  assert.match(noCombo.reply, /200\.000/);
+  assert.doesNotMatch(noCombo.reply,/65\.000|265\.000/);
   const twoCombos = { ...initialQuote.scope, budget:500000, quoteComboQuantity:2 };
   const revised = turn('Thêm một người, combo vẫn giữ nguyên.', {
     ...previous, party:2, conditions:{ consultation:twoCombos },

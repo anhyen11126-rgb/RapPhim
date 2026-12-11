@@ -10,7 +10,7 @@ const genreAliases = {
   thriller: ['thriller', 'giat gan'], musical: ['musical', 'nhac kich'],
 };
 
-export const preferenceKeys = [...Object.keys(genreAliases), 'violence', 'uplifting', 'intensity', 'music', 'friendship'];
+export const preferenceKeys = [...Object.keys(genreAliases), 'violence', 'uplifting', 'intensity', 'music', 'friendship', 'melancholic'];
 
 export function canonicalGenres(value) {
   const normalized = removeVietnameseTones(String(value || '')).replace(/[^a-z0-9]+/g, ' ');
@@ -27,6 +27,7 @@ export function matchesGenre(movie, requested) {
 const uplifting = /\b(vui ve|vui tuoi|vui nhon|lac quan|yeu doi|thu gian|thoai mai|nhe nhang|feel good|uplifting|cheerful|lighthearted|relaxing)\b/;
 const themeSignals = {
   uplifting,
+  melancholic: /\b(?:buon|tram buon|man mac|melancholy|bittersweet)\b/,
   music: /\b(am nhac|nhieu nhac|nhac kich|bai hat|music|musical|songs?)\b/,
   violence: /\b(bao luc|danh nhau|chien dau|violence|violent|fight(?:ing)?|battle|combat)\b/,
   friendship: /\b(tinh ban|ban be|friendship|friends?)\b/,
@@ -37,7 +38,8 @@ export function fallbackMoviePreferences(message) {
   return text.split(/[,.;!?]|\b(?:nhung|but)\b/).flatMap(clause => {
     const negated = /\b(?:khong(?: thich| muon| xem)?|tranh|han che|bo qua|no|without|avoid|not|don'?t like)\s+(.+)/.exec(clause);
     const themeText = negated?.[1] || clause;
-    const themes = Object.entries(themeSignals).filter(([, pattern]) => pattern.test(themeText))
+    const themes = Object.entries(themeSignals).filter(([key,pattern]) => pattern.test(themeText) &&
+      (key!=='melancholic' || /\b(?:phim|film|movie|cau chuyen|story)\b/.test(clause)))
       .map(([key]) => ({ key, direction: negated ? 'avoid' : 'prefer', strength: 'normal' }));
     const genres = canonicalGenres(themeText);
     const statedGenre = negated || /\b(?:the loai|uu tien|thich|chi xem|prefer|only watch|genre)\b/.test(clause);
