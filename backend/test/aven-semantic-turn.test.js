@@ -54,6 +54,22 @@ test('a quantity in a scoped trip quote is not fuzzy film-title evidence', async
   assert.doesNotMatch(result.reply, /Dune 2/);
 });
 
+test('aisle preference stays in the visit and deferral does not start a lookup', async () => {
+  const ask = (message, sessionContext) => generateChatResponse(message, [], {}, {
+    aiFirst:true, skipLog:true, sessionContext, nowDate:new Date('2026-12-10T07:20:00Z'),
+    mockConfig:{isEnabled:true}, mockContext:{movies:[]},
+  });
+  const first = await ask('Hôm nay đi với mẹ, mình cần ghế sát lối đi.');
+  assert.equal(first.sessionContext.visit.conditions.consultation.seatPreference, 'aisle');
+  const second = await ask('Chọn ghế giúp mình.', first.sessionContext);
+  assert.match(second.reply, /gần lối đi.*phim và suất/);
+  assert.equal(second.seatSuggestion, undefined);
+  assert.notEqual(second.sessionContext.tasteOptIn, true);
+  const deferred = await ask('Vậy để sau mình xem nhé.', second.sessionContext);
+  assert.equal(deferred.source, 'CUSTOMER_BOUNDARY');
+  assert.deepEqual(deferred.sessionContext.visit.conditions, second.sessionContext.visit.conditions);
+});
+
 test('two independent catalogue questions retain their own film and requested fact', async () => {
   const result = await generateChatResponse(
     'Phim Mùa Gió dài bao nhiêu phút? Phim Đồi Mây do ai đạo diễn?', [], {}, {

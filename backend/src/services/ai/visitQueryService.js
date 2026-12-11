@@ -579,6 +579,15 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     return result((alternative ? 'Suất cũ chưa đáp ứng. Bạn có thể cân nhắc phương án khác sau đây. ' : '')+`${preferred.movie.title} · ${preferred.slot.time} (${preferred.slot.date}) · ${preferred.slot.roomName}\n${pricingLines}**Tổng: ${formatVND(option.total)}**.${balance}${preferred.seats.aisle&&aisle?' Ghế cạnh lối đi: '+preferred.seats.codes.join(', ')+'.':''} Chỉ báo giá tham khảo.`,INTENTS.TICKET_PRICE,[preferred],preferred.seats);
   }
   if(seatRequest || (scope.party && (scope.adjacent || scope.seatPreference) && !summary)){
+    if (!selected && !scope.movieId && !scope.time && scope.seatPreference === 'aisle') {
+      const missing = scope.party ? 'Bạn chọn phim và suất nào?' : 'Bạn chọn phim và suất nào, và nhóm có bao nhiêu người?';
+      return result('Mình sẽ ưu tiên ghế gần lối đi cho lần xem này. '+missing,
+        INTENTS.SEAT_AVAILABILITY);
+    }
+    if (asksSeatView && !selected && matching.length !== 1) {
+      return { ...result('Bạn muốn xem góc nhìn của ghế nào và suất nào? Mình sẽ kiểm tra đúng sơ đồ trước khi mở góc nhìn 3D.',
+        INTENTS.SEAT_AVAILABILITY), keepSelection:true };
+    }
     if(pinned&&!selected)return result('Suất bạn hỏi không còn đủ điều kiện mở sơ đồ. Bạn có muốn xem suất khác không?',INTENTS.SEAT_AVAILABILITY);
     if(!scope.party && !matching.length)return result(noMatch,INTENTS.SEAT_AVAILABILITY);
     if(!scope.party)return result('Bạn có thể mở sơ đồ 2D và xem góc nhìn 3D bên dưới. Nếu muốn mình gợi ý ghế, bạn đi bao nhiêu người?',INTENTS.SEAT_AVAILABILITY,selected?[selected]:matching);

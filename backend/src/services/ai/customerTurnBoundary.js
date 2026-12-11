@@ -49,6 +49,9 @@ export function customerPaymentProblem(message) {
 // Handle explicit boundaries before any catalogue lookup or provider call.
 export function customerTurnBoundary(message, now) {
   const text = normalizeGenZVietnamese(message);
+  if (/^(?:(?:thoi|vay)\s+)?(?:de|lan)\s+sau(?:\s+(?:minh\s+)?(?:tinh(?:\s+sau)?|xem|noi tiep))?(?:\s+(?:nha|nhe))?[.!?]*$/.test(text)) {
+    return {source:'CUSTOMER_BOUNDARY',reply:'Được nhé. Khi nào bạn muốn xem tiếp, mình sẽ hỗ trợ.'};
+  }
   if (/\b(?:minh|toi|tui|em)\s+(?:khong muon song(?: nua)?|muon tu tu|muon tu lam hai ban than)\b/.test(text)) {
     return {
       source:'CUSTOMER_SAFETY',
