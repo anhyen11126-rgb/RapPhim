@@ -78,6 +78,7 @@ import {
   extractAuthenticatedUserFromHeader,
   lookupUserBookings,
   buildBookingLookupReply,
+  buildOwnRefundStatusReply,
   buildTicketEligibilityReply,
 } from './ai/bookingLookupService.js';
 import {
@@ -340,6 +341,20 @@ const generateChatResponseInternal = async (
     };
   }
 
+  const normalizedTurn = normalizeGenZVietnamese(cleanMessage);
+  const refundClaim = options.aiFirst && detectedLang==='vi' &&
+    /\b(?:hoan tien|tien hoan|tien da ve)\b/.test(normalizedTurn);
+  if (refundClaim) {
+    const {bookingCode}=extractEntities(cleanMessage,[],[],nowDate);
+    const asksStatus=/\b(?:trang thai|chua nhan|chua thay|tien dau|da ve|khi nao|kiem tra|tra cuu)\b/.test(normalizedTurn);
+    if (bookingCode && asksStatus) {
+      const authUser=suppliedIdentity===undefined ? await extractAuthenticatedUserFromHeader(options.authHeader||'') : suppliedIdentity;
+      const result=await lookupUserBookings({authUser,bookingCode,mode:'LATEST',userMessage:cleanMessage,
+        nowDate,mockBookings:options.mockBookings||null});
+      return {success:true,intent:INTENTS.BOOKING_LOOKUP,source:'BOOKING_AUTH_LOOKUP',
+        reply:buildOwnRefundStatusReply(result),movieCard:null,movieCards:[],quickReplies:[],sessionContext:prevSession};
+    }
+  }
   const paymentProblem = options.aiFirst && detectedLang === 'vi' && customerPaymentProblem(cleanMessage);
   if (paymentProblem) {
     const other = paymentProblem.independent && await generateChatResponseInternal(
@@ -354,7 +369,6 @@ const generateChatResponseInternal = async (
     };
   }
 
-  const normalizedTurn = normalizeGenZVietnamese(cleanMessage);
   if (asksAboutOwnMembership(cleanMessage)) {
     const member = suppliedIdentity !== undefined ? suppliedIdentity :
       await extractAuthenticatedUserFromHeader(options.authHeader, {includeMembership:true});

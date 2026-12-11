@@ -242,6 +242,7 @@ export const lookupUserBookings = async ({
       totalAmountFormatted: formatVND(b.totalAmount || 0),
       status: statusUpper,
       paymentStatus: paymentStatusUpper,
+      refundStatus: b.refundStatus || 'NONE',
       paymentMode: b.paymentMode || null,
       statusLabelVi: labels[0],
       statusLabelEn: labels[1],
@@ -263,6 +264,24 @@ export const lookupUserBookings = async ({
     notFoundForUser: Boolean(requestedCode && formatted.length === 0),
   };
 };
+
+export function buildOwnRefundStatusReply(result) {
+  if (result.requiresAuth) return 'Bạn cần đăng nhập bằng tài khoản đã đặt vé để kiểm tra khoản hoàn.';
+  if (result.dbUnavailable) return 'Mình chưa xác minh được trạng thái hoàn tiền lúc này. Bạn có thể thử lại hoặc [liên hệ CSKH](/support).';
+  const booking=result.bookings?.[0];
+  if (!booking || result.forbiddenOtherUser) return 'Mình chưa tìm thấy đơn này trong tài khoản của bạn. Bạn có thể kiểm tra lại mã đơn hoặc [liên hệ CSKH](/support).';
+  const labels={
+    NONE:'Chưa có xác nhận hoàn tiền cho đơn này.',
+    SIMULATED:'Khoản hoàn được ghi nhận ở chế độ mô phỏng.',
+    PENDING:'Khoản hoàn đang chờ xử lý.',
+    REFUNDED:'Hệ thống ghi nhận trạng thái đã hoàn tiền.',
+    FAILED:'Yêu cầu hoàn tiền chưa thành công.',
+  };
+  const refundStatus=booking.paymentStatus==='SIMULATED'&&booking.refundStatus==='REFUNDED'
+    ? 'SIMULATED' : booking.refundStatus;
+  return (booking.status==='CANCELLED'?'Đơn đã hủy. ':'')+
+    (labels[refundStatus]||labels.NONE)+' Nếu cần đối chiếu số dư, bạn có thể [liên hệ CSKH](/support).';
+}
 
 const formatSingleTicketBlock = (b, lang = 'vi', indexPrefix = '') => {
   if (lang === 'en') {

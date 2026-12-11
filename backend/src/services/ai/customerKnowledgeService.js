@@ -79,6 +79,11 @@ function venueSpecifications(text, context, cinemaId) {
 export function resolveCustomerKnowledge({message,context,movie,cinemaId,entities}) {
   const text=normalizeGenZVietnamese(message);
   const privateRequest=entities?.bookingLookupMode || entities?.ticketChangeType;
+  if (!entities?.bookingCode && /\b(?:email|mail|thu)\b/.test(text) &&
+      /\b(?:chua toi|chua den|chua nhan|khong nhan)\b/.test(text) &&
+      /\b(?:lay|xem|mo|tim)\s+(?:ma\s+)?ve\b/.test(text)) {
+    return {intent:INTENTS.GENERAL_CHAT,reply:'Nếu đơn đã được xác nhận, bạn có thể đăng nhập đúng tài khoản đã đặt và mở [Vé của tôi](/my-tickets) để xem vé. Nếu đơn chưa có trên trang đó, hãy liên hệ [CSKH](/support) để đối chiếu.'};
+  }
   if (!privateRequest && /\b(?:otp|ma xac thuc)\b/.test(text) && /\b(?:het han|qua han)\b/.test(text)) {
     return {intent:INTENTS.GENERAL_CHAT,reply:'Bạn có thể yêu cầu gửi mã mới ở bước xác thực đang mở. Nếu nút gửi lại chưa khả dụng, hãy chờ hết thời gian hiển thị trên trang. Bạn chỉ cần nhập mã trên trang xác thực của rạp, không gửi mã qua chat.'};
   }

@@ -26,7 +26,9 @@ export function customerPaymentProblem(message) {
     /\b(?:tien dau|chua nhan|chua thay|da ve chua|ve tai khoan chua|bao da hoan)\b/.test(text);
   const debit = /\b(?:bi tru tien|tien (?:bi|da) tru|khoan tru tien|tru tien (?:hai|2) lan|(?:da )?(?:tra tien|thanh toan) roi|da thanh toan|thanh toan (?:bi )?loi)\b/;
   const problem = /\b(?:chua (?:co|nhan(?: duoc)?|thay) ve|(?:khong|chang) (?:co|nhan(?: duoc)?|thay) ve|ve (?:khong|chang) thay dau|(?:hai|2) (?:lan|khoan)|tru trung|loi|gui otp)\b/;
-  if (!refundInDoubt && (!debit.test(text) || !problem.test(text))) return null;
+  const interruptedCheckout=/\b(?:mat mang|mat ket noi|bi ngat|trang bi treo)\b/.test(text) &&
+    /\b(?:tra tien|thanh toan|chuyen khoan)\b/.test(text) && /\b(?:bam lai|thanh toan lai|tra lai)\b/.test(text);
+  if (!refundInDoubt && !interruptedCheckout && (!debit.test(text) || !problem.test(text))) return null;
 
   const segments = customerRequestClauses(message);
   const independent = segments.find(segment => {
@@ -36,7 +38,9 @@ export function customerPaymentProblem(message) {
   });
   return {
     independent,
-    reply: refundInDoubt
+    reply: interruptedCheckout
+      ? 'Bạn khoan thanh toán lại. Hãy đăng nhập để kiểm tra trạng thái đơn và giao dịch vừa thực hiện. Nếu chưa thấy trạng thái rõ ràng, [liên hệ CSKH](/support) để đối chiếu trước khi thanh toán lần nữa.'
+      : refundInDoubt
       ? 'Mình chưa xác minh khoản hoàn tiền. Nếu trước đó chat báo đã hoàn thì thông tin đó chưa đủ để xác nhận tiền đã về. Bạn có thể tra cứu đơn trong tài khoản hoặc [liên hệ CSKH](/support) để đối chiếu giao dịch.'
       : 'Mình hiểu bạn cần kiểm tra giao dịch. Đừng gửi mã OTP, mật khẩu hoặc thông tin thẻ trong chat. Bạn có thể kiểm tra đơn của mình sau khi đăng nhập hoặc [liên hệ CSKH](/support) để xác minh khoản thu. Mình chưa xác nhận giao dịch hay khoản hoàn tiền.',
   };

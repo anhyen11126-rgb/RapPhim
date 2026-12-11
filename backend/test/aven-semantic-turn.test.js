@@ -11,11 +11,22 @@ import { resolveVisitQuery } from '../src/services/ai/visitQueryService.js';
 import { readVisitFoodNeeds, quoteVisitBasket } from '../src/services/ai/visitConcessionBasket.js';
 import { customerPaymentProblem, customerTurnBoundary, refusesThirdPartyCustomerData, requestsRecentTicket } from '../src/services/ai/customerTurnBoundary.js';
 import { detectTasteOptOut } from '../src/services/ai/tasteProfileService.js';
+import { buildOwnRefundStatusReply, lookupUserBookings } from '../src/services/ai/bookingLookupService.js';
 import { resolveCustomerKnowledge } from '../src/services/ai/customerKnowledgeService.js';
 
 const movies = [{ _id: '1', title: 'Mufasa' }, { _id: '2', title: 'Moana 2' }];
 const read = text => extractEntities(text, movies);
 const plan = evidence => ({ intents: ['MOVIE_RECOMMENDATION'], operation: 'ask', style: 'brief', evidence });
+
+test('refund status is distinct from cancellation and remains scoped to the verified owner', async () => {
+  const mockBookings=[{bookingCode:'DVN-900000',userId:'customer-a',status:'CANCELLED',
+    paymentStatus:'SIMULATED',refundStatus:'SIMULATED',totalAmount:50000}];
+  const lookup=authUser=>lookupUserBookings({authUser,bookingCode:'DVN-900000',mockBookings});
+  assert.match(buildOwnRefundStatusReply(await lookup({id:'customer-a',role:'CUSTOMER'})),/Đơn đã hủy.*mô phỏng/);
+  assert.doesNotMatch(buildOwnRefundStatusReply(await lookup({id:'customer-b',role:'CUSTOMER'})),/Đơn đã hủy|mô phỏng/);
+  assert.match(buildOwnRefundStatusReply(await lookup(null)),/đăng nhập/);
+  assert.match(buildOwnRefundStatusReply({bookings:[{status:'CANCELLED',refundStatus:'NONE'}]}),/Đơn đã hủy.*Chưa có xác nhận/);
+});
 
 test('public knowledge uses current rooms and verified review counts rather than catalogue defaults', () => {
   const cinema={_id:'local',name:'Rạp thử'};
