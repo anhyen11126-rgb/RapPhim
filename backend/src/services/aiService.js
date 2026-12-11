@@ -4,7 +4,7 @@ import { resolveVisitQuery } from './ai/visitQueryService.js';
 import { customerPaymentProblem, customerTurnBoundary } from './ai/customerTurnBoundary.js';
 import { createScopedSeatDetails } from './ai/scopedSeatDetails.js';
 import { providerConfig } from './ai/llmProvider.js';
-import { applyTurnEvidence, catalogueExclusions, currentTurnIntent, explainVerifiedAdvice, hasCinemaRequest, invitesRecommendations, parseClockBound,
+import { applyTurnEvidence, catalogueExclusions, currentTurnIntent, customerFeeling, explainVerifiedAdvice, hasCinemaRequest, invitesRecommendations, parseClockBound,
   shouldUnderstandTurn, understandTurn,
   useCustomerInterpreter } from './ai/semanticTurn.js';
 import { finishVisitTurn, mergeBudgetConstraints, mergeVisitConditions, resolveMovieConversation, restoreVisitSession } from './ai/conversationState.js';
@@ -706,6 +706,9 @@ const generateChatResponseInternal = async (
       !/\b(?:chua muon|khong muon|khong can|not (?:looking|interested)|don'?t want)\b/.test(normalizedTurn);
     const socialCopy = semantic.plan?.socialReply;
     const acceptedCopy = socialCopy && (!currentSocial || semantic.plan.goal === 'talk') && (considered || !hasCinemaRequest(socialCopy));
+    const feeling = detectedLang === 'vi' ? customerFeeling(query) : null;
+    const feelingReply = feeling === 'mixed' ? 'Nghe như bạn đang có nhiều cảm xúc cùng lúc. Bạn muốn kể thêm về điều nào trước?' :
+      feeling === 'positive' ? 'Mình vui khi nghe bạn kể vậy. Có chuyện gì khiến bạn thấy dễ chịu hơn hôm nay không?' : null;
     const emotionalTurn = !cinemaMentioned &&
       /\b(?:met|chan|buon|stress|ap luc|tam su|noi chuyen|muon nghi|ngay dai|long day|rough|tired|sad|overwhelmed|talk)\b/.test(normalizedTurn);
     const wish = !cinemaMentioned && /\b(?:chuc|good night|take care)\b/.test(normalizedTurn);
@@ -720,14 +723,14 @@ const generateChatResponseInternal = async (
           'Đi xem phim cũng hay đó. Bạn có muốn mình gợi ý một bộ hợp tâm trạng không?'
         : wish ? detectedLang === 'en' ? 'Take care. I hope the rest of your day goes well.' :
           'Chúc bạn có một buổi tối vui vẻ và thư thái nhé.'
-        : currentSocial || emotionalTurn || socialCopy || (safeHistory.length && rawIntent === INTENTS.UNKNOWN)
+        : feelingReply || (currentSocial || emotionalTurn || socialCopy || (safeHistory.length && rawIntent === INTENTS.UNKNOWN)
           ? detectedLang === 'en' ? 'I’m listening. Feel free to share whatever is on your mind.' :
           'Mình đang nghe đây. Bạn muốn trò chuyện một chút hay nghỉ cho thoải mái cũng được.'
         : buildVerifiedDatabaseResponse({
         userMessage: query, intent: INTENTS.GENERAL_CHAT, entities: { ...rawEntities, language: detectedLang,
           matchedMovie: null, unmatchedMovieTitle: null },
         contextData, userInfo: safeUserInfo, nowDate,
-      }).reply),
+      }).reply)),
       movieCard: null, movieCards: [], quickReplies: [],
       sessionContext: { ...prevSession, movieConversation, activeLanguage: detectedLang },
     };

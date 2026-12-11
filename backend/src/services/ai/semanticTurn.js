@@ -121,6 +121,22 @@ export function hasCinemaRequest(text) {
     /\b(?:(?:\d{1,2}|mot|hai|ba|bon|nam|sau|bay|tam|chin|muoi|dat|mua|doi|huy|hoan|gia|ma|tra cuu|ban|con|het)\s+ve|ve\s+(?:xem|da dat|da mua|cua minh)|(?:lich|dang|sap|phong)\s+chieu)\b/.test(phrase);
 }
 
+export function customerFeeling(text) {
+  const phrase = removeVietnameseTones(text);
+  const negative = /\b(?:buon|met|chan|lo lang|that vong|stress|ap luc)\b/;
+  const positive = /\b(?:vui|hanh phuc|hao hung|phan khoi|nhe nhom|nhe ca nguoi)\b/;
+  let hasPositive = false;
+  let hasNegative = false;
+  for (const part of phrase.split(/[,;.!?]|\b(?:nhung|tuy nhien|dong thoi)\b/)) {
+    if (!/\b(?:minh|toi|tui|em)\b/.test(part) && !hasPositive && !hasNegative) continue;
+    if (/\b(?:hom qua|truoc day|hoi do|da tung)\b/.test(part)) continue;
+    const affirmed = part.replace(/\b(?:khong|chang|chua)\s+(?:con |he |thay |cam thay )?(?:vui|buon|met|chan|that vong|lo lang)\b/g, '');
+    hasPositive ||= positive.test(affirmed);
+    hasNegative ||= negative.test(affirmed);
+  }
+  return hasPositive && hasNegative ? 'mixed' : hasPositive ? 'positive' : hasNegative ? 'negative' : null;
+}
+
 // A current speech act can constrain routing. Dates and past choices are
 // parameters, not evidence that a status update is a showtime request.
 export function currentTurnIntent(message, entities, ruleIntent, plan, groundedTitle) {
@@ -134,7 +150,7 @@ export function currentTurnIntent(message, entities, ruleIntent, plan, groundedT
   const modelSocial = !entities.dateFilter && !entities.timeFilter &&
     plan?.goal === 'talk' && plan.intents?.[0] === INTENTS.GENERAL_CHAT &&
     [INTENTS.UNKNOWN, INTENTS.GENERAL_CHAT].includes(ruleIntent);
-  return statusUpdate || modelSocial ? INTENTS.GENERAL_CHAT : null;
+  return statusUpdate || customerFeeling(message) || modelSocial ? INTENTS.GENERAL_CHAT : null;
 }
 
 export function invitesRecommendations(text) {

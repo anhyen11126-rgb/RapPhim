@@ -1,7 +1,7 @@
 import { parseVietnameseDateFromText, parseTimeFilterFromText } from '../src/services/ai/timezoneUtils.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyTurnEvidence, currentTurnIntent, parseClockBound, validateTurnPlan } from '../src/services/ai/semanticTurn.js';
+import { applyTurnEvidence, currentTurnIntent, customerFeeling, parseClockBound, validateTurnPlan } from '../src/services/ai/semanticTurn.js';
 import { finishVisitTurn, mergeBudgetConstraints, mergeVisitConditions, resolveMovieConversation, restoreConversation, restoreVisitSession, snapshotConversation } from '../src/services/ai/conversationState.js';
 import { moviePermittedForAge, readVisitChanges, readVisitLanguage } from '../src/services/ai/visitConditions.js';
 import { fallbackMoviePreferences, fitsFallbackMood, matchesGenre, violatesMoviePreference } from '../src/services/ai/moviePreferences.js';
@@ -14,6 +14,14 @@ import { customerPaymentProblem, customerTurnBoundary } from '../src/services/ai
 const movies = [{ _id: '1', title: 'Mufasa' }, { _id: '2', title: 'Moana 2' }];
 const read = text => extractEntities(text, movies);
 const plan = evidence => ({ intents: ['MOVIE_RECOMMENDATION'], operation: 'ask', style: 'brief', evidence });
+
+test('social tone retains mixed current feelings without assigning past feelings', () => {
+  assert.equal(customerFeeling('Mình nhẹ cả người, nhưng vẫn hơi lo lắng.'), 'mixed');
+  assert.equal(customerFeeling('Hôm qua mình buồn, hôm nay mình phấn khởi.'), 'positive');
+  assert.equal(customerFeeling('Mình không còn buồn.'), null);
+  const message = 'Hôm nay mình thấy nhẹ cả người.';
+  assert.equal(currentTurnIntent(message, read(message), INTENTS.SHOWTIME_SEARCH), INTENTS.GENERAL_CHAT);
+});
 
 test('a failed payment separates safe support from an independent film lookup', () => {
   const problem = customerPaymentProblem('Tài khoản bị trừ tiền mà không nhận được vé; còn phim nào đang chiếu?');

@@ -162,7 +162,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const followUp = scopeReference || asksLater ||
     (Boolean(previous?.movieId) && rawSchedule && /\b(?:tiep theo|ke tiep|muon hon|som hon|later|next|earlier)\b/.test(t));
   const existingScope = (old?.movieId || old?.date || old?.time || old?.party || old?.genres?.length) ? old :
-    previous?.movieId && (seatRequest || roomType || scopeReference || snack) ? {
+    previous?.movieId && (seatRequest || roomType || scopeReference || snack || (date && rawSchedule)) ? {
       movieId:previous.movieId,date:previous.conditions?.date??previous.date,
       time:previous.conditions?.time??previous.time,party:previous.conditions?.party??previous.party,
     } : null;
