@@ -365,6 +365,9 @@ test('compound seat quote retains exact time through an unavailable room change'
   assert.equal(choice.seatSuggestion, undefined);
   const view = turn('Mở góc nhìn ghế đó giúp mình.', { ...previous, conditions:{consultation:pair.scope} });
   assert.deepEqual(view.seatSuggestion, pair.seatSuggestion);
+  const handoff = turn('Chốt hai ghế này, chuyển mình sang đặt vé.', { ...previous, conditions:{consultation:pair.scope} });
+  assert.deepEqual(handoff.seatSuggestion,pair.seatSuggestion);
+  assert.match(handoff.reply,/200\.000đ.*Tiếp tục đặt vé.*ghế chưa được giữ/);
   const disappeared = movie.showtimes.pop();
   const unavailable = turn('Chọn suất số 2.', { ...previous, conditions:{consultation:listed.scope} });
   assert.equal(unavailable.keepSelection, true);

@@ -76,7 +76,7 @@ export function resumesScopedTickets(message, visit) {
   const scope = visit?.conditions?.consultation;
   if (!scope?.showtimeId || !scope.seatCodes?.length || scope.foodNeeds?.length || scope.quoteComboId) return false;
   const text = normalizeGenZVietnamese(message);
-  return /\b(?:tiep tuc dat ve|mo trang dat ve|sang trang dat ve|continue booking|proceed to booking)\b/.test(text) &&
+  return /\b(?:tiep tuc dat ve|mo trang dat ve|sang trang dat ve|chuyen (?:minh |toi |tui )?sang dat ve|continue booking|proceed to booking)\b/.test(text) &&
     !/\b(?:doi|thay|khac|them|bot|giam|switch|change|different|instead|more|fewer)\b/.test(text);
 }
 
