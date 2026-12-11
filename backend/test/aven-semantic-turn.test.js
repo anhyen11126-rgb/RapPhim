@@ -11,12 +11,19 @@ import { resolveVisitQuery } from '../src/services/ai/visitQueryService.js';
 import { readVisitFoodNeeds, quoteVisitBasket } from '../src/services/ai/visitConcessionBasket.js';
 import { customerPaymentProblem, customerTurnBoundary, refusesThirdPartyCustomerData, requestsRecentTicket } from '../src/services/ai/customerTurnBoundary.js';
 import { detectTasteOptOut } from '../src/services/ai/tasteProfileService.js';
-import { buildOwnRefundStatusReply, lookupUserBookings } from '../src/services/ai/bookingLookupService.js';
+import { buildOwnRefundStatusReply, buildTicketEligibilityReply, lookupUserBookings } from '../src/services/ai/bookingLookupService.js';
 import { resolveCustomerKnowledge } from '../src/services/ai/customerKnowledgeService.js';
 
 const movies = [{ _id: '1', title: 'Mufasa' }, { _id: '2', title: 'Moana 2' }];
 const read = text => extractEntities(text, movies);
 const plan = evidence => ({ intents: ['MOVIE_RECOMMENDATION'], operation: 'ask', style: 'brief', evidence });
+
+test('ticket eligibility asks for the booking code when more than one owned order matches', () => {
+  const bookings=[{bookingCode:'DVN-111111'},{bookingCode:'DVN-222222'}];
+  const result=buildTicketEligibilityReply({lookupResult:{bookings},requireExplicitSelection:true});
+  assert.match(result.reply,/mã đơn.*đúng vé/);
+  assert.doesNotMatch(result.reply,/DVN-/);
+});
 
 test('refund status is distinct from cancellation and remains scoped to the verified owner', async () => {
   const mockBookings=[{bookingCode:'DVN-900000',userId:'customer-a',status:'CANCELLED',

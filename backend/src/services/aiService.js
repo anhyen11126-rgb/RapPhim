@@ -1155,6 +1155,7 @@ const generateChatResponseInternal = async (
       primaryCinema: contextData.primaryCinema,
       language: activeReplyLang,
       authUser,
+      requireExplicitSelection: Boolean(options.aiFirst),
     });
 
     if (/hoàn tiền|refund/i.test(cleanMessage)) {

@@ -522,6 +522,7 @@ export const buildTicketEligibilityReply = ({
   primaryCinema = {},
   language = 'vi',
   authUser = null,
+  requireExplicitSelection = false,
 }) => {
   const isEn = language === 'en';
   const cinemaHotline = primaryCinema?.hotline || (isEn ? 'unconfirmed' : 'chưa xác minh');
@@ -580,6 +581,11 @@ export const buildTicketEligibilityReply = ({
     };
   }
 
+  if (requireExplicitSelection && !bookingCode && lookupResult.bookings?.length > 1) {
+    return { reply: isEn ? 'Which booking should I check? Please provide the booking code.' :
+      'Bạn muốn kiểm tra vé nào? Cho mình mã đơn trên trang Vé của tôi để đối chiếu chính sách của đúng vé.',
+      movieCard:null,movieCards:[],quickReplies:[],recommendedMovie:'' };
+  }
   const target = bookingCode
     ? lookupResult.bookings?.[0] || null
     : pickNearestUpcomingBooking(lookupResult.bookings || [], nowDate);
