@@ -142,6 +142,28 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const specificIngredients=/\b(?:co chua|chua thanh phan|contains?|ingredients?|tuy chon|options?|thanh phan)\b/.test(t);
   const totalSpending=/\b(?:tong|ca nhom|tinh luon|tinh ca|bao gom|gom ca|kem theo|ngan sach)\b/.test(t);
   const menuOnly=!tickets&&!totalSpending&&/\b(?:combo nao|combo co gi|menu|thuc don)\b/.test(t);
+  const comparesFoodOnly=!tickets&&!totalSpending&&foodNeeds.length&&
+    /\b(?:tiet kiem(?: nhat)?|re nhat|re hon|gia thap nhat)\b/.test(t);
+  if (comparesFoodOnly) {
+    if (foodNeeds.some(need=>need.quantity==null || (need.perGuest&&!party))) {
+      return simple('Bạn muốn tính bao nhiêu phần mỗi món cho cả nhóm?',INTENTS.CONCESSION_COMBO);
+    }
+    const inventory=context.concessions||[];
+    const singles=inventory.filter(item=>item.category!=='COMBO');
+    const options=[
+      {label:'Mua lẻ',quote:quoteVisitBasket(singles,foodNeeds,party)},
+      ...combos.filter(combo=>Array.isArray(combo.components)&&combo.components.length).slice(0,15).map(combo=>({
+        label:combo.name+' và món lẻ nếu cần',
+        quote:quoteVisitBasket([...singles,combo],foodNeeds,party),
+        comboId:String(combo._id),
+      })),
+    ].filter(({quote,comboId})=>quote.state==='QUOTED' &&
+      (!comboId||quote.lines.some(({product})=>String(product._id)===comboId)));
+    if(!options.length)return simple('Mình chưa xác minh đủ thành phần, số lượng hoặc tồn kho để so giá.',INTENTS.CONCESSION_COMBO);
+    const best=options.reduce((a,b)=>a.quote.price<=b.quote.price?a:b);
+    return simple(options.map(({label,quote})=>label+' · '+formatVND(quote.price)).join('\n')+
+      '\nRẻ nhất trong các cách đã so là '+best.label.toLowerCase()+'.\n'+describeVisitBasket(best.quote),INTENTS.CONCESSION_COMBO);
+  }
   const groupQuote=Boolean((foodNeeds.length && (!specificIngredients || totalSpending) || snack && menuCap && totalSpending && !specificIngredients) &&
     (party||old?.party||previous?.party||menuCap&&foodNeeds.some(row=>row.perGuest)) &&
     !menuOnly&&!/\b(?:rieng (?:combo|bap)|chi (?:tinh|xem) (?:combo|bap)|chi combo)\b/.test(t));

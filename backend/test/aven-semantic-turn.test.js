@@ -50,6 +50,24 @@ test('screening knowledge separates room equipment, ticket date and sale state',
   assert.match(ask('Ở rạp có món gì đang bán?').reply,/Bắp thử nghiệm/);
   assert.doesNotMatch(ask('Ở rạp có món gì đang bán?').reply,/Đã hết/);
   assert.equal(ask('Cho mình kiểm tra ghế trống ở suất 20h.'),null);
+  assert.match(ask('Đơn thử nghiệm thành công có phải thanh toán thật không?').reply,/SIMULATED.*mô phỏng.*đúng đơn/);
+});
+
+test('concession-only value comparison uses verified components without opening a ticket quote', () => {
+  const unit=(kind,quantity)=>({kind,quantity,name:kind});
+  const concessions=[
+    {name:'Bắp lẻ',category:'POPCORN',price:40000,stock:4},
+    {name:'Nước lẻ',category:'DRINK',price:25000,stock:8},
+    {_id:'one',name:'Combo Một',category:'COMBO',price:55000,stock:3,components:[unit('POPCORN',1),unit('DRINK',1)]},
+    {_id:'two',name:'Combo Hai',category:'COMBO',price:72000,stock:3,components:[unit('POPCORN',1),unit('DRINK',2)]},
+  ];
+  const message='Một bắp ba nước mua riêng hay combo thì tiết kiệm nhất?';
+  const parsed=read(message);
+  const result=resolveVisitQuery({message,parsed,context:{movies:[],concessions},changes:{},now:new Date(),intent:INTENTS.CONCESSION_COMBO});
+  assert.match(result.reply,/Mua lẻ · 115\.000đ/);
+  assert.match(result.reply,/Combo Một và món lẻ nếu cần · 105\.000đ/);
+  assert.match(result.reply,/Combo Hai và món lẻ nếu cần · 97\.000đ/);
+  assert.match(result.reply,/Rẻ nhất trong các cách đã so là combo hai/);
 });
 
 test('private ticket requests and session consent are decided without model routing', () => {
@@ -99,6 +117,7 @@ test('a failed payment separates safe support from an independent film lookup', 
   assert.match(problem.reply, /chưa xác nhận giao dịch/);
   assert.match(problem.independent, /còn phim nào/);
   assert.equal(customerPaymentProblem('Thanh toán vé bằng phương thức nào?'), null);
+  assert.match(customerPaymentProblem('Chat bảo đã hoàn, sao mình chưa thấy tiền hoàn?').reply,/chưa xác minh khoản hoàn tiền/);
 });
 
 test('a standalone group count is distinct from per-guest concession quantities', () => {
@@ -110,6 +129,8 @@ test('customer constraints distinguish contradictory times, ambiguity and a clea
   const now = new Date('2026-12-11T12:00:00+07:00');
   assert.equal(customerTurnBoundary('Chỉ đúng 20h nhưng phải sau 21h', now)?.source, 'CONTEXT_CLARIFICATION');
   assert.equal(customerTurnBoundary('Mai muốn xem suất 8h', now)?.source, 'CONTEXT_CLARIFICATION');
+  assert.equal(customerTurnBoundary('Mai khoảng 7 giờ lấy suất đó nha.', now)?.source, 'CONTEXT_CLARIFICATION');
+  assert.equal(customerTurnBoundary('Mai muốn xem suất 8h tối.', now), null);
   assert.equal(customerTurnBoundary('Mai muốn xem Moana 2 lúc 18h', now), null);
   assert.equal(readVisitLanguage('Mai muốn xem Moana 2 lúc 18h', now).date.dateKey, '2026-12-12');
   assert.equal(customerTurnBoundary('Thôi, đừng giới thiệu thêm phim', now)?.source, 'CUSTOMER_BOUNDARY');

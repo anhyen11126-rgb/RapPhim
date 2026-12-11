@@ -74,6 +74,11 @@ function venueSpecifications(text, context, cinemaId) {
 /** Public descriptions come from the current cinema snapshot, independent of provider routing. */
 export function resolveCustomerKnowledge({message,context,movie,cinemaId,entities}) {
   const text=normalizeGenZVietnamese(message);
+  if (!entities?.bookingLookupMode && !entities?.ticketChangeType &&
+      /\b(?:mo phong|thu nghiem|simulated)\b/.test(text) &&
+      /\b(?:tien that|giao dich that|thanh toan that|nhan tien that)\b/.test(text)) {
+    return {intent:INTENTS.GENERAL_CHAT,reply:'Nếu đơn được hệ thống gắn nhãn SIMULATED, trạng thái thành công chỉ phản ánh giao dịch mô phỏng. Muốn xác nhận một khoản tiền thật, cần đối chiếu trạng thái thanh toán đã xác minh của đúng đơn.'};
+  }
   if (!entities?.bookingLookupMode && !entities?.ticketChangeType) {
     const explanation=screeningConcept(text);
     if (explanation) return {intent:INTENTS.GENERAL_CHAT,reply:explanation};

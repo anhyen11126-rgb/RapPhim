@@ -22,9 +22,11 @@ export function customerRequestClauses(message) {
 
 export function customerPaymentProblem(message) {
   const text = normalizeGenZVietnamese(message);
+  const refundInDoubt=/\b(?:hoan tien|tien hoan)\b/.test(text) &&
+    /\b(?:tien dau|chua nhan|chua thay|da ve chua|ve tai khoan chua|bao da hoan)\b/.test(text);
   const debit = /\b(?:bi tru tien|tien (?:bi|da) tru|khoan tru tien|tru tien (?:hai|2) lan|(?:da )?(?:tra tien|thanh toan) roi|da thanh toan|thanh toan (?:bi )?loi)\b/;
   const problem = /\b(?:chua (?:co|nhan(?: duoc)?|thay) ve|(?:khong|chang) (?:co|nhan(?: duoc)?|thay) ve|ve (?:khong|chang) thay dau|(?:hai|2) (?:lan|khoan)|tru trung|loi|gui otp)\b/;
-  if (!debit.test(text) || !problem.test(text)) return null;
+  if (!refundInDoubt && (!debit.test(text) || !problem.test(text))) return null;
 
   const segments = customerRequestClauses(message);
   const independent = segments.find(segment => {
@@ -34,7 +36,9 @@ export function customerPaymentProblem(message) {
   });
   return {
     independent,
-    reply: 'Mình hiểu bạn cần kiểm tra giao dịch. Đừng gửi mã OTP, mật khẩu hoặc thông tin thẻ trong chat. Bạn có thể kiểm tra đơn của mình sau khi đăng nhập hoặc [liên hệ CSKH](/support) để xác minh khoản thu. Mình chưa xác nhận giao dịch hay khoản hoàn tiền.',
+    reply: refundInDoubt
+      ? 'Mình chưa xác minh khoản hoàn tiền. Nếu trước đó chat báo đã hoàn thì thông tin đó chưa đủ để xác nhận tiền đã về. Bạn có thể tra cứu đơn trong tài khoản hoặc [liên hệ CSKH](/support) để đối chiếu giao dịch.'
+      : 'Mình hiểu bạn cần kiểm tra giao dịch. Đừng gửi mã OTP, mật khẩu hoặc thông tin thẻ trong chat. Bạn có thể kiểm tra đơn của mình sau khi đăng nhập hoặc [liên hệ CSKH](/support) để xác minh khoản thu. Mình chưa xác nhận giao dịch hay khoản hoàn tiền.',
   };
 }
 
@@ -90,8 +94,11 @@ export function customerTurnBoundary(message, now) {
       reply:'Tên phòng Dolby Atmos cho biết hệ thống âm thanh của phòng. Muốn biết phim có bản phối Atmos gốc hay không, cần xác minh bản chiếu của suất đó. Mình chưa có dữ liệu xác nhận bản phối.',
     };
   }
-  if (/^mai\b/.test(text) && /\bsuat\s+(?:luc\s+)?(?:[1-9]|1[0-2])\s*(?:h|gio)\b/.test(text) &&
-      !/\b(?:sang|trua|chieu|toi)\b/.test(text)) {
+  const bareClock=/\b(?:[1-9]|1[0-2])(?:\s*(?:h|gio)(?:\d{2})?|:\d{2})\b(?!\s+(?:sang|trua|chieu|toi|dem)\b)/;
+  const refersWithoutSubject=/\b(?:cai|phim|suat|bo)\s+(?:do|nay|ay)\b/.test(text);
+  if (/^mai\b/.test(text) && bareClock.test(text) &&
+      (/\bsuat\b/.test(text) || refersWithoutSubject) &&
+      !/\b(?:mai (?:sang|trua|chieu|toi)|phim mai)\b/.test(text)) {
     return {
       source:'CONTEXT_CLARIFICATION',
       reply:'Bạn nói phim Mai hay ngày mai? Và giờ bạn hỏi là buổi sáng hay buổi tối?',
