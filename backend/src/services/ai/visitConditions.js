@@ -139,7 +139,10 @@ export function readVisitChanges({ message, parsed, parse, semantic, visit, inte
     else if (facts.clockMinutes !== undefined) changes.time = makeTime(facts.clockMinutes, facts.approximateTime);
     else if (parsed.timeFilter && !language.dateOnlyRevision) changes.time = parsed.timeFilter;
   }
-  if (parsed.budgetPlan.budget) changes.budget = parsed.budgetPlan.budget;
+  const capClause = text.split(/[,;!?]/).find(clause =>
+    /\b(?:ngan sach|toi da|khong qua|khong vuot|duoi|budget|at most|under)\s+\d/.test(clause));
+  const explicitCap = capClause && parse(capClause).budgetPlan.budget;
+  if (explicitCap || parsed.budgetPlan.budget) changes.budget = explicitCap || parsed.budgetPlan.budget;
   if (parsed.budgetPlan.roomType && (budgetTurn || hasExplicitEdit)) changes.room = parsed.budgetPlan.roomType;
   return changes;
 }

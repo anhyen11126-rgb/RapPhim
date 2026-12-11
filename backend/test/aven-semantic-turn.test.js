@@ -30,6 +30,13 @@ test('an item marked for sharing stays group-wide even after an individual drink
   assert.equal(readVisitFoodNeeds('Bắp chia chung và mỗi người một nước.', [])[0].quantity, null);
 });
 
+test('a trip ceiling takes precedence over a ticket price mentioned in the same turn', () => {
+  const message = 'Vé 95k mỗi người, mua thêm nước, ngân sách 360k.';
+  const parsed = read(message);
+  const changes = readVisitChanges({ message, parsed, parse:read, intent:INTENTS.BUDGET_PLANNER });
+  assert.equal(changes.budget,360000);
+});
+
 test('social tone retains mixed current feelings without assigning past feelings', () => {
   assert.equal(customerFeeling('Mình nhẹ cả người, nhưng vẫn hơi lo lắng.'), 'mixed');
   assert.equal(customerFeeling('Hôm qua mình buồn, hôm nay mình phấn khởi.'), 'positive');

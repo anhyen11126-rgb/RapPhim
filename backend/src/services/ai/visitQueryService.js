@@ -303,10 +303,12 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const selected=matching.find(({slot})=>slot.showtimeId===scope.showtimeId);
   const pinned=Boolean(scope.showtimeId);
   const recalculatesExistingBasket = recalculate && old?.foodNeeds?.length && !foodNeeds.length;
+  const retainsCombo = old?.quoteComboId && !foodNeeds.length && !specificIngredients &&
+    /\bcombo\b/.test(t) && /\b(?:giu|van|nhu cu|nhu truoc)\b/.test(t);
   const reuseQuote=Boolean((old?.quoteComboId || vietnameseQuote&&(old?.foodNeeds?.length || old?.foodQuotePending || old?.ticketsOnly)) &&
     (changedSlotConstraints || scope.party!==old.party || backRequested || backCleared || aisle ||
       vietnameseQuote&&(scope.budget!==old.budget || scope.tier!==old.tier || recalculate)) &&
-    (!snack || recalculatesExistingBasket) && changes.comboQuantity!==0);
+    (!snack || recalculatesExistingBasket || retainsCombo) && changes.comboQuantity!==0);
   const pricingSignal=Boolean(menuCap)||[INTENTS.BUDGET_PLANNER,INTENTS.TICKET_PRICE].includes(intent) ||
     semantic?.intents?.includes(INTENTS.BUDGET_PLANNER) ||
     /\b(?:tien|gia|ngan sach|toi da|re nhat|vuot|cost|budget|total)\b/.test(t);
