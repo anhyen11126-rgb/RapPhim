@@ -75,11 +75,21 @@ export function resumesScopedTickets(message, visit) {
     !/\b(?:doi|thay|khac|them|bot|giam|switch|change|different|instead|more|fewer)\b/.test(text);
 }
 
+export function rechecksScopedSeats(message, visit) {
+  const scope=visit?.conditions?.consultation;
+  if (!scope?.showtimeId || !scope.seatCodes?.length) return false;
+  const text=normalizeGenZVietnamese(message);
+  return /\bghe\s+(?:luc nay|hoi nay|vua chon|cu|do|ay)\b/.test(text) &&
+    /\b(?:con|trong|kiem tra|xac minh)\b/.test(text) &&
+    !/\b(?:doi|thay|khac|them|bot|giam)\b/.test(text);
+}
+
 /** Resolve constrained customer queries against one session scope and verified inventory. */
 export function resolveVisitQuery({message, parsed, previous, changes, context, now, semantic, intent, language, needSeatDetails}) {
   const t=normalizeGenZVietnamese(message);
   const old=previous?.conditions?.consultation;
   const resumesTickets = resumesScopedTickets(message, previous);
+  const rechecksSeats = rechecksScopedSeats(message, previous);
   const reactsToOption = /^(?:(?:suat|phuong an|lua chon)\s+(?:do|ay|nay)\s+)?(?:nghe|co ve)\s+(?:cung |kha )?(?:on|hay|hop ly|duoc)\b/.test(t) &&
     !/\b(?:dat|chot|lay|doi|xac nhan|nhung)\b/.test(t);
   if (old?.movieId && reactsToOption) {
@@ -115,7 +125,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const backCleared=/\b(?:khong (?:can|muon|uu tien)|bo uu tien)\s+(?:ngoi\s+)?(?:xa man hinh|hang sau|phia sau|cuoi phong)\b/.test(t);
   const backRequested=!backCleared&&/\b(?:xa man hinh|hang sau|phia sau|cuoi phong|xa san khau)\b/.test(t);
   const total=t.match(/\b(?:tong cong|tong so|total of|in total)\s+(\d+|mot|hai|ba|bon|nam|sau|bay|tam)\s+(?:nguoi|khach|people|guests)\b/);
-  const seatRequest=resumesTickets || maps || backRequested || backCleared || aisle || intent===INTENTS.SEAT_AVAILABILITY || parsed.requireContiguousSeats ||
+  const seatRequest=resumesTickets || rechecksSeats || maps || backRequested || backCleared || aisle || intent===INTENTS.SEAT_AVAILABILITY || parsed.requireContiguousSeats ||
     parsed.seatAdviceMode==='SEAT_ADVICE';
   let party=total ? Number(total[1])||namedCounts[total[1]] :
     changes.party || (seatRequest ? parsed.ticketQuantity || old?.party || previous?.party : null);
@@ -367,7 +377,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
       ...(suggestion ? {seatSuggestion:{showtimeId:choices[0].slot.showtimeId,codes:suggestion.codes}} : {}),
     };
   };
-  if (resumesTickets) {
+  if (resumesTickets || rechecksSeats) {
     if (!selected || selected.slot.showtimeId!==old.showtimeId) {
       return result('Suất trước đó chưa xác minh được là còn mở bán. Bạn muốn kiểm tra suất khác không?',INTENTS.SEAT_AVAILABILITY);
     }
@@ -375,6 +385,10 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     const seats = old.seatCodes.map(code=>selected.slot.rawSeats?.find(seat=>seat.seatNumber===code));
     if (!seats.every(seat=>seat&&isSeatAvailableAt(seat,now)&&seat.type===seats[0].type)) {
       return result('Các ghế trước đó chưa xác minh được là còn trống. Bạn muốn mình kiểm tra cụm ghế khác trong suất này không?',INTENTS.SEAT_AVAILABILITY,[selected]);
+    }
+    if (rechecksSeats && !resumesTickets) {
+      return result('Ghế '+old.seatCodes.join(', ')+' của suất '+selected.slot.time+' đang trống khi mình kiểm tra. Tình trạng có thể thay đổi trước khi bạn đặt vé.',
+        INTENTS.SEAT_AVAILABILITY,[selected],{codes:old.seatCodes});
     }
     const quote=calculateTicketQuote(selected.slot,seats.length,seats[0].type);
     if (!quote.hasValidPrice || !selected.slot.bookingLink) {

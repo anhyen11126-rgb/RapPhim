@@ -1,6 +1,6 @@
 import { localizeCatalogSynopsis } from './ai/catalogSynopsis.js';
 import { catalogueTitleSpan, findExplicitVisitTitle, resolveCatalogueTitle } from './ai/catalogueTitle.js';
-import { resolveVisitQuery, resumesScopedTickets } from './ai/visitQueryService.js';
+import { rechecksScopedSeats, resolveVisitQuery, resumesScopedTickets } from './ai/visitQueryService.js';
 import { resolveCustomerKnowledge } from './ai/customerKnowledgeService.js';
 import { customerPaymentProblem, customerRequestClauses, customerTurnBoundary, refusesThirdPartyCustomerData, requestsRecentTicket } from './ai/customerTurnBoundary.js';
 import { createScopedSeatDetails, SeatVerificationUnavailable } from './ai/scopedSeatDetails.js';
@@ -598,7 +598,7 @@ const generateChatResponseInternal = async (
     : { attempted: false, plan: null };
   const currentIntent = localTurnIntent || (aiFirst
     ? currentTurnIntent(query, rawEntities, rawIntent, semantic.plan, titleMatch?.movie) : null);
-  const scopedResume = options.aiFirst && resumesScopedTickets(query,visit);
+  const scopedResume = options.aiFirst && (resumesScopedTickets(query,visit) || rechecksScopedSeats(query,visit));
   const currentSocial = currentIntent === INTENTS.GENERAL_CHAT && !scopedResume;
   const currentSeats = currentIntent === INTENTS.SEAT_AVAILABILITY;
   if (currentIntent) {
