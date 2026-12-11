@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { catalogueTitleSpan, resolveCatalogueTitle } from '../src/services/ai/catalogueTitle.js';
+import { catalogueTitleSpan, findExplicitVisitTitle, resolveCatalogueTitle } from '../src/services/ai/catalogueTitle.js';
 
 const items = [
   { _id: 'a', title: 'Sóng Xa: Chuyến Cuối' },
@@ -12,6 +12,15 @@ const items = [
   { _id: 'g', title: 'Paper Lantern' },
 ];
 const find = query => resolveCatalogueTitle(catalogueTitleSpan(query), items);
+
+test('full catalogue titles can be recognized between time and group constraints', () => {
+  const catalogue=[{_id:'new',title:'Đường Mây Xa'},{_id:'time',title:'Mai'}];
+  assert.equal(findExplicitVisitTitle('Tối nay Duong May Xa cho hai người',catalogue)?._id,'new');
+  assert.equal(findExplicitVisitTitle('Mai lúc 20h cho 3 người',catalogue),null);
+  assert.equal(findExplicitVisitTitle('Đường Mây Xa hoặc Sông Xanh',[
+    ...catalogue,{_id:'two',title:'Sông Xanh'},
+  ]),null);
+});
 
 test('an explicit catalogue alias can consist entirely of common words', () => {
   const movie = { title: 'The Lantern Atlas', alternateTitles: ['Bản Đồ Đèn Lồng'] };

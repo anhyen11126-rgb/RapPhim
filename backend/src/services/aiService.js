@@ -1,5 +1,5 @@
 import { localizeCatalogSynopsis } from './ai/catalogSynopsis.js';
-import { catalogueTitleSpan, resolveCatalogueTitle } from './ai/catalogueTitle.js';
+import { catalogueTitleSpan, findExplicitVisitTitle, resolveCatalogueTitle } from './ai/catalogueTitle.js';
 import { resolveVisitQuery, resumesScopedTickets } from './ai/visitQueryService.js';
 import { resolveCustomerKnowledge } from './ai/customerKnowledgeService.js';
 import { customerPaymentProblem, customerRequestClauses, customerTurnBoundary, refusesThirdPartyCustomerData, requestsRecentTicket } from './ai/customerTurnBoundary.js';
@@ -458,7 +458,12 @@ const generateChatResponseInternal = async (
     completeEntities.movieTitle = null;
   }
   const titleSpan = options.aiFirst ? catalogueTitleSpan(turn.query) : null;
-  const titleMatch = titleSpan && resolveCatalogueTitle(titleSpan, contextData.movies);
+  let titleMatch = titleSpan && resolveCatalogueTitle(titleSpan, contextData.movies);
+  if (options.aiFirst && !titleMatch?.movie && !titleMatch?.ambiguous?.length &&
+      (completeEntities.dateFilter || visitLanguage.date) && (visitLanguage.party || completeEntities.timeFilter)) {
+    const literal=findExplicitVisitTitle(turn.query,contextData.movies);
+    if (literal && !catalogueExclusions(turn.query,[literal]).length) titleMatch={movie:literal};
+  }
   if (options.aiFirst && completeEntities.unmatchedMovieTitle && !titleMatch?.movie &&
       !/["“]|\b(?:phim ten|phim goi la|movie called|film named)\b/.test(normalizedTurn) &&
       parseClockBound(completeEntities.unmatchedMovieTitle)) {
@@ -466,7 +471,7 @@ const generateChatResponseInternal = async (
     completeEntities.movieTitle = null;
   }
   if (titleMatch?.movie && !asksMovieComparison(turn.query)) {
-    if (!temporalMai || removeVietnameseTones(titleMatch.movie.title) !== 'mai' || titleSpan.explicit) {
+    if (!temporalMai || removeVietnameseTones(titleMatch.movie.title) !== 'mai' || titleSpan?.explicit) {
       completeEntities.matchedMovie = titleMatch.movie;
       completeEntities.movieTitle = titleMatch.movie.title;
       completeEntities.unmatchedMovieTitle = null;
@@ -487,6 +492,17 @@ const generateChatResponseInternal = async (
     completeEntities.movieTitle = null;
   }
   const completeIntent = classifyIntent(turn.query, completeEntities);
+  if (options.aiFirst && detectedLang==='vi' && !prevSession.bookingFlow?.active &&
+      !completeEntities.bookingLookupMode && !completeEntities.ticketChangeType &&
+      /\bphong\s+(?:kia|do|ay)\b/.test(normalizedTurn) &&
+      /\bkhong phai\s+(?:suat|phuong an|lua chon)\b/.test(normalizedTurn) &&
+      !completeEntities.timeFilter && !completeEntities.budgetPlan?.roomType) {
+    return {
+      success:true,intent:INTENTS.SHOWTIME_SEARCH,source:'CONTEXT_CLARIFICATION',
+      reply:'Bạn muốn phòng nào và suất lúc mấy giờ? Mình chưa đổi phương án đang chọn.',
+      movieCard:null,movieCards:[],quickReplies:[],sessionContext:prevSession,
+    };
+  }
   const namedFactLookup = options.aiFirst && !independentlyParsed && completeEntities.matchedMovie &&
     ['DURATION', 'GENRE', 'AGE_RATING', 'DIRECTOR_CAST', 'PLOT', 'RELEASE_DATE'].includes(completeEntities.movieDetailAspect) &&
     !completeEntities.dateFilter && !completeEntities.timeFilter && !asksMovieComparison(turn.query);

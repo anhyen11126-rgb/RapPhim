@@ -36,6 +36,20 @@ export function catalogueTitleSpan(message) {
   return null;
 }
 
+export function findExplicitVisitTitle(message, movies) {
+  const text=' '+normalize(message)+' ';
+  const candidates=movies.flatMap(movie=>[movie.title,...(movie.alternateTitles||[])].flatMap(value=>{
+    const term=normalize(value||'');
+    const tokens=term.split(' ');
+    if (tokens.length<2 || !tokens.some(token=>/[a-z]/.test(token)&&!NON_MOVIE_STOP_TOKENS.has(token))) return [];
+    return text.includes(' '+term+' ')?[{movie,term}]:[];
+  }));
+  const distinct = candidates.filter(({term})=>!candidates.some(other=>other.term!==term&&
+    (' '+other.term+' ').includes(' '+term+' ')));
+  const titles=[...new Map(distinct.map(({movie})=>[String(movie._id),movie])).values()];
+  return titles.length===1?titles[0]:null;
+}
+
 export function resolveCatalogueTitle(span, movies, { allowTypos = true } = {}) {
   const query = normalize(span?.text || '');
   const tokens = query.split(' ');

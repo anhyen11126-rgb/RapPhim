@@ -33,6 +33,9 @@ function screeningConcept(text) {
   if (/\b(?:ghe (?:con )?trong|con cho)\b/.test(text) && /\b(?:chac chan|dam bao|mua duoc)\b/.test(text)) {
     return 'Sơ đồ phản ánh tình trạng ghế tại thời điểm tải. Khi tiếp tục đặt vé, hệ thống kiểm tra lại ghế và giá. Việc xem sơ đồ không giữ ghế.';
   }
+  if (/\b(?:lech tam|lech giua|ngoi lech)\b/.test(text) && /\bman hinh\b/.test(text)) {
+    return 'Ghế lệch tâm tạo góc nhìn ngang nghiêng hơn về một phía. Hàng gần hay xa và độ cao ghế ảnh hưởng góc nhìn dọc. Bạn có thể dùng mô phỏng ghế của đúng phòng để so sánh, vì sơ đồ không cho mình số đo góc thực tế.';
+  }
   if (/\b(?:suat|phim)\b/.test(text) && /\b(?:ve|suat)\s+thuoc\s+ngay\s+nao\b/.test(text) &&
       /\b(?:bat dau|khoi chieu)\b/.test(text) && /\b(?:ket thuc|qua nua dem|sang hom sau)\b/.test(text)) {
     return 'Ngày chiếu trên vé là ngày giờ bắt đầu suất theo múi giờ Việt Nam. Suất bắt đầu tối hôm trước và kết thúc sau 00:00 vẫn thuộc ngày bắt đầu.';
