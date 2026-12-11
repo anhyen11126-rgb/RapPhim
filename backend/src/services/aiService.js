@@ -645,11 +645,15 @@ const generateChatResponseInternal = async (
   }
   if (currentSeats && semantic.plan?.goal === 'talk') semantic = { ...semantic, plan: null };
   const explicitBudget = rawIntent === INTENTS.BUDGET_PLANNER && rawEntities.budgetPlan?.hasBudgetSignal;
-  const changes = options.aiFirst && !currentSocial ? readVisitChanges({
-    message: query, parsed: rawEntities, parse: entitiesFor, semantic: semantic.plan, visit, intent: rawIntent, nowDate,
-  }) : {};
-  const clockBound = options.aiFirst && !currentSocial && (parseClockBound(query) || parseClockBound(semantic.plan?.evidence.time, visit?.time));
-  if (clockBound) changes.time = clockBound;
+  const visitEdits = (message, parsed, intent, interpretation) => {
+    if (!options.aiFirst || currentSocial) return { changes:{}, clockBound:null };
+    const changes = readVisitChanges({ message, parsed, parse:entitiesFor, semantic:interpretation, visit, intent, nowDate });
+    const clockBound = changes.time === null ? null :
+      parseClockBound(message) || parseClockBound(interpretation?.evidence.time, visit?.time);
+    if (clockBound) changes.time = clockBound;
+    return { changes, clockBound };
+  };
+  const { changes, clockBound } = visitEdits(query, rawEntities, rawIntent, semantic.plan);
   if (options.aiFirst && !options.customGeminiCaller && !currentSocial && !rawEntities.bookingLookupMode &&
       !rawEntities.ticketChangeType && !prevSession.bookingFlow?.active &&
       !detectTasteOptIn(cleanMessage) && !detectTasteOptOut(cleanMessage)) {
@@ -665,11 +669,11 @@ const generateChatResponseInternal = async (
       scopedEntities.matchedMovie = null;
       scopedEntities.movieTitle = null;
     }
-    const queryChanges = readVisitChanges({ message: turn.query, parsed: scopedEntities,
-      parse: entitiesFor, semantic: scopedResume ? null : semantic.plan, visit, intent: currentIntent || completeIntent, nowDate });
+    const scopedIntent = currentIntent || completeIntent;
+    const { changes:queryChanges } = visitEdits(turn.query, scopedEntities, scopedIntent, scopedResume ? null : semantic.plan);
     const answer = await withSeatDetails(needSeatDetails=>resolveVisitQuery({
       message: turn.query, parsed: scopedEntities, previous: visit, changes: queryChanges, context: contextData,
-      now: nowDate, semantic: semantic.plan, intent: currentIntent || completeIntent, language: detectedLang, needSeatDetails,
+      now: nowDate, semantic: semantic.plan, intent: scopedIntent, language: detectedLang, needSeatDetails,
     }));
     if (answer) {
       const { scope, keepSelection, ...payload } = answer;
@@ -687,7 +691,7 @@ const generateChatResponseInternal = async (
       });
       return { success:true, source:'DATABASE_RAG', ...payload, messageId,
         quickReplies:[], sessionContext: { ...prevSession, lastIntent:payload.intent,
-          ...(scope?.showtimeId && { activeShowtimeId:scope.showtimeId }) } };
+          ...(!keepSelection && scope?.showtimeId && { activeShowtimeId:scope.showtimeId }) } };
     }
   }
   const sideLookup = visit?.movieId && rawEntities.matchedMovie &&
