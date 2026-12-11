@@ -20,7 +20,7 @@ test('booking history requires affirmative consent rather than a hypothetical or
   assert.equal(detectTasteOptOut('Đừng dùng lại lịch sử đặt vé.'), true);
   assert.equal(detectTasteOptIn('Should I use my booking history'), false);
 });
-import { buildOwnRefundStatusReply, buildTicketEligibilityReply, lookupUserBookings } from '../src/services/ai/bookingLookupService.js';
+import { buildOwnRefundStatusReply, buildTicketEligibilityReply, describeRecentPaymentAttempt, lookupUserBookings } from '../src/services/ai/bookingLookupService.js';
 import { generateChatResponse } from '../src/services/aiService.js';
 import { resolveCustomerKnowledge } from '../src/services/ai/customerKnowledgeService.js';
 
@@ -111,10 +111,11 @@ test('refund questions distinguish cancellation from refund and require the owne
 
 test('an interrupted checkout checks the signed-in customer order without authorizing another charge', async () => {
   const mockBookings = [
-    {userId:'owner', bookingCode:'DVN-901001', status:'PENDING', paymentStatus:'PENDING'},
+    {userId:'owner', bookingCode:'DVN-901001', status:'PENDING', paymentStatus:'PENDING', createdAt:'2026-12-10T07:15:00Z'},
   ];
   const ask = (message, authenticatedUser) => generateChatResponse(message, [], {}, {
     aiFirst:true, skipLog:true, authenticatedUser, mockBookings, mockConfig:{isEnabled:true}, mockContext:{movies:[]},
+    nowDate:new Date('2026-12-10T07:20:00Z'),
   });
   const question = 'Mất mạng lúc bấm thanh toán, mình bấm lại được không?';
   const owner = {id:'owner', role:'CUSTOMER'};
@@ -123,6 +124,22 @@ test('an interrupted checkout checks the signed-in customer order without author
   assert.match((await ask(question, null)).reply, /đăng nhập/);
   const evidence = await ask('Mình vừa chuyển khoản, ảnh chụp này xác nhận đã trả tiền đúng không?', owner);
   assert.match(evidence.reply, /Ảnh chụp.*DVN-901001.*chờ xác nhận/s);
+});
+
+test('payment-attempt verification only describes a unique recent attempt of the authenticated customer', async () => {
+  const nowDate = new Date('2026-12-10T07:20:00Z');
+  const mockAttempts = [
+    {userId:'a',createdAt:'2026-12-10T07:12:00Z',status:'PENDING',mode:'SANDBOX'},
+    {userId:'b',createdAt:'2026-12-10T07:15:00Z',status:'ISSUED',mode:'SANDBOX'},
+    {userId:'a',createdAt:'2026-12-10T06:45:00Z',status:'ISSUED',mode:'SANDBOX'},
+  ];
+  const ask = authUser => describeRecentPaymentAttempt({authUser,nowDate,mockAttempts});
+  const pending = await ask({id:'a',role:'CUSTOMER'});
+  assert.match(pending,/thử nghiệm.*đang chờ xác nhận/);
+  assert.doesNotMatch(pending,/đã cấp vé/);
+  assert.equal(await ask({id:'a',role:'ADMIN'}),null);
+  mockAttempts.push({userId:'a',createdAt:'2026-12-10T07:18:00Z',status:'ISSUED',mode:'SANDBOX'});
+  assert.match(await ask({id:'a',role:'CUSTOMER'}),/nhiều giao dịch.*đối chiếu/);
 });
 
 test('an exchange price question goes through owner eligibility and leaves the price to checkout', async () => {

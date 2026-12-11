@@ -2,6 +2,7 @@ import { isJwtTokenRevoked } from '../../middleware/cskhChatSecurity.js';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import Booking from '../../models/Booking.js';
+import PaymentIntent from '../../models/PaymentIntent.js';
 import User from '../../models/User.js';
 import AdminUser from '../../models/AdminUser.js';
 import {
@@ -281,6 +282,32 @@ export function buildOwnRefundStatusReply(result) {
     ? 'SIMULATED' : booking.refundStatus;
   return (booking.status==='CANCELLED'?'Đơn đã hủy. ':'')+
     (labels[refundStatus]||labels.NONE)+' Nếu cần đối chiếu số dư, bạn có thể [liên hệ CSKH](/support).';
+}
+
+export async function describeRecentPaymentAttempt({authUser,nowDate,mockAttempts}) {
+  if (authUser?.role!=='CUSTOMER' || !authUser.id) return null;
+  const oldest=new Date(+nowDate-15*60000);
+  let attempts;
+  if (Array.isArray(mockAttempts)) {
+    attempts=mockAttempts.filter(attempt=>String(attempt.userId)===String(authUser.id) &&
+      +new Date(attempt.createdAt)>=+oldest && +new Date(attempt.createdAt)<=+nowDate);
+  } else {
+    if (mongoose.connection.readyState!==1 || !mongoose.isObjectIdOrHexString(authUser.id)) return null;
+    attempts=await PaymentIntent.find({userId:authUser.id,createdAt:{$gte:oldest,$lte:nowDate}})
+      .select('status mode -_id').limit(2).setOptions({timeoutMS:1500}).lean().catch(()=>null);
+    if (!attempts) return 'Mình chưa xác minh được lần thanh toán vừa thực hiện.';
+  }
+  if (!attempts.length) return null;
+  if (attempts.length>1) return 'Có nhiều giao dịch gần đây. Hãy mở đúng trang thanh toán hoặc nhờ CSKH đối chiếu giao dịch vừa thực hiện.';
+  const [attempt]=attempts;
+  const statuses={
+    PENDING:'đang chờ xác nhận', FAILED:'được ghi nhận thất bại', CANCELLED:'đã hủy',
+    PAID:'đã ghi nhận thanh toán, đang chờ cấp vé', ISSUED:'đã cấp vé',
+    REFUND_REQUIRED:'cần đối chiếu hoàn tiền',
+  };
+  const status=statuses[attempt.status];
+  return status && attempt.mode==='SANDBOX' ? 'Lần thanh toán thử nghiệm gần đây '+status+'.' :
+    'Mình chưa xác minh được trạng thái của lần thanh toán này.';
 }
 
 const formatSingleTicketBlock = (b, lang = 'vi', indexPrefix = '') => {

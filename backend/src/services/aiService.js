@@ -83,6 +83,7 @@ import {
   buildBookingLookupReply,
   buildOwnRefundStatusReply,
   buildTicketEligibilityReply,
+  describeRecentPaymentAttempt,
 } from './ai/bookingLookupService.js';
 import {
   sanitizeRawPageContext,
@@ -381,14 +382,18 @@ const generateChatResponseInternal = async (
       if (authUser?.role === 'CUSTOMER') {
         const { bookingCode } = extractEntities(cleanMessage,[],[],nowDate);
         const mode = paymentProblem.interruptedCheckout ? 'LATEST' : 'HISTORY';
-        const lookup = await lookupUserBookings({authUser,bookingCode,mode,userMessage:cleanMessage,
+        const attempt = paymentProblem.interruptedCheckout && !bookingCode
+          ? await describeRecentPaymentAttempt({authUser,nowDate,mockAttempts:options.mockPaymentAttempts}) : null;
+        const lookup = !attempt && await lookupUserBookings({authUser,bookingCode,mode,userMessage:cleanMessage,
           nowDate,mockBookings:options.mockBookings||null});
-        const booking = lookup.bookings.length === 1 && lookup.bookings[0];
+        const booking = lookup?.bookings.length === 1 && lookup.bookings[0];
+        const relevant = booking && (!paymentProblem.interruptedCheckout || bookingCode ||
+          (booking.createdAt && nowDate-new Date(booking.createdAt) <= 15*60000 && nowDate>=new Date(booking.createdAt)));
         const context = paymentProblem.interruptedCheckout ? 'Bạn khoan thanh toán lại.' : paymentProblem.receiptClaim
           ? 'Ảnh chụp chưa xác nhận được thanh toán.'
           : 'Mình sẽ ưu tiên kiểm tra đơn. Đừng gửi mã OTP, mật khẩu hoặc thông tin thẻ trong chat.';
-        const verified = booking ? `Trạng thái đơn \`${booking.bookingCode}\` trên hệ thống: ${booking.statusLabelVi}.` :
-          'Mình chưa xác minh được đơn cần đối chiếu. Bạn có thể chọn đúng đơn trong [Vé của tôi](/my-tickets).';
+        const verified = attempt || (relevant ? `Trạng thái đơn \`${booking.bookingCode}\` trên hệ thống: ${booking.statusLabelVi}.` :
+          'Mình chưa xác minh được đơn cần đối chiếu. Bạn có thể chọn đúng đơn trong [Vé của tôi](/my-tickets).');
         reply = `${context} ${verified} Nếu cần đối chiếu giao dịch, hãy [liên hệ CSKH](/support).`;
       }
     }
@@ -536,11 +541,12 @@ const generateChatResponseInternal = async (
       const conditionalExchange=/\b(?:neu|mien la)\s+(?:co the\s+)?doi ve\b.*\b(?:thi|moi)\b/.test(text);
       const ownEligibility=/\b(?:ve|don) cua (?:minh|toi|tui)\b/.test(text) && (cancel || exchange) &&
         /\b(?:con|duoc khong|con kip)\b/.test(text);
+      const asksAtCancelBoundary=cancel && /\bcon dung\b.*\b(?:gio|ngay) nua (?:chieu|bat dau)\b/.test(text);
       const exchangePricing=exchange && /\b(?:ve|don)\b/.test(text) &&
         /\b(?:re hon|tra them|chenh lech|bao gia)\b/.test(text);
       const policySnapshotQuestion=/\b(?:han huy|chinh sach)\b/.test(text) &&
         /\b(?:luc mua|don cu|ve mua truoc)\b/.test(text) && /\b(?:doi|thay|moi|thieu)\b/.test(text);
-      if (eligibility || paidTicketChange || conditionalExchange || ownEligibility || exchangePricing || policySnapshotQuestion) {
+      if (eligibility || paidTicketChange || conditionalExchange || ownEligibility || asksAtCancelBoundary || exchangePricing || policySnapshotQuestion) {
         entities.ticketChangeType='CHECK_TICKET_ELIGIBILITY';
         entities.ticketChangeAction=cancel&&exchange || (policySnapshotQuestion&&!cancel&&!exchange) ? 'BOTH' :
           cancel||/\b(?:muon|can|xin|giup)\s+huy\b/.test(text)?'CANCEL':'EXCHANGE';
