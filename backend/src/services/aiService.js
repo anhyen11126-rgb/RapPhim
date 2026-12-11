@@ -735,9 +735,10 @@ const generateChatResponseInternal = async (
     const considered = movieConversation.goal === 'consider_visit' && cinemaMentioned &&
       !/\b(?:chua muon|khong muon|khong can|not (?:looking|interested)|don'?t want)\b/.test(normalizedTurn);
     const socialCopy = semantic.plan?.socialReply;
-    const acceptedCopy = socialCopy && (!currentSocial || semantic.plan.goal === 'talk') && (considered || !hasCinemaRequest(socialCopy));
     const feeling = detectedLang === 'vi' ? customerFeeling(query) : null;
-    const feelingReply = feeling === 'mixed' ? 'Nghe như bạn đang có nhiều cảm xúc cùng lúc. Bạn muốn kể thêm về điều nào trước?' :
+    const acceptedCopy = feeling !== 'mixed' && socialCopy && (!currentSocial || semantic.plan.goal === 'talk') &&
+      (considered || !hasCinemaRequest(socialCopy));
+    const feelingReply = feeling === 'mixed' ? 'Nghe như bạn vừa có điều khiến bạn vui, vừa có chuyện làm bạn bận lòng. Bạn muốn kể thêm về điều nào trước?' :
       feeling === 'positive' ? 'Mình vui khi nghe bạn kể vậy. Có chuyện gì khiến bạn thấy dễ chịu hơn hôm nay không?' : null;
     const emotionalTurn = !cinemaMentioned &&
       /\b(?:met|chan|buon|stress|ap luc|tam su|noi chuyen|muon nghi|ngay dai|long day|rough|tired|sad|overwhelmed|talk)\b/.test(normalizedTurn);

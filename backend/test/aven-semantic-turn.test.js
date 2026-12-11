@@ -41,6 +41,8 @@ test('social tone retains mixed current feelings without assigning past feelings
   assert.equal(customerFeeling('Mình nhẹ cả người, nhưng vẫn hơi lo lắng.'), 'mixed');
   assert.equal(customerFeeling('Hôm qua mình buồn, hôm nay mình phấn khởi.'), 'positive');
   assert.equal(customerFeeling('Mình không còn buồn.'), null);
+  assert.equal(customerFeeling('Nay vui thật, nhưng vẫn hơi lo lắng.'), 'mixed');
+  assert.equal(customerFeeling('Bạn mình lo lắng, còn mình rất vui.'), 'positive');
   const message = 'Hôm nay mình thấy nhẹ cả người.';
   assert.equal(currentTurnIntent(message, read(message), INTENTS.SHOWTIME_SEARCH), INTENTS.GENERAL_CHAT);
 });
