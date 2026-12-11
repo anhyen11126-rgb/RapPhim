@@ -738,7 +738,7 @@ const generateChatResponseInternal = async (
     const feeling = detectedLang === 'vi' ? customerFeeling(query) : null;
     const acceptedCopy = feeling !== 'mixed' && socialCopy && (!currentSocial || semantic.plan.goal === 'talk') &&
       (considered || !hasCinemaRequest(socialCopy));
-    const feelingReply = feeling === 'mixed' ? 'Nghe như bạn vừa có điều khiến bạn vui, vừa có chuyện làm bạn bận lòng. Bạn muốn kể thêm về điều nào trước?' :
+    const feelingReply = feeling === 'mixed' ? 'Mình nghe bạn đang có hai cảm xúc cùng lúc, vừa vui vừa có điều bận lòng. Bạn muốn kể thêm chuyện nào trước?' :
       feeling === 'positive' ? 'Mình vui khi nghe bạn kể vậy. Có chuyện gì khiến bạn thấy dễ chịu hơn hôm nay không?' : null;
     const emotionalTurn = !cinemaMentioned &&
       /\b(?:met|chan|buon|stress|ap luc|tam su|noi chuyen|muon nghi|ngay dai|long day|rough|tired|sad|overwhelmed|talk)\b/.test(normalizedTurn);
