@@ -3,7 +3,7 @@ import { catalogueTitleSpan, findExplicitVisitTitle, resolveCatalogueTitle } fro
 import { asksScopedAvailability, readShowtimeChoice, rechecksScopedSeats, resolveVisitQuery, resumesScopedTickets, reviewsScopedQuote } from './ai/visitQueryService.js';
 import { resolveCustomerKnowledge } from './ai/customerKnowledgeService.js';
 import { selectCustomerGuidance } from './ai/customerCapabilityGuidance.js';
-import { describeOwnSupportStatus } from './ai/supportStatusService.js';
+import { describeOwnSupportStatus, readSupportStatusRequest } from './ai/supportStatusService.js';
 import { customerPaymentProblem, customerRequestClauses, customerTurnBoundary, offersOtpInChat, refusesThirdPartyCustomerData, reportsCinemaCancellation, requestsRecentTicket } from './ai/customerTurnBoundary.js';
 import { createScopedSeatDetails, SeatVerificationUnavailable } from './ai/scopedSeatDetails.js';
 import { providerConfig } from './ai/llmProvider.js';
@@ -412,13 +412,12 @@ const generateChatResponseInternal = async (
       return preferenceTurn('Bạn thường thích '+label+'. Bạn muốn mình dùng '+label+' làm ưu tiên khi tra suất trong phiên này không?');
     }
   }
-  const supportCode = options.aiFirst && detectedLang==='vi' &&
-    /\b(?:trang thai|kiem tra|tra cuu|xu ly|tiep nhan)\b/.test(normalizedTurn) &&
-    /\bSPT-[A-Z0-9]{4,18}(?:-[A-Z0-9]{2,8})?\b/i.exec(cleanMessage)?.[0];
-  if (supportCode) {
-    const authUser=suppliedIdentity===undefined ? await extractAuthenticatedUserFromHeader(options.authHeader||'') : suppliedIdentity;
+  const supportRequest = options.aiFirst && detectedLang==='vi' && readSupportStatusRequest(cleanMessage);
+  if (supportRequest) {
+    const authUser=supportRequest.code && (suppliedIdentity===undefined ?
+      await extractAuthenticatedUserFromHeader(options.authHeader||'') : suppliedIdentity);
     return {success:true,intent:INTENTS.CUSTOMER_SUPPORT,source:'SUPPORT_HANDOFF',
-      reply:await describeOwnSupportStatus(supportCode.toUpperCase(),authUser),
+      reply:await describeOwnSupportStatus(supportRequest.code,authUser),
       movieCard:null,movieCards:[],quickReplies:[],sessionContext:prevSession};
   }
   const cancelledRefundQuestion = /\b(?:(?:don|ve) (?:da )?huy|huy (?:don|ve))\b/.test(normalizedTurn) &&

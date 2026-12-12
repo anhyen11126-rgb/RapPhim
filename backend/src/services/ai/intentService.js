@@ -1,6 +1,11 @@
 import { parseVietnameseDateFromText, parseTimeFilterFromText, getVNDateParts } from './timezoneUtils.js';
 import { readBudgetScope } from './quoteBudget.js';
 
+export function pairedSeatCount(text) {
+  const pairs = /\b(mot|hai|ba|bon|[1-4])\s+(?:cap|doi)\s+(?:ghe|cho ngoi|ve)\b/.exec(text);
+  return pairs ? 2 * ({mot:1,hai:2,ba:3,bon:4}[pairs[1]] || Number(pairs[1])) : undefined;
+}
+
 export function withoutScreeningRetention(text) {
   return text.replace(
     /\b(?:khong(?: (?:can|muon))?|dung|khoi) (?:doi|thay|chuyen) (?:gio|suat|lich)\b(?! (?:nay |do |ay )?duoc\b)/g,
@@ -1107,11 +1112,14 @@ export const extractEntities = (
     if (n >= 1 && n <= 50 && (!/^\s*\d{1,2}\s*$/.test(noTone) || n <= 12)) {
       ticketQuantity = n;
     }
-  } else if (/\b(two\s+tickets?|two\s+seats?|hai\s+ve|hai\s+ghe|1\s+cap\s+ve)\b/i.test(noTone)) {
-    ticketQuantity = 2;
+  } else {
+    ticketQuantity = pairedSeatCount(noTone) ||
+      (/\b(two\s+tickets?|two\s+seats?|hai\s+ve|hai\s+ghe)\b/i.test(noTone) ? 2 : null);
   }
 
   const requireContiguousSeats = /\bghe giua rap\b/.test(noTone) ||
+    /\b(?:ghe|cho ngoi|ve)\s+(?:ngoi\s+)?lien\b/.test(noTone) &&
+      !/\b(?:khong can|khong nhat thiet|dung)\b[^,.!?]*\blien\b/.test(noTone) ||
     /\b(lien\s+nhau|canh\s+nhau|sat\s+nhau|lien\s+ke|ngoi\s+chung|ngoi\s+canh|ngoi\s+gan\s+nhau|cung\s+hang|adjacent|next\s+to\s+each\s+other|side\s+by\s+side|seats?\s+together|sit\s+together|sit\s+(?:near|close\s+to)\s+each\s+other|contiguous|beside\s+each\s+other)\b/i.test(
       noTone
     );

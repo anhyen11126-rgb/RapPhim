@@ -118,6 +118,29 @@ test('transaction follow-ups route incomplete evidence without retrying or expos
   assert.match(ticket.reply,/đăng nhập/i);
 });
 
+test('paired seats are counted separately from couple-seat inventory', () => {
+  const request='Sắp hai cặp ghế ngồi liền cho suất đã xem.';
+  const parsed=extractEntities(request,[],[]);
+  assert.equal(parsed.ticketQuantity,4);
+  assert.equal(readVisitLanguage(request).party,4);
+  assert.equal(parsed.requireContiguousSeats,true);
+  assert.equal(parsed.seatType,null);
+  assert.equal(readVisitLanguage('Mình cần một đôi chỗ ngồi.').party,2);
+  assert.equal(extractEntities('Ghế đôi Sweetbox giá thế nào?',[],[]).seatType,'SWEETBOX');
+  assert.equal(extractEntities('Không cần ghế ngồi liền.',[],[]).requireContiguousSeats,false);
+});
+
+test('a support-status question without a ticket neither assumes receipt nor creates a ticket', async () => {
+  const ask=message=>generateChatResponse(message,[],{},{aiFirst:true,skipLog:true,authenticatedUser:null,
+    mockConfig:{isEnabled:true},mockContext:{movies:[],cinemas:[],rooms:[]}});
+  const unknown=await ask('Yêu cầu của tôi đã được tiếp nhận chưa? Mình chưa có mã phiếu.');
+  assert.equal(unknown.intent,INTENTS.CUSTOMER_SUPPORT);
+  assert.match(unknown.reply,/chưa xác minh.*\/support/s);
+  assert.doesNotMatch(unknown.reply,/Mình đã gửi|Phiếu đang được xử lý/);
+  const owned=await ask('Phiếu SPT-9901 được nhân viên tiếp nhận chưa?');
+  assert.match(owned.reply,/đăng nhập.*chưa xác nhận/s);
+});
+
 test('public film classification and general ticket policy do not become private lookups', async () => {
   const ask = message => generateChatResponse(message, [], {}, {aiFirst:true,skipLog:true,authenticatedUser:null,
     mockConfig:{isEnabled:true},mockContext:{movies:[],cinemas:[],rooms:[],
