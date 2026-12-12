@@ -1,11 +1,28 @@
 import TicketQr from '../../components/checkout/TicketQr';
 import React, { useState, useEffect } from 'react';
 import { useLocation, Link, useNavigate } from 'react-router-dom';
+import api from '../../services/api';
+
+const seatTypeLabels = { STANDARD: 'Thường', VIP: 'VIP', SWEETBOX: 'Sweetbox' };
+const seatLookupKey = code => code.trim().toUpperCase().replace(/^([A-Z])0+(?=\d)/, '$1');
+
+function getConcessionLines(booking) {
+  if (booking?.priceSnapshot?.combos?.length) return booking.priceSnapshot.combos;
+  return (booking?.concessions || '').split(/,\s*(?=\d+\s*[x×])/i).filter(Boolean).map(line => {
+    const match = line.match(/^\s*(\d+)\s*[x×]\s*(.+)$/i);
+    return match ? { name: match[2], quantity: Number(match[1]) } : { name: line.trim() };
+  });
+}
 
 const BookingSuccessPage = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const booking = location.state?.booking;
+  const movie = booking?.showtime?.movie;
+  const showtimeId = booking?.showtime?.id || booking?.showtimeId;
+  const roomId = booking?.roomId;
+  const movieId = booking?.movieId;
+  const [seatMap, setSeatMap] = useState(null);
 
   // Nếu truy cập thẳng trang này mà không qua bước checkout, chuyển hướng sang trang Vé Của Tôi
   useEffect(() => {
@@ -14,14 +31,49 @@ const BookingSuccessPage = () => {
     }
   }, [booking, navigate]);
 
+  useEffect(() => {
+    if (!showtimeId) return;
+    const request = new AbortController();
+    api.get('/showtimes/' + encodeURIComponent(showtimeId) + '/seats', { signal: request.signal })
+      .then(({ data }) => {
+        if (request.signal.aborted || data.showtime?.id !== showtimeId ||
+          (roomId && data.roomId !== roomId) || (movieId && data.showtime.movie?.id !== movieId)) return;
+        setSeatMap({
+          showtimeId, roomId, movieId,
+          format: data.ticketPrices?.roomTypeLabel,
+          seats: new Map((data.seats || []).map(seat => [seatLookupKey(seat.seatNumber), seat])),
+        });
+      })
+      .catch(() => { /* Older tickets can still show their saved seat codes. */ });
+    return () => request.abort();
+  }, [showtimeId, roomId, movieId]);
+
+  const verifiedMap = seatMap?.showtimeId === showtimeId && seatMap?.roomId === roomId &&
+    seatMap?.movieId === movieId ? seatMap : null;
+  const seatCodes = (Array.isArray(booking?.seatNumbers) ? booking.seatNumbers : (booking?.seats || '').split(','))
+    .map(code => code.trim()).filter(Boolean);
+  const seatGroups = new Map();
+  const seatRows = new Map();
+  for (const code of seatCodes) {
+    const seat = verifiedMap?.seats.get(seatLookupKey(code));
+    const type = seatTypeLabels[seat?.type] || 'Chưa rõ loại';
+    const row = seat?.row || code.match(/^[A-Z]+(?=\d)/i)?.[0].toUpperCase();
+    const rowLabel = row ? `Hàng ${row}` : 'Chưa rõ hàng';
+    seatGroups.set(type, (seatGroups.get(type) || 0) + 1);
+    if (!seatRows.has(rowLabel)) seatRows.set(rowLabel, []);
+    seatRows.get(rowLabel).push(code);
+  }
+  const concessions = getConcessionLines(booking);
+  const poster = movie?.posterUrl || movie?.poster;
+  const movieDetails = [movie?.genre, movie?.duration > 0 && `${movie.duration} phút`].filter(Boolean).join(' • ');
+
   // Dữ liệu đặt vé chuẩn xác từ kết quả thực tế
   const ticketData = {
     bookingCode: booking?.bookingCode || '',
     customerName: booking?.customerName || '',
     customerEmail: booking?.customerEmail || '',
     customerPhone: booking?.customerPhone || '',
-    movieTitle: booking?.showtime?.movie?.title || '',
-    movieAgeRating: booking?.showtime?.movie?.ageRating || 'T16',
+    movieTitle: movie?.title || 'Thông tin phim chưa khả dụng',
     theaterName: booking?.showtime?.theater?.name || booking?.showtime?.cinema?.name || "D'AVENOR Thanh Khê Plaza",
     roomName: booking?.showtime?.roomName || 'Phòng chiếu',
     time: booking?.showtime?.startTime
@@ -30,15 +82,13 @@ const BookingSuccessPage = () => {
     date: booking?.showtime?.startTime
       ? new Date(booking.showtime.startTime).toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit' })
       : (booking?.date || 'Hôm nay'),
-    seats: Array.isArray(booking?.seatNumbers) ? booking.seatNumbers.join(', ') : (booking?.seats || ''),
-    concessions: booking?.concessions || '',
     totalAmount: booking?.totalAmount || 0,
     paymentMethod: booking?.paymentMethod === 'VNPAY' ? 'VNPAY-QR' : (booking?.paymentMethod || 'MOMO'),
   };
 
   const [copied, setCopied] = useState(false);
-  const handleCopyCode = () => {
-    navigator.clipboard.writeText(ticketData.bookingCode);
+  const handleCopyCode = async () => {
+    await navigator.clipboard.writeText(ticketData.bookingCode);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -67,7 +117,7 @@ const BookingSuccessPage = () => {
             </div>
 
             {/* Đường line kết nối xanh lá giữa bước 1 và bước 2 */}
-            <div className="w-12 sm:w-20 md:w-24 h-[1.5px] bg-emerald-500/80 mx-3 sm:mx-4 shrink-0"></div>
+            <div className="w-3 sm:w-20 md:w-24 h-[1.5px] bg-emerald-500/80 mx-1.5 sm:mx-4 shrink-0"></div>
 
             {/* BƯỚC 2: Hoàn thành (Đồ ăn & Thanh toán) */}
             <div className="flex items-center space-x-2.5 shrink-0">
@@ -87,7 +137,7 @@ const BookingSuccessPage = () => {
             </div>
 
             {/* Đường line kết nối giữa bước 2 và bước 3 */}
-            <div className="w-12 sm:w-20 md:w-24 h-[1.5px] bg-[#AA9BFF]/30 mx-3 sm:mx-4 shrink-0"></div>
+            <div className="w-3 sm:w-20 md:w-24 h-[1.5px] bg-[#AA9BFF]/30 mx-1.5 sm:mx-4 shrink-0"></div>
 
             {/* BƯỚC 3: Đang ở đây (Active Capsule Vé điện tử) */}
             <div className="flex items-center space-x-2.5 bg-[#20204B] border border-[#42DFFF]/50 rounded-full pl-1.5 pr-4 py-1 shadow-[0_0_18px_rgba(66,223,255,0.3)] shrink-0">
@@ -133,63 +183,62 @@ const BookingSuccessPage = () => {
         {/* 3. BỐ CỤC 2 CỘT: VÉ ĐIỆN TỬ (TRÁI) & CÔNG CỤ XUẤT TRÌNH + CHỈ DẪN (PHẢI) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start mb-10">
           {/* CỘT TRÁI (7 CỘT): CUỐNG VÉ ĐIỆN TỬ E-TICKET CINEMA PASS CÓ VẾT CẮT TICKET CHUẨN MẪU */}
-          <div className="lg:col-span-7 bg-[var(--bg-secondary)] border border-[#AA9BFF]/25 rounded-3xl shadow-2xl relative">
+          <div className="lg:col-span-7 min-w-0 bg-[var(--bg-secondary)] border border-[#AA9BFF]/25 rounded-3xl shadow-2xl relative">
             {/* PHẦN TRÊN CỦA VÉ */}
-            <div className="p-7 sm:p-8 space-y-6">
+            <div className="p-4 sm:p-6 space-y-4">
               {/* Mã vé & Huy hiệu VIP */}
-              <div className="flex items-center justify-between pb-3.5 border-b border-[#AA9BFF]/20">
-                <div className="flex items-center space-x-2">
-                  <span className="text-[11px] font-bold text-[var(--text-muted)] uppercase tracking-wider">
-                    MÃ VÉ ĐIỆN TỬ
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#AA9BFF]/20">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="shrink-0 text-[11px] font-bold text-[var(--text-muted)] uppercase tracking-wider">
+                    Mã vé
                   </span>
-                  <span className="text-xs sm:text-sm font-black font-mono text-[#42DFFF] bg-[#7C3AED]/30 px-2 py-0.5 rounded border border-[#A855F7]/30">
+                  <span title={ticketData.bookingCode}
+                    className="truncate max-w-44 text-xs font-black font-mono text-[#42DFFF] bg-[#7C3AED]/30 px-2 py-0.5 rounded border border-[#A855F7]/30">
                     #{ticketData.bookingCode}
                   </span>
                   <button
                     type="button"
                     onClick={handleCopyCode}
-                    className="text-[10px] text-[var(--text-muted)] hover:text-white bg-[var(--bg-main)] px-2 py-0.5 rounded border border-[#AA9BFF]/20 transition-colors cursor-pointer"
+                    className="shrink-0 text-[10px] text-[var(--text-muted)] hover:text-white bg-[var(--bg-main)] px-2 py-0.5 rounded border border-[#AA9BFF]/20 transition-colors cursor-pointer"
                     title="Sao chép mã vé"
+                    aria-label="Sao chép mã vé"
                   >
                     {copied ? 'Đã sao chép' : '📋'}
                   </button>
                 </div>
 
-                <span className="text-[10px] font-black uppercase tracking-wider text-[#42DFFF] bg-[#7C3AED]/30 border border-[#A855F7]/40 px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-sm">
+                <span className="shrink-0 text-[10px] font-black uppercase tracking-wider text-[#42DFFF] bg-[#7C3AED]/30 border border-[#A855F7]/40 px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-sm">
                   <span>✪</span>
-                  <span>VIP PREMIERE</span>
+                  <span className="hidden sm:inline">VIP PREMIERE</span>
                 </span>
               </div>
 
               {/* Thông tin phim & Poster thu nhỏ */}
               <div className="flex items-start space-x-4 sm:space-x-5">
                 <div className="w-20 h-28 sm:w-24 sm:h-34 rounded-xl overflow-hidden bg-[var(--bg-main)] border border-[#AA9BFF]/25 shrink-0 shadow-md relative">
-                  <img
-                    src="https://images.unsplash.com/photo-1534447677768-be436bb09401?w=500&auto=format&fit=crop"
+                  {poster && <img
+                    src={poster}
                     alt={ticketData.movieTitle}
                     className="w-full h-full object-cover"
-                  />
-                  <span className="absolute top-1 left-1 bg-red-600 text-white font-black text-[9px] px-1 py-0.2 rounded">
-                    {ticketData.movieAgeRating}
-                  </span>
+                  />}
+                  {movie?.ageRating && <span className="absolute top-1 left-1 bg-red-600 text-white font-black text-[9px] px-1 py-0.2 rounded">
+                    {movie.ageRating}
+                  </span>}
                 </div>
 
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+                  {verifiedMap?.format && <div className="flex items-center gap-2 mb-1.5 flex-wrap">
                     <span className="bg-[#20204B] text-[#83F5FF] font-extrabold text-[10px] px-2.5 py-0.5 rounded-full border border-[#AA9BFF]/30 uppercase tracking-wider">
-                      IMAX 3D LASER
+                      {verifiedMap.format}
                     </span>
-                    <span className="bg-[var(--bg-main)] text-[var(--text-muted)] text-[10px] font-semibold px-2.5 py-0.5 rounded-full border border-[#AA9BFF]/20">
-                      Phụ đề tiếng Việt
-                    </span>
-                  </div>
+                  </div>}
 
                   <h3 className="text-xl sm:text-2xl font-black text-white">
                     {ticketData.movieTitle}
                   </h3>
-                  <p className="text-xs sm:text-sm text-[var(--text-muted)] mt-1">
-                    Dune: Part Two • Khoa học viễn tưởng • 166 phút
-                  </p>
+                  {movieDetails && <p className="text-xs sm:text-sm text-[var(--text-muted)] mt-1">{movieDetails}</p>}
+                  {movie?.description && <p className="line-clamp-2 text-xs text-[var(--text-muted)] mt-1"
+                    title={movie.description}>{movie.description}</p>}
 
                   <div className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded bg-[#20204B] border border-[#AA9BFF]/25 text-[#42DFFF] text-[10px] font-bold mt-3">
                     <svg className="w-3.5 h-3.5 text-[#42DFFF] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -217,8 +266,10 @@ const BookingSuccessPage = () => {
 
                 <div>
                   <span className="text-[10px] text-[var(--text-muted)] block font-medium">💺 Vị trí ghế</span>
-                  <span className="font-black text-[#42DFFF] text-sm sm:text-base block mt-0.5">{ticketData.seats}</span>
-                  <span className="text-[10px] text-[var(--text-muted)] font-medium">VIP Prime Gold</span>
+                  <span className="font-black text-[#42DFFF] text-sm sm:text-base block mt-0.5">{seatCodes.length} ghế</span>
+                  <ul className="text-[10px] text-[var(--text-muted)] font-medium">
+                    {[...seatGroups].map(([type, quantity]) => <li key={type}>{quantity} × {type}</li>)}
+                  </ul>
                 </div>
 
                 <div>
@@ -230,24 +281,48 @@ const BookingSuccessPage = () => {
                 </div>
               </div>
 
-              {/* Hàng bắp nước kèm theo */}
-              <div className="bg-[var(--bg-main)] border border-[#AA9BFF]/20 rounded-xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
-                <div className="flex items-center space-x-2.5">
-                  <div className="w-8 h-8 rounded-lg bg-[#7C3AED]/20 border border-[#A855F7]/30 flex items-center justify-center text-sm text-[#42DFFF] shrink-0">
-                    🍿
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-[#42DFFF] font-bold block uppercase tracking-wider">
-                      Combo bắp nước đã đặt
-                    </span>
-                    <span className="font-bold text-white text-xs sm:text-sm">{ticketData.concessions}</span>
-                  </div>
-                </div>
+              {seatRows.size > 0 && (
+                <details className="rounded-xl border border-[#AA9BFF]/20 bg-[var(--bg-main)] text-xs">
+                  <summary className="cursor-pointer px-3 py-2 font-bold text-[#42DFFF]">Mã ghế theo hàng</summary>
+                  <ul tabIndex={0} aria-label="Danh sách mã ghế theo hàng"
+                    className="max-h-32 overflow-y-auto overscroll-contain border-t border-[#AA9BFF]/20 px-3 py-1 focus-visible:outline-[#42DFFF]">
+                    {[...seatRows].map(([row, codes]) => (
+                      <li key={row} className="flex items-baseline gap-3 py-1.5">
+                        <span className="shrink-0 font-semibold text-[var(--text-muted)]">{row}</span>
+                        <span className="min-w-0 break-words font-mono text-white">{codes.join(', ')}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
 
-                <div className="flex items-center space-x-1.5 text-[var(--text-muted)] text-[11px] shrink-0 font-medium bg-[var(--bg-secondary)] px-3 py-1.5 rounded-lg border border-[#AA9BFF]/20">
-                  <span className="text-[#42DFFF]">👤</span>
-                  <span>{ticketData.customerName} • Thẻ Vàng</span>
+              {/* Hàng bắp nước kèm theo */}
+              <div className="bg-[var(--bg-main)] border border-[#AA9BFF]/20 rounded-xl p-3 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 rounded-lg bg-[#7C3AED]/20 border border-[#A855F7]/30 flex items-center justify-center text-sm text-[#42DFFF] shrink-0">
+                      🍿
+                    </div>
+                    <span className="text-[10px] text-[#42DFFF] font-bold block uppercase tracking-wider">
+                      Bắp nước đã đặt
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 text-[var(--text-muted)] text-[11px] font-medium bg-[var(--bg-secondary)] px-2 py-1 rounded-lg border border-[#AA9BFF]/20">
+                    <span className="text-[#42DFFF]">👤</span>
+                    <span className="min-w-0 break-words">{ticketData.customerName} • Thẻ Vàng</span>
+                  </div>
                 </div>
+                {concessions.length ? (
+                  <ul aria-label="Sản phẩm bắp nước" className="divide-y divide-[#AA9BFF]/20">
+                    {concessions.map(({ name, quantity, concessionId }, index) => (
+                      <li key={`${concessionId || name}-${index}`} className="flex justify-between gap-3 py-1.5">
+                        <span className="min-w-0 break-words font-bold text-white">{name}</span>
+                        {quantity != null && <span className="shrink-0 tabular-nums text-[#42DFFF] font-bold">×{quantity}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                ) : <p className="text-[var(--text-muted)]">Chưa đặt bắp nước</p>}
               </div>
             </div>
 
@@ -292,7 +367,7 @@ const BookingSuccessPage = () => {
             </div>
 
             {/* PHẦN DƯỚI: MÃ CHECK-IN NHANH VÀ MÃ VẠCH */}
-            <div className="p-7 sm:p-8 pt-4 pb-9 text-center space-y-6">
+            <div className="p-4 sm:p-6 text-center space-y-4">
               <div>
                 <span className="text-xs sm:text-sm font-black uppercase tracking-wider text-[#42DFFF] block">
                   MÃ CHECK-IN NHANH
@@ -303,7 +378,7 @@ const BookingSuccessPage = () => {
               </div>
 
               {/* Khối Mã QR Trắng trung tâm với biểu tượng phim ở giữa */}
-              <div className="inline-block p-5 sm:p-6 bg-white rounded-3xl shadow-2xl relative border-4 border-[#AA9BFF]/30 my-2">
+              <div className="inline-block max-w-full p-4 sm:p-6 bg-white rounded-3xl shadow-2xl relative border-4 border-[#AA9BFF]/30 my-2 [&_img]:max-w-full [&_img]:h-auto">
                 <TicketQr token={booking?.qrToken} size={220} />
                 {/* Logo icon cuộn phim ở tâm mã QR */}
                 <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-10 h-10 rounded-xl bg-[#7C3AED] text-white flex items-center justify-center shadow-lg border-2 border-white">
@@ -315,7 +390,7 @@ const BookingSuccessPage = () => {
 
               {/* Mã vạch Barcode dạng SVG nét chuẩn */}
               <div className="pt-2 pb-1">
-                <div className="flex items-center justify-center space-x-[2px] h-12 w-72 mx-auto">
+                <div className="flex items-center justify-center space-x-[2px] h-12 w-72 max-w-full mx-auto">
                   {[3, 1, 4, 1, 2, 4, 1, 3, 2, 1, 4, 2, 1, 3, 4, 1, 2, 3, 1, 4, 2, 1, 3, 2, 4, 1, 2, 3, 1, 4, 1, 3, 2].map((w, idx) => (
                     <div key={idx} className="bg-slate-300 h-full rounded-xs" style={{ width: `${w * 1.8}px` }}></div>
                   ))}
@@ -499,7 +574,7 @@ const BookingSuccessPage = () => {
             <div>
               <h4 className="font-black text-sm text-white">Tích lũy 30 Điểm Cinema Rewards</h4>
               <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                Vé xem Dune: Part Two đã cộng điểm thành viên vào tài khoản của bạn, đổi bắp nước miễn phí vào lần xem kế tiếp!
+                {movie?.title ? `Vé xem ${movie.title}` : 'Vé này'} đã cộng điểm thành viên vào tài khoản của bạn, đổi bắp nước miễn phí vào lần xem kế tiếp!
               </p>
             </div>
           </div>
