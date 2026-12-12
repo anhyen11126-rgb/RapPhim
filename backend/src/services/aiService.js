@@ -46,6 +46,7 @@ import {
   missedSeats,
   startsNewTopic,
   normalizeGenZVietnamese,
+  withoutScreeningRetention,
   detectMessageLanguage,
   removeVietnameseTones,
   classifySecurityThreat,
@@ -587,12 +588,13 @@ const generateChatResponseInternal = async (
     }
     if (options.aiFirst && entities.bookingLookupMode!=='OTHER_USER') {
       const text=normalizeGenZVietnamese(question);
+      const ticketChangeText=withoutScreeningRetention(text);
       const cancel=/\b(?:huy (?:ve|don|duoc)|duoc huy|han huy)\b/.test(text);
-      const exchange=/\b(?:doi (?:ve|suat|duoc|sang (?:ngay|suat))|duoc doi|han doi)\b/.test(text);
+      const exchange=/\b(?:doi (?:ve|suat|duoc|sang (?:ngay|suat))|duoc doi|han doi)\b/.test(ticketChangeText);
       const eligibility=entities.bookingCode && (cancel || exchange) &&
         /\b(?:co the|duoc khong|dieu kien|chinh sach|con kip|kiem tra|han)\b/.test(text);
       const paidTicketChange=/\b(?:ve|don)\b/.test(text) && /\b(?:da thanh toan|thanh toan roi|da mua)\b/.test(text) &&
-        /\b(?:muon|can|xin|giup)\s+(?:huy|doi)\b/.test(text);
+        /\b(?:muon|can|xin|giup)\s+(?:huy|doi)\b/.test(ticketChangeText);
       const conditionalExchange=/\b(?:neu|mien la)\s+(?:co the\s+)?doi ve\b.*\b(?:thi|moi)\b/.test(text);
       const ownEligibility=/\b(?:ve|don) cua (?:minh|toi|tui)\b/.test(text) && (cancel || exchange) &&
         /\b(?:con|duoc khong|con kip)\b/.test(text);

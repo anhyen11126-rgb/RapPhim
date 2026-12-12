@@ -24,6 +24,49 @@ import { buildOwnRefundStatusReply, buildTicketEligibilityReply, describeRecentP
 import { generateChatResponse } from '../src/services/aiService.js';
 import { resolveCustomerKnowledge } from '../src/services/ai/customerKnowledgeService.js';
 
+test('a new sentence in a visit request can state the party size', () => {
+  assert.equal(readVisitLanguage('Tính giá vé Dolby tối nay. 3 khách, mỗi người một nước.').party, 3);
+  assert.equal(readVisitLanguage('Tính giá vé Dolby tối nay. Mỗi người hai nước.').party, undefined);
+});
+
+test('keeping a screening is a visit constraint and leaves genuine exchange questions intact', () => {
+  const intent = message => classifyIntent(message, extractEntities(message, [], []));
+  assert.equal(intent('Hai vé Dolby 20h hôm nay, mỗi người một nước, tối đa 260k, không đổi suất.'), INTENTS.BUDGET_PLANNER);
+  assert.equal(intent('Vì sao không đổi suất được?'), INTENTS.BOOKING_GUIDE);
+  assert.equal(intent('Không đổi suất, vậy chính sách đổi vé thế nào?'), INTENTS.BOOKING_GUIDE);
+});
+
+test('a non-comedy quote keeps the whole party and respects a fixed screening above budget', async () => {
+  const nowDate = new Date('2026-12-10T07:20:00Z');
+  const slot = (showtimeId, hour, priceStandard) => ({
+    showtimeId, dateKey:'2026-12-10', date:'10/12/2026', time:`${hour}:00`,
+    dayMinutes:hour * 60, roomType:'Dolby Atmos', roomName:showtimeId, format:'2D',
+    startTime:`2026-12-10T${hour}:00:00+07:00`,
+    bookingLink:'/booking/seat/' + showtimeId, availableSeats:10, priceStandard,
+    priceFormatted:priceStandard.toLocaleString('vi') + 'đ',
+    rawSeats:Array.from({length:10}, (_, index) => ({
+      seatNumber:'D' + (index + 1), row:'D', col:index + 1, status:'AVAILABLE', type:'STANDARD',
+    })),
+  });
+  const context = {
+    movies:[{_id:'000000000000000000000071', title:'Bờ Cát', genre:'Adventure', verifiedAgeRating:'P',
+      showtimes:[slot('early', 17, 85000), slot('late', 20, 105000)]}],
+    nowIso:nowDate.toISOString(), cinemas:[], rooms:[],
+    concessions:[{_id:'water', name:'Nước lẻ', category:'DRINK', price:20000, stock:4}],
+  };
+  const ask = message => generateChatResponse(message, [], {}, {
+    aiFirst:true, skipLog:true, authenticatedUser:null, mockConfig:{isEnabled:true}, mockContext:context, nowDate,
+  });
+  const affordable = await ask('Bờ Cát Dolby 17h tối nay. Hai khách, mỗi người một ly nước, cả hai tối đa 220k.');
+  assert.match(affordable.reply,/210\.000/);
+  assert.equal(affordable.seatSuggestion?.showtimeId,'early');
+  assert.equal(affordable.sessionContext.visit.conditions.consultation.party,2);
+  const overCap = await ask('Hai vé Bờ Cát Dolby 20h tối nay, mỗi người một nước, dưới 220k. Đừng đổi suất.');
+  assert.match(overCap.reply,/250\.000.*220\.000.*giữ nguyên suất/s);
+  assert.doesNotMatch(overCap.reply,/17:00/);
+  assert.equal(overCap.seatSuggestion,undefined);
+});
+
 test('a cancelled screening is confirmed only from the customer’s own order', async () => {
   const nowDate=new Date('2026-12-10T07:20:00Z');
   const authUser={id:'owner',role:'CUSTOMER'};

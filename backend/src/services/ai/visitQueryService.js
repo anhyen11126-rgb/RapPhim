@@ -1,4 +1,4 @@
-import { INTENTS, normalizeGenZVietnamese } from './intentService.js';
+import { INTENTS, normalizeGenZVietnamese, withoutScreeningRetention } from './intentService.js';
 import { allowedRatings, moviePermittedForAge, readVisitLanguage } from './visitConditions.js';
 import { canonicalGenres } from './moviePreferences.js';
 import { findContiguousAvailableSeats, isSeatAvailableAt } from './cinemaContextService.js';
@@ -155,6 +155,9 @@ export function asksScopedAvailability(message, visit) {
 /** Resolve constrained customer queries against one session scope and verified inventory. */
 export function resolveVisitQuery({message, parsed, previous, changes, context, now, semantic, intent, language, needSeatDetails, preferredRoom}) {
   const t=normalizeGenZVietnamese(message).replace(/\b(ve (?:va|lan)) nc\b/g,'$1 nuoc');
+  const keepsScreening = withoutScreeningRetention(t) !== t ||
+    /\bgiu (?:dung|nguyen) (?:gio|suat)\b/.test(t) ||
+    /\bchi (?:dung )?(?:imax|dolby|gold class)\s+\d{1,2}\s*(?:h|gio|:)/.test(t);
   const old=previous?.conditions?.consultation;
   const cheaperRoom = /\bdoi sang (dolby(?: atmos)?|imax|gold class) neu re hon\b/.exec(t)?.[1];
   if (reviewsScopedQuote(message,previous) || cheaperRoom && /\bgiu dung phim va gio\b/.test(t)) {
@@ -218,7 +221,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const requestedSubtitles=/\b(?:phu de|subtitles?|subbed)\b/.test(t);
   const ordinalSeatQuestion = choiceIndex && /^suat thu \w+\s+(?:(?:do|ay|nay)\s+)?con\b/.test(t);
   const genreText=(ordinalSeatQuestion ? t.replace(/^suat thu \w+/,'') : t)
-    .replace(/\b(?:hai|two)\s+(?:nguoi|ve|ghe|cho|nuoc|khach|ban|people|tickets?|seats?|drinks?)\b/g,'');
+    .replace(/\bca hai\b|\b(?:hai|two)\s+(?:nguoi|ve|ghe|cho|nuoc|khach|ban|dua|ly|chai|lon|phan|people|tickets?|seats?|drinks?)\b/g,'');
   const exclusions=canonicalGenres([...(parsed.excludedGenres || []), ...(genreText.match(/\b(?:tranh|khong (?:xem|thich)|avoid|exclude)\s+[^,.!?]+/g) || [])].join(' '));
   const genreClauses=genreText.split(/[,;.!?]/).filter(clause=>
     /\b(?:the loai|genre|chi xem|only watch)\b/.test(clause) ||
@@ -782,7 +785,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
       })).sort((a,b)=>(['back','back_required'].includes(scope.seatPreference)?b.seats.rowIndex-a.seats.rowIndex:0)
         || a.quote.totalPrice-b.quote.totalPrice);
     };
-    const mayOfferAnother=/\b(?:neu|if)\b.*\b(?:gio khac|suat khac|another time|another showtime)\b/.test(t);
+    const mayOfferAnother=!keepsScreening && /\b(?:neu|if)\b.*\b(?:gio khac|suat khac|another time|another showtime)\b/.test(t);
     const proposals=buildProposals(pinned?(selected?[selected]:[]):matching);
     const fitsCap=amount=>!scope.budget||(scope.budgetExclusive?amount<scope.budget:amount<=scope.budget);
     const inBudget=pair=>foodOptions.some(food=>fitsCap(budgetedAmount(scope.budgetScope,pair.quote.totalPrice,food.price)));
@@ -796,7 +799,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
       spent:budgetedAmount(scope.budgetScope,pair.quote.totalPrice,food.price),
     }))).find(pair=>fitsCap(pair.spent));
     if(!preferred){
-      if(dateChanged)return keepCurrent(noMatch,INTENTS.TICKET_PRICE,pickDateAlternative());
+      if(dateChanged)return keepCurrent(noMatch,INTENTS.TICKET_PRICE,keepsScreening ? null : pickDateAlternative());
       if(scope.ticketsOnly)return unavailableQuote(noMatch+' Bạn muốn mình kiểm tra ngày hoặc giờ nào cho vé?');
       if(basket)return unavailableQuote(noMatch+' Mình chưa xác minh được suất để tính tổng vé và bắp nước.');
       const stock=combos.length?'Giá combo riêng: '+combos.map(comboLine).join('; ')+'.':'Chưa có giá combo còn bán.';
@@ -819,12 +822,10 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     const option=opts.find(item=>fitsCap(item.spent));
     if(!option){
       const minimum=opts.reduce((best,item)=>Math.min(best,item.spent),Infinity);
-      const fixedShowtime=/\b(?:khong (?:doi|thay) (?:gio|suat)|giu (?:dung|nguyen) (?:gio|suat))\b/.test(t) ||
-        /\bchi (?:dung )?(?:imax|dolby|gold class)\s+\d{1,2}\s*(?:h|gio|:)/.test(t);
       const failure='Khoản '+budgetScopeLabel(scope.budgetScope)+' thấp nhất đã xác minh '+formatVND(minimum)+
         (scope.budgetExclusive?' không thấp hơn giới hạn ':' vượt ngân sách ')+formatVND(scope.budget)+'.'+
-        (fixedShowtime && minimum>scope.budget?' Chênh '+formatVND(minimum-scope.budget)+'.':'');
-      if(fixedShowtime) return unavailableQuote(failure+' Mình giữ nguyên suất. Bạn muốn điều chỉnh '+
+        (keepsScreening && minimum>scope.budget?' Chênh '+formatVND(minimum-scope.budget)+'.':'');
+      if(keepsScreening) return unavailableQuote(failure+' Mình giữ nguyên suất. Bạn muốn điều chỉnh '+
         (scope.ticketsOnly?'ngân sách':'khẩu phần hay ngân sách')+'?');
       if(dateChanged) {
         const alternative = pickDateAlternative();

@@ -1,6 +1,13 @@
 import { parseVietnameseDateFromText, parseTimeFilterFromText, getVNDateParts } from './timezoneUtils.js';
 import { readBudgetScope } from './quoteBudget.js';
 
+export function withoutScreeningRetention(text) {
+  return text.replace(
+    /\b(?:khong(?: (?:can|muon))?|dung|khoi) (?:doi|thay|chuyen) (?:gio|suat|lich)\b(?! (?:nay |do |ay )?duoc\b)/g,
+    (phrase, index) => /\b(?:sao|neu|lieu|khi)\s*$/.test(text.slice(0, index)) ? phrase : ' '
+  );
+}
+
 export const INTENTS = {
   MOVIE_SEARCH: 'MOVIE_SEARCH',
   MOVIE_DETAIL: 'MOVIE_DETAIL',
@@ -1494,9 +1501,10 @@ export const extractEntities = (
     /\b(ve\s+(nay|do|ay|vua\s+dat|moi\s+dat)|don\s+(?:dat\s+ve\s+)?(nay|do|ay|vua\s+dat|moi\s+dat)|this\s+(ticket|booking|order)|that\s+(ticket|booking|order)|my\s+latest\s+(ticket|booking))\b/i.test(
       noTone
     );
+  const ticketChangeText = withoutScreeningRetention(noTone);
   const mentionsExchangeVerb =
     /\b(doi\s+(?:suat|lich|gio|ve|don)|chuyen\s+(?:suat|lich|gio|ve)|(?:ve|don)\s+(?:nay|do|ay|vua\s+dat|moi\s+dat)\s+(?:co\s+|con\s+han\s+)?(?:doi|chuyen)|co\s+doi\s+(?:suat|lich|gio|ve)\s+duoc|\b(?:exchange|reschedule)\b)\b/i.test(
-      noTone
+      ticketChangeText
     );
   const mentionsCancelVerb =
     (Boolean(bookingCode) && /\b(?:huy|hoan|tra)\s+duoc\b/i.test(noTone)) ||
@@ -1522,7 +1530,7 @@ export const extractEntities = (
   } else if (
     policySubType !== 'ACCOUNT' &&
     /\b(?:muon\s+|can\s+|cho\s+(?:minh|toi|em)\s+)?(?:doi|chuyen|huy)\s+(?:cai\s+(?:do|nay|ay|kia|vua\s+roi|vua\s+nay)|no|don\s+(?:do|nay|ay)|ve\s+(?:do|nay|ay|vua\s+dat|moi\s+dat)|suat\s+(?:do|nay|ay))(?:\s+(?:sang|qua|thanh)\b|[!.,?\s]*$)/i.test(
-      noTone
+      ticketChangeText
     )
   ) {
     ticketChangeType = 'CLARIFY_TICKET_EXCHANGE';
@@ -1531,7 +1539,7 @@ export const extractEntities = (
     (mentionsExchangeVerb ||
       mentionsCancelVerb ||
       /\b((?:doi|doi\s+lai|chuyen|hoan|huy|tra)\s+(?:ve|don(?:\s+dat)?\s+ve|lich(?:\s+xem(?:\s+phim)?|\s+chieu|\s+dat(?:\s+ve)?)?|gio\s+(?:xem|chieu)|suat\s+(?:xem|chieu|da\s+dat))|lich\s+xem\s+.*\bdoi\b|\brefund(?:\s+policy)?\b|\b(?:exchange|cancel|reschedule)\s*(?:my\s+|a\s+|that\s+)?(?:ticket|booking|showtime|it)?\b)\b/i.test(
-        noTone
+        ticketChangeText
       ))
   ) {
     ticketChangeType = 'POLICY_EXCHANGE';
