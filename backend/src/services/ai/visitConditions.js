@@ -25,6 +25,34 @@ const quantity = '(?:[1-8]|' + Object.keys(numbers).join('|') + ')';
 // Unaccented "tu ghe" usually introduces a seat reference, not a count.
 const seatQuantity = '(?:[1-8]|' + Object.keys(numbers).filter(word=>word!=='tu').join('|') + ')';
 const asCount = value => numbers[value] || Number(value);
+const units = { ...numbers, chin: 9, lam: 5, nine: 9 };
+const englishTens = { twenty:20, thirty:30, forty:40, fifty:50, sixty:60, seventy:70, eighty:80, ninety:90 };
+const viUnit = 'mot|hai|ba|bon|tu|nam|lam|sau|bay|tam|chin';
+const viTens = '(?:(?:'+viUnit+')\\s+)?muoi(?:\\s+(?:'+viUnit+'))?';
+const viCount = '(?:(?:'+viUnit+')\\s+tram(?:\\s+(?:(?:le|linh)\\s+)?(?:'+viTens+'|'+viUnit+'))?|'+viTens+')';
+const enCount = '(?:(?:one|two|three|four|five|six|seven|eight|nine)\\s+hundred(?:\\s+and)?(?:\\s+(?:'+Object.keys(englishTens).join('|')+')(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)?|'+
+  '(?:'+Object.keys(englishTens).join('|')+')(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)';
+const groupQuantity = new RegExp('\\b(\\d+|'+viCount+'|'+enCount+')\\s+(?:(?:adjacent|contiguous|standard|vip)\\s+)*(ghe|ve|cho ngoi|nguoi|khach|seats?|tickets?|people|guests?)\\b','g');
+
+export function readLargeVisitGroup(message) {
+  const text = normalizeGenZVietnamese(message);
+  const matches = [...text.matchAll(groupQuantity)].filter(match =>
+    !/\b(?:con|het|da ban)\s*$/.test(text.slice(0,match.index)) ||
+    /\b(?:nhom|chung toi|we are|we have)\b/.test(text));
+  const match = matches.at(-1);
+  if (!match) return null;
+  const words = match[1].split(/[ -]/);
+  const hundred = words.indexOf(words.includes('tram') ? 'tram' : 'hundred');
+  const tens = words.indexOf('muoi');
+  const englishTen = words.find(word => englishTens[word]);
+  const last = units[words.at(-1)] || 0;
+  const count = /^\d+$/.test(match[1]) ? Number(match[1]) :
+    (hundred>=0 ? (units[words[hundred-1]]||0)*100 : 0) +
+    (tens>=0 ? (units[words[tens-1]]||1)*10+(tens<words.length-1 ? last : 0) :
+      (englishTens[englishTen]||0)+(hundred>=0 && hundred===words.length-1 ? 0 : last));
+  return Number.isSafeInteger(count) && count>8 ? count : null;
+}
+
 const kin = '(?:anh em|chi em|em be|dua em|dua tre|chau|con|em|ban|siblings?|children|kids?|friends?)';
 
 export function readVisitLanguage(message, nowDate = new Date()) {

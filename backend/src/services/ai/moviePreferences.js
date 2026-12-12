@@ -43,6 +43,7 @@ export function requestedMovieGenres(message) {
 const uplifting = /\b(vui ve|vui tuoi|vui nhon|vui vui|lac quan|yeu doi|thu gian|thoai mai|nhe nhang|feel good|uplifting|cheerful|lighthearted|relaxing)\b/;
 const themeSignals = {
   uplifting,
+  intensity: /\b(?:gay can|kich tinh|hoi hop|nghet tho|cang thang|day kich tinh|intense|suspenseful|gripping|edge of (?:my|your) seat)\b/,
   melancholic: /\b(?:buon|tram buon|man mac|melancholy|bittersweet)\b/,
   music: /\b(am nhac|nhieu nhac|nhac kich|bai hat|music|musical|songs?)\b/,
   violence: /\b(bao luc|danh nhau|chien dau|violence|violent|fight(?:ing)?|battle|combat)\b/,
@@ -66,12 +67,20 @@ export function fallbackMoviePreferences(message) {
   });
 }
 
+export function asksForMovieContent(message) {
+  const text = removeVietnameseTones(message);
+  const request = /\b(?:(?:muon|can|tim|chon|goi y|tu van)(?: mot| vai| xem| giup| cho minh| cho toi| cho tui)*\s+(?:phim|bo phim)|(?:want|recommend|suggest|find|looking for)\b[^.!?]*\b(?:film|movie))\b/;
+  return request.test(text) && fallbackMoviePreferences(message).some(preference =>
+    preference.direction === 'prefer' && preference.key in themeSignals);
+}
+
 export function moviePreferenceScore(movie, preferences = []) {
   const synopsis = removeVietnameseTones(movie.description || '');
   const genres = canonicalGenres(movie.genre);
   return preferences.reduce((score, { key, direction }) => {
     if (direction !== 'prefer') return score;
     return score + (genres.includes(key) || themeSignals[key]?.test(synopsis) ||
+      (key === 'intensity' && genres.some(genre => ['thriller', 'action', 'horror'].includes(genre))) ||
       (key === 'uplifting' && fitsFallbackMood(movie)) ? 1 : 0);
   }, 0);
 }

@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyTurnEvidence, currentTurnIntent, customerFeeling, parseClockBound, validateTurnPlan } from '../src/services/ai/semanticTurn.js';
 import { finishVisitTurn, mergeBudgetConstraints, mergeVisitConditions, resolveMovieConversation, restoreConversation, restoreVisitSession, snapshotConversation } from '../src/services/ai/conversationState.js';
-import { moviePermittedForAge, readVisitChanges, readVisitLanguage } from '../src/services/ai/visitConditions.js';
+import { moviePermittedForAge, readLargeVisitGroup, readVisitChanges, readVisitLanguage } from '../src/services/ai/visitConditions.js';
 import { fallbackMoviePreferences, fitsFallbackMood, matchesGenre, violatesMoviePreference } from '../src/services/ai/moviePreferences.js';
 import { buildMovieComparison, comparisonMovies, referToRecommendation } from '../src/services/ai/movieComparison.js';
 import { classifyIntent, extractEntities, INTENTS, preferScheduleOverDeferredSeats, requestsHumanSupport } from '../src/services/ai/intentService.js';
@@ -1355,4 +1355,56 @@ test('a new clock checks the selected room and keeps the earlier quote until the
   assert.equal(agreed.scope.time.exactTime,'12:45');
   assert.equal(agreed.scope.quoteComboId,'combo-original');
   assert.equal(agreed.pendingScreening,null);
+});
+
+test('large ticket counts are read without changing group limits for the price planner', () => {
+  assert.equal(readLargeVisitGroup('Mình muốn đặt tám mươi tám chỗ ngồi.'),88);
+  assert.equal(readLargeVisitGroup('Đoàn mình cần một trăm lẻ năm vé.'),105);
+  assert.equal(readLargeVisitGroup('We need eighty-six adjacent seats.'),86);
+  assert.equal(readLargeVisitGroup('Ly nước giá 88k cho hai người.'),null);
+  assert.equal(readLargeVisitGroup('Phòng còn 17 ghế không?'),null);
+});
+
+test('content request, room browsing and social turns keep the pending lookup independent', async () => {
+  const nowDate=new Date('2026-12-10T02:00:00Z');
+  const available=(showtimeId,time,roomType,seats)=>({
+    showtimeId,time,roomType,roomName:roomType,format:roomType==='IMAX Laser'?'IMAX':'GOLD_CLASS',
+    startTime:'2026-12-10T'+time+':00+07:00',dateKey:'2026-12-10',date:'10/12/2026',
+    dayMinutes:time.split(':').reduce((a,b)=>a*60+Number(b),0),
+    bookingLink:seats?'/booking/seat/'+showtimeId:null, availableSeats:seats,totalSeats:88,seatsInitialized:true,
+    saleStatus:'OPEN_FOR_SALE',priceFormatted:'100.000đ',priceStandard:100000,
+  });
+  const film={_id:'000000000000000000000071',title:'Vệt Chớp Xa',status:'NOW_SHOWING',genre:'Thriller',
+    showtimes:[available('st_a','14:25','IMAX Laser',0),available('st_b','18:00','IMAX Laser',88),
+      available('st_c','14:25','Gold Class',88)]};
+  const light={_id:'000000000000000000000072',title:'Khu Vườn Lặng',status:'NOW_SHOWING',genre:'Animation',showtimes:[]};
+  const options={aiFirst:true,skipLog:true,authenticatedUser:null,mockConfig:{isEnabled:true},nowDate,
+    mockContext:{movies:[film,light],nowIso:nowDate.toISOString()}};
+  const ask=(text,past)=>generateChatResponse(text,[],{},{...options,sessionContext:past?.sessionContext});
+  const content=await ask('Tui muốn xem một bộ phim nghẹt thở.');
+  assert.equal(content.intent,INTENTS.MOVIE_RECOMMENDATION);
+  assert.match(content.reply,/Vệt Chớp Xa/);
+  assert.doesNotMatch(content.reply,/Khu Vườn Lặng/);
+  const room=await ask('Phòng IMAX.',content);
+  assert.equal(room.sessionContext.visit.conditions.consultation.roomType,'IMAX Laser');
+  const show=await ask('Suất 14:25 hôm nay',room);
+  assert.match(show.reply,/14:25.*hết ghế/);
+  assert.doesNotMatch(show.reply,/Gold Class/);
+  assert.equal(show.sessionContext.visit.conditions.pendingScreening.roomType,'IMAX Laser');
+  const thanks=await ask('Tui cảm ơn vì đã kiểm tra lịch chiếu.',show);
+  assert.equal(thanks.intent,INTENTS.GENERAL_CHAT);
+  assert.match(thanks.reply,/Không có gì/);
+  assert.deepEqual(thanks.sessionContext.visit.conditions.pendingScreening,show.sessionContext.visit.conditions.pendingScreening);
+  const group=await ask('Mình muốn đặt tám mươi tám ghế.',thanks);
+  assert.equal(group.intent,INTENTS.SEAT_AVAILABILITY);
+  assert.match(group.reply,/88 ghế.*còn 0 ghế trống/);
+  assert.doesNotMatch(group.reply,/booking\/seat|Gold Class/);
+  const anotherTime=await ask('Suất 18:00 hôm nay',group);
+  assert.match(anotherTime.reply,/88 ghế.*còn 88 ghế trống/);
+  assert.match(anotherTime.reply,/booking\/seat\/st_b/);
+  const oversize=await ask('Một trăm lẻ năm vé.',anotherTime);
+  assert.match(oversize.reply,/105 ghế.*88 ghế/);
+  assert.doesNotMatch(oversize.reply,/booking\/seat/);
+  assert.match((await ask('Tui phát cáu vì bị đồng nghiệp đổ lỗi.')).reply,/chỗ làm|khó chịu/);
+  assert.match((await ask('Mình chùng lòng vì vừa cãi nhau với bạn thân.')).reply,/người thân thiết|day dứt/);
 });

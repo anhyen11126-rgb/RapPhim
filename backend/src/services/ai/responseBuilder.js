@@ -1800,6 +1800,9 @@ export const buildVerifiedDatabaseResponse = ({
       !entities.excludedGenres?.some(g => matchesGenre(m, g)) &&
       !violatesMoviePreference(m, entities.moviePreferences));
     if (entities.fallbackMood && !entities.requestedGenres?.length) candidates = candidates.filter(fitsFallbackMood);
+    if (entities.contentDiscovery && entities.moviePreferences?.length) {
+      candidates = candidates.filter(movie => moviePreferenceScore(movie, entities.moviePreferences) > 0);
+    }
 
     // Lọc nghiêm ngặt theo độ tuổi nếu có (VD: trẻ 6 tuổi -> CHỈ được xem phim P)
     if (Array.isArray(entities.allowedAgeRatings) && entities.allowedAgeRatings.length > 0) {

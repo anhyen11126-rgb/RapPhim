@@ -7,12 +7,12 @@ import { describeOwnSupportStatus, readSupportStatusRequest } from './ai/support
 import { customerPaymentProblem, customerRequestClauses, customerTurnBoundary, offersOtpInChat, refusesThirdPartyCustomerData, reportsCinemaCancellation, requestsRecentTicket } from './ai/customerTurnBoundary.js';
 import { createScopedSeatDetails, SeatVerificationUnavailable } from './ai/scopedSeatDetails.js';
 import { providerConfig } from './ai/llmProvider.js';
-import { applyTurnEvidence, catalogueExclusions, currentTurnIntent, customerFeeling, explainVerifiedAdvice, hasCinemaRequest, invitesRecommendations, parseClockBound,
+import { applyTurnEvidence, catalogueExclusions, currentTurnIntent, customerFeeling, explainVerifiedAdvice, hasCinemaRequest, invitesRecommendations, isStandaloneThanks, parseClockBound,
   shouldUnderstandTurn, understandTurn,
   socialAcknowledgment, useCustomerInterpreter } from './ai/semanticTurn.js';
 import { finishVisitTurn, mergeBudgetConstraints, mergeVisitConditions, resolveMovieConversation, restoreVisitSession } from './ai/conversationState.js';
 import { allowedRatings, moviePermittedForAge, publicFamilyRatingGuidance, readVisitChanges, readVisitLanguage } from './ai/visitConditions.js';
-import { fallbackMoviePreferences, matchesGenre, reduceMoviePreferences, requestedMovieGenres, violatesMoviePreference } from './ai/moviePreferences.js';
+import { asksForMovieContent, fallbackMoviePreferences, matchesGenre, reduceMoviePreferences, requestedMovieGenres, violatesMoviePreference } from './ai/moviePreferences.js';
 import { asksMovieComparison, buildMovieComparison, comparisonMovies, referToRecommendation } from './ai/movieComparison.js';
 import mongoose from 'mongoose';
 import { resolveUserTier } from '../models/User.js';
@@ -526,7 +526,8 @@ const generateChatResponseInternal = async (
   const cinemaMentioned = hasCinemaRequest(cleanMessage);
   const visitLanguage = options.aiFirst ? readVisitLanguage(turn.query, nowDate) : {};
   const explicitVisitDetails = Boolean(visitLanguage.date && (visitLanguage.party || visitLanguage.childAges?.length));
-  const recommendationRequested = invitesRecommendations(cleanMessage);
+  const descriptiveRequest = Boolean(options.aiFirst && asksForMovieContent(turn.query));
+  const recommendationRequested = descriptiveRequest || invitesRecommendations(cleanMessage);
   if (options.aiFirst && detectedLang==='vi' && !prevSession.bookingFlow?.active &&
       /\b(?:dan|dua|ru)\s+(?:ban ay|co ay|anh ay|nguoi ay|me|minh di cung)\s+(?:di\s+)?xem phim\b/.test(normalizedTurn) &&
       /\b(?:dang|hoi|rat)\s+(?:buon|met|lo lang)\b/.test(normalizedTurn) &&
@@ -695,7 +696,10 @@ const generateChatResponseInternal = async (
   }
   const currentScheduleQuery = options.aiFirst && (completeEntities.dateFilter || completeEntities.timeFilter) &&
     /\b(?:co gi|co phim|phim nao)\b.*\b(?:dang chieu|chieu)\b/.test(normalizedTurn);
-  const completeIntent = currentScheduleQuery ? INTENTS.SHOWTIME_SEARCH : classifyIntent(turn.query, completeEntities);
+  const contentDiscovery = descriptiveRequest && !completeEntities.matchedMovie && !completeEntities.unmatchedMovieTitle &&
+    !completeEntities.budgetPlan?.hasBudgetSignal && !completeEntities.movieDetailAspect;
+  const completeIntent = currentScheduleQuery ? INTENTS.SHOWTIME_SEARCH :
+    contentDiscovery ? INTENTS.MOVIE_RECOMMENDATION : classifyIntent(turn.query, completeEntities);
   const familyRating = options.aiFirst && detectedLang === 'vi' && !completeEntities.matchedMovie &&
     !completeEntities.bookingCode && !completeEntities.ticketChangeType && publicFamilyRatingGuidance(turn.query);
   if (familyRating) {
@@ -1093,7 +1097,7 @@ const generateChatResponseInternal = async (
       !/\b(?:chua muon|khong muon|khong can|not (?:looking|interested)|don'?t want)\b/.test(normalizedTurn);
     const socialCopy = semantic.plan?.socialReply;
     const feeling = detectedLang === 'vi' ? customerFeeling(query) : null;
-    const acknowledgment = !hasCinemaRequest(query)
+    const acknowledgment = (!hasCinemaRequest(query) || isStandaloneThanks(query))
       ? socialAcknowledgment(query, detectedLang, prevSession.lastIntent) : null;
     const acceptedCopy = feeling !== 'mixed' && socialCopy && (!currentSocial || semantic.plan.goal === 'talk') &&
       (considered || !hasCinemaRequest(socialCopy));
@@ -1334,6 +1338,7 @@ const generateChatResponseInternal = async (
   if (aiFirst && intent === INTENTS.MOVIE_RECOMMENDATION) {
     entities.moviePreferences = movieConversation.preferences;
     entities.requestedGenres = independent ? requestedMovieGenres(query) : genreRequest;
+    entities.contentDiscovery = contentDiscovery;
     // A semantic recommendation owns its preference constraints. The legacy
     // genre parser is used only when the interpreter did not return a plan.
     if (semantic.plan) {

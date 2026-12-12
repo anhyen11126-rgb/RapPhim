@@ -121,19 +121,25 @@ export function hasCinemaRequest(text) {
     /\b(?:(?:\d{1,2}|mot|hai|ba|bon|nam|sau|bay|tam|chin|muoi|dat|mua|doi|huy|hoan|gia|ma|tra cuu|ban|con|het)\s+ve|ve\s+(?:xem|da dat|da mua|cua minh)|(?:lich|dang|sap|phong)\s+chieu)\b/.test(phrase);
 }
 
+export function isStandaloneThanks(message) {
+  const text = removeVietnameseTones(message).trim();
+  return /^(?:(?:minh|toi|tui|em|i)\s+)?(?:cam on|da ta|thank(?:s| you)|thx|cheers|much appreciated)\b/.test(text) &&
+    !/[?]/.test(text) &&
+    !/\b(?:nhung|nhan tien|tien the|hoi them|but|also|by the way)\b|(?:[,;.!]\s*|\b(?:va|and)\s+)(?:cho|tra|kiem tra|goi y|dat|mua|tim|show|check|book|find)\b/.test(text);
+}
+
 export function socialAcknowledgment(message, language, previousIntent) {
   const text = removeVietnameseTones(message).trim();
   const english = language === 'en';
-  if (/^(?:cam on|cam on ban|thank(?:s| you)|thx)\b/.test(text) &&
-      !/\b(?:nhung|nhan tien|tien the|hoi them|but|also|by the way)\b/.test(text)) {
+  if (isStandaloneThanks(message)) {
     const helped = previousIntent && ![INTENTS.GENERAL_CHAT, INTENTS.UNKNOWN].includes(previousIntent);
     return english
       ? (helped ? 'You’re welcome. Glad I could help.' : 'You’re welcome.')
       : (helped ? 'Không có gì, mình vui vì đã giúp được bạn.' : 'Không có gì nha.');
   }
   if (['positive', 'mixed'].includes(customerFeeling(message))) return null;
-  const angry = /\b(?:buc(?: minh| bo| tuc)?|tuc gian|noi gian|gian qua|angry|furious|frustrated)\b/.test(text);
-  const sad = /\b(?:buon|that vong|hut hang|sad|heartbroken|disappointed)\b/.test(text);
+  const angry = /\b(?:buc(?: minh| bo| tuc)?|tuc gian|noi gian|gian qua|cau kinh|phat cau|angry|furious|frustrated|fed up)\b/.test(text);
+  const sad = /\b(?:buon|that vong|hut hang|chung long|sad|heartbroken|disappointed|feeling down)\b/.test(text);
   if ((!angry && !sad) || /\b(?:khong|chang|not)\s+(?:he |con |thay |cam thay |feel )?(?:buc|tuc gian|buon|that vong|angry|sad|frustrated)\b/.test(text)) return null;
   const cause = text.split(/\b(?:vi|boi vi|do la|because|after)\b/).slice(1).join(' ');
   if (/\b(?:cong viec|o cho lam|sep|dong nghiep|work|boss|coworker)\b/.test(cause)) {
@@ -173,6 +179,7 @@ export function customerFeeling(text) {
 // A current speech act can constrain routing. Dates and past choices are
 // parameters, not evidence that a status update is a showtime request.
 export function currentTurnIntent(message, entities, ruleIntent, plan, groundedTitle) {
+  if (isStandaloneThanks(message)) return INTENTS.GENERAL_CHAT;
   const cinema = hasCinemaRequest(message) || groundedTitle;
   if (cinema && ruleIntent === INTENTS.SEAT_AVAILABILITY && entities.requireContiguousSeats) {
     return INTENTS.SEAT_AVAILABILITY;
