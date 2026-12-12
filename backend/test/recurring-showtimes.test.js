@@ -175,7 +175,8 @@ before(async () => {
   url = `http://127.0.0.1:${addr.port}`;
 });
 
-beforeEach(async () => {
+beforeEach(async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+07:00') });
   await Showtime.deleteMany({});
   await ShowtimeSeat.deleteMany({});
   await Booking.deleteMany({});
@@ -210,8 +211,7 @@ test('01. Tạo 1 suất lẻ qua POST /api/admin/showtimes vẫn hoạt động
 });
 
 // 2. Lặp lịch cả tuần (7 ngày × 2 khung giờ = 14 suất)
-test('02. Lặp lịch cả tuần (7 ngày × 2 khung giờ = 14 suất) tạo đủ 14 suất chiếu', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+07:00') });
+test('02. Lặp lịch cả tuần (7 ngày × 2 khung giờ = 14 suất) tạo đủ 14 suất chiếu', async () => {
   // 2026-12-07 (Mon) -> 2026-12-13 (Sun) = 7 days
   const res = await apiReq('/api/admin/showtimes/recurring/commit', {
     account: admin,
@@ -235,8 +235,7 @@ test('02. Lặp lịch cả tuần (7 ngày × 2 khung giờ = 14 suất) tạo 
 });
 
 // 3. Lặp lịch ngày thường T2–T6
-test('03. Lặp lịch ngày thường T2–T6 chỉ tạo suất từ Thứ 2 đến Thứ 6', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+07:00') });
+test('03. Lặp lịch ngày thường T2–T6 chỉ tạo suất từ Thứ 2 đến Thứ 6', async () => {
   const res = await apiReq('/api/admin/showtimes/recurring/commit', {
     account: admin,
     method: 'POST',
@@ -278,8 +277,7 @@ test('04. Lặp lịch cuối tuần T7–CN chỉ tạo suất Thứ 7 và Ch�
 });
 
 // 5. Lặp lịch các thứ tùy chọn (T2, T4, T6)
-test('05. Lặp lịch các thứ tùy chọn (T2, T4, T6)', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+07:00') });
+test('05. Lặp lịch các thứ tùy chọn (T2, T4, T6)', async () => {
   const res = await apiReq('/api/admin/showtimes/recurring/commit', {
     account: admin,
     method: 'POST',
@@ -471,8 +469,7 @@ test('11. Lặp lịch vượt giờ đóng cửa 02:00 sáng hôm sau bị từ
 });
 
 // 12. Lặp lịch có suất chiếu qua nửa đêm 00:00–02:00 của ngày trước
-test('12. Lặp lịch phát hiện đúng va chạm với suất chiếu qua nửa đêm 00:00–02:00 của ngày trước', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+07:00') });
+test('12. Lặp lịch phát hiện đúng va chạm với suất chiếu qua nửa đêm 00:00–02:00 của ngày trước', async () => {
   // Existing showtime on 2026-12-09 at 22:30 (120m + 20m cleaning -> ends 00:50 on 2026-12-10)
   await Showtime.create({
     movieId: movieActive._id,
@@ -576,8 +573,7 @@ test('15. Lặp lịch cho phim ENDED bị từ chối HTTP 400', async () => {
 });
 
 // 16. Preview không ghi dữ liệu vào DB
-test('16. Preview là 100% READ-ONLY: không tạo Showtime, ShowtimeSeat hoặc TicketPricingConfig trong DB', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+07:00') });
+test('16. Preview là 100% READ-ONLY: không tạo Showtime, ShowtimeSeat hoặc TicketPricingConfig trong DB', async () => {
   await TicketPricingConfig.deleteMany({});
   const beforeShowtimes = await Showtime.countDocuments({});
   const beforeSeats = await ShowtimeSeat.countDocuments({});
@@ -607,8 +603,7 @@ test('16. Preview là 100% READ-ONLY: không tạo Showtime, ShowtimeSeat hoặc
 });
 
 // 17. Commit với skipConflicts = false khi có 1 suất trùng -> không tạo suất nào
-test('17. Commit với skipConflicts = false khi có 1 suất trùng -> rollback 100%, không tạo suất nào', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+07:00') });
+test('17. Commit với skipConflicts = false khi có 1 suất trùng -> rollback 100%, không tạo suất nào', async () => {
   // Existing showtime on 2026-12-10 at 18:00
   await apiReq('/api/admin/showtimes', {
     account: admin,
@@ -645,8 +640,7 @@ test('17. Commit với skipConflicts = false khi có 1 suất trùng -> rollback
 });
 
 // 18. Commit với skipConflicts = true khi có 1 suất trùng -> tạo các suất hợp lệ, bỏ qua đúng 1 suất trùng
-test('18. Commit với skipConflicts = true khi có 1 suất trùng -> tạo các suất hợp lệ, bỏ qua đúng 1 suất trùng', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+07:00') });
+test('18. Commit với skipConflicts = true khi có 1 suất trùng -> tạo các suất hợp lệ, bỏ qua đúng 1 suất trùng', async () => {
   await apiReq('/api/admin/showtimes', {
     account: admin,
     method: 'POST',
@@ -742,7 +736,7 @@ test('20. Không có bất kỳ Showtime nào thiếu ghế (orphan showtime) n�
 
 // 21. Khách hàng có thể tải sơ đồ ghế và giữ ghế từ suất được tạo bằng lặp lịch
 test('21. Khách hàng tải được sơ đồ 88 ghế và suất lặp mở bán trong cửa sổ 72 giờ', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-01T09:00:00+07:00') });
+  t.mock.timers.setTime(Date.parse('2026-12-01T09:00:00+07:00'));
   const dateStr = '2026-12-03';
   const dow = new Date(`${dateStr}T12:00:00+07:00`).getUTCDay();
 
@@ -774,7 +768,7 @@ test('21. Khách hàng tải được sơ đồ 88 ghế và suất lặp mở b
 
 // 22. Lịch chiếu tháng kế tiếp hiển thị đúng trên API/trang khách hàng
 test('22. Lịch chiếu tháng kế tiếp đã đăng ký phát hành hiển thị trên API khách hàng', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-25T09:00:00+07:00') });
+  t.mock.timers.setTime(Date.parse('2026-11-25T09:00:00+07:00'));
   const commitRes = await apiReq('/api/admin/showtimes/recurring/commit', {
     account: admin,
     method: 'POST',
@@ -860,8 +854,7 @@ test('24. Idempotency: Gửi lặp lại cùng một requestId khi double-click 
 });
 
 // 25. Khung giờ hoặc thứ bị trùng lặp trong cùng payload được loại trùng chính xác
-test('25. Khung giờ hoặc thứ bị trùng lặp trong cùng payload được loại trùng chính xác', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+07:00') });
+test('25. Khung giờ hoặc thứ bị trùng lặp trong cùng payload được loại trùng chính xác', async () => {
   const preview = await apiReq('/api/admin/showtimes/recurring/preview', {
     account: admin,
     method: 'POST',
@@ -1056,8 +1049,7 @@ test('29. Múi giờ nhất quán: startTime lưu chính xác theo giờ Việt 
 });
 
 // 30. REC-01: Đối chiếu 1-1 toàn bộ 88 ghế (seatNumber, row, col, type, status) giữa suất tạo đơn lẻ và suất tạo lặp trên tất cả loại phòng
-test('30. REC-01: So sánh 1-1 từng ghế (seatNumber, row, col, type, status) giữa suất tạo đơn lẻ và suất tạo lặp', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+07:00') });
+test('30. REC-01: So sánh 1-1 từng ghế (seatNumber, row, col, type, status) giữa suất tạo đơn lẻ và suất tạo lặp', async () => {
   const singleRes = await apiReq('/api/admin/showtimes', {
     account: admin,
     method: 'POST',
@@ -1140,8 +1132,7 @@ test('31. REC-03: Phân quyền API preview và commit trả về 401 khi không
 });
 
 // 32. REC-04 & REC-05: Đồng bộ quy tắc giờ mở suất cuối 22:30 và vệ sinh 15–20 phút giữa Lặp lịch, Xếp lịch hàng loạt và Available-Slots
-test('32. REC-04 & REC-05: Đồng bộ quy tắc giờ mở suất 08:00–22:30 và kết thúc vệ sinh <= 02:00 (+1 ngày)', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+07:00') });
+test('32. REC-04 & REC-05: Đồng bộ quy tắc giờ mở suất 08:00–22:30 và kết thúc vệ sinh <= 02:00 (+1 ngày)', async () => {
   // Recurring showtime at 23:00 (> 22:30) is flagged as CONFLICT in Preview
   const lateRecurring = await apiReq('/api/admin/showtimes/recurring/preview', {
     account: admin,
