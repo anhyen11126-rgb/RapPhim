@@ -8,15 +8,16 @@
   - Quản lý phim, phòng chiếu và ghế.
   - Quản lý lịch chiếu và phân bổ phòng.
   - Đặt vé, thanh toán, hủy vé, đổi vé và hoàn tiền.
-  - Bộ điều chỉnh số lượng bắp, nước và combo đã nghiệm thu tại `a431206`. Số lượng 0 hiển thị `+ Thêm vào vé`. Khi đã thêm, hiển thị `− số lượng +`. Bấm tăng hoặc giảm một đơn vị, nhấn giữ bằng chuột hoặc cảm ứng tăng tốc dần và dừng khi thả. Cho phép nhập trực tiếp, giới hạn theo tồn kho và cập nhật tổng tiền tức thời. Bảo vệ giao diện và logic này theo quy tắc phê duyệt bên dưới.
+  - Bộ điều chỉnh số lượng bắp, nước và combo trong `CheckoutCombos.jsx` giữ logic đã nghiệm thu tại `a431206` và giao diện đã chốt tại `f9b2c11`. Số lượng 0 hiển thị `+ Thêm vào vé`. Khi đã thêm, hiển thị `− số lượng +`. Bấm tăng hoặc giảm một đơn vị, nhấn giữ bằng chuột hoặc cảm ứng tăng tốc dần và dừng khi thả. Cho phép nhập trực tiếp, giới hạn theo tồn kho và cập nhật tổng tiền tức thời. Bảo vệ giao diện và logic này theo quy tắc phê duyệt bên dưới.
   - Thống kê, doanh thu, chi phí, lợi nhuận, hiệu suất và quỹ dự phòng.
   - Quản lý đơn vé, khách hàng và xuất Excel.
   - Đăng ký, đăng nhập, phân quyền, OTP và Gmail API.
   - Đồng bộ dữ liệu MongoDB và cập nhật thời gian thực.
   - AVEN Customer/Guest đã nghiệm thu tại SHA `95fdd5ca0830997a06f610a6a2217be39d9cd636`, gồm hội thoại, tư vấn phim và lịch chiếu, ghế 2D/3D, báo giá, chuyển sang đặt vé, tra cứu vé theo quyền và CSKH hai chiều.
+  - Mốc hoàn thiện AVEN Customer/Guest là `035d8b6`. Giữ quyết định intent đã kiểm chứng, ngữ cảnh phim, ngày, giờ và phòng, phương án đang chọn và yêu cầu đang chờ, kiểm tra ghế cho nhóm lớn, báo giá vé và bắp nước từ danh mục hiện hành, phụ thu, quyền tra vé và chuyển CSKH. Baseline phát hành là 199 PASS và 9 BLOCKED trên 208 ca A+B.
 - Trước khi sửa code, xác định file cần sửa, phạm vi ảnh hưởng và chức năng phụ thuộc. Chỉ chỉnh sửa phần trực tiếp liên quan đến nhiệm vụ. Nếu cần thay đổi chức năng đã nghiệm thu, giải thích nguyên nhân, đánh giá ảnh hưởng và xin người dùng phê duyệt trước khi thực hiện.
 - Giữ các bài test đã xác nhận nghiệp vụ đúng. Không xóa test hay sửa kỳ vọng chỉ để đạt PASS. Chạy kiểm thử tập trung sau mỗi nhiệm vụ có thay đổi code và chạy toàn bộ hồi quy trước khi push. Nếu phát hiện lỗi hồi quy ở chức năng đã hoàn thiện, khắc phục trước khi chuyển sang nhiệm vụ mới. Không ghi MongoDB chính để kiểm thử.
-- Phạm vi phát triển tiếp theo chỉ tập trung hoàn thiện AVEN AI. AVEN phải thích nghi với hệ thống hiện có, sử dụng API và dữ liệu nghiệp vụ đã xác minh. Không thay đổi các phân hệ đang hoạt động để phục vụ chatbot.
+- AVEN Customer/Guest và CheckoutCombos đã chốt. Chỉ sửa lỗi thực tế đã tái hiện trong phạm vi được yêu cầu, kiểm tra lại luồng liên quan và bảo toàn baseline AVEN 199 PASS, 9 BLOCKED. Không tự nâng cấp, tối ưu hoặc train thêm. AVEN dùng API và dữ liệu nghiệp vụ đã xác minh của hệ thống hiện có.
 
 **Nguyên tắc cao nhất: Hoàn thiện chức năng mới nhưng tuyệt đối không làm mất tính ổn định của chức năng cũ.**
 
