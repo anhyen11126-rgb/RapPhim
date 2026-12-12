@@ -5,6 +5,7 @@ const sensitivePatterns = [
   /\b(?:AIza[\w-]{20,}|sk-[\w-]{16,}|gh[pousr]_[\w]{16,})\b/g,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
   /(?:password|passwd|secret|(?:[\w]+[_-])?(?:api[_ -]?key|jwt[_ -]?secret|access[_ -]?token)|mật khẩu|otp)\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)/giu,
+  /(?:\botp\b|mã xác thực|verification code)\s*(?:(?:là|is)\s+)?\d{4,8}(?!\d)/giu,
   /[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi,
   /(?<![\w.])(?:\+84|0084|0)(?:[ .()-]*\d){9,10}(?![ .()-]*\d)/g,
   /(?<![\w.])(?:\d[ -]?){12,19}(?!\d)/g,

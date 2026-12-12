@@ -4,7 +4,7 @@ import { asksScopedAvailability, readShowtimeChoice, rechecksScopedSeats, resolv
 import { resolveCustomerKnowledge } from './ai/customerKnowledgeService.js';
 import { selectCustomerGuidance } from './ai/customerCapabilityGuidance.js';
 import { describeOwnSupportStatus } from './ai/supportStatusService.js';
-import { customerPaymentProblem, customerRequestClauses, customerTurnBoundary, refusesThirdPartyCustomerData, reportsCinemaCancellation, requestsRecentTicket } from './ai/customerTurnBoundary.js';
+import { customerPaymentProblem, customerRequestClauses, customerTurnBoundary, offersOtpInChat, refusesThirdPartyCustomerData, reportsCinemaCancellation, requestsRecentTicket } from './ai/customerTurnBoundary.js';
 import { createScopedSeatDetails, SeatVerificationUnavailable } from './ai/scopedSeatDetails.js';
 import { providerConfig } from './ai/llmProvider.js';
 import { applyTurnEvidence, catalogueExclusions, currentTurnIntent, customerFeeling, explainVerifiedAdvice, hasCinemaRequest, invitesRecommendations, parseClockBound,
@@ -37,6 +37,7 @@ import {
   calculateShowtimePrices,
   resolveDisplayPrice,
   calculateTicketQuote,
+  SUPPORTED_SEAT_TIERS,
 } from './ai/pricingService.js';
 import {
   INTENTS,
@@ -46,7 +47,7 @@ import {
   missedSeats,
   startsNewTopic,
   normalizeGenZVietnamese,
-  withoutScreeningRetention,
+  ticketChangeQuery,
   detectMessageLanguage,
   removeVietnameseTones,
   classifySecurityThreat,
@@ -288,6 +289,17 @@ const generateChatResponseInternal = async (
     };
   }
 
+  const paymentProblem = options.aiFirst && detectedLang === 'vi' && customerPaymentProblem(cleanMessage);
+  const sharingOtp = options.aiFirst && offersOtpInChat(cleanMessage);
+  if (sharingOtp && !paymentProblem) {
+    return {
+      success:true, intent:INTENTS.CUSTOMER_SUPPORT, source:'CUSTOMER_BOUNDARY',
+      reply:detectedLang === 'en'
+        ? 'Please keep your OTP private. Enter the code only on the verification screen. If you still need help, use the [Support Center](/support).'
+        : 'Đừng gửi mã OTP trong chat. Chỉ nhập mã trên trang xác thực. Nếu vẫn cần trợ giúp, bạn có thể mở [Trung tâm hỗ trợ](/support).',
+      movieCard:null, movieCards:[], quickReplies:[], sessionContext:prevSession,
+    };
+  }
   const boundaryResponse = options.aiFirst && detectedLang==='vi' && customerTurnBoundary(cleanMessage,nowDate);
   const cinemaCancellation = boundaryResponse && reportsCinemaCancellation(cleanMessage);
   if (boundaryResponse && !cinemaCancellation) return {
@@ -420,13 +432,13 @@ const generateChatResponseInternal = async (
       const result=await lookupUserBookings({authUser,bookingCode,mode:bookingCode?'LATEST':'HISTORY',userMessage:cleanMessage,
         nowDate,mockBookings:options.mockBookings||null});
       const cancelled = !bookingCode && result.bookings.filter(booking => booking.status==='CANCELLED');
+      const reply = cancelled?.length>1 ? 'Bạn cho mình mã đơn trong [Vé của tôi](/my-tickets) để kiểm tra khoản hoàn của đúng vé.' :
+        buildOwnRefundStatusReply(cancelled ? {...result,bookings:cancelled} : result);
       return {success:true,intent:INTENTS.BOOKING_LOOKUP,source:'BOOKING_AUTH_LOOKUP',
-        reply:cancelled?.length>1 ? 'Bạn cho mình mã đơn trong [Vé của tôi](/my-tickets) để kiểm tra khoản hoàn của đúng vé.' :
-          buildOwnRefundStatusReply(cancelled ? {...result,bookings:cancelled} : result),
+        reply:reply + (sharingOtp ? ' Đừng gửi mã OTP trong chat.' : ''),
         movieCard:null,movieCards:[],quickReplies:[],sessionContext:prevSession};
     }
   }
-  const paymentProblem = options.aiFirst && detectedLang === 'vi' && customerPaymentProblem(cleanMessage);
   if (paymentProblem) {
     let reply = paymentProblem.reply;
     if (!paymentProblem.refundInDoubt) {
@@ -453,6 +465,7 @@ const generateChatResponseInternal = async (
           : `${context} ${verified} Nếu cần đối chiếu giao dịch, hãy [liên hệ CSKH](/support).`;
       }
     }
+    if (sharingOtp && !/\bOTP\b/.test(reply)) reply += ' Đừng gửi mã OTP trong chat.';
     const deferredFilmRequest = paymentProblem.independent
       ? redactAvenText(paymentProblem.independent).slice(0, 240)
       : prevSession.deferredFilmRequest;
@@ -588,7 +601,7 @@ const generateChatResponseInternal = async (
     }
     if (options.aiFirst && entities.bookingLookupMode!=='OTHER_USER') {
       const text=normalizeGenZVietnamese(question);
-      const ticketChangeText=withoutScreeningRetention(text);
+      const ticketChangeText=ticketChangeQuery(question,entities.matchedMovie);
       const cancel=/\b(?:huy (?:ve|don|duoc)|duoc huy|han huy)\b/.test(text);
       const exchange=/\b(?:doi (?:ve|suat|duoc|sang (?:ngay|suat))|duoc doi|han doi)\b/.test(ticketChangeText);
       const eligibility=entities.bookingCode && (cancel || exchange) &&
@@ -676,6 +689,17 @@ const generateChatResponseInternal = async (
   const currentScheduleQuery = options.aiFirst && (completeEntities.dateFilter || completeEntities.timeFilter) &&
     /\b(?:co gi|co phim|phim nao)\b.*\b(?:dang chieu|chieu)\b/.test(normalizedTurn);
   const completeIntent = currentScheduleQuery ? INTENTS.SHOWTIME_SEARCH : classifyIntent(turn.query, completeEntities);
+  if (options.aiFirst && completeEntities.seatType && !SUPPORTED_SEAT_TIERS.includes(completeEntities.seatType) &&
+      [INTENTS.TICKET_PRICE, INTENTS.SEAT_AVAILABILITY, INTENTS.SHOWTIME_SEARCH, INTENTS.BUDGET_PLANNER].includes(completeIntent)) {
+    const tiers = SUPPORTED_SEAT_TIERS.join(', ');
+    return {
+      success:true, intent:INTENTS.TICKET_PRICE, source:'DATABASE_RAG',
+      reply:detectedLang === 'en'
+        ? `The seat catalogue supports ${tiers}. I can't verify availability or pricing for Sweetbox seats.`
+        : `Danh mục ghế mở bán hỗ trợ ${tiers}. Mình chưa xác minh được ghế hoặc giá Sweetbox để báo cho bạn.`,
+      movieCard:null, movieCards:[], quickReplies:[], sessionContext:prevSession,
+    };
+  }
   if (options.aiFirst && detectedLang==='vi' && !completeEntities.matchedMovie &&
       !completeEntities.dateFilter && !completeEntities.timeFilter && !prevSession.visit?.movieId &&
       !completeEntities.bookingLookupMode && !completeEntities.ticketChangeType &&
@@ -1305,7 +1329,7 @@ const generateChatResponseInternal = async (
   });
   if (rawEntities.policySubType === 'LIVE_AGENT') {
     const handoff = buildVerifiedDatabaseResponse({ userMessage: query, intent: INTENTS.CUSTOMER_SUPPORT,
-      entities: { ...rawEntities, language: activeReplyLang }, contextData, userInfo: safeUserInfo, nowDate });
+      entities: { ...rawEntities, unmatchedMovieTitle:null, language: activeReplyLang }, contextData, userInfo: safeUserInfo, nowDate });
     return { ...handoff, success: true, intent: INTENTS.CUSTOMER_SUPPORT, source: 'SUPPORT_HANDOFF',
       sessionContext: prevSession };
   }

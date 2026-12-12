@@ -206,8 +206,11 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     /\bmoi (?:nguoi|khach|dua)\s+(?:\d+|mot|hai|ba|bon)\s+(?:(?:ly|chai|lon|phan)\s+)?(?:nuoc|bap)\b/.test(t);
   const removeBasket=excludeCombo && !requestsSeparateSnacks;
   const ticketsOnly=language!=='en' && (removeBasket || /\b(?:chi (?:mua|lay|tinh) (?:tien )?ve|chi (?:tien )?ve|ve thoi)\b/.test(t));
+  const dropsAllDrinks = t.split(/[,;.!?]/).some(clause => /\bbo (?:het|tat ca) (?:nuoc|soda)\b/.test(clause) &&
+    !/\b(?:dung|khong(?: muon)?) bo\b/.test(clause));
   const removeDrinks = language!=='en' && /\b(?:bo|bot|khong lay)\b[^,.!?]*\b(?:nuoc|soda)\b/.test(t) &&
-    /\bgiu (?:nguyen )?ghe\b/.test(t);
+    (/\bgiu (?:nguyen )?ghe\b/.test(t) || Boolean(old?.showtimeId && dropsAllDrinks &&
+      (old.quoteComboId || old.foodNeeds?.some(need=>need.kind==='DRINK'))));
   const asksSeatView=/\b(?:goc nhin|mo phong|seat view)\b/.test(t) && /\b(?:ghe|seats?|3d)\b/.test(t) ||
     Boolean(old?.showtimeId && /\b(?:xem|mo)\s+(?:goc\s+)?3d\b/.test(t) &&
       !/\b(?:phim|suat|dinh dang)\s+3d\b/.test(t));
@@ -424,7 +427,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     const previousDrink=scope.foodNeeds.find(need=>need.kind==='DRINK');
     const oldQuantity=previousDrink.quantity==null ? null : previousDrink.quantity*(previousDrink.perGuest?old.party:1);
     const removed=foodNeeds.find(need=>need.kind==='DRINK')?.quantity;
-    const remaining=oldQuantity==null || removed==null ? 0 : Math.max(0,oldQuantity-removed);
+    const remaining=dropsAllDrinks || oldQuantity==null || removed==null ? 0 : Math.max(0,oldQuantity-removed);
     scope.foodNeeds=scope.foodNeeds.filter(need=>need.kind!=='DRINK');
     if (remaining) scope.foodNeeds.push({...previousDrink,quantity:remaining,perGuest:false});
     scope.excludeCombo=true;

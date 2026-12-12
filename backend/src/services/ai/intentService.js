@@ -8,6 +8,15 @@ export function withoutScreeningRetention(text) {
   );
 }
 
+export function ticketChangeQuery(message, movie) {
+  const title = movie?.title?.normalize('NFC').trim();
+  const query = title
+    ? String(message || '').normalize('NFC').replace(new RegExp('(?<![\\p{L}\\p{N}])' +
+      RegExp.escape(title) + '(?![\\p{L}\\p{N}])', 'giu'), ' ')
+    : message;
+  return withoutScreeningRetention(normalizeGenZVietnamese(query));
+}
+
 export const INTENTS = {
   MOVIE_SEARCH: 'MOVIE_SEARCH',
   MOVIE_DETAIL: 'MOVIE_DETAIL',
@@ -1501,7 +1510,7 @@ export const extractEntities = (
     /\b(ve\s+(nay|do|ay|vua\s+dat|moi\s+dat)|don\s+(?:dat\s+ve\s+)?(nay|do|ay|vua\s+dat|moi\s+dat)|this\s+(ticket|booking|order)|that\s+(ticket|booking|order)|my\s+latest\s+(ticket|booking))\b/i.test(
       noTone
     );
-  const ticketChangeText = withoutScreeningRetention(noTone);
+  const ticketChangeText = ticketChangeQuery(message, matchedMovie);
   const mentionsExchangeVerb =
     /\b(doi\s+(?:suat|lich|gio|ve|don)|chuyen\s+(?:suat|lich|gio|ve)|(?:ve|don)\s+(?:nay|do|ay|vua\s+dat|moi\s+dat)\s+(?:co\s+|con\s+han\s+)?(?:doi|chuyen)|co\s+doi\s+(?:suat|lich|gio|ve)\s+duoc|\b(?:exchange|reschedule)\b)\b/i.test(
       ticketChangeText

@@ -23,6 +23,7 @@ test('booking history requires affirmative consent rather than a hypothetical or
 import { buildOwnRefundStatusReply, buildTicketEligibilityReply, describeRecentPaymentAttempt, lookupUserBookings } from '../src/services/ai/bookingLookupService.js';
 import { generateChatResponse } from '../src/services/aiService.js';
 import { resolveCustomerKnowledge } from '../src/services/ai/customerKnowledgeService.js';
+import { redactAvenText } from '../src/services/ai/privacy.js';
 
 test('a new sentence in a visit request can state the party size', () => {
   assert.equal(readVisitLanguage('Tính giá vé Dolby tối nay. 3 khách, mỗi người một nước.').party, 3);
@@ -62,17 +63,53 @@ test('a non-comedy quote keeps the whole party and respects a fixed screening ab
     nowIso:nowDate.toISOString(), cinemas:[], rooms:[],
     concessions:[{_id:'water', name:'Nước lẻ', category:'DRINK', price:20000, stock:4}],
   };
-  const ask = message => generateChatResponse(message, [], {}, {
-    aiFirst:true, skipLog:true, authenticatedUser:null, mockConfig:{isEnabled:true}, mockContext:context, nowDate,
+  const ask = (message, sessionContext) => generateChatResponse(message, [], {}, {
+    aiFirst:true, skipLog:true, authenticatedUser:null, mockConfig:{isEnabled:true}, mockContext:context, nowDate, sessionContext,
   });
   const affordable = await ask('Bờ Cát Dolby 17h tối nay. Hai khách, mỗi người một ly nước, cả hai tối đa 220k.');
   assert.match(affordable.reply,/210\.000/);
   assert.equal(affordable.seatSuggestion?.showtimeId,'early');
   assert.equal(affordable.sessionContext.visit.conditions.consultation.party,2);
+  const ticketsOnly = await ask('Bỏ tất cả nước, chỉ giữ vé suất này.', affordable.sessionContext);
+  assert.match(ticketsOnly.reply,/Tổng: 170\.000/);
+  assert.equal(ticketsOnly.seatSuggestion?.showtimeId,'early');
+  const unsupported = await ask('Bờ Cát Dolby lúc 17h hôm nay, báo giá ghế đôi Sweetbox.');
+  assert.match(unsupported.reply,/chưa xác minh.*Sweetbox/);
+  assert.doesNotMatch(unsupported.reply,/\d[\d.]*đ/i);
+  assert.equal(unsupported.seatSuggestion,undefined);
   const overCap = await ask('Hai vé Bờ Cát Dolby 20h tối nay, mỗi người một nước, dưới 220k. Đừng đổi suất.');
   assert.match(overCap.reply,/250\.000.*220\.000.*giữ nguyên suất/s);
   assert.doesNotMatch(overCap.reply,/17:00/);
   assert.equal(overCap.seatSuggestion,undefined);
+});
+
+test('customer support stays available when a compound turn mentions a film or an OTP', async () => {
+  const ask = message => generateChatResponse(message, [], {}, {aiFirst:true, skipLog:true, authenticatedUser:null,
+    mockConfig:{isEnabled:true}, mockContext:{movies:[],cinemas:[],rooms:[]}});
+  const handoff = await ask('Cho tôi trao đổi với nhân viên hỗ trợ, đừng liệt kê phim tiếp.');
+  assert.equal(handoff.source,'SUPPORT_HANDOFF');
+  assert.match(handoff.reply,/#live-staff-chat|\/support/);
+  assert.equal(handoff.movieCards.length,0);
+  assert.doesNotMatch(handoff.reply,/đã tiếp nhận|đang online/i);
+  const payment = await ask('Ngân hàng báo vừa trừ tiền, thư vé chưa tới. Tôi gửi mã OTP để kiểm tra nhé?');
+  assert.match(payment.reply,/Đừng gửi mã OTP.*\/support/s);
+  assert.doesNotMatch(payment.reply,/hãy thanh toán lại/i);
+  const code = '714824';
+  const credential = 'Mã xác thực là ' + code;
+  assert.ok(!redactAvenText(credential).includes(code));
+  const answer = await ask(credential);
+  assert.match(answer.reply,/Đừng gửi mã OTP/);
+  assert.ok(!answer.reply.includes(code));
+});
+
+test('an ambiguous hour and a verified title are interpreted in their own contexts', () => {
+  const nowDate=new Date('2026-12-10T07:20:00Z');
+  assert.match(customerTurnBoundary('Tầm 7 giờ ngày mai phòng này có ghế chưa?',nowDate).reply,/buổi sáng.*buổi tối/);
+  assert.equal(customerTurnBoundary('Tối 7 giờ mai phòng này có ghế chưa?',nowDate),null);
+  const movie = {_id:'000000000000000000000093',title:'Đồi Gió'};
+  const intent = message => classifyIntent(message,extractEntities(message,[movie],[],nowDate));
+  assert.equal(intent('Phim Đồi Gió có suất Dolby 19h hôm nay không?'),INTENTS.SHOWTIME_SEARCH);
+  assert.equal(intent('Cho mình hỏi điều kiện đổi giờ chiếu của vé đã mua.'),INTENTS.BOOKING_GUIDE);
 });
 
 test('a cancelled screening is confirmed only from the customer’s own order', async () => {

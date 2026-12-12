@@ -25,12 +25,20 @@ export function reportsCinemaCancellation(message) {
   return /\brap (?:da |vua )?huy suat\b/.test(text) && !/\b(?:neu|gia su|chua|khong)\b\s+rap\b/.test(text);
 }
 
+export function offersOtpInChat(message) {
+  const text = normalizeGenZVietnamese(message);
+  return /\b(?:minh|toi|tui|em)\s+(?:(?:co the|co can|nen|se|muon)\s+)?(?:gui|dua|cung cap)\s+(?:ma )?otp\b/.test(text) ||
+    /\b(?:gui|dua|cung cap)\s+(?:ma )?otp\s+(?:cho ban|o day|qua chat|trong chat)\b/.test(text) ||
+    /\b(?:otp|ma xac thuc)\s*[:=]?\s*(?:la\s+)?\d{4,8}\b/.test(text) ||
+    /\b(?:can|should|may) i (?:send|share) (?:my |the )?(?:otp|verification code)\b/.test(text);
+}
+
 export function customerPaymentProblem(message) {
   const text = normalizeGenZVietnamese(message);
   const refundInDoubt=/\b(?:hoan tien|tien hoan)\b/.test(text) &&
     /\b(?:tien dau|chua nhan|chua thay|da ve chua|ve tai khoan chua|bao da hoan)\b/.test(text);
-  const debit = /\b(?:bi tru tien|tien (?:bi|da) tru|khoan tru tien|tru tien (?:hai|2) lan|(?:da )?(?:tra tien|thanh toan) roi|da thanh toan|thanh toan (?:bi )?loi|loi thanh toan)\b/;
-  const problem = /\b(?:chua (?:co|nhan(?: duoc)?|thay) ve|(?:khong|chang) (?:co|nhan(?: duoc)?|thay) ve|ve (?:khong|chang) thay dau|(?:hai|2) (?:lan|khoan)|tru trung|loi|gui otp)\b/;
+  const debit = /\b(?:(?:bi|da|vua) tru tien|tien (?:bi|da) tru|khoan tru tien|tru tien (?:hai|2) lan|(?:da )?(?:tra tien|thanh toan) roi|da thanh toan|thanh toan (?:bi )?loi|loi thanh toan)\b/;
+  const problem = /\b(?:chua (?:co|nhan(?: duoc)?|thay) ve|(?:khong|chang) (?:co|nhan(?: duoc)?|thay) ve|ve (?:khong|chang) thay dau|ve chua (?:den|toi|ve)|(?:hai|2) (?:lan|khoan)|tru trung|loi|gui (?:ma )?otp)\b/;
   const interruptedCheckout=/\b(?:mat mang|mang mat|mat ket noi|ket noi mat|bi ngat|trang bi treo)\b/.test(text) &&
     /\b(?:tra tien|thanh toan|chuyen khoan)\b/.test(text) && /\b(?:bam lai|thanh toan lai|tra lai)\b/.test(text);
   const receiptClaim = /\b(?:anh nay|anh chup|hinh nay|hinh chup)\b/.test(text) &&
@@ -174,6 +182,12 @@ export function customerTurnBoundary(message, now) {
       source:'CONTEXT_CLARIFICATION',
       reply:'Bạn nói phim Mai hay ngày mai? Và giờ bạn hỏi là buổi sáng hay buổi tối?',
     };
+  }
+  const clockBeforeDay = /\b(?:[1-9]|1[0-2])(?:\s*(?:h|gio)(?:\s*\d{2})?|:\d{2})\s+(?:ngay )?mai\b/.test(text);
+  const explicitPeriod = /(?<!\p{L})(?:sáng|trưa|chiều|tối|đêm)\s+(?:(?:khoảng|tầm|lúc|vào)\s+)?\d/iu.test(message) ||
+    /\bmai\s+(?:sang|trua|chieu|toi|dem)\b/.test(text);
+  if (clockBeforeDay && !explicitPeriod && /\b(?:suat|phim|ghe|cho|phong|lich)\b/.test(text)) {
+    return {source:'CONTEXT_CLARIFICATION',reply:'Bạn muốn xem vào buổi sáng hay buổi tối ngày mai?'};
   }
   const clock = /\b(?:chi|dung|chinh xac)\s+(?:suat\s+)?(?:luc\s+)?(\d{1,2}(?::\d{2}|\s*(?:gio|h)(?:\d{2})?))\b/.exec(text);
   const exact = clock && readVisitLanguage(clock[1],now).time;
