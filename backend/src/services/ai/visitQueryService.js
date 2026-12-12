@@ -271,7 +271,12 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   if(policy){
     const minimum=Number(rating.slice(1));
     const eligible=Number.isInteger(age)&&allowedRatings(age).includes(rating);
-    return simple(`${rating} là phân loại dành cho người từ đủ ${minimum} tuổi. ${Number.isInteger(age) ? eligible ? `Khán giả ${age} tuổi đáp ứng mức phân loại này.` : `Trẻ ${age} tuổi chưa đủ tuổi xem phim phân loại ${rating}, kể cả khi đi cùng người lớn.` : ''}`);
+    const alternatives=Number.isInteger(age) && !eligible && context.movies.filter(movie=>
+      movie.verifiedAgeRating && moviePermittedForAge(movie,age) &&
+      filterShowtimesByEntities(movie.showtimes,{dateFilter:date,timeFilter:parsed.timeFilter,cinemaLocation:parsed.cinemaLocation})
+        .some(slot=>slot.bookingLink && (slot.availableSeats==null || slot.availableSeats>0))).slice(0,3);
+    const choices=alternatives?.length ? ' Các phim có nhãn phù hợp và đang có suất mở bán: '+alternatives.map(movie=>movie.title).join(', ')+'.' : '';
+    return simple(`${rating} là phân loại dành cho người từ đủ ${minimum} tuổi. ${Number.isInteger(age) ? eligible ? `Khán giả ${age} tuổi đáp ứng mức phân loại này.` : `Trẻ ${age} tuổi chưa đủ tuổi xem phim phân loại ${rating}, kể cả khi đi cùng người lớn.` : ''}`+choices);
   }
   const requirements=concessionRequirements(t, semantic?.comboRequirements, combos);
   if (/\b(?:popcorn|bap rang)\s+(?:and|va|with)\s+(?:drinks?|sodas?|nuoc)\b/.test(t)) {

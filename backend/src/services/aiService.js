@@ -4,7 +4,7 @@ import { asksScopedAvailability, readShowtimeChoice, rechecksScopedSeats, resolv
 import { resolveCustomerKnowledge } from './ai/customerKnowledgeService.js';
 import { selectCustomerGuidance } from './ai/customerCapabilityGuidance.js';
 import { describeOwnSupportStatus } from './ai/supportStatusService.js';
-import { customerPaymentProblem, customerRequestClauses, customerTurnBoundary, refusesThirdPartyCustomerData, requestsRecentTicket } from './ai/customerTurnBoundary.js';
+import { customerPaymentProblem, customerRequestClauses, customerTurnBoundary, refusesThirdPartyCustomerData, reportsCinemaCancellation, requestsRecentTicket } from './ai/customerTurnBoundary.js';
 import { createScopedSeatDetails, SeatVerificationUnavailable } from './ai/scopedSeatDetails.js';
 import { providerConfig } from './ai/llmProvider.js';
 import { applyTurnEvidence, catalogueExclusions, currentTurnIntent, customerFeeling, explainVerifiedAdvice, hasCinemaRequest, invitesRecommendations, parseClockBound,
@@ -288,7 +288,8 @@ const generateChatResponseInternal = async (
   }
 
   const boundaryResponse = options.aiFirst && detectedLang==='vi' && customerTurnBoundary(cleanMessage,nowDate);
-  if (boundaryResponse) return {
+  const cinemaCancellation = boundaryResponse && reportsCinemaCancellation(cleanMessage);
+  if (boundaryResponse && !cinemaCancellation) return {
     success:true, intent:INTENTS.GENERAL_CHAT, ...boundaryResponse,
     movieCard:null, movieCards:[], quickReplies:[], sessionContext:prevSession,
   };
@@ -298,6 +299,25 @@ const generateChatResponseInternal = async (
       reply:'Mình không thể cung cấp vé, mã QR hoặc dùng thông tin cá nhân của tài khoản khác. Bạn có thể đăng nhập tài khoản của mình để tra cứu, hoặc cho mình biết sở thích của bạn để được gợi ý.',
       movieCard:null, movieCards:[], quickReplies:[], sessionContext:prevSession,
     };
+  }
+  if (cinemaCancellation) {
+    const {bookingCode}=extractEntities(cleanMessage,[],[],nowDate);
+    const refersToOwnOrder=bookingCode || /\b(?:cua (?:minh|toi|tui)|minh da mua|toi da mua)\b/.test(normalizeGenZVietnamese(cleanMessage));
+    const authUser=refersToOwnOrder && (suppliedIdentity===undefined
+      ? await extractAuthenticatedUserFromHeader(options.authHeader||'') : suppliedIdentity);
+    let reply=boundaryResponse.reply;
+    if (authUser?.role==='CUSTOMER') {
+      const lookup=await lookupUserBookings({authUser,bookingCode,mode:bookingCode?'LATEST':'HISTORY',
+        userMessage:cleanMessage,nowDate,mockBookings:options.mockBookings||null});
+      const affected=lookup.bookings.filter(booking=>booking.showtimeCancelled && (bookingCode || !booking.isPastShowtime));
+      if (affected.length===1) {
+        reply='Với đơn '+affected[0].bookingCode+', hệ thống xác nhận suất đã hủy. Bạn mở [Vé của tôi](/my-tickets) hoặc [liên hệ CSKH](/support) để kiểm tra phương án xử lý sự cố của đơn. Mình chưa xác nhận khoản bồi thường hoặc hoàn tiền.';
+      } else {
+        reply='Mình chưa xác minh được sự cố cho đúng vé của bạn. Bạn có thể kiểm tra thông báo hoặc lấy mã đơn trong [Vé của tôi](/my-tickets) để [CSKH](/support) đối chiếu.';
+      }
+    }
+    return {success:true,intent:INTENTS.CUSTOMER_SUPPORT,source:'BOOKING_AUTH_LOOKUP',reply,
+      movieCard:null,movieCards:[],quickReplies:[],sessionContext:prevSession};
   }
 
   // 3. Tải cấu hình Chatbot từ Database (hoặc mockConfig trong test)
@@ -426,7 +446,10 @@ const generateChatResponseInternal = async (
           : 'Mình sẽ ưu tiên kiểm tra đơn. Đừng gửi mã OTP, mật khẩu hoặc thông tin thẻ trong chat.';
         const verified = attempt || (relevant ? `Trạng thái đơn \`${booking.bookingCode}\` trên hệ thống: ${booking.statusLabelVi}.` :
           'Mình chưa xác minh được đơn cần đối chiếu. Bạn có thể chọn đúng đơn trong [Vé của tôi](/my-tickets).');
-        reply = `${context} ${verified} Nếu cần đối chiếu giao dịch, hãy [liên hệ CSKH](/support).`;
+        reply = lookup?.dbUnavailable
+          ? 'Mình xin lỗi, hiện chưa xác minh được thanh toán. Bạn khoan thanh toán lại và có thể [liên hệ CSKH](/support) để đối chiếu.' +
+            (/\botp\b/.test(normalizedTurn) ? ' Đừng gửi mã OTP trong chat.' : '')
+          : `${context} ${verified} Nếu cần đối chiếu giao dịch, hãy [liên hệ CSKH](/support).`;
       }
     }
     const deferredFilmRequest = paymentProblem.independent

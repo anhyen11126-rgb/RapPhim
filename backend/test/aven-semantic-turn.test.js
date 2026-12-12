@@ -24,6 +24,42 @@ import { buildOwnRefundStatusReply, buildTicketEligibilityReply, describeRecentP
 import { generateChatResponse } from '../src/services/aiService.js';
 import { resolveCustomerKnowledge } from '../src/services/ai/customerKnowledgeService.js';
 
+test('a cancelled screening is confirmed only from the customer’s own order', async () => {
+  const nowDate=new Date('2026-12-10T07:20:00Z');
+  const authUser={id:'owner',role:'CUSTOMER'};
+  const mockBookings=[{bookingCode:'DVN-771122',userId:'owner',status:'PAID',
+    showtimeId:{startTime:'2026-12-10T15:20:00+07:00',lifecycleStatus:'CANCELLED',
+      movieId:{title:'Bản sao thử'}}},
+  {bookingCode:'DVN-771123',userId:'owner',status:'PAID',showtimeId:{startTime:'2026-12-10T17:20:00+07:00'}}];
+  const ask=(authenticatedUser,message='Rạp hủy suất của mình mà còn 1 tiếng nữa chiếu thì sao?')=>
+    generateChatResponse(message,[],{},{aiFirst:true,authenticatedUser,skipLog:true,nowDate,mockBookings,
+      mockConfig:{isEnabled:true},mockContext:{movies:[]}});
+  const found=await ask(authUser);
+  assert.match(found.reply,/DVN-771122.*xác nhận.*đã hủy.*CSKH/s);
+  assert.doesNotMatch(found.reply,/quá hạn|24 giờ|đã hoàn tiền|DVN-771123/);
+  for(const user of [null,{id:'other',role:'CUSTOMER'},{id:'owner',role:'ADMIN'}]) {
+    const other=await ask(user,'Rạp hủy suất của mình rồi à? Vé DVN-771122.');
+    assert.doesNotMatch(other.reply,/Bản sao thử|DVN-771122.*đã hủy/);
+  }
+});
+
+test('age guidance offers only age-verified films with an open screening', () => {
+  const now=new Date('2026-12-10T07:20:00Z');
+  const message='Em 12 tuổi đi cùng người lớn xem T16 được không?';
+  const movies=[
+    {title:'Phim đủ tuổi',verifiedAgeRating:'P',showtimes:[{bookingLink:'/booking/seat/open'}]},
+    {title:'Phim thiếu tuổi',verifiedAgeRating:'T16',showtimes:[{bookingLink:'/booking/seat/restricted'}]},
+    {title:'Phim chưa bán',verifiedAgeRating:'P',showtimes:[{bookingLink:null}]},
+    {title:'Phim chưa rõ nhãn',verifiedAgeRating:null,showtimes:[{bookingLink:'/booking/seat/unknown'}]},
+  ];
+  const parse=q=>extractEntities(q,movies,[],now);
+  const parsed=parse(message),intent=classifyIntent(message,parsed);
+  const result=resolveVisitQuery({message,parsed,intent,context:{movies},now,
+    changes:readVisitChanges({message,parsed,parse,intent,nowDate:now})});
+  assert.match(result.reply,/đủ 16.*12 tuổi chưa đủ.*người lớn.*Phim đủ tuổi/s);
+  assert.doesNotMatch(result.reply,/Phim thiếu tuổi|Phim chưa bán|Phim chưa rõ nhãn/);
+});
+
 test('public venue and seat guidance distinguishes verified data from unsupported amenities', () => {
   const cinema={_id:'local',name:'Rạp kiểm thử',openingHours:'08:00 - 02:00 sáng'};
   const ask = message => resolveCustomerKnowledge({message,context:{primaryCinema:cinema,rooms:[],movies:[]}});

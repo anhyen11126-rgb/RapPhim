@@ -178,7 +178,7 @@ export const lookupUserBookings = async ({
     rawBookings = await Booking.find(query)
       .populate({
         path: 'showtimeId',
-        select: 'movieId cinemaId roomName formatFeature startTime',
+        select: 'movieId cinemaId roomName formatFeature startTime cancelledAt lifecycleStatus',
         populate: [
           { path: 'movieId', select: 'title ageRating' },
           { path: 'cinemaId', select: 'name' },
@@ -250,6 +250,7 @@ export const lookupUserBookings = async ({
       paymentMethod: b.paymentMethod || '',
       isCheckedIn: Boolean(b.isCheckedIn),
       isPastShowtime,
+      showtimeCancelled: Boolean(st?.cancelledAt || st?.lifecycleStatus === 'CANCELLED'),
       startTimeIso: startObj && !Number.isNaN(startObj.getTime()) ? startObj.toISOString() : null,
       policySnapshot: b.policySnapshot ? { ...b.policySnapshot } : null,
       bucket,

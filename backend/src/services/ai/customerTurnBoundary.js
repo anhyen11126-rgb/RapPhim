@@ -20,6 +20,11 @@ export function customerRequestClauses(message) {
     .map(part => part.trim()).filter(Boolean);
 }
 
+export function reportsCinemaCancellation(message) {
+  const text=normalizeGenZVietnamese(message);
+  return /\brap (?:da |vua )?huy suat\b/.test(text) && !/\b(?:neu|gia su|chua|khong)\b\s+rap\b/.test(text);
+}
+
 export function customerPaymentProblem(message) {
   const text = normalizeGenZVietnamese(message);
   const refundInDoubt=/\b(?:hoan tien|tien hoan)\b/.test(text) &&
@@ -69,7 +74,7 @@ export function customerTurnBoundary(message, now) {
     return support('Bạn nên ngừng dùng món và báo ngay cho nhân viên quầy. Cho nhân viên biết món, thời gian mua và giữ hóa đơn nếu còn. Bạn cũng có thể báo qua [Trung tâm hỗ trợ](/support).');
   }
   const projectorIncident=/\bmay chieu (?:bi |vua )?(?:hong|loi|tat)\b/.test(removeVietnameseTones(message));
-  if (/\brap (?:da |vua )?huy suat\b/.test(text) || projectorIncident &&
+  if (reportsCinemaCancellation(message) || projectorIncident &&
       /\b(?:giua phim|dang chieu|den bu|boi thuong)\b/.test(text)) {
     return support('Mình ghi nhận bạn báo sự cố suất chiếu. Nếu rạp hủy suất hoặc có sự cố thiết bị, hãy kiểm tra thông báo của đơn trong [Vé của tôi](/my-tickets) và [liên hệ CSKH](/support) để đối chiếu quyền lợi. Mình chưa xác nhận khoản bồi thường.');
   }
