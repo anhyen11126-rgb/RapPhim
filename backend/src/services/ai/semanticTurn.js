@@ -339,8 +339,14 @@ export function validateTurnPlan(candidate, question) {
     visitFacts.clockMinutes = facts.clockMinutes;
     visitFacts.approximateTime = facts.approximateTime === true;
   }
+  const goal = goals.includes(candidate.goal) ? candidate.goal : null;
+  const orderedIntents = [...new Set(candidate.intents)];
+  if (goal === 'plan_budget' && orderedIntents.includes(INTENTS.BUDGET_PLANNER)) {
+    orderedIntents.splice(orderedIntents.indexOf(INTENTS.BUDGET_PLANNER), 1);
+    orderedIntents.unshift(INTENTS.BUDGET_PLANNER);
+  }
   return {
-    ...candidate, intents: [...new Set(candidate.intents)], evidence, recommendations, visitFacts,
+    ...candidate, intents: orderedIntents, evidence, recommendations, visitFacts,
     comboRequirements: (Array.isArray(candidate.comboRequirements) ? candidate.comboRequirements : []).slice(0, 5)
       .filter(row => row && ['POPCORN', 'DRINK', 'OTHER'].includes(row.kind) && supported(row.evidence))
       .map(row => ({
@@ -348,7 +354,7 @@ export function validateTurnPlan(candidate, question) {
         ...(bounded(row.quantity, 1, 99) && { quantity: row.quantity }),
         ...(supported(row.detail) && normalize(row.evidence).includes(normalize(row.detail)) && { detail: row.detail }),
       })),
-    goal: goals.includes(candidate.goal) ? candidate.goal : null,
+    goal,
     reference: Number.isInteger(candidate.reference) && candidate.reference >= 1 && candidate.reference <= 5 ? candidate.reference : null,
     referenceTarget: ['recommended', 'ambiguous'].includes(candidate.referenceTarget) ? candidate.referenceTarget : null,
     optionAction: evidence.option && ['restore', 'confirm'].includes(candidate.optionAction) ? candidate.optionAction : null,

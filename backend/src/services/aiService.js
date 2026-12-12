@@ -849,6 +849,12 @@ const generateChatResponseInternal = async (
   const independent = independentlyParsed;
   const query = independent ? clauses[0].question : turn.query;
   const rawEntities = independent ? clauses[0].entities : completeEntities;
+  if (rawEntities.policySubType === 'LIVE_AGENT') {
+    const handoff = buildVerifiedDatabaseResponse({ userMessage: query, intent: INTENTS.CUSTOMER_SUPPORT,
+      entities: { ...rawEntities, unmatchedMovieTitle:null, language: rawEntities.language || detectedLang }, contextData, userInfo: safeUserInfo, nowDate });
+    return { ...handoff, success: true, intent: INTENTS.CUSTOMER_SUPPORT, source: 'SUPPORT_HANDOFF',
+      sessionContext: prevSession };
+  }
   rawEntities.correctedTurn = turn.corrected;
   if (turn.superseded && !rawEntities.matchedMovie && !rawEntities.unmatchedMovieTitle &&
       (rawEntities.dateFilter || rawEntities.timeFilter || rawEntities.format)) {
@@ -925,7 +931,9 @@ const generateChatResponseInternal = async (
     return { changes, clockBound };
   };
   const { changes, clockBound } = visitEdits(query, rawEntities, requestedIntent, plan);
-  const fallbackPreferences = plan ? [] : fallbackMoviePreferences(query);
+  const fallbackPreferences = fallbackMoviePreferences(query).filter(preference =>
+    !plan || preference.direction === 'avoid' &&
+      !plan.preferences.some(item => item.key === preference.key && item.direction === 'avoid'));
   const needsMoviePreference = openMovieRequest && !unresolvedNamedMovie && !rawEntities.matchedMovie &&
     !rawEntities.budgetPlan?.hasBudgetSignal && !rawEntities.movieDetailAspect && !scopedResume &&
     !explicitVisitDetails && !rawEntities.ticketQuantity &&
@@ -1366,13 +1374,6 @@ const generateChatResponseInternal = async (
     language: activeReplyLang,
     quickChips: botConfig?.quickChips || [],
   });
-  if (rawEntities.policySubType === 'LIVE_AGENT') {
-    const handoff = buildVerifiedDatabaseResponse({ userMessage: query, intent: INTENTS.CUSTOMER_SUPPORT,
-      entities: { ...rawEntities, unmatchedMovieTitle:null, language: activeReplyLang }, contextData, userInfo: safeUserInfo, nowDate });
-    return { ...handoff, success: true, intent: INTENTS.CUSTOMER_SUPPORT, source: 'SUPPORT_HANDOFF',
-      sessionContext: prevSession };
-  }
-
   // 5a-0. Cho phép khách TẮT hoặc BẬT LẠI cá nhân hóa theo lịch sử đặt vé trong phiên hiện tại (không lưu DB)
   if (detectTasteOptOut(query)) {
     const optOutReply =

@@ -7,7 +7,7 @@ export function pairedSeatCount(text) {
 }
 
 export function requestsHumanSupport(text) {
-  const contact = /\b(?:lien he|gap|ket noi|trao doi|(?:noi|tro) chuyen|noi (?:thang|truc tiep)|nhan tin|chuyen (?:sang|qua))\s+(?:truc tiep\s+)?(?:(?:voi|cho|qua|sang)\s+)?(?:nhan vien|nguoi that|cskh|admin|bo phan ho tro)\b/;
+  const contact = /\b(?:lien he|gap|ket noi|trao doi|(?:noi|tro) chuyen|noi (?:thang|truc tiep)|nhan(?: tin)?|gui (?:tin|tin nhan)|chat|chuyen (?:sang|qua))\s+(?:(?:truc tiep|voi|cho|qua|sang|toi)\s+){0,2}(?:nhan vien|nguoi that|cskh|admin|bo phan (?:ho tro|cskh|cham soc khach hang))\b/;
   return text.split(/[,;.!?]/).some(clause => {
     const request=contact.exec(clause);
     return request && !/\b(?:khong (?:muon|can)|chua (?:muon|can)|dung)\s*$/.test(clause.slice(0,request.index));
@@ -1429,10 +1429,17 @@ export const extractEntities = (
   let roomSubQuery = null;
   const asksShowtimeExplicitly = /\b(suat\s+chieu|lich\s+chieu|chieu\s+luc|chieu\s+may\s+gio|showtimes?|what\s+movies?\s+are\s+showing|movies?\s+showing)\b/i.test(noTone);
   if (!asksShowtimeExplicitly) {
+    const roomTypesMentioned = new Set((noTone.match(/\b(?:imax|dolby|gold class)\b/g) || []));
+    const describesRoomExperience = /\b(?:am thanh|hinh anh|trai nghiem|man hinh|sound|audio|experience|picture|screen quality)\b/.test(noTone);
+    const roomExperienceType = roomTypesMentioned.size === 1 && describesRoomExperience
+      ? {imax:'IMAX_DETAIL',dolby:'DOLBY_DETAIL','gold class':'GOLD_CLASS'}[[...roomTypesMentioned][0]]
+      : null;
     const asksRoomTypesToo = /\b((?:nhung|cac|may|bao nhieu)\s+loai\s+phong|loai\s+phong(\s+chieu)?\s+nao|types?\s+of\s+(screening\s+)?(?:rooms?|halls?|auditoriums?))\b/i.test(noTone);
     const asksTotalCount = /\b(bao\s+nhieu\s+phong|may\s+phong(\s+chieu)?|tong\s+(cong\s+|so\s+)?(bao\s+nhieu\s+|may\s+)?phong|how\s+many\s+(screening\s+)?(rooms?|screens?|halls?|auditoriums?))\b/i.test(noTone);
 
-    if (
+    if (roomExperienceType) {
+      roomSubQuery = roomExperienceType;
+    } else if (
       /\b(khac\s+(gi|nhau|biet|o\s+dau)|(?:imax|dolby|gold|2d|3d).*?\bkhac\b.*?(?:imax|dolby|gold|2d|3d)|so\s+sanh\s+.*(imax|dolby|gold|2d|3d)|difference\s+between|how\s+(does|do|is|are)\s+.*differ(ent)?|compare\s+.*(imax|dolby|gold))\b/i.test(
         noTone
       )
@@ -1442,9 +1449,7 @@ export const extractEntities = (
       roomSubQuery = 'GOLD_CLASS';
     } else if (/\b(imax(\s+laser)?\s+(co\s+gi|la\s+gi|dac\s+biet|nhu\s+the\s+nao)|phong\s+imax(\s+laser)?\s+(co\s+gi|la\s+gi|dac\s+biet)|what\s+(is|makes)\s+imax)\b/i.test(noTone)) {
       roomSubQuery = 'IMAX_DETAIL';
-    } else if (/dolby(?: atmos)? co (?:nhung )?dac diem/.test(noTone)) {
-      roomSubQuery = 'DOLBY_DETAIL';
-    } else if (/\b(dolby(\s+atmos)?\s+(co\s+gi|la\s+gi|dac\s+biet|nhu\s+the\s+nao)|phong\s+dolby(\s+atmos)?\s+(co\s+gi|la\s+gi|dac\s+biet)|what\s+(is|makes)\s+dolby(\s+atmos)?)\b/i.test(noTone)) {
+    } else if (/\b(dolby(\s+atmos)?\s+(co\s+gi|co\s+(?:nhung\s+)?dac\s+diem|la\s+gi|dac\s+biet|nhu\s+the\s+nao)|phong\s+dolby(\s+atmos)?\s+(co\s+gi|la\s+gi|dac\s+biet)|what\s+(is|makes)\s+dolby(\s+atmos)?)\b/i.test(noTone)) {
       roomSubQuery = 'DOLBY_DETAIL';
     } else if (asksTotalCount && !asksRoomTypesToo) {
       roomSubQuery = 'TOTAL_COUNT_ONLY';
@@ -1900,7 +1905,7 @@ export const classifyIntent = (message = '', entities = {}) => {
   if (/phim .*chill chill|muon xem phim.*nhe nhang/.test(noTone)) return INTENTS.MOVIE_RECOMMENDATION;
   if (/\b(?:for a date|date night)\b/.test(noTone)) return INTENTS.MOVIE_RECOMMENDATION;
   if (entities.bookingLookupMode) return INTENTS.BOOKING_LOOKUP;
-  if (/\b(co gi hay|vui vui)\b/.test(noTone)) return INTENTS.MOVIE_RECOMMENDATION;
+  if (!entities.roomSubQuery && /\b(co gi hay|vui vui)\b/.test(noTone)) return INTENTS.MOVIE_RECOMMENDATION;
   if (/\b(phim (?:do|nay) bao lau|ngan hon)\b/.test(noTone)) return INTENTS.MOVIE_DETAIL;
   if (/\b(cam on nhe|thoi khong dat nua)\b/.test(noTone)) return INTENTS.GENERAL_CHAT;
   if (/\b(gia vip|hom qua ban bao)\b/.test(noTone) || (entities.ticketQuantity && entities.seatType && !entities.wantsSmartBooking && !entities.budgetPlan?.budget && !entities.requireContiguousSeats)) return INTENTS.TICKET_PRICE;
@@ -1961,7 +1966,7 @@ export const classifyIntent = (message = '', entities = {}) => {
 
   // 1g. Địa chỉ rạp, Giờ mở cửa / đóng cửa & Tiện ích đặc biệt của rạp ("rap co gi dac biet")
   if (
-    entities.cinemaSubQuery ||
+    (entities.cinemaSubQuery && !(entities.cinemaSubQuery === 'AMENITIES' && entities.roomSubQuery)) ||
     (/\b(dia\s+chi|rap\s+(?:nam\s+)?o\s+dau|gui\s+xe|do\s+xe|bai\s+xe|duong\s+di|cum\s+rap|chi\s+nhanh|parking|where\s+is\s+(the\s+)?(cinema|theater)|opening\s+hours)\b/i.test(
       noTone
     ) &&

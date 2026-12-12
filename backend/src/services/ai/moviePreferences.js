@@ -27,9 +27,9 @@ export function matchesGenre(movie, requested) {
 }
 
 export function requestedMovieGenres(message) {
-  const text = removeVietnameseTones(message);
+  const text = preferenceText(message);
   const genres = text.split(/[,;.!?]|\b(?:nhung|but)\b/).flatMap(clause => {
-    if (/\b(?:khong (?:muon|xem|chon|can)|tranh|avoid|without|don'?t (?:want|show|recommend))\b/.test(clause)) return [];
+    if (preferenceNegation.test(clause)) return [];
     const request = /\b(?:the loai|genre|chi xem|only watch|muon xem|looking for|want to watch|goi y|tu van|de xuat|tim|show me|recommend|suggest|co phim|movies? (?:now showing|available))\b|\b(?:phim|movies?|films?)\b[^,;.!?]*\b(?:nao|which|available)\b/.test(clause);
     if (!request) return [];
     const subject = clause
@@ -39,6 +39,10 @@ export function requestedMovieGenres(message) {
   });
   return [...new Set(genres)];
 }
+
+// Keep the accented affirmation "đúng" distinct from "đừng" when normalizing Vietnamese.
+const preferenceText = message => removeVietnameseTones(message.normalize('NFC').replace(/(?<!\p{L})đúng(?!\p{L})/giu, ''));
+const preferenceNegation = /\b(?:khong(?!\s+chi\b)|dung|tranh|han che|bo qua|no|without|avoid|not(?!\s+only\b)|don'?t)\s+(.+)/;
 
 const uplifting = /\b(vui ve|vui tuoi|vui nhon|vui vui|lac quan|yeu doi|thu gian|thoai mai|nhe nhang|feel good|uplifting|cheerful|lighthearted|relaxing)\b/;
 const themeSignals = {
@@ -51,9 +55,9 @@ const themeSignals = {
 };
 
 export function fallbackMoviePreferences(message) {
-  const text = removeVietnameseTones(message);
+  const text = preferenceText(message);
   return text.split(/[,.;!?]|\b(?:nhung|but)\b/).flatMap(clause => {
-    const negated = /\b(?:khong(?: thich| muon| xem)?|tranh|han che|bo qua|no|without|avoid|not|don'?t like)\s+(.+)/.exec(clause);
+    const negated = preferenceNegation.exec(clause);
     const themeText = negated?.[1] || clause;
     const themes = Object.entries(themeSignals).filter(([key,pattern]) => pattern.test(themeText) &&
       (key!=='melancholic' || /\b(?:phim|film|movie|cau chuyen|story)\b/.test(clause)))

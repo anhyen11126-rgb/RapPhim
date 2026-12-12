@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { applyTurnEvidence, currentTurnIntent, customerFeeling, parseClockBound, validateTurnPlan } from '../src/services/ai/semanticTurn.js';
 import { finishVisitTurn, mergeBudgetConstraints, mergeVisitConditions, resolveMovieConversation, restoreConversation, restoreVisitSession, snapshotConversation } from '../src/services/ai/conversationState.js';
 import { moviePermittedForAge, readLargeVisitGroup, readVisitChanges, readVisitLanguage } from '../src/services/ai/visitConditions.js';
-import { fallbackMoviePreferences, fitsFallbackMood, matchesGenre, violatesMoviePreference } from '../src/services/ai/moviePreferences.js';
+import { fallbackMoviePreferences, fitsFallbackMood, matchesGenre, requestedMovieGenres, violatesMoviePreference } from '../src/services/ai/moviePreferences.js';
 import { buildMovieComparison, comparisonMovies, referToRecommendation } from '../src/services/ai/movieComparison.js';
 import { classifyIntent, extractEntities, INTENTS, preferScheduleOverDeferredSeats, requestsHumanSupport } from '../src/services/ai/intentService.js';
 import { resolveVisitQuery } from '../src/services/ai/visitQueryService.js';
@@ -1487,4 +1487,77 @@ test('validated movie discovery controls the read path despite a parser showtime
   });
   assert.equal(transport.mock.callCount(), 2);
   assert.equal(room.intent, INTENTS.ROOM_INFO);
+});
+
+test('AVEN scoped fixes: negative film preferences exclude intensity in fallback', () => {
+  const preferences = fallbackMoviePreferences('Mình muốn phim dễ chịu, đừng quá hồi hộp nhé.');
+  assert.equal(preferences.find(item => item.key === 'intensity')?.direction, 'avoid');
+  assert.equal(violatesMoviePreference({genre:'Action'}, preferences), true);
+  const affirmative = fallbackMoviePreferences('Phim đúng kiểu hồi hộp mình thích.');
+  assert.equal(affirmative.find(item => item.key === 'intensity')?.direction, 'prefer');
+  assert.deepEqual(requestedMovieGenres('Tìm phim cho nhóm, đừng chọn phim kinh dị.'), []);
+});
+
+test('AVEN scoped fixes: specific room experience wins over generic cinema amenities', async () => {
+  const query = 'Rạp có gì hay về âm thanh trong phòng Dolby?';
+  const parsed = extractEntities(query, []);
+  assert.equal(parsed.roomSubQuery, 'DOLBY_DETAIL');
+  assert.equal(classifyIntent(query, parsed), INTENTS.ROOM_INFO);
+  const nowDate = new Date('2026-12-10T02:00:00Z');
+  const result = await generateChatResponse(query, [], {}, {
+    aiFirst:true, skipLog:true, authenticatedUser:null, nowDate, mockConfig:{isEnabled:true},
+    mockContext:{nowIso:nowDate.toISOString(),movies:[],roomSummary:{totalRooms:1,activeRooms:1,
+      maintenanceRooms:0,roomTypes:[{roomType:'Dolby Atmos',totalCount:1,totalSeatsPerRoom:88}]}},
+  });
+  assert.equal(result.intent, INTENTS.ROOM_INFO);
+  assert.match(result.reply, /Dolby Atmos.*âm thanh vòm/s);
+  assert.equal(classifyIntent('Rạp gửi xe ở đâu?',extractEntities('Rạp gửi xe ở đâu?',[])), INTENTS.CINEMA_LOCATION);
+});
+
+test('AVEN scoped fixes: contacting staff returns the existing support links', async () => {
+  const query = 'Cho mình gửi tin nhắn trực tiếp cho bộ phận hỗ trợ ở mục nào?';
+  const result = await generateChatResponse(query, [], {}, {
+    aiFirst:true, skipLog:true, authenticatedUser:null, mockConfig:{isEnabled:true}, mockContext:{movies:[]},
+  });
+  assert.equal(result.intent, INTENTS.CUSTOMER_SUPPORT);
+  assert.match(result.reply, /#live-staff-chat/);
+  assert.match(result.reply, /\/support/);
+});
+
+test('AVEN scoped fixes: semantic budget verifies the required drinks before showing a total', async t => {
+  for (const [name, value] of Object.entries({AVEN_LLM_PROVIDER:'gemini',GEMINI_API_KEY:'fixture-local-no-network'})) {
+    const previous = process.env[name];
+    process.env[name] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+  }
+  const message = 'Tối nay hai người, hai vé với hai ly nước, tổng dưới 330 nghìn.';
+  const transport = t.mock.method(globalThis,'fetch',async url => {
+    assert.equal(new URL(url).hostname, 'generativelanguage.googleapis.com');
+    const plan = {intents:[INTENTS.SHOWTIME_SEARCH,INTENTS.BUDGET_PLANNER],operation:'ask',style:'normal',goal:'plan_budget',socialReply:'',
+      evidence:{party:'hai người',budget:'dưới 330 nghìn',date:'Tối nay',request:'hai vé với hai ly nước'},
+      visitFacts:{partyTotal:2,dayOffset:0}};
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(plan)}]}}]}));
+  });
+  const nowDate = new Date('2026-12-10T02:00:00Z');
+  const slot = {showtimeId:'st_budget',time:'19:00',dayMinutes:1140,dateKey:'2026-12-10',date:'10/12/2026',
+    startTime:'2026-12-10T19:00:00+07:00',roomType:'Dolby Atmos',roomName:'Dolby Atmos',format:'2D',
+    bookingLink:'/booking/seat/st_budget',priceStandard:85000,priceFormatted:'85.000đ',availableSeats:6,
+    totalSeats:6,seatsInitialized:true,saleStatus:'OPEN_FOR_SALE',
+    rawSeats:['A1','A2','A3','A4','A5','A6'].map((seatNumber,col)=>({seatNumber,row:'A',col:col+1,type:'STANDARD',status:'AVAILABLE'}))};
+  const movies = [{_id:'000000000000000000000071',title:'Sóng Ngoài Vịnh',status:'NOW_SHOWING',showtimes:[slot]}];
+  const ask = stock => generateChatResponse(message,[],{},{
+    aiFirst:true,skipLog:true,authenticatedUser:null,nowDate,mockConfig:{isEnabled:true},
+    mockContext:{movies,nowIso:nowDate.toISOString(),concessions:[{_id:'drink',name:'Nước ngọt',category:'DRINK',price:20000,stock}]},
+  });
+  const available = await ask(3);
+  assert.equal(available.intent, INTENTS.BUDGET_PLANNER);
+  assert.match(available.reply, /2 nước.*210\.000đ/s);
+  const unavailable = await ask(1);
+  assert.equal(unavailable.intent, INTENTS.BUDGET_PLANNER);
+  assert.match(unavailable.reply, /Tiền vé đã xác minh là 170\.000đ.*chưa thể tính tổng/s);
+  assert.doesNotMatch(unavailable.reply, /\*\*Tổng/);
+  assert.equal(transport.mock.callCount(), 2);
 });
