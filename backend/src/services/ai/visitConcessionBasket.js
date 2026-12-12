@@ -17,6 +17,7 @@ export function readVisitFoodNeeds(message, requirements) {
   const guestMarker = /\b(?:moi (?:nguoi|khach|ban|dua)|nguoi nao cung|tren moi nguoi)\b|\/\s*nguoi\b/;
   const markers = /\b(?:moi (?:nguoi|khach|ban|dua)|nguoi nao cung|tren moi nguoi|ca nhom|tong cong|tong so|(?:an|dung|chia) chung|chung)\b/g;
   const sharedSuffix = /^\s+(?:(?:an|dung|chia|de|cho)\s+)?(?:chung|ca nhom)\b/;
+  const guestSuffix = /^\s*(?:\/\s*nguoi\b|\s+(?:(?:cho|tren)\s+)?moi (?:nguoi|khach|ban|dua)\b)/;
   const pattern = new RegExp('\\b'+count+'\\s*(?:phan |hop |ly |chai |lon |coc )?'+item+'\\b','g');
   const amounts = new Map();
   for (const match of text.matchAll(pattern)) {
@@ -25,7 +26,7 @@ export function readVisitFoodNeeds(message, requirements) {
     const marker = [...text.slice(0,match.index).matchAll(markers)].at(-1)?.[0];
     const suffix = text.slice(match.index+mention.length);
     const perGuest = !sharedSuffix.test(suffix) &&
-      (guestMarker.test(marker || '') || /^\s*\/\s*nguoi\b/.test(suffix));
+      (guestMarker.test(marker || '') || guestSuffix.test(suffix));
     const previous = amounts.get(kind);
     const quantity = previous && (previous.perGuest!==perGuest || previous.quantity==null)
       ? null : (previous?.quantity || 0) + (words[amount] ?? Number(amount));

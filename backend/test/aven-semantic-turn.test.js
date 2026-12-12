@@ -26,7 +26,15 @@ import { resolveCustomerKnowledge } from '../src/services/ai/customerKnowledgeSe
 
 test('a new sentence in a visit request can state the party size', () => {
   assert.equal(readVisitLanguage('Tính giá vé Dolby tối nay. 3 khách, mỗi người một nước.').party, 3);
+  assert.equal(readVisitLanguage('Tính giá vé Dolby cho ba khách, một nước mỗi người.').party, 3);
   assert.equal(readVisitLanguage('Tính giá vé Dolby tối nay. Mỗi người hai nước.').party, undefined);
+});
+
+test('a concession quantity can be stated per guest after the item', () => {
+  assert.deepEqual(readVisitFoodNeeds('Hai khách với một chai nước cho mỗi người.', []),
+    [{kind:'DRINK', quantity:1, perGuest:true, details:[]}]);
+  assert.deepEqual(readVisitFoodNeeds('Hai khách với một chai nước cho cả nhóm.', []),
+    [{kind:'DRINK', quantity:1, perGuest:false, details:[]}]);
 });
 
 test('keeping a screening is a visit constraint and leaves genuine exchange questions intact', () => {
