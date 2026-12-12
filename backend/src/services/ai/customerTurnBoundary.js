@@ -1,4 +1,4 @@
-import { INTENTS, normalizeGenZVietnamese, removeVietnameseTones } from './intentService.js';
+import { INTENTS, normalizeGenZVietnamese, removeVietnameseTones, requestsHumanSupport } from './intentService.js';
 import { hasCinemaRequest, parseClockBound } from './semanticTurn.js';
 import { readVisitLanguage } from './visitConditions.js';
 
@@ -67,11 +67,8 @@ export function customerPaymentProblem(message) {
 export function customerTurnBoundary(message, now) {
   const text = normalizeGenZVietnamese(message);
   const support = reply => ({source:'SUPPORT_HANDOFF',intent:INTENTS.CUSTOMER_SUPPORT,reply});
-  const requestsStaffAndStopsAdvice =
-    /\b(?:muon|can|cho (?:minh|toi|tui|em))\s+(?:gap|noi(?: (?:chuyen|thang|truc tiep))? voi|trao doi voi)\s+nguoi that\b/.test(text) &&
-    /\b(?:dung|khong can|khong muon)\s+(?:tu van|goi y|gioi thieu)\b/.test(text);
-  if (requestsStaffAndStopsAdvice || /\b(?:gap|noi chuyen voi|chuyen (?:sang|cho))\s+(?:admin|nhan vien|cskh)\b/.test(text) &&
-      /\b(?:dung|khong can|khong muon)\s+tu van\b/.test(text)) {
+  if (requestsHumanSupport(text) &&
+      /\b(?:dung|khong can|khong muon)\s+(?:nghe\s+)?(?:tu van|goi y|gioi thieu)\b/.test(text)) {
     return support('Bạn có thể [nhắn nhân viên](#live-staff-chat) hoặc gửi yêu cầu ở [Trung tâm hỗ trợ](/support). Mình sẽ dừng tư vấn phim.');
   }
   if (/\b(?:trang|buoc) chon ghe\b.*\b(?:bi dung|bi treo|khong tai|khong phan hoi)\b/.test(text) &&

@@ -6,7 +6,7 @@ import { finishVisitTurn, mergeBudgetConstraints, mergeVisitConditions, resolveM
 import { moviePermittedForAge, readVisitChanges, readVisitLanguage } from '../src/services/ai/visitConditions.js';
 import { fallbackMoviePreferences, fitsFallbackMood, matchesGenre, violatesMoviePreference } from '../src/services/ai/moviePreferences.js';
 import { buildMovieComparison, comparisonMovies, referToRecommendation } from '../src/services/ai/movieComparison.js';
-import { classifyIntent, extractEntities, INTENTS } from '../src/services/ai/intentService.js';
+import { classifyIntent, extractEntities, INTENTS, preferScheduleOverDeferredSeats, requestsHumanSupport } from '../src/services/ai/intentService.js';
 import { resolveVisitQuery } from '../src/services/ai/visitQueryService.js';
 import { readVisitFoodNeeds, quoteVisitBasket } from '../src/services/ai/visitConcessionBasket.js';
 import { customerPaymentProblem, customerTurnBoundary, refusesThirdPartyCustomerData, requestsRecentTicket } from '../src/services/ai/customerTurnBoundary.js';
@@ -128,6 +128,28 @@ test('paired seats are counted separately from couple-seat inventory', () => {
   assert.equal(readVisitLanguage('Mình cần một đôi chỗ ngồi.').party,2);
   assert.equal(extractEntities('Ghế đôi Sweetbox giá thế nào?',[],[]).seatType,'SWEETBOX');
   assert.equal(extractEntities('Không cần ghế ngồi liền.',[],[]).requireContiguousSeats,false);
+});
+
+test('showtime browsing is distinct from returns and a deferred seat selection', () => {
+  const intent=message=>classifyIntent(message,extractEntities(message,[],[]));
+  assert.notEqual(intent('Kiểm tra lịch chiếu 21h hôm nay.'),INTENTS.BOOKING_GUIDE);
+  assert.notEqual(intent('Tra suất 17h ngày mai giúp tôi.'),INTENTS.BOOKING_GUIDE);
+  assert.equal(intent('Tôi muốn trả vé đã mua cho suất này.'),INTENTS.BOOKING_GUIDE);
+  assert.equal(preferScheduleOverDeferredSeats('Chưa cần gợi ý ghế nhé; xem suất 21h ngày mai giúp mình.'),
+    'xem suất 21h ngày mai giúp mình.');
+  assert.equal(preferScheduleOverDeferredSeats('Khoan giữ ghế, tính giá trước giúp mình.'),
+    'Khoan giữ ghế, tính giá trước giúp mình.');
+});
+
+test('an explicit staff request takes priority over stopping film advice', () => {
+  for (const message of [
+    'Mình muốn kết nối với nhân viên rạp; không cần giới thiệu phim.',
+    'Trao đổi trực tiếp với người thật được chứ? Mình không muốn nghe tư vấn.',
+    'Cho tôi nhắn tin cho bộ phận hỗ trợ, đừng gợi ý phim.',
+  ]) {
+    assert.match(customerTurnBoundary(message,new Date()).reply,/#live-staff-chat.*\/support/s);
+  }
+  assert.equal(requestsHumanSupport('khong can lien he nhan vien'),false);
 });
 
 test('a support-status question without a ticket neither assumes receipt nor creates a ticket', async () => {

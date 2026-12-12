@@ -6,6 +6,23 @@ export function pairedSeatCount(text) {
   return pairs ? 2 * ({mot:1,hai:2,ba:3,bon:4}[pairs[1]] || Number(pairs[1])) : undefined;
 }
 
+export function requestsHumanSupport(text) {
+  const contact = /\b(?:lien he|gap|ket noi|trao doi|(?:noi|tro) chuyen|noi (?:thang|truc tiep)|nhan tin|chuyen (?:sang|qua))\s+(?:truc tiep\s+)?(?:(?:voi|cho|qua|sang)\s+)?(?:nhan vien|nguoi that|cskh|admin|bo phan ho tro)\b/;
+  return text.split(/[,;.!?]/).some(clause => {
+    const request=contact.exec(clause);
+    return request && !/\b(?:khong (?:muon|can)|chua (?:muon|can)|dung)\s*$/.test(clause.slice(0,request.index));
+  });
+}
+
+export function preferScheduleOverDeferredSeats(message) {
+  const clauses=String(message || '').split(/[,;.!?]\s+/);
+  const deferred=/^(?:khoan|tam thoi (?:dung|chua)|chua (?:can|muon)|dung voi|khong can)\s+(?:chon|lay|giu|goi y|xem so do)\s+(?:ghe|cho ngoi)(?:\s+(?:nha|nhe|voi|da|luc nay|bay gio|truoc|thoi))*\s*$/;
+  const content=clauses.filter(clause => !deferred.test(normalizeGenZVietnamese(clause)));
+  if (content.length===clauses.length || !content.some(clause =>
+    /\b(?:xem|tra|kiem tra|tim|mo|cho (?:minh|toi) xem)\b.*\b(?:suat|lich chieu)\b/.test(normalizeGenZVietnamese(clause)))) return message;
+  return content.join(', ');
+}
+
 export function withoutScreeningRetention(text) {
   return text.replace(
     /\b(?:khong(?: (?:can|muon))?|dung|khoi) (?:doi|thay|chuyen) (?:gio|suat|lich)\b(?! (?:nay |do |ay )?duoc\b)/g,
@@ -19,7 +36,7 @@ export function ticketChangeQuery(message, movie) {
     ? String(message || '').normalize('NFC').replace(new RegExp('(?<![\\p{L}\\p{N}])' +
       RegExp.escape(title) + '(?![\\p{L}\\p{N}])', 'giu'), ' ')
     : message;
-  const scheduleLookup = query.replace(/(?<![\p{L}\p{N}])tra\s+(?:lịch|lich)\b/giu,'xem lịch');
+  const scheduleLookup = query.replace(/(?<![\p{L}\p{N}])(?:kiểm\s+tra|kiem\s+tra|tra)\s+(?:lịch|lich|suất|suat)\b/giu,'xem lịch');
   return withoutScreeningRetention(normalizeGenZVietnamese(scheduleLookup));
 }
 
@@ -1498,6 +1515,7 @@ export const extractEntities = (
   ) {
     policySubType = 'BOOKING_LOOKUP_ISSUE';
   } else if (
+    requestsHumanSupport(noTone) ||
     /^(?:cskh|nhan\s+vien|tu\s+van\s+vien|chuyen\s+vien|admin|ad|tong\s+dai|ho\s+tro\s+vien|bo\s+phan\s+cskh|live\s*chat|staff|human|agent|support)[!.,?\s]*$/i.test(
       noTone
     ) ||

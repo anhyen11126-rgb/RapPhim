@@ -48,6 +48,7 @@ import {
   startsNewTopic,
   normalizeGenZVietnamese,
   ticketChangeQuery,
+  preferScheduleOverDeferredSeats,
   asksGeneralChangePolicy,
   detectMessageLanguage,
   removeVietnameseTones,
@@ -521,7 +522,7 @@ const generateChatResponseInternal = async (
   }
 
   // 4. Lấy ngữ cảnh dữ liệu rạp chiếu thực tế từ MongoDB
-  const turn = splitTurnCorrection(cleanMessage);
+  const turn = splitTurnCorrection(options.aiFirst ? preferScheduleOverDeferredSeats(cleanMessage) : cleanMessage);
   const cinemaMentioned = hasCinemaRequest(cleanMessage);
   const visitLanguage = options.aiFirst ? readVisitLanguage(turn.query, nowDate) : {};
   const explicitVisitDetails = Boolean(visitLanguage.date && (visitLanguage.party || visitLanguage.childAges?.length));
