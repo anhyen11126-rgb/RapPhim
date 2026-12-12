@@ -54,6 +54,10 @@ export function customerPaymentProblem(message) {
 export function customerTurnBoundary(message, now) {
   const text = normalizeGenZVietnamese(message);
   const support = reply => ({source:'SUPPORT_HANDOFF',intent:INTENTS.CUSTOMER_SUPPORT,reply});
+  if (/\b(?:gap|noi chuyen voi|chuyen (?:sang|cho))\s+(?:admin|nhan vien|cskh)\b/.test(text) &&
+      /\b(?:dung|khong can|khong muon)\s+tu van\b/.test(text)) {
+    return support('Bạn có thể [nhắn nhân viên](#live-staff-chat) hoặc gửi yêu cầu ở [Trung tâm hỗ trợ](/support). Mình sẽ dừng tư vấn phim.');
+  }
   if (/\b(?:trang|buoc) chon ghe\b.*\b(?:bi dung|bi treo|khong tai|khong phan hoi)\b/.test(text) &&
       /\bchua (?:bam |xac nhan )?thanh toan\b/.test(text)) {
     return support('Bạn thử kiểm tra kết nối rồi mở lại trang chọn ghế của suất đó. Hãy kiểm tra lại ghế và giá trên trang trước khi tiếp tục.');
@@ -88,7 +92,7 @@ export function customerTurnBoundary(message, now) {
     return {source:'CONTEXT_CLARIFICATION',reply:'Nếu đi xem hôm nay, hai bạn thích phim nhẹ nhàng, hài hước hay sôi động? Mình có thể dựa vào sở thích đó để lọc phim đang chiếu.'};
   }
   if (planning && !namedSchedule && /\b(?:buoi hen|hen ho|ky niem|sinh nhat)\b/.test(text) &&
-      !/\b(?:khong muon|chua muon|dung tu van)\b/.test(text)) {
+      !/\b(?:khong muon|chua muon|dung tu van|thich|uu tien)\b/.test(text)) {
     return {source:'CONTEXT_CLARIFICATION',reply:'Nếu bạn muốn đưa một bộ phim vào kế hoạch, mình có thể giúp tìm suất và không gian phù hợp. Bạn dự định đi ngày nào, và muốn trải nghiệm thư thái hay sôi động?'};
   }
   if (/\b(?:me|bo|ba|ban|nguoi di cung)\s+(?:(?:minh|toi|tui)\s+)?(?:so|ngai|nhay cam voi)\s+(?:tieng lon|am luong|tieng on)\b/.test(text) &&

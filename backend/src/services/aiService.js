@@ -1,6 +1,6 @@
 import { localizeCatalogSynopsis } from './ai/catalogSynopsis.js';
 import { catalogueTitleSpan, findExplicitVisitTitle, resolveCatalogueTitle } from './ai/catalogueTitle.js';
-import { asksScopedAvailability, readShowtimeChoice, rechecksScopedSeats, resolveVisitQuery, resumesScopedTickets } from './ai/visitQueryService.js';
+import { asksScopedAvailability, readShowtimeChoice, rechecksScopedSeats, resolveVisitQuery, resumesScopedTickets, reviewsScopedQuote } from './ai/visitQueryService.js';
 import { resolveCustomerKnowledge } from './ai/customerKnowledgeService.js';
 import { selectCustomerGuidance } from './ai/customerCapabilityGuidance.js';
 import { describeOwnSupportStatus } from './ai/supportStatusService.js';
@@ -12,7 +12,7 @@ import { applyTurnEvidence, catalogueExclusions, currentTurnIntent, customerFeel
   useCustomerInterpreter } from './ai/semanticTurn.js';
 import { finishVisitTurn, mergeBudgetConstraints, mergeVisitConditions, resolveMovieConversation, restoreVisitSession } from './ai/conversationState.js';
 import { allowedRatings, moviePermittedForAge, readVisitChanges, readVisitLanguage } from './ai/visitConditions.js';
-import { fallbackMoviePreferences, matchesGenre, violatesMoviePreference } from './ai/moviePreferences.js';
+import { fallbackMoviePreferences, matchesGenre, reduceMoviePreferences, violatesMoviePreference } from './ai/moviePreferences.js';
 import { asksMovieComparison, buildMovieComparison, comparisonMovies, referToRecommendation } from './ai/movieComparison.js';
 import mongoose from 'mongoose';
 import { resolveUserTier } from '../models/User.js';
@@ -346,6 +346,38 @@ const generateChatResponseInternal = async (
   }
 
   const normalizedTurn = normalizeGenZVietnamese(cleanMessage);
+  if (options.aiFirst && detectedLang === 'vi' && !prevSession.bookingFlow?.active) {
+    const preferenceTurn = reply => ({success:true,intent:INTENTS.GENERAL_CHAT,source:'TASTE_PREFERENCE',
+      reply,movieCard:null,movieCards:[],quickReplies:[],sessionContext:prevSession});
+    const savedPreferences=/\b(?:xem|kiem tra|tra cuu|liet ke)\b.*\bso thich da luu\b/.test(normalizedTurn);
+    if (savedPreferences) {
+      const owner = suppliedIdentity===undefined
+        ? await extractAuthenticatedUserFromHeader(options.authHeader||'') : suppliedIdentity;
+      return preferenceTurn(owner?.role==='CUSTOMER'
+        ? 'AVEN dùng sở thích bạn nêu trong phiên. Mình chưa có danh sách sở thích được lưu riêng trong tài khoản để hiển thị.'
+        : 'Bạn cần đăng nhập đúng tài khoản trước khi kiểm tra thông tin cá nhân.');
+    }
+    const preferenceOnly=!/\b(?:suat|dat|chon|tim|goi y|ngan sach|hom nay|ngay mai|\d+\s*h)\b/.test(normalizedTurn);
+    const genre = preferenceOnly && /\b(?:minh|toi|tui) thich phim\b/.test(normalizedTurn) &&
+      fallbackMoviePreferences(customerRequestClauses(cleanMessage)[0]).filter(p=>p.direction==='prefer');
+    const farSeat = /\bghe xa man hinh\b/.test(normalizedTurn);
+    const avoidNear = /\b(?:tu gio|bay gio)\b.*\bkhong thich (?:ngoi |ghe )?gan man hinh\b/.test(normalizedTurn);
+    if ((farSeat && genre?.length) || avoidNear) {
+      const current=prevSession.visit?.conditions?.consultation||{};
+      if (options.visitCommand) options.visitCommand.conditions={consultation:{...current,seatPreference:'back',seatCodes:undefined}};
+      if (avoidNear) return preferenceTurn('Trong phiên này mình sẽ ưu tiên vị trí xa màn hình. Bạn muốn giữ ưu tiên này cho các lượt tiếp theo trong phiên không?');
+      const desc=/\bthích (phim[^,;.!?]+)[,;]/iu.exec(cleanMessage)?.[1];
+      const preferences=reduceMoviePreferences(prevSession.movieConversation?.preferences,genre);
+      const result=preferenceTurn('Mình ghi nhận bạn thích '+(desc || 'thể loại vừa nêu')+
+        ' và ghế xa màn hình trong phiên này. Khi có ngày hoặc suất dự kiến mình có thể kiểm tra.');
+      return {...result,sessionContext:{...prevSession,movieConversation:{...prevSession.movieConversation,preferences}}};
+    }
+    const habitualRoom=preferenceOnly && /\b(?:minh|toi|tui) (?:thuong|hay|luon) thich (imax|dolby|gold class)\b/.exec(normalizedTurn)?.[1];
+    if (habitualRoom) {
+      const label={imax:'IMAX',dolby:'Dolby Atmos','gold class':'Gold Class'}[habitualRoom];
+      return preferenceTurn('Bạn thường thích '+label+'. Bạn muốn mình dùng '+label+' làm ưu tiên khi tra suất trong phiên này không?');
+    }
+  }
   const supportCode = options.aiFirst && detectedLang==='vi' &&
     /\b(?:trang thai|kiem tra|tra cuu|xu ly|tiep nhan)\b/.test(normalizedTurn) &&
     /\bSPT-[A-Z0-9]{4,18}(?:-[A-Z0-9]{2,8})?\b/i.exec(cleanMessage)?.[0];
@@ -787,7 +819,7 @@ const generateChatResponseInternal = async (
   const currentIntent = localTurnIntent || (aiFirst
     ? currentTurnIntent(query, rawEntities, rawIntent, semantic.plan, titleMatch?.movie) : null);
   const scopedResume = options.aiFirst &&
-    (resumesScopedTickets(query,visit) || rechecksScopedSeats(query,visit) || asksScopedAvailability(query,visit));
+    (resumesScopedTickets(query,visit) || rechecksScopedSeats(query,visit) || asksScopedAvailability(query,visit) || reviewsScopedQuote(query,visit));
   const currentSocial = currentIntent === INTENTS.GENERAL_CHAT && !scopedResume;
   const currentSeats = currentIntent === INTENTS.SEAT_AVAILABILITY;
   if (currentIntent) {
@@ -823,9 +855,20 @@ const generateChatResponseInternal = async (
     }
     const scopedIntent = currentIntent || completeIntent;
     const { changes:queryChanges } = visitEdits(turn.query, scopedEntities, scopedIntent, scopedResume ? null : semantic.plan);
+    let preferredRoom;
+    if (scopedIntent===INTENTS.SHOWTIME_SEARCH && !scopedEntities.budgetPlan.roomType &&
+        !scopedEntities.matchedMovie && !visit?.conditions?.consultation?.roomType && !scopedResume &&
+        prevSession.tasteOptIn===true && !prevSession.disableTasteProfile &&
+        /\b(?:co gi xem|phim nao|suat nao)\b/.test(normalizedTurn)) {
+      const viewer=suppliedIdentity===undefined ? await extractAuthenticatedUserFromHeader(options.authHeader||'') : suppliedIdentity;
+      const taste=viewer?.role==='CUSTOMER' && await computeUserTasteProfile({
+        authUser:viewer,language:detectedLang,mockPaidBookings:options.mockPaidBookings||null,
+      });
+      if (taste?.isReady) preferredRoom={IMAX:'IMAX Laser',DOLBY:'Dolby Atmos',GOLD_CLASS:'Gold Class'}[taste.preferredRoomType];
+    }
     const answer = await withSeatDetails(needSeatDetails=>resolveVisitQuery({
       message: turn.query, parsed: scopedEntities, previous: visit, changes: queryChanges, context: contextData,
-      now: nowDate, semantic: semantic.plan, intent: scopedIntent, language: detectedLang, needSeatDetails,
+      now: nowDate, semantic: semantic.plan, intent: scopedIntent, language: detectedLang, needSeatDetails, preferredRoom,
     }));
     if (answer) {
       const { scope, keepSelection, ...payload } = answer;

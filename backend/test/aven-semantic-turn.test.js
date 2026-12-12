@@ -24,6 +24,106 @@ import { buildOwnRefundStatusReply, buildTicketEligibilityReply, describeRecentP
 import { generateChatResponse } from '../src/services/aiService.js';
 import { resolveCustomerKnowledge } from '../src/services/ai/customerKnowledgeService.js';
 
+test('public venue and seat guidance distinguishes verified data from unsupported amenities', () => {
+  const cinema={_id:'local',name:'Rạp kiểm thử',openingHours:'08:00 - 02:00 sáng'};
+  const ask = message => resolveCustomerKnowledge({message,context:{primaryCinema:cinema,rooms:[],movies:[]}});
+  assert.match(ask('Rạp này tên gì vậy?')?.reply,/Rạp kiểm thử.*AVEN/);
+  assert.match(ask('Rạp đóng cửa giờ nào, qua 12 giờ đêm có còn chiếu không?')?.reply,/02:00.*22:30.*qua nửa đêm/s);
+  assert.match(ask('Gold Class có phục vụ món ăn tại ghế không?')?.reply,/chưa xác minh.*tại ghế/);
+  assert.match(ask('VIP PRIME có chắc chắn ngả lưng được không?')?.reply,/chưa xác minh/);
+  assert.match(ask('Ngồi xa có đảm bảo không bị chóng mặt không?')?.reply,/không thể bảo đảm.*góc nhìn/);
+  assert.match(ask('Ghế thường phía sau với PRIME phía trước thì chọn sao nếu mình thích xa?')?.reply,/ghế thường phía sau.*chênh lệch.*suất/);
+  assert.match(ask('Suất 22h15 hôm qua kết thúc sáng nay, có tính là suất mới sáng nay không?')?.reply,/ngày bắt đầu.*tối hôm trước/s);
+});
+
+test('movie and cinema concepts leave sales links out of an information-only answer', () => {
+  const ask = message => resolveCustomerKnowledge({message,context:{movies:[],rooms:[]}});
+  assert.match(ask('Kinh dị tâm linh khác kinh dị sinh tồn thế nào?')?.reply,/siêu nhiên.*sống sót.*giao nhau/s);
+  assert.match(ask('Có xem thử góc nhìn từ ghế trước khi mua không?')?.reply,/góc nhìn 3D.*không.*giữ ghế/s);
+  assert.match(ask('Phim có nhãn sắp chiếu thì mua vé luôn được chưa?')?.reply,/trạng thái mở bán.*suất/i);
+});
+
+test('public recommendations use the shown films, actual slots and verified technology', () => {
+  const dobly={bookingLink:'/booking/seat/a',roomType:'Dolby Atmos',time:'20:00',date:'10/12/2026',priceStandard:100000,roomName:'Phòng 3',
+    dateKey:'2026-12-10',dayMinutes:1200};
+  const horror={title:'Rừng Đêm',genre:'Horror, Thriller',description:'Một cuộc truy đuổi.',showtimes:[dobly]};
+  const thriller={title:'Mật Mã',genre:'Thriller, Trinh thám',description:'Một điều tra viên lần theo manh mối.',showtimes:[dobly]};
+  const calm={title:'Dòng Sông',genre:'Adventure',description:'Những người bạn đi khám phá một dòng sông.',showtimes:[dobly]};
+  const ask=(message,entities,movie)=>resolveCustomerKnowledge({message,entities,movie,context:{movies:[horror,thriller,calm]}});
+  const low=ask('Muốn phim cuốn nhưng không quá căng thẳng.');
+  assert.match(low?.reply,/Dòng Sông.*không.*mức độ căng thẳng/s);
+  assert.doesNotMatch(low.reply,/Rừng Đêm/);
+  const tense=ask('Tối thứ bảy muốn phim hồi hộp nhưng tuyệt đối không kinh dị, có gì đặt được?',{
+    dateFilter:{dateKey:'2026-12-10',label:'ngày đã chọn'},
+  });
+  assert.match(tense?.reply,/Mật Mã.*20:00/);
+  assert.doesNotMatch(tense.reply,/Rừng Đêm/);
+  const audio=ask('Mình thích nhạc phim, muốn xem tối nay, phòng nào hợp?');
+  assert.match(audio?.reply,/Dolby Atmos.*chưa xác minh.*bản phối.*20:00/s);
+  assert.match(ask('Phim này có bản lồng tiếng không?',{},calm)?.reply,/chưa xác minh.*phiên bản âm thanh từng suất/);
+  assert.match(ask('Kể phim này hấp dẫn ở đâu nhưng đừng tiết lộ đoạn cuối.',{},
+    {...calm,description:'Một nhóm bạn khám phá dòng sông. Cuối cùng người bạn biến mất.'})?.reply,/nhóm bạn khám phá/);
+  assert.doesNotMatch(ask('Kể phim này hấp dẫn ở đâu nhưng đừng tiết lộ đoạn cuối.',{},
+    {...calm,description:'Một nhóm bạn khám phá dòng sông. Cuối cùng người bạn biến mất.'}).reply,/biến mất/);
+});
+
+test('room advice uses available public ticket prices and asks for the missing total budget', () => {
+  const ask=message=>resolveCustomerKnowledge({message,context:{movies:[{showtimes:[
+    {bookingLink:'/booking/seat/a',roomType:'IMAX Laser',priceStandard:100000},
+    {bookingLink:'/booking/seat/b',roomType:'Gold Class',priceStandard:160000},
+  ]}]}});
+  const result=ask('IMAX hay Gold Class đáng tiền hơn nếu mình chỉ thích ngồi thoải mái?');
+  assert.match(result?.reply,/IMAX.*100\.000.*Gold Class.*160\.000.*tiện nghi.*suất/s);
+  assert.match(ask('Hai người muốn nâng cấp phòng nhưng vẫn phải đủ tiền bắp nước.')?.reply,/ngân sách.*vé và bắp nước/);
+});
+
+test('customer preferences stay in the session and opt-out keeps the requested ticket lookup', async () => {
+  const ask=(message,sessionContext)=>generateChatResponse(message,[],{},{
+    aiFirst:true,skipLog:true,authenticatedUser:null,sessionContext,mockConfig:{isEnabled:true},mockContext:{movies:[]},
+    nowDate:new Date('2026-12-10T07:20:00Z'),
+  });
+  const local=await ask('Mình thích phim viễn tưởng, ghế xa màn hình.');
+  assert.match(local.reply,/viễn tưởng.*xa màn hình.*phiên/s);
+  assert.equal(local.sessionContext.visit.conditions.consultation.seatPreference,'back');
+  assert.equal(local.sessionContext.movieConversation.preferences[0].key,'science_fiction');
+  const habitual=await ask('Mình thường thích IMAX.');
+  assert.match(habitual.reply,/IMAX.*bạn muốn.*phiên/i);
+  assert.notEqual(habitual.sessionContext.tasteOptIn,true);
+  const saved=await ask('Cho mình xem những sở thích đã lưu.');
+  assert.match(saved.reply,/đăng nhập.*tài khoản/);
+  const optOut=await ask('Không muốn bật cá nhân hóa, tìm hai vé tối nay.',{tasteOptIn:true});
+  assert.equal(optOut.sessionContext.tasteOptIn,false);
+  assert.equal(optOut.sessionContext.visit.party,2);
+});
+
+test('a consented room preference ranks open screenings softly and has no effect after opt-out', async () => {
+  const nowDate=new Date('2026-12-10T07:20:00Z');
+  const slot=(showtimeId,roomType,time,dayMinutes)=>({showtimeId,roomType,time,dayMinutes,
+    date:'10/12/2026',dateKey:'2026-12-10',roomName:roomType,format:'2D',priceFormatted:'95.000đ',
+    bookingLink:'/booking/seat/'+showtimeId,availableSeats:10,startTime:'2026-12-10T'+time+':00+07:00'});
+  const movies=[{_id:'film',title:'Phim thử',genre:'Adventure',showtimes:[
+    slot('dolby','Dolby Atmos','18:00',1080),slot('imax','IMAX Laser','19:00',1140),
+  ]}];
+  const mockPaidBookings=Array.from({length:3},()=>({
+    userId:'owner',status:'PAID',movieId:{genre:'Adventure'},roomId:{roomType:'IMAX Laser'},showtimeId:{startTime:'2026-12-02T19:00:00+07:00'},
+  }));
+  const ask=(message,sessionContext)=>generateChatResponse(message,[],{},{
+    aiFirst:true,skipLog:true,authenticatedUser:{id:'owner',role:'CUSTOMER'},sessionContext,nowDate,
+    mockConfig:{isEnabled:true},mockContext:{movies,nowIso:nowDate.toISOString()},mockPaidBookings,
+  });
+  const ranked=await ask('Tối nay có gì xem?',{tasteOptIn:true});
+  assert.match(ranked.reply,/19:00.*IMAX.*18:00.*Dolby/s);
+  const ordinary=await ask('Tối nay có gì xem?',{tasteOptIn:false,disableTasteProfile:true});
+  assert.match(ordinary.reply,/18:00.*Dolby.*19:00.*IMAX/s);
+});
+
+test('requesting a person takes priority over a request to stop recommendations', () => {
+  const result=customerTurnBoundary('Cho gặp Admin, đừng tư vấn phim nữa.',new Date());
+  assert.equal(result?.intent,INTENTS.CUSTOMER_SUPPORT);
+  assert.match(result.reply,/#live-staff-chat/);
+  assert.doesNotMatch(result.reply,/đã chuyển|đang trực/);
+});
+
 const movies = [{ _id: '1', title: 'Mufasa' }, { _id: '2', title: 'Moana 2' }];
 const read = text => extractEntities(text, movies);
 const plan = evidence => ({ intents: ['MOVIE_RECOMMENDATION'], operation: 'ask', style: 'brief', evidence });
@@ -201,11 +301,66 @@ test('a displayed screening reference resolves ordinal seats, ranks prices and r
   assert.equal(comparison.keepSelection,true);
   const commit = ask('Chốt phương án thứ hai, khỏi giải thích thêm.');
   assert.match(commit.reply,/340\.000.*\/booking\/seat\/b.*chưa được giữ/);
+  const checkout = ask('Chốt ghế này và trừ tiền luôn.',{...scope,showtimeId:'b',seatCodes:commit.seatSuggestion.codes});
+  assert.match(checkout.reply,/340\.000.*Tiếp tục đặt vé.*chưa được giữ/);
+  assert.doesNotMatch(checkout.reply,/đã trừ tiền|đã thanh toán/);
+  const preview = ask('Chỉ chuyển sang chế độ xem 3D thôi, không đổi chỗ nhé.',
+    {...scope,showtimeId:'b',seatCodes:commit.seatSuggestion.codes});
+  assert.deepEqual(preview.seatSuggestion,commit.seatSuggestion);
+  assert.match(preview.reply,/3D/);
+  film.showtimes.push({...makeSlot('c','20:00',1200,140000),roomType:'Dolby Atmos'});
+  const compared=ask('Đổi sang Dolby nếu rẻ hơn, nhưng giữ đúng phim và giờ đã chọn nhé.',
+    {...scope,showtimeId:'b',seatCodes:commit.seatSuggestion.codes,ticketsOnly:true});
+  assert.match(compared.reply,/340\.000.*280\.000.*60\.000.*Bạn muốn/s);
+  assert.equal(compared.keepSelection,true);
+  assert.equal(compared.seatSuggestion,undefined);
   film.showtimes[1].rawSeats[0].status='BOOKED';
   const replacement=ask('Chốt hai ghế vừa chọn nhé.',{...scope,showtimeId:'b',seatCodes:['D1','D2']});
   assert.equal(replacement.seatSuggestion.showtimeId,'b');
   assert.ok(!replacement.seatSuggestion.codes.includes('D1'));
   assert.doesNotMatch(replacement.reply,/Tiếp tục đặt vé/);
+});
+
+test('a disputed amount is checked with the current prices for the same quote', () => {
+  const message='Sao tổng lại 350k?';
+  const now=new Date('2026-12-10T07:20:00Z');
+  const slot={showtimeId:'owned',bookingLink:'/booking/seat/owned',priceStandard:120000,
+    rawSeats:[{seatNumber:'D7',status:'AVAILABLE',type:'STANDARD'},{seatNumber:'D8',status:'AVAILABLE',type:'STANDARD'}]};
+  const film={_id:'x',title:'Phim thử',showtimes:[slot]};
+  const previous={movieId:'x',party:2,conditions:{consultation:{movieId:'x',showtimeId:'owned',party:2,
+    seatCodes:['D7','D8'],foodNeeds:[{kind:'DRINK',quantity:2,perGuest:false,details:[]}]}}};
+  const result=resolveVisitQuery({message,parsed:extractEntities(message,[film],[],now),changes:{},now,previous,
+    context:{movies:[film],concessions:[{name:'Nước lẻ',category:'DRINK',price:25000,stock:10}]},intent:INTENTS.TICKET_PRICE});
+  assert.match(result?.reply,/290\.000.*350\.000.*60\.000.*xác nhận/s);
+  assert.equal(result.keepSelection,true);
+});
+
+test('a seat request can keep both distance and aisle preferences before choosing a screening', () => {
+  const message='Mình muốn hàng phía sau nhưng sát lối đi.';
+  const now=new Date('2026-12-10T07:20:00Z');
+  const parsed=extractEntities(message,[],[],now);
+  const result=resolveVisitQuery({message,parsed,changes:{},context:{movies:[]},now,intent:INTENTS.SEAT_AVAILABILITY});
+  assert.equal(result.scope.seatPreference,'back');
+  assert.equal(result.scope.requireAisle,true);
+  assert.match(result.reply,/hàng phía sau.*lối đi.*phim và suất/s);
+});
+
+test('an overnight outing budget keeps the speaker and friends and counts a single shared portion', () => {
+  const now=new Date('2026-12-10T07:20:00Z');
+  const message='Tối mai từ 19h, mình và hai bạn, chỉ IMAX, 500k, mỗi người một nước, chung bắp.';
+  const parse=q=>extractEntities(q,[],[],now);
+  const parsed=parse(message);
+  const intent=classifyIntent(message,parsed);
+  const result=resolveVisitQuery({message,parsed,intent,now,context:{movies:[]},
+    changes:readVisitChanges({message,parsed,parse,intent,nowDate:now})});
+  assert.equal(result.scope.party,3);
+  assert.equal(result.scope.roomType,'IMAX Laser');
+  assert.equal(result.scope.date.dateKey,'2026-12-11');
+  assert.equal(result.scope.time.minMinutes,1140);
+  assert.equal(result.scope.budget,500000);
+  assert.deepEqual(result.scope.foodNeeds.map(({kind,quantity,perGuest})=>[kind,quantity,perGuest]),
+    [['POPCORN',1,false],['DRINK',1,true]]);
+  assert.equal(result.seatSuggestion,undefined);
 });
 
 test('a fixed combo count remains quoted when fewer people keep the same screening', () => {

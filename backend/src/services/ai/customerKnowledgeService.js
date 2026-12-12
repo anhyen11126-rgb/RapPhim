@@ -4,6 +4,8 @@ import { moviePermittedForAge, readVisitLanguage } from './visitConditions.js';
 import { getVNDateParts } from './timezoneUtils.js';
 import { formatVND } from './pricingService.js';
 import { describeConcession } from './concessionQuery.js';
+import { canonicalGenres, fitsFallbackMood } from './moviePreferences.js';
+import { filterShowtimesByEntities } from './responseBuilder.js';
 
 const questionWords = new Set('cho minh toi tui em biet hoi muon can gi co la cua mot cac nhung nao hay the vay khong duoc o rap phim voi va thi giup'.split(' '));
 const words = text => new Set(normalizeGenZVietnamese(text).split(/[^a-z0-9]+/).filter(word=>word.length>1&&!questionWords.has(word)));
@@ -21,6 +23,10 @@ function findPublicFaq(message, faqs) {
 }
 
 function screeningConcept(text) {
+  if (/\b(?:hom qua|toi qua)\b.*\bket thuc\b.*\b(?:sang nay|hom nay)\b/.test(text) &&
+      /\b(?:tinh la|tinh vao|thuoc)\b/.test(text)) {
+    return 'Ngày chiếu trên vé được tính theo ngày bắt đầu suất ở Việt Nam. Suất bắt đầu tối hôm trước vẫn thuộc ngày đó dù kết thúc sáng hôm sau.';
+  }
   const planningAction=/\b(?:chap nhan|chon|chuyen|doi|dat ngay|tim|kiem tra|cho minh|kiem cho)\b/.test(text);
   if (planningAction) return null;
   if (/\b(?:goc nhin|mo phong)\s+3d\b/.test(text) && /\b(?:phim|ve|suat)\s+3d\b/.test(text)) {
@@ -31,6 +37,9 @@ function screeningConcept(text) {
   }
   if (/\b(?:lien tiep|ke tiep|canh nhau|ngoi chung|lien ghe)\b/.test(text) && /\b(?:hai ben|qua|ngan cach)\s+loi di\b/.test(text)) {
     return 'Hai ghế có mã liên tiếp vẫn không được tính là một cụm liền nếu lối đi nằm giữa. Mình dùng sơ đồ của phòng để kiểm tra vị trí thực tế.';
+  }
+  if (/\b(?:moi ben|hai ben) loi di\b/.test(text) && /\b(?:dat|ngoi) chung\b/.test(text)) {
+    return 'Ghế ở hai bên lối đi là hai cụm riêng. Nếu mọi người đồng ý ngồi tách, bạn có thể kiểm tra các ghế đó trên sơ đồ của đúng suất. Mình chưa chọn ghế hay tạo đơn.';
   }
   if (/\b(?:ghe (?:con )?trong|con cho)\b/.test(text) && /\b(?:chac chan|dam bao|mua duoc)\b/.test(text)) {
     return 'Sơ đồ phản ánh tình trạng ghế tại thời điểm tải. Khi tiếp tục đặt vé, hệ thống kiểm tra lại ghế và giá. Việc xem sơ đồ không giữ ghế.';
@@ -77,10 +86,118 @@ function venueSpecifications(text, context, cinemaId) {
   return null;
 }
 
+function describeVenueOrFilmConcept(text, cinema, context) {
+  if (/\brap (?:nay|cua minh) (?:ten gi|goi la gi)\b/.test(text)) {
+    return {intent:INTENTS.CINEMA_LOCATION,reply:cinema?.name
+      ? 'Bạn đang hỏi về '+cinema.name+'. Mình là AVEN, trợ lý AI của rạp.'
+      : 'Mình là AVEN, trợ lý AI của rạp. Bạn đang hỏi về cơ sở nào?'};
+  }
+  if (/\bdong cua\b/.test(text) && /\b(?:nua dem|12 gio dem|0 gio|00:00)\b/.test(text)) {
+    const hours=cinema?.openingHours;
+    return {intent:INTENTS.CINEMA_LOCATION,reply:hours
+      ? 'Giờ hoạt động công bố của '+cinema.name+' là '+hours+'. Theo quy tắc xếp lịch, 22:30 là giờ bắt đầu muộn nhất. Phim có thể tiếp tục qua nửa đêm nếu suất chiếu và vệ sinh kết thúc trước hoặc đúng 02:00 sáng hôm sau. Giờ của suất cụ thể xem trên lịch.'
+      : 'Mình chưa xác minh được giờ đóng cửa của rạp này. Bạn có thể kiểm tra giờ bắt đầu và kết thúc trên lịch của suất cụ thể.'};
+  }
+  const seatService=/\b(?:phuc vu|mang do an|phuc vu mon)\b.*\b(?:tai|ngay tai|toi) ghe\b/.test(text);
+  const reclining=/\b(?:vip|prime|ghe)\b.*\bnga lung\b/.test(text);
+  if (seatService || reclining) {
+    const faq=findPublicFaq(text,context.systemFaqs||[]);
+    return {intent:INTENTS.ROOM_INFO,reply:faq ? redactAvenText(faq.answer) : seatService
+      ? 'Mình chưa xác minh được dịch vụ đồ ăn tại ghế. Bạn có thể hỏi quầy trước khi chọn suất.'
+      : 'Mình chưa xác minh tính năng ngả lưng trên cấu hình ghế. Hạng VIP PRIME cho biết loại ghế trên sơ đồ. Bạn có thể hỏi nhân viên về ghế cụ thể.'};
+  }
+  if (/\b(?:xem thu|mo phong|xem truoc)\b.*\bgoc nhin\b.*\bghe\b/.test(text)) {
+    return {intent:INTENTS.SEAT_AVAILABILITY,reply:'Trên trang chọn ghế, chọn vị trí bạn muốn xem rồi mở góc nhìn 3D nếu nút này có trên sơ đồ suất. Xem mô phỏng không giữ ghế và không xác nhận mua vé.'};
+  }
+  if (/\bbot\b/.test(text) && /\bnhan vien (?:that|cua rap)\b/.test(text)) {
+    return {intent:INTENTS.GENERAL_CHAT,reply:'Mình là AVEN, trợ lý AI của rạp. Bạn có thể [liên hệ CSKH](/support) để trao đổi với nhân viên.'};
+  }
+  if (/\bkinh di tam linh\b/.test(text) && /\bkinh di sinh ton\b/.test(text) && /\bkhac\b/.test(text)) {
+    return {intent:INTENTS.MOVIE_DETAIL,reply:'Kinh dị tâm linh tạo sợ hãi qua yếu tố siêu nhiên hoặc tín ngưỡng. Kinh dị sinh tồn đặt nhân vật vào nguy hiểm và tập trung vào cách họ sống sót. Hai hướng có thể giao nhau.'};
+  }
+  if (/\b(?:ngoi xa|ghe xa|xa man hinh)\b/.test(text) && /\b(?:chong mat|say)\b/.test(text)) {
+    return {intent:INTENTS.ROOM_INFO,reply:'Mình không thể bảo đảm bạn sẽ không bị chóng mặt. Nếu thích góc nhìn ít choáng ngợp hơn, bạn có thể xem thử ghế xa màn hình trên sơ đồ hoặc mô phỏng trước khi chọn.'};
+  }
+  if (/\bghe (?:nay|do|ay)\b.*\bbao nhieu met\b/.test(text) && /\bso do\b/.test(text)) {
+    return {intent:INTENTS.ROOM_INFO,reply:'Sơ đồ hàng ghế cho biết vị trí tương đối theo từng hàng. Nó không cho biết khoảng cách chính xác bằng mét. Bạn có thể xem hàng ghế và hướng màn hình trên sơ đồ của đúng suất.'};
+  }
+  return null;
+}
+
+function publicProgrammeAdvice(text, context, cinemaId, entities) {
+  const lowIntensity=/\b(?:phim|xem)\b.*\bkhong qua (?:cang thang|nang ne)\b/.test(text);
+  const suspense=/\b(?:hoi hop|giat gan)\b/.test(text) && /\bkhong (?:xem )?kinh di\b/.test(text);
+  const detective=/\b(?:thich|uu tien) (?:phim )?trinh tham\b/.test(text) && /\bhon (?:phim )?tinh cam\b/.test(text);
+  const sound=/\b(?:nhac phim|am thanh)\b/.test(text) && /\bphong nao\b/.test(text) &&
+    /\b(?:toi nay|hom nay|ngay mai|suat)\b/.test(text);
+  if (!(lowIntensity || suspense || detective || sound) || /\b(?:chot|dat giup|mua giup)\b/.test(text)) return null;
+  const options=(context.movies||[]).flatMap(movie=>{
+    const genres=canonicalGenres(movie.genre);
+    const metadata=normalizeGenZVietnamese([movie.genre,movie.description].filter(Boolean).join(' '));
+    if (suspense && (!genres.includes('thriller') || genres.includes('horror'))) return [];
+    if (detective && !/\b(?:trinh tham|dieu tra|detective)\b/.test(metadata)) return [];
+    if (lowIntensity && !fitsFallbackMood(movie)) return [];
+    const slots=filterShowtimesByEntities(movie.showtimes||[],entities||{}).filter(slot=>slot.bookingLink &&
+      (!cinemaId || String(slot.cinemaId)===String(cinemaId)) && (!sound || slot.roomType==='Dolby Atmos'));
+    return slots.length ? [{movie,slot:slots[0]}] : [];
+  }).slice(0,3);
+  const prefix=sound ? 'Bạn có thể ưu tiên phòng Dolby Atmos để xem phim có nhạc và hiệu ứng âm thanh. Mình chưa xác minh được bản phối riêng của từng suất.' :
+    lowIntensity ? 'Mình dựa vào thể loại và mô tả, vì danh mục không có thang đo mức độ căng thẳng.' :
+    suspense ? 'Mình chỉ lọc phim có nhãn giật gân và loại phim có nhãn kinh dị.' : 'Mình ưu tiên phim có nhãn hoặc mô tả về trinh thám.';
+  return {intent:INTENTS.SHOWTIME_SEARCH,reply:options.length
+    ? [sound ? prefix : null,...options.map(({movie,slot})=>movie.title+' · '+slot.time+' '+slot.date+' · '+slot.roomName),
+      sound ? null : prefix].filter(Boolean).join('\n')
+    : prefix+' Chưa thấy suất đang mở bán phù hợp'+(entities?.dateFilter?.label ? ' cho '+entities.dateFilter.label : '')+
+      '. Bạn muốn kiểm tra ngày khác không?'};
+}
+
+function roomUpgradeAdvice(text, context, cinemaId, entities) {
+  if (/\bimax\b/.test(text) && /\bgold class\b/.test(text) &&
+      /\b(?:thoai mai|em|ngoi)\b/.test(text) && /\b(?:dang tien|nen chon|chon nao)\b/.test(text)) {
+    const slots=(context.movies||[]).flatMap(movie=>filterShowtimesByEntities(movie.showtimes||[],entities||{}))
+      .filter(slot=>slot.bookingLink && (!cinemaId || String(slot.cinemaId)===String(cinemaId)));
+    const prices=['IMAX Laser','Gold Class'].map(label=>{
+      const min=Math.min(...slots.filter(slot=>slot.roomType===label && Number.isFinite(slot.priceStandard) && slot.priceStandard>0)
+        .map(slot=>slot.priceStandard));
+      return label+(Number.isFinite(min) ? ' từ '+formatVND(min)+'/vé' : ' chưa có giá vé đã xác minh');
+    });
+    return {intent:INTENTS.ROOM_INFO,reply:prices.join(' · ')+
+      '. Nếu ưu tiên ngồi thoải mái, bạn có thể so vị trí và tiện nghi đã xác minh trên sơ đồ. Tên loại phòng chưa xác nhận tính năng của từng ghế. Bạn muốn so tổng tiền trên phim và suất nào?'};
+  }
+  if (/\bnang cap phong\b/.test(text) && /\bbap nuoc\b/.test(text) && !entities?.budgetPlan?.budget &&
+      !/\b(?:khong|dung) nang cap\b/.test(text)) {
+    return {intent:INTENTS.TICKET_PRICE,reply:'Bạn có ngân sách tối đa bao nhiêu cho cả vé và bắp nước? Cho mình phim, giờ dự kiến và khẩu phần nếu đã biết để so tổng trước khi đề xuất nâng cấp.'};
+  }
+  return null;
+}
+
 /** Public descriptions come from the current cinema snapshot, independent of provider routing. */
 export function resolveCustomerKnowledge({message,context,movie,cinemaId,entities}) {
   const text=normalizeGenZVietnamese(message);
   const privateRequest=entities?.bookingLookupMode || entities?.ticketChangeType;
+  if (!privateRequest) {
+    const cinema=(context.cinemas||[]).find(item=>String(item._id)===String(cinemaId)) || context.primaryCinema;
+    const concept=describeVenueOrFilmConcept(text,cinema,context);
+    if (concept) return concept;
+    const upgrade=roomUpgradeAdvice(text,context,cinemaId,entities);
+    if (upgrade) return upgrade;
+    if (/\b(?:hap dan|cuon hut|co gi hay)\b/.test(text) &&
+        /\b(?:dung|khong) (?:tiet lo|spoil)\b.*\b(?:doan cuoi|ket phim|ket thuc)\b/.test(text)) {
+      if (!movie) return {intent:INTENTS.MOVIE_DETAIL,reply:'Bạn muốn điểm qua điểm hấp dẫn của phim nào?'};
+      const lead=redactAvenText(movie.description||'').split(/(?<=[.!?])\s+/)[0];
+      const safeLead=lead.length<=240 && !/\b(?:cuoi cung|doan cuoi|ket thuc|hoa ra|danh tinh that)\b/.test(normalizeGenZVietnamese(lead));
+      return {intent:INTENTS.MOVIE_DETAIL,reply:movie.title+(movie.genre ? ' thuộc thể loại '+movie.genre+'.' : '.')+
+        (safeLead && lead ? ' Phần mở đầu trong mô tả công khai: '+lead : ' Mình chưa có đoạn giới thiệu phù hợp để kể mà vẫn giữ bất ngờ.')};
+    }
+    if (/\b(?:phim|suat)\b.*\b(?:ban )?long tieng\b/.test(text) && /\b(?:co|khong)\b/.test(text) &&
+        !/\b(?:tim|chon|dat|chi muon)\b/.test(text)) {
+      return {intent:INTENTS.MOVIE_DETAIL,reply:movie
+        ? 'Mình chưa xác minh được phiên bản âm thanh từng suất của '+movie.title+'. Ngôn ngữ trong hồ sơ phim chưa cho biết suất nào có bản lồng tiếng. Bạn có thể [hỏi rạp](/support) về suất cụ thể.'
+        : 'Bạn hỏi bản lồng tiếng của phim nào và suất nào?'};
+    }
+    const programme=publicProgrammeAdvice(text,context,cinemaId,entities);
+    if (programme) return programme;
+  }
   if (!privateRequest && /\b(?:doi vi|tuy chon|thanh phan|may ly|kich co)\b/.test(text) &&
       !entities?.dateFilter && !entities?.timeFilter && !/\b(?:ve|suat|ngan sach)\b/.test(text)) {
     const named=(context.concessions||[]).filter(item=>item.category==='COMBO' && item.stock>0 &&
@@ -89,8 +206,10 @@ export function resolveCustomerKnowledge({message,context,movie,cinemaId,entitie
       reply:named.map(item=>describeConcession(item)).join('\n') + (named.some(item=>item.components?.some(part=>part.options?.length)) ?
         '\nBạn có thể hỏi quầy về tùy chọn đã liệt kê trước khi chọn món.' : '\nMình chưa xác minh được tùy chọn đổi vị.')};
   }
-  if (!privateRequest && /\bvip(?: prime)?\b/.test(text) &&
-      /\b(?:standard|ghe thuong|nang cap|dang tien|dang khong|dang mua)\b/.test(text) &&
+  const depthComparison=/\b(?:ghe thuong|standard) (?:phia |hang )?sau\b/.test(text) &&
+    /\b(?:vip )?prime (?:phia |hang )?truoc\b/.test(text) && /\b(?:thich xa|xa man hinh)\b/.test(text);
+  if (!privateRequest && (depthComparison || /\bvip(?: prime)?\b/.test(text) &&
+      /\b(?:standard|ghe thuong|nang cap|dang tien|dang khong|dang mua)\b/.test(text)) &&
       !entities?.dateFilter && !entities?.timeFilter) {
     const slots=(movie ? [movie] : context.movies || []).flatMap(item=>item.showtimes || [])
       .filter(slot=>slot.bookingLink && (!cinemaId || String(slot.cinemaId)===String(cinemaId)) &&
@@ -100,11 +219,13 @@ export function resolveCustomerKnowledge({message,context,movie,cinemaId,entitie
     const low=Math.min(...differences),high=Math.max(...differences);
     const price=differences.length ? ` Trên các suất đang mở bán có đủ hai mức giá, VIP chênh ${formatVND(low)}${low===high?'':' – '+formatVND(high)} mỗi vé.` :
       ' Mình chưa xác minh được chênh lệch giá từ cùng một suất mở bán.';
+    if (depthComparison) return {intent:INTENTS.TICKET_PRICE,reply:'Nếu ưu tiên ngồi xa màn hình, ghế thường phía sau phù hợp với vị trí bạn muốn. Bạn có thể kiểm tra tiện nghi từng ghế trên sơ đồ.'+
+      price+' Bạn muốn kiểm tra giá và ghế trống cho suất nào?'};
     return {intent:INTENTS.TICKET_PRICE,reply:'STANDARD là ghế thường. VIP PRIME là hạng ghế riêng, vị trí cụ thể xem trên sơ đồ từng phòng.'+price+
       ' Nếu vị trí VIP hợp góc nhìn bạn thích thì có thể cân nhắc. Bạn muốn so sánh trên suất nào?'};
   }
   const ticketPolicyQuestion=/\b(?:huy|doi|chuyen)\s+(?:ve|suat|duoc khong)\b/.test(text);
-  if (!entities?.bookingCode && ticketPolicyQuestion &&
+  if (!privateRequest && !entities?.bookingCode && ticketPolicyQuestion &&
       /\b(?:dung (?:mot|1) ngay|dung\s+\d+\s*gio|chinh sach (?:moi|cu)|mua truoc khi|luc dat ve)\b/.test(text)) {
     return {intent:INTENTS.GENERAL_CHAT,reply:'Điều kiện cần kiểm tra theo chính sách gắn với đơn và giờ bắt đầu suất của bạn. Bạn có thể đăng nhập, mở [Vé của tôi](/my-tickets) hoặc cho mình mã đơn để đối chiếu đúng vé.'};
   }
@@ -123,9 +244,11 @@ export function resolveCustomerKnowledge({message,context,movie,cinemaId,entitie
       /\b(?:o dau|gui yeu cau|gui phieu)\b/.test(text)) {
     return {intent:INTENTS.CUSTOMER_SUPPORT,reply:'Bạn có thể mở [Trung tâm hỗ trợ](/support) để gửi yêu cầu. Mình chưa xác minh trạng thái trực tuyến của nhân viên. Bạn sẽ biết yêu cầu đã gửi khi trang hiển thị xác nhận.'};
   }
-  if (!privateRequest && /\b(?:poster|cong bo|gioi thieu phim)\b/.test(text) &&
-      /\b(?:chua mua|chua mo ban|sao khong mua|khong dat duoc)\b/.test(text)) {
-    const prefix='Có poster chỉ nghĩa là phim đã được giới thiệu. Lịch chiếu và trạng thái mở bán được cập nhật theo từng suất.';
+  const comingSoonQuestion=/\b(?:nhan|ghi|de) sap chieu\b/.test(text) && /\b(?:mua|dat) ve\b/.test(text);
+  if (!privateRequest && (comingSoonQuestion || /\b(?:poster|cong bo|gioi thieu phim)\b/.test(text) &&
+      /\b(?:chua mua|chua mo ban|sao khong mua|khong dat duoc)\b/.test(text))) {
+    const prefix=(comingSoonQuestion ? 'Nhãn “Sắp chiếu” cho biết phim đã được giới thiệu.' :
+      'Có poster chỉ nghĩa là phim đã được giới thiệu.')+' Lịch chiếu và trạng thái mở bán được cập nhật theo từng suất.';
     if (!movie) return {intent:INTENTS.SHOWTIME_SEARCH,reply:prefix+' Bạn muốn kiểm tra phim nào?'};
     const openings=(movie.showtimes||[]).filter(slot=>slot.saleStatus==='COMING_SOON'&&slot.seatsInitialized&&!slot.isRoomUnavailable)
       .map(slot=>Date.parse(slot.bookingOpenTime)).filter(Number.isFinite);
