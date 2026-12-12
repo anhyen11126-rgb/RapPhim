@@ -61,7 +61,7 @@ export function AuthSubmit({ busy, disabled = false, children }) {
   </button>;
 }
 
-export function AuthDialog({ title, onClose, children }) {
+export function AuthDialog({ title, onClose, children, className = '' }) {
   const dialog = useRef(null);
   const titleId = useId();
   useEffect(() => {
@@ -69,7 +69,7 @@ export function AuthDialog({ title, onClose, children }) {
     element.showModal();
     return () => { if (element.open) element.close(); };
   }, []);
-  return <dialog className="auth-dialog" ref={dialog} aria-labelledby={titleId}
+  return <dialog className={`auth-dialog ${className}`.trim()} ref={dialog} aria-labelledby={titleId}
     onCancel={(event) => { event.preventDefault(); onClose(); }}>
     <div className="auth-dialog-heading"><h2 id={titleId}>{title}</h2>
       <button type="button" className="auth-close" onClick={onClose} aria-label="Đóng hộp thoại"><X size={17} /></button>

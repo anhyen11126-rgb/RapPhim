@@ -206,6 +206,8 @@
 .auth-error { color: #ffd4e0; background: #9c325044; }
 .auth-success { color: #bcf7d9; background: #24755742; }
 .auth-dialog { position: fixed; inset: 0; margin: auto; width: min(460px, calc(100% - 28px)); max-height: calc(100dvh - 24px); overflow: auto; padding: clamp(16px, 4vw, 28px); }
+.auth-dialog--forgot-password { overflow-x: hidden; overflow-y: auto; scrollbar-width: none; overflow-wrap: anywhere; }
+.auth-dialog--forgot-password::-webkit-scrollbar { display: none; }
 .auth-dialog::backdrop { background: #050714b8; backdrop-filter: blur(8px); }
 .auth-dialog h2 { font-size: 22px; font-weight: 750; }
 @keyframes auth-reveal { from { opacity: 0; } to { opacity: 1; } }

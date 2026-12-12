@@ -732,7 +732,7 @@ const AuthPage = ({ initialMode = 'login' }) => {
       )}
 
       {showForgotModal && (
-        <AuthDialog title="Khôi phục mật khẩu" onClose={() => setShowForgotModal(false)}>
+        <AuthDialog title="Khôi phục mật khẩu" className="auth-dialog--forgot-password" onClose={() => setShowForgotModal(false)}>
           <p className="auth-intro">{forgotStep === 1 ? 'Nhập email đã đăng ký để nhận mã OTP.'
             : forgotStep === 2 ? 'Nhập mã gồm 6 chữ số gửi tới ' + forgotIdentifier : 'Tạo mật khẩu mới cho tài khoản của bạn.'}</p>
           <AuthMessage error={forgotError} success={forgotSuccess} />
