@@ -12,6 +12,7 @@
   - Quản lý đơn vé, khách hàng và xuất Excel.
   - Đăng ký, đăng nhập, phân quyền, OTP và Gmail API.
   - Đồng bộ dữ liệu MongoDB và cập nhật thời gian thực.
+  - AVEN Customer/Guest đã nghiệm thu tại SHA `95fdd5ca0830997a06f610a6a2217be39d9cd636`, gồm hội thoại, tư vấn phim và lịch chiếu, ghế 2D/3D, báo giá, chuyển sang đặt vé, tra cứu vé theo quyền và CSKH hai chiều.
 - Trước khi sửa code, xác định file cần sửa, phạm vi ảnh hưởng và chức năng phụ thuộc. Chỉ chỉnh sửa phần trực tiếp liên quan đến nhiệm vụ. Nếu cần thay đổi chức năng đã nghiệm thu, giải thích nguyên nhân, đánh giá ảnh hưởng và xin người dùng phê duyệt trước khi thực hiện.
 - Giữ các bài test đã xác nhận nghiệp vụ đúng. Không xóa test hay sửa kỳ vọng chỉ để đạt PASS. Chạy kiểm thử tập trung sau mỗi nhiệm vụ có thay đổi code và chạy toàn bộ hồi quy trước khi push. Nếu phát hiện lỗi hồi quy ở chức năng đã hoàn thiện, khắc phục trước khi chuyển sang nhiệm vụ mới. Không ghi MongoDB chính để kiểm thử.
 - Phạm vi phát triển tiếp theo chỉ tập trung hoàn thiện AVEN AI. AVEN phải thích nghi với hệ thống hiện có, sử dụng API và dữ liệu nghiệp vụ đã xác minh. Không thay đổi các phân hệ đang hoạt động để phục vụ chatbot.
