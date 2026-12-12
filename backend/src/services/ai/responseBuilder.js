@@ -235,11 +235,11 @@ const pickRepresentativeSlotsForMultiCard = (validSlots = [], maxCount = 4) => {
   return picked;
 };
 
-export const buildInteractiveMovieCards = (movieGroups = [], nowDate = new Date(), tier = null) => {
+export const buildInteractiveMovieCards = (movieGroups = [], nowDate = new Date(), tier = null, { completeSchedule = false } = {}) => {
   if (!Array.isArray(movieGroups) || movieGroups.length === 0) return [];
   const cards = [];
   const isSingleMovie = movieGroups.length === 1;
-  const maxSlotsPerCard = isSingleMovie ? 12 : 4;
+  const maxSlotsPerCard = completeSchedule ? Infinity : isSingleMovie ? 12 : 4;
 
   for (const group of movieGroups) {
     const movie = group?.movie;
@@ -1439,7 +1439,7 @@ export const buildVerifiedDatabaseResponse = ({
           ? `💺 **Real-time Seat Availability for ${entities.matchedMovie.title} — ${dayLabel}:**\n\n${groupedText}${otherDatesNote}`
           : `💺 **Số ghế trống thực tế phim ${entities.matchedMovie.title} — ${dayLabel}:**\n\n${groupedText}${otherDatesNote}`,
         movieCard: firstOpenSlot ? buildSafeMovieCard(firstOpenSlot, entities.matchedMovie, nowDate) : null,
-        movieCards: buildInteractiveMovieCards([{ movie: entities.matchedMovie, showtimes: daySlots }], nowDate),
+        movieCards: buildInteractiveMovieCards([{ movie: entities.matchedMovie, showtimes: daySlots }], nowDate, null, { completeSchedule: groundedAdvice }),
         quickReplies: [],
         recommendedMovie: entities.matchedMovie.title,
       };
@@ -2742,7 +2742,7 @@ export const buildVerifiedDatabaseResponse = ({
           ? `Showtimes for **${entities.matchedMovie.title}** — ${dayLabel}\n\n${groupedText}${otherDatesNote}`
           : `Lịch chiếu **${entities.matchedMovie.title}** — ${dayLabel}\n\n${groupedText}${otherDatesNote}`,
         movieCard: firstOpenSlot ? buildSafeMovieCard(firstOpenSlot, entities.matchedMovie, nowDate) : null,
-        movieCards: buildInteractiveMovieCards([{ movie: entities.matchedMovie, showtimes: daySlots }], nowDate),
+        movieCards: buildInteractiveMovieCards([{ movie: entities.matchedMovie, showtimes: daySlots }], nowDate, null, { completeSchedule: groundedAdvice }),
         quickReplies: [],
         recommendedMovie: entities.matchedMovie.title,
       };

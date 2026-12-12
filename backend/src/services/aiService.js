@@ -942,9 +942,12 @@ const generateChatResponseInternal = async (
       now: nowDate, semantic: semantic.plan, intent: scopedIntent, language: detectedLang, needSeatDetails, preferredRoom,
     }));
     if (answer) {
-      const { scope, keepSelection, ...payload } = answer;
+      const { scope, keepSelection, pendingScreening, ...payload } = answer;
+      if (options.visitCommand && (pendingScreening !== undefined || (!keepSelection && visit?.conditions?.pendingScreening))) {
+        options.visitCommand.conditions = { pendingScreening: pendingScreening ?? null };
+      }
       if (scope && !keepSelection && options.visitCommand) {
-        options.visitCommand.conditions = { ...queryChanges, consultation: scope,
+        options.visitCommand.conditions = { ...options.visitCommand.conditions, ...queryChanges, consultation: scope,
           ...(scope.party && { party: scope.party }), ...(scope.date && { date: scope.date }),
           ...(scope.time && { time: scope.time }) };
         if (scope.movieId) options.visitCommand.movieId = scope.movieId;

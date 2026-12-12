@@ -1309,3 +1309,50 @@ test('an explicit stocked combo stays in the basket even when buying singles cos
   assert.equal(quoteVisitBasket(items.slice(0,2),needs,2,{id:'combo',quantity:1}).state,'UNAVAILABLE');
   assert.equal(quoteVisitBasket(items,needs,2,{id:'combo',quantity:2}).state,'UNAVAILABLE');
 });
+
+
+test('a new clock checks the selected room and keeps the earlier quote until the customer confirms', () => {
+  const now = new Date('2026-12-10T02:00:00Z');
+  const date = parseVietnameseDateFromText('hôm nay', now);
+  const slot = (showtimeId,time,roomType,availableSeats) => ({
+    showtimeId,time,roomType,roomName:roomType,availableSeats,format:roomType==='Gold Class'?'GOLD_CLASS':'IMAX',
+    startTime:'2026-12-10T'+time+':00+07:00',date:'10/12/2026',dateKey:date.dateKey,
+    dayMinutes:time.split(':').reduce((a,b)=>a*60+Number(b),0),
+    bookingLink:availableSeats?'/booking/seat/'+showtimeId:null,
+    saleStatus:'OPEN_FOR_SALE',seatsInitialized:true,priceFormatted:'100.000đ',
+  });
+  const movie = {_id:'film',title:'Thung Lũng Mây',showtimes:[
+    slot('st_initial','11:45','IMAX Laser',88),
+    slot('st_sold','12:45','IMAX Laser',0),
+    slot('st_gold','12:45','Gold Class',88),
+    slot('st_later','13:15','IMAX Laser',88),
+  ]};
+  const consultation = {movieId:'film',date,roomType:'IMAX Laser',showtimeId:'st_initial',party:2,
+    time:{type:'EXACT',exactTime:'11:45',minMinutes:705,maxMinutes:705},
+    quoteComboId:'combo-original',quoteComboQuantity:1,seatCodes:['D1','D2']};
+  const parse = query => extractEntities(query,[movie],[],now);
+  const ask = (message,pendingScreening) => {
+    const previous = {movieId:'film',conditions:{consultation,pendingScreening}};
+    const parsed = parse(message), intent = classifyIntent(message,parsed);
+    const changes = readVisitChanges({message,parsed,parse,visit:previous,intent,nowDate:now});
+    return resolveVisitQuery({message,parsed,changes,intent,previous,context:{movies:[movie]},now});
+  };
+  const sold = ask('12:45 ấy');
+  assert.match(sold.reply,/hết ghế/);
+  assert.doesNotMatch(sold.reply,/Gold|Combo|Tổng/);
+  assert.equal(sold.keepSelection,true);
+  assert.equal(sold.pendingScreening.time.exactTime,'12:45');
+  assert.match(ask('Còn ghế không?',sold.pendingScreening).reply,/hết ghế/);
+  const missing = ask('Suất 14:35 hôm nay',sold.pendingScreening);
+  assert.match(missing.reply,/chưa có suất/i);
+  assert.doesNotMatch(missing.reply,/hết ghế|Gold/);
+  const another = ask('Suất 13:15 hôm nay',sold.pendingScreening);
+  assert.match(another.reply,/13:15.*IMAX Laser/);
+  assert.equal(another.keepSelection,true);
+  assert.equal(consultation.showtimeId,'st_initial');
+  const agreed = ask('Đổi sang Gold Class',sold.pendingScreening);
+  assert.equal(agreed.scope.showtimeId,'st_gold');
+  assert.equal(agreed.scope.time.exactTime,'12:45');
+  assert.equal(agreed.scope.quoteComboId,'combo-original');
+  assert.equal(agreed.pendingScreening,null);
+});

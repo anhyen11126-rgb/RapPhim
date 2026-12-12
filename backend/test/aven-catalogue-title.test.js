@@ -57,3 +57,12 @@ test('temporal and conversational fragments never become short film names', () =
   assert.equal(find('Tối mai có phim nào dễ chịu không?').movie, undefined);
   assert.equal(find('Phim Mai khi nào chiếu?').movie?._id, 'd');
 });
+
+test('grounded sequel titles accept unique prefixes and compact unaccented spellings', () => {
+  const films = [{_id:'new',title:'Đồi Ánh Sao 2'}];
+  for (const text of ['Doi Anh Sao', 'doianhsao2', 'Phim doianhsao2 hôm nay có suất không?', 'Có suất Đồi Ánh Sao IMAX 12:45 không?']) {
+    assert.equal(resolveCatalogueTitle(catalogueTitleSpan(text),films).movie?._id,'new');
+  }
+  assert.equal(findExplicitVisitTitle('Tối nay doianhsao2 cho hai người',films)?._id,'new');
+  assert.equal(resolveCatalogueTitle(catalogueTitleSpan('Doi Anh Sao'),[...films,{_id:'other',title:'Đồi Ánh Sao 3'}]).ambiguous.length,2);
+});

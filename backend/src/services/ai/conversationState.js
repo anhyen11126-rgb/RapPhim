@@ -98,7 +98,7 @@ export function finishVisitTurn(previous, result, command = {}) {
   const movieId = trustedPlan?.movieId || explicitMovie || offered?.movieId || pickedMovie || prior.movieId || before.activeMovieId || null;
   const priorOption = options.find(option => option.showtimeId === prior.activeOptionId);
   const revised = command.conditions && Object.keys(command.conditions).some(key =>
-    JSON.stringify(conditions[key]) !== JSON.stringify(mergeVisitConditions(prior)[key])) ||
+    key !== 'pendingScreening' && JSON.stringify(conditions[key]) !== JSON.stringify(mergeVisitConditions(prior)[key])) ||
     command.party && command.party !== prior.party ||
     command.date && JSON.stringify(command.date) !== JSON.stringify(prior.date) ||
     command.time && JSON.stringify(command.time) !== JSON.stringify(prior.time) ||

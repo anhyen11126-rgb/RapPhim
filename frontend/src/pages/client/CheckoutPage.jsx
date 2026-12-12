@@ -101,7 +101,7 @@ const CheckoutPage = () => {
         setShowtime(data.showtime);
         setSandboxMode(data.checkoutMode === 'SANDBOX');
         setSimulatedMode(data.checkoutMode === 'SIMULATED');
-        setTicketLines(lines.map(({ seatNumber, price }) => ({ seatNumber, price })));
+        setTicketLines(lines.map(({ seatNumber, price, type }) => ({ seatNumber, price, type })));
         setSeatTotal(lines.reduce((total, seat) => total + seat.price, 0));
         if (!data.checkoutAvailable) {
           setPriceSyncNotice('Thanh toán trực tuyến chưa khả dụng. Ghế chưa được đặt.');
@@ -218,12 +218,12 @@ const CheckoutPage = () => {
     };
   }, [catalogRefresh]);
 
-  const handleQuantityChange = (id, delta) => {
+  const handleQuantityChange = (id, value, absolute = false) => {
     const item = concessions.find(combo => combo.id === id);
-    if (!item) return;
+    if (!item || !Number.isSafeInteger(value)) return;
     setComboQuantities((prev) => {
       const current = prev[id] || 0;
-      const nextVal = Math.max(0, Math.min(current + delta, item.stock ?? Infinity));
+      const nextVal = Math.max(0, Math.min(absolute ? value : current + value, item.stock ?? Number.MAX_SAFE_INTEGER));
       return { ...prev, [id]: nextVal };
     });
   };

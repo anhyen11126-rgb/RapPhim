@@ -1,4 +1,82 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+
+function QuantityButton({ title, delta, disabled, onChange, repeat = false }) {
+  const timer = useRef(null);
+  const repeated = useRef(false);
+  const latestChange = useRef(onChange);
+  useEffect(() => { latestChange.current = onChange; }, [onChange]);
+  const stop = () => clearTimeout(timer.current);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    if (disabled) clearTimeout(timer.current);
+  }, [disabled]);
+
+  function start(event) {
+    repeated.current = false;
+    if (!repeat || event.button !== 0) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const step = () => {
+      repeated.current = true;
+      latestChange.current(delta);
+      timer.current = setTimeout(step, 95);
+    };
+    timer.current = setTimeout(step, 380);
+  }
+
+  return (
+    <button type="button" aria-label={title} disabled={disabled}
+      onPointerDown={start} onPointerUp={stop} onPointerCancel={stop} onLostPointerCapture={stop}
+      onClick={event => {
+        if (event.detail === 0 || !repeated.current) onChange(delta);
+        repeated.current = false;
+      }}
+      className="min-h-9 min-w-9 touch-manipulation select-none rounded-lg bg-[var(--bg-surface)] hover:bg-slate-700 text-white text-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer">
+      {delta > 0 ? '+' : '−'}{repeat ? '' : Math.abs(delta)}
+    </button>
+  );
+}
+
+function ConcessionQuantity({ item, quantity, onQuantityChange }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const max = item.stock ?? Number.MAX_SAFE_INTEGER;
+  const update = (value, absolute) => onQuantityChange(item.id, value, absolute);
+  const change = delta => {
+    setEditing(false);
+    update(delta);
+  };
+
+  return (
+    <div className="space-y-1.5 rounded-xl border border-[var(--cyan)]/60 bg-[var(--bg-surface)] p-1.5">
+      <div className="flex justify-center gap-1">
+        <QuantityButton title={'Giảm 1 ' + item.title} delta={-1} repeat disabled={quantity === 0} onChange={change} />
+        <input type="text" inputMode="numeric" pattern="[0-9]*"
+          aria-label={'Số lượng ' + item.title}
+          value={editing ? draft : quantity}
+          onFocus={event => { setDraft(String(quantity)); setEditing(true); event.currentTarget.select(); }}
+          onBlur={() => setEditing(false)}
+          onKeyDown={event => {
+            if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur();
+          }}
+          onChange={event => {
+            const value = event.target.value;
+            if (!/^\d*$/.test(value)) return;
+            const next = value ? Math.min(Number(value), max) : 0;
+            setDraft(value ? String(next) : '');
+            update(next, true);
+          }}
+          className="w-16 min-w-0 rounded-lg border border-[#AA9BFF]/25 bg-[var(--bg-main)] text-center text-sm font-bold text-white" />
+        <QuantityButton title={'Tăng 1 ' + item.title} delta={1} repeat disabled={quantity >= max} onChange={change} />
+      </div>
+      <div className="flex justify-center gap-1">
+        {[-10, -5, 5, 10].map(delta => (
+          <QuantityButton key={delta} title={(delta > 0 ? 'Tăng ' : 'Giảm ') + Math.abs(delta) + ' ' + item.title}
+            delta={delta} disabled={delta < 0 ? quantity === 0 : quantity >= max} onChange={change} />
+        ))}
+      </div>
+    </div>
+  );
+}
 
 const CheckoutCombos = ({
   popcornFlavors,
@@ -121,39 +199,8 @@ const CheckoutCombos = ({
                 </div>
               </div>
 
-              {/* Bộ tăng giảm số lượng / Nút Thêm */}
               <div className="shrink-0 w-full sm:w-auto flex justify-end">
-                {isAdded ? (
-                  <div className="flex items-center space-x-2 bg-[var(--bg-surface)] border border-[var(--cyan)]/60 rounded-xl p-1 shadow-md">
-                    <button
-                      type="button"
-                      onClick={() => onQuantityChange(combo.id, -1)}
-                      className="w-7 h-7 rounded-lg bg-[var(--bg-surface)] hover:bg-slate-700 text-white flex items-center justify-center font-bold text-sm transition-colors cursor-pointer"
-                    >
-                      -
-                    </button>
-                    <span className="w-7 text-center font-black text-sm text-white">
-                      {qty}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => onQuantityChange(combo.id, 1)}
-                      disabled={combo.stock != null && qty >= combo.stock}
-                      className="w-7 h-7 rounded-lg cinema-action text-white flex items-center justify-center font-bold text-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                      +
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => onQuantityChange(combo.id, 1)}
-                    className="w-full sm:w-auto px-4 py-2 bg-[var(--bg-surface)] hover:cinema-action text-slate-200 hover:text-white rounded-xl text-xs font-bold transition-all border border-slate-700 hover:border-[var(--cyan)] flex items-center justify-center space-x-1.5 cursor-pointer shadow"
-                  >
-                    <span>+</span>
-                    <span>Thêm vào vé</span>
-                  </button>
-                )}
+                <ConcessionQuantity item={combo} quantity={qty} onQuantityChange={onQuantityChange} />
               </div>
             </div>
           );

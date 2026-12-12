@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import CheckoutPromotions from './CheckoutPromotions';
 
 const CheckoutOrderSummary = ({
@@ -31,6 +31,17 @@ const CheckoutOrderSummary = ({
   onExecuteCheckout,
 }) => {
   const [agreedTerms, setAgreedTerms] = useState(true);
+  const [showSeats, setShowSeats] = useState(false);
+  const seatDetailsId = useId();
+  const seatGroups = new Map();
+  for (const line of ticketLines) {
+    const type = line.type || '';
+    const group = seatGroups.get(type) || { count: 0, total: 0 };
+    group.count++;
+    group.total += Number(line.price) || 0;
+    seatGroups.set(type, group);
+  }
+  const seatTypeLabel = type => ({ STANDARD: 'Thường', VIP: 'VIP', SWEETBOX: 'Sweetbox' }[type] || 'Chưa xác định loại');
 
   const selectedCombosList = concessions.filter((c) => (comboQuantities[c.id] || 0) > 0);
 
@@ -83,26 +94,40 @@ const CheckoutOrderSummary = ({
               <span className="text-[#BEC5E5] flex items-center gap-1.5">
                 <span>💺</span>
                 <span>
-                  Ghế: <strong>{selectedSeats.join(', ')}</strong>
+                  <strong>{selectedSeats.length} ghế</strong>
                 </span>
               </span>
               <span className="font-bold text-white">
                 {seatTotal.toLocaleString('vi-VN')} đ
               </span>
             </div>
-            {Array.isArray(ticketLines) && ticketLines.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 pl-5 text-[11px] text-[#BEC5E5]/80">
-                {ticketLines.map((line) => (
+            {[...seatGroups].map(([type, group]) => (
+              <div key={type} className="flex justify-between gap-2 pl-5 text-[#BEC5E5]">
+                <span>{group.count} × {seatTypeLabel(type)}</span>
+                <span>{group.total.toLocaleString('vi-VN')} đ</span>
+              </div>
+            ))}
+            {selectedSeats.length > 0 && (
+              <button type="button" aria-expanded={showSeats} aria-controls={seatDetailsId}
+                className="ml-5 py-1 text-[#42DFFF] underline cursor-pointer"
+                onClick={() => setShowSeats(open => !open)}>
+                {showSeats ? 'Thu gọn chi tiết ghế' : 'Xem chi tiết ghế'}
+              </button>
+            )}
+            <div id={seatDetailsId} hidden={!showSeats} role="region" aria-label="Chi tiết ghế"
+              tabIndex={showSeats ? 0 : -1} className="max-h-36 overflow-y-auto overscroll-contain pl-5">
+              <div className="flex flex-wrap gap-1.5 text-[11px] text-[#BEC5E5]/80">
+                {(ticketLines.length ? ticketLines : selectedSeats.map(seatNumber => ({ seatNumber }))).map((line) => (
                   <span
                     key={line.seatNumber}
                     className="px-2 py-0.5 rounded-md bg-[var(--bg-main)]/80 border border-[#AA9BFF]/20"
                   >
-                    {line.seatNumber} ({line.type === 'VIP' ? 'VIP' : line.type === 'SWEETBOX' ? 'Sweetbox' : 'Thường'}):{' '}
-                    <strong className="text-white">{Number(line.price || 0).toLocaleString('vi-VN')}đ</strong>
+                    {line.seatNumber}{line.type ? ' · ' + seatTypeLabel(line.type) : ''}
+                    {Number.isFinite(line.price) && <strong className="text-white"> · {line.price.toLocaleString('vi-VN')} đ</strong>}
                   </span>
                 ))}
               </div>
-            )}
+            </div>
           </div>
 
           {/* Các combo đã chọn */}
