@@ -5,27 +5,35 @@ function QuantityButton({ title, delta, disabled, onChange, repeat = false }) {
   const repeated = useRef(false);
   const latestChange = useRef(onChange);
   useEffect(() => { latestChange.current = onChange; }, [onChange]);
-  const stop = () => clearTimeout(timer.current);
+  const stop = () => {
+    clearTimeout(timer.current);
+    timer.current = null;
+  };
   useEffect(() => () => clearTimeout(timer.current), []);
   useEffect(() => {
     if (disabled) clearTimeout(timer.current);
   }, [disabled]);
 
   function start(event) {
+    if (!event.isPrimary || event.button !== 0) return;
     repeated.current = false;
-    if (!repeat || event.button !== 0) return;
+    if (!repeat) return;
+    stop();
     event.currentTarget.setPointerCapture(event.pointerId);
+    let interval = 150;
     const step = () => {
       repeated.current = true;
       latestChange.current(delta);
-      timer.current = setTimeout(step, 95);
+      timer.current = setTimeout(step, interval);
+      interval = Math.max(45, interval - 15);
     };
-    timer.current = setTimeout(step, 380);
+    timer.current = setTimeout(step, 350);
   }
 
   return (
     <button type="button" aria-label={title} disabled={disabled}
       onPointerDown={start} onPointerUp={stop} onPointerCancel={stop} onLostPointerCapture={stop}
+      onContextMenu={repeat ? event => event.preventDefault() : undefined}
       onClick={event => {
         if (event.detail === 0 || !repeated.current) onChange(delta);
         repeated.current = false;
@@ -37,12 +45,11 @@ function QuantityButton({ title, delta, disabled, onChange, repeat = false }) {
 }
 
 function ConcessionQuantity({ item, quantity, onQuantityChange }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState('');
+  const [emptyInput, setEmptyInput] = useState(false);
   const max = item.stock ?? Number.MAX_SAFE_INTEGER;
   const update = (value, absolute) => onQuantityChange(item.id, value, absolute);
   const change = delta => {
-    setEditing(false);
+    setEmptyInput(false);
     update(delta);
   };
 
@@ -52,9 +59,9 @@ function ConcessionQuantity({ item, quantity, onQuantityChange }) {
         <QuantityButton title={'Giảm 1 ' + item.title} delta={-1} repeat disabled={quantity === 0} onChange={change} />
         <input type="text" inputMode="numeric" pattern="[0-9]*"
           aria-label={'Số lượng ' + item.title}
-          value={editing ? draft : quantity}
-          onFocus={event => { setDraft(String(quantity)); setEditing(true); event.currentTarget.select(); }}
-          onBlur={() => setEditing(false)}
+          value={emptyInput && quantity === 0 ? '' : quantity}
+          onFocus={event => event.currentTarget.select()}
+          onBlur={() => setEmptyInput(false)}
           onKeyDown={event => {
             if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur();
           }}
@@ -62,7 +69,7 @@ function ConcessionQuantity({ item, quantity, onQuantityChange }) {
             const value = event.target.value;
             if (!/^\d*$/.test(value)) return;
             const next = value ? Math.min(Number(value), max) : 0;
-            setDraft(value ? String(next) : '');
+            setEmptyInput(value === '');
             update(next, true);
           }}
           className="w-16 min-w-0 rounded-lg border border-[#AA9BFF]/25 bg-[var(--bg-main)] text-center text-sm font-bold text-white" />
