@@ -157,8 +157,14 @@ function roomUpgradeAdvice(text, context, cinemaId, entities) {
     const slots=(context.movies||[]).flatMap(movie=>filterShowtimesByEntities(movie.showtimes||[],entities||{}))
       .filter(slot=>slot.bookingLink && (!cinemaId || String(slot.cinemaId)===String(cinemaId)));
     const prices=['IMAX Laser','Gold Class'].map(label=>{
-      const min=Math.min(...slots.filter(slot=>slot.roomType===label && Number.isFinite(slot.priceStandard) && slot.priceStandard>0)
-        .map(slot=>slot.priceStandard));
+      let min=Infinity;
+      for (const slot of slots) {
+        if (slot.roomType!==label) continue;
+        for (const [tier,amount] of [['STANDARD',slot.priceStandard],['VIP',slot.priceVip]]) {
+          if (slot.availableByTier?.[tier]===0 || !Number.isFinite(amount) || amount<=0) continue;
+          min=Math.min(min,amount);
+        }
+      }
       return label+(Number.isFinite(min) ? ' từ '+formatVND(min)+'/vé' : ' chưa có giá vé đã xác minh');
     });
     return {intent:INTENTS.ROOM_INFO,reply:prices.join(' · ')+
