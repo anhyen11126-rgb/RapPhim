@@ -1613,6 +1613,45 @@ test('a browsed clock survives a headcount update and scopes the next seat quest
   assert.doesNotMatch(seats.reply,/16:00/);
 });
 
+test('an exact screening quote covers a large group and applies each basket edit independently', async () => {
+  const nowDate=new Date('2026-12-10T02:00:00Z');
+  const title='Đêm Ngoài Cửa Biển';
+  const showtime={showtimeId:'st_group',time:'20:00',dayMinutes:1200,dateKey:'2026-12-10',date:'10/12/2026',
+    startTime:'2026-12-10T20:00:00+07:00',roomType:'Dolby Atmos',roomName:'Dolby Atmos',format:'2D',
+    saleStatus:'OPEN_FOR_SALE',bookingLink:'/booking/seat/st_group',seatsInitialized:true,
+    priceStandard:85000,priceFormatted:'85.000đ',availableSeats:16,totalSeats:16,
+    rawSeats:['D','E'].flatMap(row=>Array.from({length:8},(_,i)=>({
+      seatNumber:row+(i+1),row,col:i+1,type:'STANDARD',status:'AVAILABLE',
+    }))),
+  };
+  const movies=[{_id:'000000000000000000000086',title,status:'NOW_SHOWING',showtimes:[showtime]}];
+  const concessions=[{_id:'popcorn',name:'Bắp rang',category:'POPCORN',price:30000,stock:8},
+    {_id:'water',name:'Nước ngọt',category:'DRINK',price:20000,stock:16}];
+  const ask=(message,before)=>generateChatResponse(message,[],{},{
+    aiFirst:true,skipLog:true,authenticatedUser:null,nowDate,mockConfig:{isEnabled:true},
+    mockContext:{nowIso:nowDate.toISOString(),movies,concessions},sessionContext:before?.sessionContext,
+  });
+  const quote=await ask('Báo giá 12 vé phim “'+title+'” Dolby 20:00 hôm nay, ba hộp bắp dùng chung và mỗi khách một ly nước.');
+  assert.match(quote.reply,/12 vé.*1\.020\.000đ.*3 bắp, 12 nước.*1\.350\.000đ/s);
+  assert.equal(quote.seatSuggestion,undefined);
+  const schedule=await ask('Phim “'+title+'” Dolby 20:00 hôm nay còn chỗ không?');
+  const group=await ask('Đoàn mình cần mười hai ghế cho suất đó.',schedule);
+  const groupQuote=await ask('Tính cả tiền vé suất đó, hai hộp bắp dùng chung và mỗi khách một ly nước cho cả nhóm.',group);
+  assert.match(groupQuote.reply,/12 vé.*2 bắp, 12 nước.*1\.320\.000đ/s);
+  const more=await ask('Lấy thêm một hộp bắp cho cả nhóm, nước giữ nguyên.',quote);
+  assert.match(more.reply,/4 bắp, 12 nước.*1\.380\.000đ/s);
+  const less=await ask('Giảm hai ly nước thôi, giữ phần bắp.',more);
+  assert.match(less.reply,/4 bắp, 10 nước.*1\.340\.000đ/s);
+  const noPopcorn=await ask('Bỏ bắp khỏi dự toán, vẫn lấy nước và vé.',less);
+  assert.match(noPopcorn.reply,/10 nước.*1\.220\.000đ/s);
+  assert.doesNotMatch(noPopcorn.reply,/bắp/i);
+  for(const reply of [quote,more,less,noPopcorn]){
+    const {conditions}=reply.sessionContext.visit;
+    assert.equal(conditions.party,12);
+    assert.equal(conditions.consultation.showtimeId,'st_group');
+  }
+});
+
 test('a confirmed basket is repriced for the new party while a side search keeps the previous slot', async t => {
   const nowDate = new Date('2026-12-10T02:00:00Z');
   const title = 'Chuyến Xe Sớm';

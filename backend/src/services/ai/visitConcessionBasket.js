@@ -23,10 +23,14 @@ export function readVisitFoodNeeds(message, requirements) {
   for (const match of text.matchAll(pattern)) {
     const [mention, amount, product] = match;
     const kind = product.startsWith('bap') ? 'POPCORN' : 'DRINK';
-    const marker = [...text.slice(0,match.index).matchAll(markers)].at(-1)?.[0];
+    const prefix=text.slice(0,match.index);
+    const marker=[...prefix.matchAll(markers)].at(-1);
     const suffix = text.slice(match.index+mention.length);
-    const perGuest = !sharedSuffix.test(suffix) &&
-      (guestMarker.test(marker || '') || guestSuffix.test(suffix));
+    const explicitGuest=guestMarker.test(marker?.[0]||'') &&
+      /^\s*(?:(?:lay|dung|goi|co)\s+)?$/.test(prefix.slice(marker.index+marker[0].length));
+    const groupSummary=explicitGuest && /^\s+cho ca nhom\b/.test(suffix);
+    const perGuest = (groupSummary || !sharedSuffix.test(suffix)) &&
+      (guestMarker.test(marker?.[0] || '') || guestSuffix.test(suffix));
     const previous = amounts.get(kind);
     const quantity = previous && (previous.perGuest!==perGuest || previous.quantity==null)
       ? null : (previous?.quantity || 0) + (words[amount] ?? Number(amount));
@@ -42,6 +46,40 @@ export function readVisitFoodNeeds(message, requirements) {
     const shared = kind === 'POPCORN' && sharedPopcorn;
     return [{kind, ...(amounts.get(kind) || {quantity:null,perGuest:!shared && guestMarker.test(text)}), details}];
   });
+}
+
+export function readVisitFoodEdits(text) {
+  return text.split(/[,;.!?]|\bva\s+(?=(?:them|bot|giam|bo|khong lay)\b)/).flatMap(clause => {
+    const edit = /\b(them|bot|giam|bo|khong lay)\s+(?:(?:het|tat ca)\s+)?/.exec(clause);
+    if (!edit || /\b(?:dung|khong(?: muon| can)?)\s*$/.test(clause.slice(0,edit.index))) return [];
+    const tail=clause.slice(edit.index+edit[0].length);
+    const counted=readVisitFoodNeeds(clause,[]).filter(need=>need.quantity!=null);
+    const direction=edit[1]==='them' ? 1 : -1;
+    if (counted.length) return counted.map(need=>({...need,direction}));
+    const target=/^(?:(?:phan|hop|ly|chai|lon|coc)\s+)?(bap|nuoc|soda)\b/.exec(tail)?.[1];
+    if (!target) return [];
+    return [{kind:target==='bap'?'POPCORN':'DRINK',direction,
+      removeAll:['bo','khong lay'].includes(edit[1])}];
+  });
+}
+
+export function reviseVisitFoodNeeds(needs, edits, party) {
+  const basket=new Map(needs.map(need=>[need.kind,need]));
+  for (const edit of edits) {
+    if (edit.removeAll) {
+      basket.delete(edit.kind);
+      continue;
+    }
+    const previous=basket.get(edit.kind);
+    if (edit.quantity==null || (previous && previous.quantity==null)) return null;
+    const perGuest=previous ? previous.perGuest===edit.perGuest && previous.perGuest : edit.perGuest;
+    const units=row=>row ? row.quantity*(row.perGuest && !perGuest ? party : 1) : 0;
+    const quantity=units(previous)+edit.direction*units(edit);
+    if (!Number.isSafeInteger(quantity)) return null;
+    if (quantity<=0) basket.delete(edit.kind);
+    else basket.set(edit.kind,{kind:edit.kind,quantity,perGuest,details:previous?.details||[]});
+  }
+  return [...basket.values()];
 }
 
 export function quoteVisitBasket(inventory, needs, party, requiredCombo = null) {
@@ -96,9 +134,13 @@ export function quoteVisitBasket(inventory, needs, party, requiredCombo = null) 
   return basket?.lines.length?{state:'QUOTED',...basket,requested}:{state:'UNAVAILABLE',requested};
 }
 
+export function describeVisitNeeds(requested) {
+  const needs=requested.filter(row=>row.quantity>0).map(row=>row.quantity+' '+names[row.kind]).join(', ');
+  return 'Nhu cầu cả nhóm: '+needs+'.';
+}
+
 export function describeVisitBasket(basket) {
-  const needs=basket.requested.filter(row=>row.quantity>0).map(row=>row.quantity+' '+names[row.kind]).join(', ');
-  return 'Nhu cầu cả nhóm: '+needs+'.\n'+basket.lines.map(({product,quantity})=>{
+  return describeVisitNeeds(basket.requested)+'\n'+basket.lines.map(({product,quantity})=>{
     const description = product.category==='COMBO'?describeConcession(product):product.name+': '+formatVND(product.price);
     return quantity+' × '+description+' → '+formatVND(quantity*product.price);
   }).join('\n');
