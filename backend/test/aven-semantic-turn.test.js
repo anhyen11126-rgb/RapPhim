@@ -1253,3 +1253,59 @@ test('Vietnamese preferences do not introduce abbreviated English weekdays', () 
   assert.equal(parseVietnameseDateFromText('on Sat', now).dateKey, '2026-12-12');
   assert.equal(parseTimeFilterFromText('toi hom nay').period, 'EVENING');
 });
+
+
+test('explicit catalogue genres constrain recommendations even when the customer mentions a mood or companion', async () => {
+  const films = [
+    {_id:'000000000000000000000071', title:'Vệt Tím', genre:'Thriller, Action', status:'NOW_SHOWING', showtimes:[], description:'Một cuộc điều tra.'},
+    {_id:'000000000000000000000072', title:'Mùa Đi Học', genre:'Drama', status:'NOW_SHOWING', showtimes:[], description:'Một bộ phim nhẹ nhàng.'},
+  ];
+  const ask = message => generateChatResponse(message, [], {}, {
+    aiFirst:true, skipLog:true, authenticatedUser:null, mockConfig:{isEnabled:true},
+    mockContext:{movies:films,nowIso:'2026-12-10T07:20:00Z'}, nowDate:new Date('2026-12-10T07:20:00Z'),
+  });
+  const suspense = await ask('Có phim giật gân nào để xem với gia đình không?');
+  assert.match(suspense.reply,/Vệt Tím/);
+  assert.doesNotMatch(suspense.reply,/Mùa Đi Học/);
+  assert.equal((suspense.reply.match(/Vệt Tím/g)||[]).length,1);
+  const action = await ask('Gợi ý phim hành động để cả nhà đi xem cùng nhau.');
+  assert.match(action.reply,/Vệt Tím/);
+  assert.doesNotMatch(action.reply,/Mùa Đi Học/);
+  const unavailable = await ask('Gợi ý phim nhạc kịch đang chiếu cho mình.');
+  assert.match(unavailable.reply,/chưa tìm thấy|chưa có/i);
+  assert.doesNotMatch(unavailable.reply,/Vệt Tím|Mùa Đi Học/);
+});
+
+test('fallback distinguishes thanks, sadness and frustration without touching the catalogue', async () => {
+  const ask = message => generateChatResponse(message, [], {}, {
+    aiFirst:true, skipLog:true, authenticatedUser:null, mockConfig:{isEnabled:true},
+    mockContext:{movies:[]}, nowDate:new Date('2026-12-10T07:20:00Z'),
+  });
+  for (const [message, expected] of [
+    ['Cảm ơn bạn nha, ổn rồi!', /không có gì/i],
+    ['Mình buồn vì vừa cãi nhau với bạn thân.', /người thân thiết|day dứt/i],
+    ['Tui bực quá, cả ngày chẳng suôn sẻ.', /bực|khó chịu/i],
+  ]) {
+    const answer = await ask(message);
+    assert.equal(answer.intent,INTENTS.GENERAL_CHAT);
+    assert.match(answer.reply,expected);
+    assert.deepEqual(answer.movieCards,[]);
+  }
+});
+
+test('an explicit stocked combo stays in the basket even when buying singles costs less', () => {
+  const needs = readVisitFoodNeeds('Cả nhóm một phần bắp và hai ly nước', []);
+  const combo = {_id:'combo',category:'COMBO',price:65000,stock:1,
+    components:[{kind:'POPCORN',quantity:1},{kind:'DRINK',quantity:2}]};
+  const items = [
+    {_id:'p',category:'POPCORN',price:10000,stock:8},
+    {_id:'d',category:'DRINK',price:10000,stock:8},
+    combo,
+  ];
+  assert.equal(quoteVisitBasket(items,needs,2).price,30000);
+  const quote = quoteVisitBasket(items,needs,2,{id:'combo',quantity:1});
+  assert.equal(quote.price,65000);
+  assert.deepEqual(quote.lines.map(({product,quantity})=>[product._id,quantity]),[['combo',1]]);
+  assert.equal(quoteVisitBasket(items.slice(0,2),needs,2,{id:'combo',quantity:1}).state,'UNAVAILABLE');
+  assert.equal(quoteVisitBasket(items,needs,2,{id:'combo',quantity:2}).state,'UNAVAILABLE');
+});

@@ -28,7 +28,7 @@ function priceScopedFood(scope, inventory) {
   if (scope.ticketsOnly) return 0;
   if (scope.foodNeeds?.length) {
     const quote=quoteVisitBasket(inventory.filter(item=>(!scope.excludeCombo||item.category!=='COMBO') &&
-      (!scope.excludePopcorn||item.category==='DRINK')),scope.foodNeeds,scope.party);
+      (!scope.excludePopcorn||item.category==='DRINK')),scope.foodNeeds,scope.party,scope.requiredCombo);
     return quote.state==='QUOTED' ? quote.price : null;
   }
   const combo=inventory.find(item=>eligibleCombo(item) && String(item._id)===scope.quoteComboId &&
@@ -449,7 +449,16 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     scope.excludeCombo=true;
     scope.ticketsOnly=!scope.foodNeeds.length;
   }
-  if (excludeCombo) scope.excludeCombo=true;
+  if (excludeCombo || ticketsOnly || changes.comboQuantity === 0) {
+    delete scope.requiredCombo;
+    if (excludeCombo) scope.excludeCombo=true;
+  } else if (groupQuote && /\bcombos?\b/.test(t) && !/\b(?:combo hay|or singles|hoac mon le|so sanh)\b/.test(t)) {
+    const nameMatch = (context.concessions || []).find(item => item.category === 'COMBO' &&
+      item.name && t.includes(normalizeGenZVietnamese(item.name)));
+    scope.excludeCombo=false;
+    scope.requiredCombo = { quantity: changes.comboQuantity || parsed.budgetPlan?.comboQuantity || scope.requiredCombo?.quantity || 1,
+      id: nameMatch ? String(nameMatch._id) : scope.requiredCombo?.id };
+  }
   if (noPopcorn) {
     scope.excludePopcorn=true;
     scope.foodNeeds=scope.foodNeeds?.filter(need=>need.kind!=='POPCORN');
@@ -658,7 +667,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
       (item.stock==null || item.stock>=scope.quoteComboQuantity));
     const basket = scope.foodNeeds?.length && quoteVisitBasket(
       (context.concessions||[]).filter(item=>(!scope.excludeCombo||item.category!=='COMBO') &&
-        (!scope.excludePopcorn||item.category==='DRINK')),scope.foodNeeds,seats.length);
+        (!scope.excludePopcorn||item.category==='DRINK')),scope.foodNeeds,seats.length,scope.requiredCombo);
     if ((scope.quoteComboId && !savedCombo) || (basket && basket.state!=='QUOTED')) {
       return {...result('Mình đã kiểm tra ghế, nhưng chưa xác minh đủ món đã chọn. Bạn muốn xem lại bắp nước hay tiếp tục chỉ với vé?',
         INTENTS.TICKET_PRICE),keepSelection:true};
@@ -786,10 +795,11 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
       changes.comboQuantity || parsed.budgetPlan?.comboQuantity || scope.quoteComboQuantity || 1;
     const stocked=combos.filter(item=>!scope.excludeCombo&&(!reuseQuote||!old.quoteComboId||String(item._id)===old.quoteComboId) &&
       (item.stock==null||item.stock>=comboQuantity));
-    const list=stocked.filter(item=>matchesConcession(item,requirements));
+    const list=stocked.filter(item=>(!scope.requiredCombo?.id || String(item._id)===scope.requiredCombo.id) &&
+      matchesConcession(item,requirements));
     const basket=scope.foodNeeds?.length?quoteVisitBasket(
       (context.concessions||[]).filter(item=>(!scope.excludeCombo||item.category!=='COMBO') &&
-        (!scope.excludePopcorn||item.category==='DRINK')),scope.foodNeeds,qty):null;
+        (!scope.excludePopcorn||item.category==='DRINK')),scope.foodNeeds,qty,scope.requiredCombo):null;
     if(basket?.state==='MISSING_QUANTITY'){
       return unavailableQuote('Bạn xác nhận giúp mình số phần bắp và số ly nước cho mỗi người hoặc cho cả nhóm nhé.');
     }
@@ -828,7 +838,9 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     const amount=preferred.quote.totalPrice;
     if(basket&&!foodOptions.length){
       return unavailableQuote('Tiền vé đã xác minh là '+formatVND(amount)+
-        '. Danh mục hiện chưa xác minh đủ số lượng, thành phần hoặc tồn kho bắp nước đã yêu cầu, nên chưa thể tính tổng.');
+        (scope.requiredCombo
+          ? '. Mình chưa xác minh được combo đủ khẩu phần và tồn kho. Bạn muốn đổi combo hay cho phép mình tính món lẻ?'
+          : '. Danh mục hiện chưa xác minh đủ số lượng, thành phần hoặc tồn kho bắp nước đã yêu cầu, nên chưa thể tính tổng.'));
     }
     const quoteFoods=!basket&&!foodOptions.length&&conditional?stocked.map(item=>({item,price:item.price*comboQuantity})):foodOptions;
     const opts=quoteFoods.map(food=>({

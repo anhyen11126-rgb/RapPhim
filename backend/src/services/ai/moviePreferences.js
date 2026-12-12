@@ -2,8 +2,8 @@ import { removeVietnameseTones } from './intentService.js';
 
 const genreAliases = {
   action: ['action', 'hanh dong'], adventure: ['adventure', 'phieu luu'],
-  animation: ['animation', 'animated', 'hoat hinh'], comedy: ['comedy', 'hai', 'hai huoc'],
-  drama: ['drama', 'chinh kich', 'tam ly'], horror: ['horror', 'kinh di'],
+  animation: ['animation', 'animated', 'hoat hinh', 'anime', 'cartoon'], comedy: ['comedy', 'hai', 'hai huoc'],
+  drama: ['drama', 'chinh kich', 'tam ly'], horror: ['horror', 'kinh di', 'phim ma'],
   romance: ['romance', 'romantic', 'tinh cam', 'lang man'],
   family: ['family', 'gia dinh'], fantasy: ['fantasy', 'ky ao'],
   science_fiction: ['science fiction', 'sci fi', 'vien tuong'],
@@ -20,8 +20,24 @@ export function canonicalGenres(value) {
 
 export function matchesGenre(movie, requested) {
   const keys = canonicalGenres(requested);
-  return keys.length ? canonicalGenres(movie.genre).some(key => keys.includes(key)) :
-    removeVietnameseTones(movie.genre || '').includes(removeVietnameseTones(requested));
+  if (keys.length) return canonicalGenres(movie.genre).some(key => keys.includes(key));
+  const wanted = removeVietnameseTones(String(requested || '')).trim();
+  return Boolean(wanted) && removeVietnameseTones(movie.genre || '')
+    .split(/[,/;|]+/).some(label => label.trim() === wanted);
+}
+
+export function requestedMovieGenres(message) {
+  const text = removeVietnameseTones(message);
+  const genres = text.split(/[,;.!?]|\b(?:nhung|but)\b/).flatMap(clause => {
+    if (/\b(?:khong (?:muon|xem|chon|can)|tranh|avoid|without|don'?t (?:want|show|recommend))\b/.test(clause)) return [];
+    const request = /\b(?:the loai|genre|chi xem|only watch|muon xem|looking for|want to watch|goi y|tu van|de xuat|tim|show me|recommend|suggest|co phim|movies? (?:now showing|available))\b|\b(?:phim|movies?|films?)\b[^,;.!?]*\b(?:nao|which|available)\b/.test(clause);
+    if (!request) return [];
+    const subject = clause
+      .replace(/\b(?:di |xem |watch )?(?:cung|voi|with) (?:ca |my |the )?(?:gia dinh|family)\b/g, '')
+      .replace(/\b(?:minh|toi|tui|i) (?:rat |really )?(?:thich|like|prefer)\b.*?(?=\b(?:goi y|tim|recommend|suggest)\b|$)/g, '');
+    return canonicalGenres(subject);
+  });
+  return [...new Set(genres)];
 }
 
 const uplifting = /\b(vui ve|vui tuoi|vui nhon|vui vui|lac quan|yeu doi|thu gian|thoai mai|nhe nhang|feel good|uplifting|cheerful|lighthearted|relaxing)\b/;

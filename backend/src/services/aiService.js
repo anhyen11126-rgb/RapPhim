@@ -9,10 +9,10 @@ import { createScopedSeatDetails, SeatVerificationUnavailable } from './ai/scope
 import { providerConfig } from './ai/llmProvider.js';
 import { applyTurnEvidence, catalogueExclusions, currentTurnIntent, customerFeeling, explainVerifiedAdvice, hasCinemaRequest, invitesRecommendations, parseClockBound,
   shouldUnderstandTurn, understandTurn,
-  useCustomerInterpreter } from './ai/semanticTurn.js';
+  socialAcknowledgment, useCustomerInterpreter } from './ai/semanticTurn.js';
 import { finishVisitTurn, mergeBudgetConstraints, mergeVisitConditions, resolveMovieConversation, restoreVisitSession } from './ai/conversationState.js';
 import { allowedRatings, moviePermittedForAge, publicFamilyRatingGuidance, readVisitChanges, readVisitLanguage } from './ai/visitConditions.js';
-import { fallbackMoviePreferences, matchesGenre, reduceMoviePreferences, violatesMoviePreference } from './ai/moviePreferences.js';
+import { fallbackMoviePreferences, matchesGenre, reduceMoviePreferences, requestedMovieGenres, violatesMoviePreference } from './ai/moviePreferences.js';
 import { asksMovieComparison, buildMovieComparison, comparisonMovies, referToRecommendation } from './ai/movieComparison.js';
 import mongoose from 'mongoose';
 import { resolveUserTier } from '../models/User.js';
@@ -639,6 +639,7 @@ const generateChatResponseInternal = async (
   const independentlyParsed = clauses.length > 1 && !clauses.some(({ intent, entities }) =>
     !READ_ONLY_QUESTIONS.has(intent) || entities.movieDetailAspect === 'SPOILER_REQUEST');
   const completeEntities = entitiesFor(turn.query);
+  const genreRequest = options.aiFirst ? requestedMovieGenres(turn.query) : [];
   const temporalMai = visitLanguage.relativeTomorrow &&
     !/\b(?:phim|film|movie)\s+mai\b|["“]mai["”]/.test(removeVietnameseTones(turn.query));
   if (temporalMai && removeVietnameseTones(completeEntities.matchedMovie?.title || '') === 'mai') {
@@ -679,7 +680,8 @@ const generateChatResponseInternal = async (
   // legacy parser produced an unmatched title candidate from the same words.
   if (options.aiFirst && (recommendationRequested || explicitFilmTaste) && completeEntities.unmatchedMovieTitle &&
       !/["“]|\b(?:phim ten|phim goi la|movie called|film named|movie titled)\b/.test(normalizedTurn) &&
-      fallbackMoviePreferences('phim '+completeEntities.unmatchedMovieTitle).length) {
+      (fallbackMoviePreferences('phim '+completeEntities.unmatchedMovieTitle).length ||
+        genreRequest.some(genre => matchesGenre({genre:completeEntities.unmatchedMovieTitle}, genre)))) {
     completeEntities.unmatchedMovieTitle = null;
     completeEntities.movieTitle = null;
   }
@@ -854,6 +856,10 @@ const generateChatResponseInternal = async (
         ? 'That date does not exist. Which date should I check?' : 'Ngày bạn nhập không có trong lịch. Bạn muốn mình kiểm tra ngày nào?' };
   }
   let rawIntent = independent ? clauses[0].intent : completeIntent;
+  if (aiFirst && genreRequest.length && recommendationRequested && !rawEntities.matchedMovie && !rawEntities.unmatchedMovieTitle &&
+      [INTENTS.UNKNOWN, INTENTS.MOVIE_SEARCH, INTENTS.MOVIE_DETAIL].includes(rawIntent)) {
+    rawIntent = INTENTS.MOVIE_RECOMMENDATION;
+  }
   const visit = prevSession.visit;
   const localPartyEdit = options.aiFirst && visit?.party && readVisitChanges({
     message:query,parsed:rawEntities,parse:entitiesFor,visit,intent:rawIntent,nowDate,
@@ -1084,6 +1090,8 @@ const generateChatResponseInternal = async (
       !/\b(?:chua muon|khong muon|khong can|not (?:looking|interested)|don'?t want)\b/.test(normalizedTurn);
     const socialCopy = semantic.plan?.socialReply;
     const feeling = detectedLang === 'vi' ? customerFeeling(query) : null;
+    const acknowledgment = !hasCinemaRequest(query)
+      ? socialAcknowledgment(query, detectedLang, prevSession.lastIntent) : null;
     const acceptedCopy = feeling !== 'mixed' && socialCopy && (!currentSocial || semantic.plan.goal === 'talk') &&
       (considered || !hasCinemaRequest(socialCopy));
     const feelingReply = feeling === 'mixed' ? 'Mình nghe bạn đang có hai cảm xúc cùng lúc, vừa vui vừa có điều bận lòng. Bạn muốn kể thêm chuyện nào trước?' :
@@ -1102,7 +1110,7 @@ const generateChatResponseInternal = async (
           'Đi xem phim cũng hay đó. Bạn có muốn mình gợi ý một bộ hợp tâm trạng không?'
         : wish ? detectedLang === 'en' ? 'Take care. I hope the rest of your day goes well.' :
           'Chúc bạn có một buổi tối vui vẻ và thư thái nhé.'
-        : feelingReply || (currentSocial || emotionalTurn || socialCopy || (safeHistory.length && rawIntent === INTENTS.UNKNOWN)
+        : acknowledgment || feelingReply || (currentSocial || emotionalTurn || socialCopy || (safeHistory.length && rawIntent === INTENTS.UNKNOWN)
           ? detectedLang === 'en' ? 'I’m listening. Feel free to share whatever is on your mind.' :
           'Mình đang nghe đây. Bạn muốn trò chuyện một chút hay nghỉ cho thoải mái cũng được.'
         : buildVerifiedDatabaseResponse({
@@ -1322,6 +1330,7 @@ const generateChatResponseInternal = async (
   const activeReplyLang = entities.language || detectedLang;
   if (aiFirst && intent === INTENTS.MOVIE_RECOMMENDATION) {
     entities.moviePreferences = movieConversation.preferences;
+    entities.requestedGenres = independent ? requestedMovieGenres(query) : genreRequest;
     // A semantic recommendation owns its preference constraints. The legacy
     // genre parser is used only when the interpreter did not return a plan.
     if (semantic.plan) {
@@ -1668,7 +1677,11 @@ const generateChatResponseInternal = async (
     if (asksForAlternative || (roomEdit && previousSlot && previousBudget.roomType === plan.roomType)) {
       plan.excludeShowtimeId = previousSlotId;
     }
-    if (!plan.genres?.length) plan.genres = entities.genres;
+    if (aiFirst && genreRequest.length) {
+      plan.genres = genreRequest;
+      plan.requireGenre = true;
+    } else if (!plan.genres?.length) plan.genres = entities.genres;
+    plan.preferEarlierClock = !plan.date && !plan.comboQuantity && clockBound?.minMinutes > 0 && clockBound.maxMinutes === 1439;
     if (continuingPlan && !changingSlot && !asksLater && !roomEdit && !asksForAlternative &&
         !(semanticRevision && ['date', 'time', 'room', 'movie'].some(field => semantic.plan.evidence[field])) &&
         !rawEntities.matchedMovie && previousSlot) plan.selectedShowtimeId = previousSlot.showtimeId;
@@ -1957,8 +1970,8 @@ const generateChatResponseInternal = async (
   if (!entities.clarification && extraQuestions.length > 0 && !entities.unmatchedMovieTitle) {
     const extraReplies = [];
     for (const clause of extraQuestions) {
-      if (explicitVisitDetails && answerIntent === INTENTS.MOVIE_RECOMMENDATION &&
-          clause.intent === INTENTS.SHOWTIME_SEARCH && dbVerified.movieCards?.length) continue;
+      if (answerIntent === INTENTS.MOVIE_RECOMMENDATION && clause.intent === INTENTS.SHOWTIME_SEARCH &&
+          (!independent || explicitVisitDetails) && (dbVerified.movieCards?.length || entities.requestedGenres?.length)) continue;
       if (answerIntent === INTENTS.TICKET_PRICE && entities.budgetPlan?.comboQuantity && clause.intent === INTENTS.CONCESSION_COMBO) continue;
       const refersToPrimary = entities.matchedMovie && (independent ? clause.entities.hasExplicitAnaphora : aiFirst && scopedLookupIntents.includes(clause.intent)) &&
         !clause.entities.matchedMovie && !clause.entities.unmatchedMovieTitle;

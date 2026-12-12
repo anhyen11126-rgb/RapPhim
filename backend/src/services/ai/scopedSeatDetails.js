@@ -33,13 +33,16 @@ export function createScopedSeatDetails(now) {
       let seats;
       try {
         seats = await ShowtimeSeat.find({ showtimeId: { $in: [...requested.keys()] } })
-          .select('showtimeId seatNumber row col type status holdExpiresAt -_id')
+          .select('showtimeId roomId seatNumber row col type status holdExpiresAt -_id')
           .setOptions({timeoutMS:2500}).lean();
       } catch(error) {
         throw new SeatVerificationUnavailable(error);
       }
       for (const id of requested.keys()) layouts.set(id, []);
-      for (const seat of seats) layouts.get(String(seat.showtimeId))?.push(seat);
+      for (const seat of seats) {
+        const id = String(seat.showtimeId);
+        if (String(seat.roomId) === requested.get(id)?.roomId) layouts.get(id)?.push(seat);
+      }
       for (const [id, slot] of requested) {
         const rawSeats = layouts.get(id);
         const available = rawSeats.filter(seat => isSeatAvailableAt(seat, now));

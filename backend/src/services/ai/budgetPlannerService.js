@@ -8,6 +8,7 @@ import {
 import { filterShowtimesByEntities, buildSafeMovieCard } from './responseBuilder.js';
 import { SEAT_GRID_CONFIG } from '../../utils/roomLayoutConfig.js';
 import { budgetedAmount, budgetScopeLabel } from './quoteBudget.js';
+import { matchesGenre } from './moviePreferences.js';
 
 const MAX_BUDGET_HEADCOUNT = 8;
 
@@ -19,8 +20,7 @@ const normalizeSeatCode = (raw = '') => {
 
 const movieMatchesGenres = (movie, genres = []) => {
   if (!Array.isArray(genres) || genres.length === 0) return true;
-  const movieGenreNoTone = removeVietnameseTones(movie?.genre || '');
-  return genres.some((g) => movieGenreNoTone.includes(removeVietnameseTones(g)));
+  return genres.some(genre => matchesGenre(movie, genre));
 };
 
 /**
@@ -95,7 +95,7 @@ const pickBestComboWithinRemaining = (concessions = [], remainingBudget = 0) => 
 
   const affordable = concessions
     .filter((c) => c && Number.isFinite(Number(c.price)) && Number(c.price) > 0 && Number(c.price) <= remainingBudget)
-    .sort((a, b) => Number(b.price) - Number(a.price));
+    .sort((a, b) => Number(a.price) - Number(b.price));
 
   if (affordable.length === 0) return null;
   const best = affordable[0];
@@ -182,8 +182,7 @@ const evaluateShowtimeCandidate = ({
       // Ưu tiên có kèm combo trong ngân sách
       if (Boolean(a.combo) !== Boolean(b.combo)) return a.combo ? -1 : 1;
       if (a.seatPrefRelaxed !== b.seatPrefRelaxed) return a.seatPrefRelaxed ? 1 : -1;
-      // Ưu tiên tận dụng tốt ngân sách (tiền dư nhỏ hơn nhưng >= 0)
-      return a.remainingBudget - b.remainingBudget;
+      return a.totalCost - b.totalCost;
     }
     // Nếu đều vượt ngân sách -> chọn gói tiết kiệm nhất
     return a.totalCost - b.totalCost;
@@ -252,7 +251,8 @@ export const buildBudgetPlan = ({
   }
 
   const movies = Array.isArray(contextData.movies) ? contextData.movies : [];
-  let concessions = Array.isArray(contextData.concessions) ? contextData.concessions : [];
+  let concessions = (contextData.concessions || []).filter(item =>
+    item?.category === 'COMBO' && item.isActive !== false && (item.stock == null || item.stock > 0));
   if (plan.comboQuantity) {
     const query = removeVietnameseTones(userMessage);
     const named = concessions.filter(c => c.name && query.includes(removeVietnameseTones(c.name)));
@@ -321,8 +321,10 @@ export const buildBudgetPlan = ({
   const relaxedNotes = [];
   let candidates = collectCandidates({ useMovie: true, useGenre: true, useDate: true, useTime: true });
 
-  if (!candidates.length && genres.length && plan.comboQuantity) {
-    return {reply: 'Mình chưa tìm được suất ' + genres.join(', ') + ' cho ' + headcount + ' người kèm combo trong ' + formatVND(budget) + '. Bạn muốn giữ ngân sách và xem thể loại khác, hay giữ thể loại để tìm ngày khác?', richCard:null};
+  if (!candidates.length && genres.length && (plan.comboQuantity || plan.requireGenre)) {
+    return {reply: 'Mình chưa tìm được suất ' + genres.join(', ') + ' cho ' + headcount +
+      (plan.comboQuantity ? ' người kèm combo trong ' : ' người trong ') + formatVND(budget) +
+      '. Bạn muốn giữ ngân sách và xem thể loại khác, hay giữ thể loại để tìm ngày khác?', richCard:null};
   }
   if (candidates.length === 0 && genres.length > 0 && !entities.matchedMovie) {
     candidates = collectCandidates({ useMovie: true, useGenre: false, useDate: true, useTime: true });
@@ -399,12 +401,13 @@ export const buildBudgetPlan = ({
       if (a.seatPrefRelaxed !== b.seatPrefRelaxed) return a.seatPrefRelaxed ? 1 : -1;
       if (Boolean(a.combo) !== Boolean(b.combo)) return a.combo ? -1 : 1;
       if (b.rating !== a.rating) return b.rating - a.rating;
-      return a.remainingBudget - b.remainingBudget;
+      return a.totalCost - b.totalCost;
     }
     return a.totalCost - b.totalCost;
   });
 
   const eligible = candidates.filter(fitsRequest);
+  if (plan.preferEarlierClock) eligible.sort((a, b) => a.showtime.dayMinutes - b.showtime.dayMinutes);
   const best = plan.laterThan || plan.afterTime || (!timeSlot && !dateFilter && !plan.cheaper)
     ? eligible.sort((a, b) => Date.parse(a.showtime.startTime) - Date.parse(b.showtime.startTime))[0]
     : eligible[0];

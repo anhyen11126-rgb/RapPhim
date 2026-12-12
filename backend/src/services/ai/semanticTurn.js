@@ -121,6 +121,35 @@ export function hasCinemaRequest(text) {
     /\b(?:(?:\d{1,2}|mot|hai|ba|bon|nam|sau|bay|tam|chin|muoi|dat|mua|doi|huy|hoan|gia|ma|tra cuu|ban|con|het)\s+ve|ve\s+(?:xem|da dat|da mua|cua minh)|(?:lich|dang|sap|phong)\s+chieu)\b/.test(phrase);
 }
 
+export function socialAcknowledgment(message, language, previousIntent) {
+  const text = removeVietnameseTones(message).trim();
+  const english = language === 'en';
+  if (/^(?:cam on|cam on ban|thank(?:s| you)|thx)\b/.test(text) &&
+      !/\b(?:nhung|nhan tien|tien the|hoi them|but|also|by the way)\b/.test(text)) {
+    const helped = previousIntent && ![INTENTS.GENERAL_CHAT, INTENTS.UNKNOWN].includes(previousIntent);
+    return english
+      ? (helped ? 'You’re welcome. Glad I could help.' : 'You’re welcome.')
+      : (helped ? 'Không có gì, mình vui vì đã giúp được bạn.' : 'Không có gì nha.');
+  }
+  if (['positive', 'mixed'].includes(customerFeeling(message))) return null;
+  const angry = /\b(?:buc(?: minh| bo| tuc)?|tuc gian|noi gian|gian qua|angry|furious|frustrated)\b/.test(text);
+  const sad = /\b(?:buon|that vong|hut hang|sad|heartbroken|disappointed)\b/.test(text);
+  if ((!angry && !sad) || /\b(?:khong|chang|not)\s+(?:he |con |thay |cam thay |feel )?(?:buc|tuc gian|buon|that vong|angry|sad|frustrated)\b/.test(text)) return null;
+  const cause = text.split(/\b(?:vi|boi vi|do la|because|after)\b/).slice(1).join(' ');
+  if (/\b(?:cong viec|o cho lam|sep|dong nghiep|work|boss|coworker)\b/.test(cause)) {
+    return english ? 'That sounds like a hard day at work. What happened?' :
+      'Nghe như chuyện ở chỗ làm làm bạn mệt lòng. Hôm nay đã xảy ra chuyện gì vậy?';
+  }
+  if (/\b(?:chia tay|cai nhau|nguoi yeu|ban than|breakup|broke up|argument)\b/.test(cause)) {
+    return english ? 'It can hurt when things go wrong with someone close. Want to tell me what happened?' :
+      'Chuyện với người thân thiết dễ khiến mình day dứt. Bạn muốn kể thêm về chuyện vừa xảy ra không?';
+  }
+  if (angry) return english ? 'That sounds frustrating. What bothered you most about it?' :
+    'Nghe bạn đang bực lắm. Điều gì trong chuyện đó khiến bạn khó chịu nhất?';
+  return english ? 'I’m sorry things feel heavy right now. I’m here if you want to talk about it.' :
+    'Nghe bạn đang buồn. Nếu bạn muốn kể về chuyện đó, mình nghe đây.';
+}
+
 export function customerFeeling(text) {
   const phrase = removeVietnameseTones(text);
   const negative = /\b(?:buon|met|chan|lo lang|tiec|that vong|stress|ap luc)\b/;
@@ -154,7 +183,7 @@ export function currentTurnIntent(message, entities, ruleIntent, plan, groundedT
   const modelSocial = !entities.dateFilter && !entities.timeFilter &&
     plan?.goal === 'talk' && plan.intents?.[0] === INTENTS.GENERAL_CHAT &&
     [INTENTS.UNKNOWN, INTENTS.GENERAL_CHAT].includes(ruleIntent);
-  return statusUpdate || customerFeeling(message) || modelSocial ? INTENTS.GENERAL_CHAT : null;
+  return statusUpdate || customerFeeling(message) || socialAcknowledgment(message) || modelSocial ? INTENTS.GENERAL_CHAT : null;
 }
 
 export function invitesRecommendations(text) {

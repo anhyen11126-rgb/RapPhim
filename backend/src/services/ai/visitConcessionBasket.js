@@ -44,7 +44,7 @@ export function readVisitFoodNeeds(message, requirements) {
   });
 }
 
-export function quoteVisitBasket(inventory, needs, party) {
+export function quoteVisitBasket(inventory, needs, party, requiredCombo = null) {
   const requested = kinds.map(kind=>{
     const need = needs.find(row=>row.kind===kind);
     if (!need) return {kind, quantity:0, details:[]};
@@ -54,7 +54,8 @@ export function quoteVisitBasket(inventory, needs, party) {
     return {state:'MISSING_QUANTITY',requested};
   }
   const limits = requested.map(row=>row.quantity);
-  let states = new Map([['0,0',{counts:[0,0],price:0,lines:[]}]]);
+  const requiredQuantity = requiredCombo?.quantity || 0;
+  let states = new Map([['0,0,0',{counts:[0,0],combos:0,price:0,lines:[]}]]);
   for (const product of inventory) {
     const category = String(product.category || '').toUpperCase();
     if (product.isActive===false || ![...kinds,'COMBO'].includes(category) ||
@@ -68,22 +69,30 @@ export function quoteVisitBasket(inventory, needs, party) {
           details.every(detail=>matchesConcession({components:[{...component,options:[]}]},[{kind,detail}]))?
           component.quantity:0),0):0;
     });
-    if (!units.some((unit,index)=>unit>0&&limits[index]>0)) continue;
-    const usefulQuantity = Math.max(...units.map((unit,index)=>unit>0?Math.ceil(limits[index]/unit):0));
+    const isRequiredCombo = category === 'COMBO' && requiredQuantity > 0 &&
+      (!requiredCombo.id || String(product._id) === requiredCombo.id);
+    if (requiredQuantity && category === 'COMBO' && !isRequiredCombo) continue;
+    if (!isRequiredCombo && !units.some((unit,index)=>unit>0&&limits[index]>0)) continue;
+    // A combo with no known components cannot satisfy a requested serving.
+    if (isRequiredCombo && !units.some(unit=>unit>0)) continue;
+    const usefulQuantity = isRequiredCombo ? requiredQuantity :
+      Math.max(...units.map((unit,index)=>unit>0?Math.ceil(limits[index]/unit):0));
     const max = Math.min(product.stock ?? Infinity, usefulQuantity);
     const next = new Map(states);
     for (const state of states.values()) {
       for (let quantity=1;quantity<=max;quantity++) {
         const counts=state.counts.map((value,index)=>Math.min(limits[index],value+quantity*units[index]));
-        const key=counts.join(',');
+        const combos=state.combos+(isRequiredCombo?quantity:0);
+        if (combos>requiredQuantity) continue;
+        const key=[...counts,combos].join(',');
         const price=state.price+quantity*product.price;
         if ((next.get(key)?.price??Infinity)<=price) continue;
-        next.set(key,{counts,price,lines:[...state.lines,{product,quantity}]});
+        next.set(key,{counts,combos,price,lines:[...state.lines,{product,quantity}]});
       }
     }
     states=next;
   }
-  const basket=states.get(limits.join(','));
+  const basket=states.get([...limits,requiredQuantity].join(','));
   return basket?.lines.length?{state:'QUOTED',...basket,requested}:{state:'UNAVAILABLE',requested};
 }
 

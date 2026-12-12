@@ -688,7 +688,7 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
     const movieIds = movies.map((m) => m._id);
 
     // 2. Batch query TẤT CẢ suất chiếu chưa qua của các bộ phim trên trong 1 câu lệnh duy nhất (kèm roomId.totalSeats)
-    const showtimes =
+    const scheduled =
       movieIds.length > 0
         ? await Showtime.find({
             movieId: { $in: movieIds },
@@ -698,12 +698,16 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
             lifecycleStatus: { $ne: 'CANCELLED' },
           })
             .select('movieId cinemaId roomId roomName formatFeature startTime endTime cleaningMinutes cleaningEndTime price isHoliday isLocked cancelledAt lifecycleStatus movieDuration')
-            .populate('roomId', 'name roomType formatFeature totalSeats status maintenance')
+            .populate('roomId', 'name roomType formatFeature totalSeats status maintenance cinemaId')
             .sort({ startTime: 1 })
             .lean()
         : [];
 
+    // Checkout requires a confirmed room belonging to the showtime's cinema.
+    const showtimes = scheduled.filter(slot => !customerLookup ||
+      (slot.roomId?._id && slot.roomId.cinemaId && String(slot.roomId.cinemaId) === String(slot.cinemaId)));
     const showtimeIds = showtimes.map((st) => st._id);
+    const showtimeRooms = new Map(showtimes.map(slot => [String(slot._id), String(slot.roomId?._id || '')]));
     const seatsByShowtimeId = new Map();
     const bookedCountByShowtimeId = new Map();
 
@@ -732,6 +736,7 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
           {
             $project: {
               showtimeId: 1,
+              roomId: 1,
               type: 1,
               status: 1,
               isAvailable: {
@@ -756,7 +761,7 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
           },
           {
             $group: {
-              _id: '$showtimeId',
+              _id: customerLookup ? { showtimeId: '$showtimeId', roomId: '$roomId' } : '$showtimeId',
               totalInitialized: { $sum: 1 },
               availableCount: { $sum: '$isAvailable' },
               holdingCount: {
@@ -779,7 +784,10 @@ export const fetchCinemaContextOptimized = async (options = {}) => {
         ]);
 
         for (const stat of seatStats) {
-          seatsByShowtimeId.set(String(stat._id), stat);
+          const id = String(customerLookup ? stat._id.showtimeId : stat._id);
+          if (!customerLookup || showtimeRooms.get(id) === String(stat._id.roomId)) {
+            seatsByShowtimeId.set(id, stat);
+          }
         }
       }
 

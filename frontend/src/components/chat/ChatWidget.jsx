@@ -1,4 +1,5 @@
 import ChatSeatMap from './ChatSeatMap';
+import ChatMovieShowtimes from './ChatMovieShowtimes';
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { useNavigate, useLocation, useMatch } from 'react-router-dom';
 import api, { invalidateStoredSession } from '../../services/api';
@@ -1925,22 +1926,6 @@ const ChatWidget = () => {
                                 {!historical && hasCards && (
                                   <div className={isWideGrid ? 'grid grid-cols-2 gap-2.5 mt-3' : 'space-y-2 mt-3'}>
                                     {cardsToRender.map((card, cIdx) => {
-                                      const slots =
-                                        Array.isArray(card.showtimes) && card.showtimes.length > 0
-                                          ? card.showtimes
-                                          : card.showtimeId
-                                            ? [
-                                                {
-                                                  showtimeId: card.showtimeId,
-                                                  time: card.time,
-                                                  room: card.room,
-                                                  format: card.format || '',
-                                                  price: card.price || '',
-                                                  availableSeats: card.availableSeats,
-                                                },
-                                              ]
-                                            : [];
-
                                       return (
                                         <div
                                           key={`${card.movieId || card.title}-${cIdx}`}
@@ -1998,28 +1983,11 @@ const ChatWidget = () => {
                                             )}
                                           </div>
 
-                                          {slots.length > 0 && (
-                                            <div className="flex flex-wrap gap-1.5 mt-2 pt-2 border-t border-[#AA9BFF]/20">
-                                              {slots.map((slot) => (
-                                                <button
-                                                  key={slot.showtimeId}
-                                                  type="button"
-                                                  onClick={() => {
-                                                    navigate(`/booking/seat/${slot.showtimeId}`);
-                                                    closeWidgetSecurely();
-                                                  }}
-                                                  className="inline-flex items-center gap-1 px-2.5 py-1 bg-gradient-to-r from-[#F4A5FF] via-[#A855F7] via-[#42DFFF] to-[#83F5FF] text-[#0B1026] text-[10px] font-black rounded-lg shadow-sm hover:scale-[1.02] cursor-pointer"
-                                                >
-                                                  <span>
-                                                    Đặt {slot.time}
-                                                    {slot.format ? ` • ${slot.format}` : ''}
-                                                    {slot.price ? ` • ${slot.price}` : ''}
-                                                  </span>
-                                                  <span>➔</span>
-                                                </button>
-                                              ))}
-                                            </div>
-                                          )}
+                                          <ChatMovieShowtimes card={card} session={session}
+                                            onContinue={(showtimeId, draftRoomId) => {
+                                              navigate('/booking/seat/' + showtimeId, { state: { draftRoomId } });
+                                              closeWidgetSecurely();
+                                            }} />
                                         </div>
                                       );
                                     })}

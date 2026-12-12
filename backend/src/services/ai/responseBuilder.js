@@ -79,7 +79,12 @@ export const buildSafeMovieCard = (showtime, movie, nowDate = new Date(), tier =
     poster: movie.posterUrl || '',
     showtimeId: String(showtime.showtimeId || showtime._id),
     time: showtime.time,
-    room: showtime.roomName || 'Phòng chiếu tiêu chuẩn',
+    room: showtime.roomName || '',
+    roomId: showtime.roomId || null,
+    roomType: showtime.roomType || null,
+    startTime: showtime.startTime || null,
+    date: showtime.date || null,
+    tier: tier === 'VIP' ? 'VIP' : 'STANDARD',
     price: cardPrice(showtime, tier),
     format: showtime.format || '2D',
   };
@@ -245,9 +250,13 @@ export const buildInteractiveMovieCards = (movieGroups = [], nowDate = new Date(
     );
     if (validSlots.length === 0) continue;
 
-    const chosenSlots = isSingleMovie
-      ? validSlots.slice(0, maxSlotsPerCard)
-      : pickRepresentativeSlotsForMultiCard(validSlots, maxSlotsPerCard);
+    const preferredSlots = isSingleMovie ? validSlots : pickRepresentativeSlotsForMultiCard(validSlots, maxSlotsPerCard);
+    const roomRepresentatives = ['IMAX Laser', 'Dolby Atmos', 'Gold Class'].flatMap(type => {
+      const slot = validSlots.find(item => item.roomType === type);
+      return slot ? [slot] : [];
+    });
+    const chosenSlots = [...new Set([...preferredSlots.slice(0, 1), ...roomRepresentatives, ...preferredSlots])]
+      .slice(0, maxSlotsPerCard);
 
     const primarySlot = chosenSlots[0];
     cards.push({
@@ -261,7 +270,12 @@ export const buildInteractiveMovieCards = (movieGroups = [], nowDate = new Date(
       showtimeId: String(primarySlot.showtimeId || primarySlot._id),
       time: primarySlot.time,
       dateLabel: primarySlot.relativeDayLabel || '',
-      room: primarySlot.roomName || 'Phòng chiếu tiêu chuẩn',
+      room: primarySlot.roomName || '',
+      roomId: primarySlot.roomId || null,
+      roomType: primarySlot.roomType || null,
+      startTime: primarySlot.startTime || null,
+      date: primarySlot.date || null,
+      tier: tier === 'VIP' ? 'VIP' : 'STANDARD',
       format: formatDisplayFormat(primarySlot.format),
       price: cardPrice(primarySlot, tier),
       availableSeats: primarySlot.availableSeats,
@@ -269,7 +283,12 @@ export const buildInteractiveMovieCards = (movieGroups = [], nowDate = new Date(
         showtimeId: String(st.showtimeId || st._id),
         time: st.time,
         dateLabel: st.relativeDayLabel || '',
-        room: st.roomName || 'Phòng chiếu tiêu chuẩn',
+        room: st.roomName || '',
+        roomId: st.roomId || null,
+        roomType: st.roomType || null,
+        startTime: st.startTime || null,
+        date: st.date || null,
+        tier: tier === 'VIP' ? 'VIP' : 'STANDARD',
         format: formatDisplayFormat(st.format),
         price: cardPrice(st, tier),
         availableSeats: st.availableSeats,
@@ -1780,7 +1799,7 @@ export const buildVerifiedDatabaseResponse = ({
       !entities.excludedMovieIds?.includes(String(m._id)) &&
       !entities.excludedGenres?.some(g => matchesGenre(m, g)) &&
       !violatesMoviePreference(m, entities.moviePreferences));
-    if (entities.fallbackMood) candidates = candidates.filter(fitsFallbackMood);
+    if (entities.fallbackMood && !entities.requestedGenres?.length) candidates = candidates.filter(fitsFallbackMood);
 
     // Lọc nghiêm ngặt theo độ tuổi nếu có (VD: trẻ 6 tuổi -> CHỈ được xem phim P)
     if (Array.isArray(entities.allowedAgeRatings) && entities.allowedAgeRatings.length > 0) {
@@ -1812,11 +1831,18 @@ export const buildVerifiedDatabaseResponse = ({
     }
 
     // Lọc theo thể loại nếu người dùng yêu cầu
-    if (Array.isArray(entities.genres) && entities.genres.length > 0) {
-      const genreFiltered = candidates.filter(m => entities.genres.some(genre => matchesGenre(m, genre)));
+    const genreFilter = entities.requestedGenres?.length ? entities.requestedGenres : entities.genres;
+    if (genreFilter?.length) {
+      const genreFiltered = candidates.filter(m => genreFilter.some(genre => matchesGenre(m, genre)));
       if (genreFiltered.length > 0) {
         candidates = genreFiltered;
       } else {
+        if (groundedAdvice) return {
+          reply: isEn
+            ? 'I couldn’t find any currently showing films in the requested genre. Would you like to try another genre?'
+            : 'Hiện mình chưa tìm thấy phim đang chiếu thuộc thể loại bạn yêu cầu. Bạn muốn xem thể loại khác không?',
+          movieCard: null, movieCards: [], quickReplies: [], recommendedMovie: '',
+        };
         const fallbackShowing = candidates
           .slice(0, 3)
           .map((m) => `**${m.title}** (${m.genre} — ${m.duration} ${isEn ? 'mins' : 'phút'})`)
@@ -1919,8 +1945,9 @@ export const buildVerifiedDatabaseResponse = ({
     }
 
     // Keep advice short. Catalogue and schedule listings use their own limits.
-    const semanticGroups = semanticRank.flatMap(id => matchedWithSlots.filter(group => String(group.movie._id) === id));
-    const displayGroups = (!entities.durationSort && semanticGroups.length ? semanticGroups : matchedWithSlots).slice(0, 3);
+    const semanticGroups = [...new Set(semanticRank)].flatMap(id => matchedWithSlots.filter(group => String(group.movie._id) === id));
+    const rankedGroups = !entities.durationSort && semanticGroups.length ? semanticGroups : matchedWithSlots;
+    const displayGroups = [...new Map(rankedGroups.map(group => [group.movie._id || group.movie.title, group])).values()].slice(0, 3);
     const usesSemanticOrder = semanticGroups.length > 0 && !entities.durationSort;
     const compactList = Boolean(entities.moviePreferences) || usesSemanticOrder || entities.brief ||
       (entities.isGeneralScopeQuery && !entities.genres?.length && !entities.audienceGroup);
