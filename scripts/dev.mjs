@@ -1,13 +1,16 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { createRequire } from 'node:module';
 import { createConnection } from 'node:net';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const api = 'http://localhost:5000/api';
 const site = 'http://localhost:5173';
 const entry = fileURLToPath(new URL('../frontend/src/main.jsx', import.meta.url)).replaceAll('\\', '/');
-const npm = process.env.npm_execpath;
+const isWindows = process.platform === 'win32';
+const windowsConsoleInterrupt = 0xC000013A;
 const owned = new Map();
 const lifetime = new AbortController();
 let keepAlive;
@@ -80,10 +83,15 @@ async function waitUntil(probe, label, seconds) {
   throw new Error(`Hết thời gian chờ ${label} sẵn sàng.`);
 }
 
-function start(name, args, env) {
+function start(name, tool, args, env) {
   lifetime.signal.throwIfAborted();
-  const child = spawn(process.execPath, [npm, 'run', 'dev', ...args], {
-    cwd: fileURLToPath(new URL(`../${name}/`, import.meta.url)),
+  const directory = new URL(`../${name}/`, import.meta.url);
+  const require = createRequire(new URL('package.json', directory));
+  const manifestPath = require.resolve(`${tool}/package.json`);
+  const executable = resolve(dirname(manifestPath), require(manifestPath).bin[tool]);
+  // Keep the watcher under the launcher directly, without an intermediate npm/cmd process.
+  const child = spawn(process.execPath, [executable, ...args], {
+    cwd: fileURLToPath(directory),
     env: { ...process.env, ...env },
     detached: true,
     windowsHide: true,
@@ -98,14 +106,20 @@ function start(name, args, env) {
   });
   child.once('exit', (code, signal) => {
     owned.delete(name);
-    if (!lifetime.signal.aborted) fail(new Error(`${name} đã dừng (${code ?? signal}).`));
+    if (lifetime.signal.aborted) return;
+    if (isWindows && (code >>> 0) === windowsConsoleInterrupt) {
+      console.log(`${name} nhận tín hiệu dừng từ Windows. Đang dừng dự án.`);
+      void stop(130);
+      return;
+    }
+    fail(new Error(`${name} đã dừng (${code ?? signal}).`));
   });
 }
 
 async function stopChild(child) {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
   const exited = once(child, 'exit');
-  if (process.platform === 'win32') {
+  if (isWindows) {
     const taskkill = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
       windowsHide: true,
       stdio: 'ignore',
@@ -146,18 +160,23 @@ function fail(error) {
   void stop(1);
 }
 
-process.once('SIGINT', () => void stop(0));
-process.once('SIGTERM', () => void stop(0));
+const stopFromSignal = () => void stop(0);
+process.on('SIGINT', stopFromSignal);
+process.on('SIGTERM', stopFromSignal);
+if (isWindows) {
+  process.on('SIGBREAK', stopFromSignal);
+  process.on('SIGHUP', stopFromSignal);
+}
 
 try {
-  if (!npm) throw new Error('Hãy chạy npm run dev từ thư mục gốc.');
+  if (!process.env.npm_execpath) throw new Error('Hãy chạy npm run dev từ thư mục gốc.');
   const reuseBackend = await occupied(5000);
-  if (!reuseBackend) start('backend', [], { PORT: '5000' });
+  if (!reuseBackend) start('backend', 'nodemon', ['--exitcrash', 'src/server.js'], { PORT: '5000' });
   await waitUntil(backendReady, 'backend cổng 5000 và MongoDB', 45);
   if (reuseBackend) console.log('Đang dùng lại backend cổng 5000 đã sẵn sàng.');
 
   const reuseFrontend = await occupied(5173);
-  if (!reuseFrontend) start('frontend', ['--', '--port', '5173', '--strictPort'], { VITE_API_URL: api });
+  if (!reuseFrontend) start('frontend', 'vite', ['--port', '5173', '--strictPort'], { VITE_API_URL: api });
   await waitUntil(frontendReady, 'frontend cổng 5173', 25);
   if (reuseFrontend) console.log('Đang dùng lại frontend cổng 5173.');
   lifetime.signal.throwIfAborted();
