@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 
-function QuantityButton({ title, delta, disabled, onChange, repeat = false }) {
+function QuantityButton({ title, delta, disabled, onChange }) {
   const timer = useRef(null);
   const repeated = useRef(false);
   const latestChange = useRef(onChange);
@@ -17,7 +17,6 @@ function QuantityButton({ title, delta, disabled, onChange, repeat = false }) {
   function start(event) {
     if (!event.isPrimary || event.button !== 0) return;
     repeated.current = false;
-    if (!repeat) return;
     stop();
     event.currentTarget.setPointerCapture(event.pointerId);
     let interval = 150;
@@ -33,13 +32,13 @@ function QuantityButton({ title, delta, disabled, onChange, repeat = false }) {
   return (
     <button type="button" aria-label={title} disabled={disabled}
       onPointerDown={start} onPointerUp={stop} onPointerCancel={stop} onLostPointerCapture={stop}
-      onContextMenu={repeat ? event => event.preventDefault() : undefined}
+      onContextMenu={event => event.preventDefault()}
       onClick={event => {
         if (event.detail === 0 || !repeated.current) onChange(delta);
         repeated.current = false;
       }}
       className="min-h-9 min-w-9 touch-manipulation select-none rounded-lg bg-[var(--bg-surface)] hover:bg-slate-700 text-white text-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer">
-      {delta > 0 ? '+' : '−'}{repeat ? '' : Math.abs(delta)}
+      {delta > 0 ? '+' : '−'}
     </button>
   );
 }
@@ -53,34 +52,39 @@ function ConcessionQuantity({ item, quantity, onQuantityChange }) {
     update(delta);
   };
 
+  if (quantity === 0) {
+    return (
+      <button
+        type="button"
+        disabled={max === 0}
+        onClick={() => change(1)}
+        className="w-full sm:w-auto px-4 py-2 bg-[var(--bg-surface)] hover:cinema-action text-slate-200 hover:text-white rounded-xl text-xs font-bold transition-all border border-slate-700 hover:border-[var(--cyan)] flex items-center justify-center space-x-1.5 cursor-pointer shadow disabled:opacity-50 disabled:cursor-not-allowed"
+      >
+        <span>+</span>
+        <span>Thêm vào vé</span>
+      </button>
+    );
+  }
+
   return (
-    <div className="space-y-1.5 rounded-xl border border-[var(--cyan)]/60 bg-[var(--bg-surface)] p-1.5">
-      <div className="flex justify-center gap-1">
-        <QuantityButton title={'Giảm 1 ' + item.title} delta={-1} repeat disabled={quantity === 0} onChange={change} />
-        <input type="text" inputMode="numeric" pattern="[0-9]*"
-          aria-label={'Số lượng ' + item.title}
-          value={emptyInput && quantity === 0 ? '' : quantity}
-          onFocus={event => event.currentTarget.select()}
-          onBlur={() => setEmptyInput(false)}
-          onKeyDown={event => {
-            if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur();
-          }}
-          onChange={event => {
-            const value = event.target.value;
-            if (!/^\d*$/.test(value)) return;
-            const next = value ? Math.min(Number(value), max) : 0;
-            setEmptyInput(value === '');
-            update(next, true);
-          }}
-          className="w-16 min-w-0 rounded-lg border border-[#AA9BFF]/25 bg-[var(--bg-main)] text-center text-sm font-bold text-white" />
-        <QuantityButton title={'Tăng 1 ' + item.title} delta={1} repeat disabled={quantity >= max} onChange={change} />
-      </div>
-      <div className="flex justify-center gap-1">
-        {[-10, -5, 5, 10].map(delta => (
-          <QuantityButton key={delta} title={(delta > 0 ? 'Tăng ' : 'Giảm ') + Math.abs(delta) + ' ' + item.title}
-            delta={delta} disabled={delta < 0 ? quantity === 0 : quantity >= max} onChange={change} />
-        ))}
-      </div>
+    <div className="flex justify-center gap-1 rounded-xl border border-[var(--cyan)]/60 bg-[var(--bg-surface)] p-1.5">
+      <QuantityButton title={'Giảm 1 ' + item.title} delta={-1} onChange={change} />
+      <input type="text" inputMode="numeric" pattern="[0-9]*"
+        aria-label={'Số lượng ' + item.title}
+        value={emptyInput ? '' : quantity}
+        onFocus={event => event.currentTarget.select()}
+        onBlur={() => setEmptyInput(false)}
+        onKeyDown={event => {
+          if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur();
+        }}
+        onChange={event => {
+          const value = event.target.value;
+          if (!/^\d*$/.test(value)) return;
+          setEmptyInput(value === '');
+          if (value) update(Math.min(Number(value), max), true);
+        }}
+        className="w-16 min-w-0 rounded-lg border border-[#AA9BFF]/25 bg-[var(--bg-main)] text-center text-sm font-bold text-white" />
+      <QuantityButton title={'Tăng 1 ' + item.title} delta={1} disabled={quantity >= max} onChange={change} />
     </div>
   );
 }
