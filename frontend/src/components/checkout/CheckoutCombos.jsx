@@ -189,15 +189,10 @@ const CheckoutCombos = ({
 
               {/* Nội dung thông tin combo */}
               <div className="flex-1 min-w-0 w-full sm:w-auto">
-                <div className="flex items-center justify-between gap-2 mb-1">
+                <div className="flex items-center mb-1">
                   <span className="text-[10px] font-black uppercase tracking-wider text-amber-500 bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 rounded">
                     {combo.badge}
                   </span>
-                  {isAdded && (
-                    <span className="text-[10px] font-bold text-[var(--cyan)] bg-blue-500/10 px-2 py-0.5 rounded-full border border-[var(--cyan)]/20">
-                      ✓ Đã thêm vào vé
-                    </span>
-                  )}
                 </div>
 
                 <h3 className="text-base font-black text-white">{combo.title}</h3>
