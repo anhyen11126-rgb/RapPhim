@@ -1429,6 +1429,10 @@ test('open-ended film requests and explicitly named missing films take different
     const preference = await ask('Nhẹ nhàng thôi.', result.sessionContext);
     assert.equal(preference.intent, INTENTS.MOVIE_RECOMMENDATION);
   }
+  const ambiguous = await ask('Muốn xem phim có đoạn kết khiến mình còn suy nghĩ mãi.');
+  assert.match(ambiguous.reply, /phim cụ thể|gợi ý/i);
+  assert.doesNotMatch(ambiguous.reply, /không có trong danh sách/);
+  assert.equal(ambiguous.movieCards.length, 0);
   const named = await ask('Phim tên “Đèn Ngoài Khơi” có suất nào hôm nay?');
   assert.match(named.reply, /Đèn Ngoài Khơi.*không có trong danh sách/);
   assert.equal(named.movieCards.length, 0);
@@ -1444,9 +1448,13 @@ test('validated movie discovery controls the read path despite a parser showtime
       else process.env[name] = previous;
     });
   }
-  const transport = t.mock.method(globalThis, 'fetch', async url => {
+  const transport = t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(new URL(url).hostname, 'generativelanguage.googleapis.com');
-    const plan = {
+    const { question } = JSON.parse(JSON.parse(options.body).contents[0].parts[0].text);
+    const plan = question === 'Phòng Dolby còn suất nào?' ? {
+      intents:[INTENTS.ROOM_INFO], operation:'ask', style:'normal', goal:'lookup',
+      socialReply:'', evidence:{request:'Phòng Dolby',room:'Dolby'},
+    } : {
       intents:[INTENTS.MOVIE_RECOMMENDATION], operation:'ask', style:'normal',
       goal:'choose_movie', socialReply:'', evidence:{request:'xem phim cho đầu óc nhẹ bớt'},
       preferences:[{key:'uplifting', direction:'prefer', strength:'normal', evidence:'cho đầu óc nhẹ bớt'}],
@@ -1470,4 +1478,13 @@ test('validated movie discovery controls the read path despite a parser showtime
   assert.equal(result.intent, INTENTS.MOVIE_RECOMMENDATION);
   assert.match(result.reply, /Một Ngày Nắng/);
   assert.doesNotMatch(result.reply, /không có trong danh sách/);
+
+  const query = 'Phòng Dolby còn suất nào?';
+  assert.equal(classifyIntent(query,extractEntities(query,[],[],nowDate)), INTENTS.SHOWTIME_SEARCH);
+  const room = await generateChatResponse(query, [], {}, {
+    aiFirst:true, skipLog:true, authenticatedUser:null, mockConfig:{isEnabled:true}, nowDate,
+    sessionContext:result.sessionContext, mockContext:{nowIso:nowDate.toISOString(),movies:[],rooms:[]},
+  });
+  assert.equal(transport.mock.callCount(), 2);
+  assert.equal(room.intent, INTENTS.ROOM_INFO);
 });
