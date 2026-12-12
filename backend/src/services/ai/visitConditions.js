@@ -46,7 +46,9 @@ export function readVisitLanguage(message, nowDate = new Date()) {
   const ages = [...text.matchAll(/\b(\d{1,2}(?:\s*(?:,|va|and|&)\s*\d{1,2})*)(?:\s+|-)(?:tuoi|years?[- ]old)\b/g)]
     .flatMap(match => match[1].match(/\d+/g).map(Number)).filter(age => age <= 17);
   const relativeTomorrow = /(?:^|[,.;!?]\s*)mai\s+(?:(?:tam|khoang|luc|vao|do)\s+)?(?:\d{1,2}(?::\d{2}|\s*(?:gio|h)\b)|(?:sang|trua|chieu|toi)\b|(?:muon|dinh|tinh|se)\s+(?:di\s+)?xem\s+(?!suat\b)\S)/.test(text);
-  const date = relativeTomorrow || dateOnlyRevision ? parseVietnameseDateFromText('ngày mai', nowDate) : null;
+  const calendarReference = /\b(?:lich(?: chieu)?|suat(?: chieu)?)\s+(?:vao )?mai\b/.test(text) &&
+    /\b\d{1,2}\s*(?:h|gio|:)\b/.test(text);
+  const date = relativeTomorrow || dateOnlyRevision || calendarReference ? parseVietnameseDateFromText('ngày mai', nowDate) : null;
   const clock = /\b(?:(tam|khoang|around|about)\s+)?(\d{1,2})(?::(\d{2})|\s*(?:gio|h)\s*(\d{2})?)\s*(sang|trua|chieu|toi|dem|am|pm)?\b/.exec(text);
   let time = null;
   if (clock && (clock[5] || Number(clock[2]) > 12)) {

@@ -274,13 +274,14 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   if(capabilities) return simple('Chào bạn! Mình có thể giúp bạn chọn phim hợp độ tuổi, xem lịch chiếu, giải thích các loại phòng, kiểm tra ghế và góc nhìn 3D, tính giá vé và combo, hoặc hướng dẫn đặt vé. Bạn muốn bắt đầu từ đâu?');
   if(policy){
     const minimum=Number(rating.slice(1));
-    const eligible=Number.isInteger(age)&&allowedRatings(age).includes(rating);
-    const alternatives=Number.isInteger(age) && !eligible && context.movies.filter(movie=>
+    const viewerAge=age ?? Number(t.match(/\b(\d{2})\s+tuoi\b/)?.[1]);
+    const eligible=Number.isInteger(viewerAge)&&allowedRatings(viewerAge).includes(rating);
+    const alternatives=Number.isInteger(viewerAge) && !eligible && context.movies.filter(movie=>
       movie.verifiedAgeRating && moviePermittedForAge(movie,age) &&
       filterShowtimesByEntities(movie.showtimes,{dateFilter:date,timeFilter:parsed.timeFilter,cinemaLocation:parsed.cinemaLocation})
         .some(slot=>slot.bookingLink && (slot.availableSeats==null || slot.availableSeats>0))).slice(0,3);
     const choices=alternatives?.length ? ' Các phim có nhãn phù hợp và đang có suất mở bán: '+alternatives.map(movie=>movie.title).join(', ')+'.' : '';
-    return simple(`${rating} là phân loại dành cho người từ đủ ${minimum} tuổi. ${Number.isInteger(age) ? eligible ? `Khán giả ${age} tuổi đáp ứng mức phân loại này.` : `Trẻ ${age} tuổi chưa đủ tuổi xem phim phân loại ${rating}, kể cả khi đi cùng người lớn.` : ''}`+choices);
+    return simple(`${rating} là phân loại dành cho người từ đủ ${minimum} tuổi. ${Number.isInteger(viewerAge) ? eligible ? `Khán giả ${viewerAge} tuổi đáp ứng mức phân loại này.` : `Trẻ ${viewerAge} tuổi chưa đủ tuổi xem phim phân loại ${rating}, kể cả khi đi cùng người lớn.` : ''}`+choices);
   }
   const requirements=concessionRequirements(t, semantic?.comboRequirements, combos);
   if (/\b(?:popcorn|bap rang)\s+(?:and|va|with)\s+(?:drinks?|sodas?|nuoc)\b/.test(t)) {
@@ -402,7 +403,16 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     fromText || roomType || (rawSchedule && (tickets||followUp)));
   if(!opensScope && !revision && !removeBasket && !(referentScope&&(snack||maps))) return null;
 
-  let scope={...(restore || referentScope || {}), ...(old?.menuItemId && { menuItemId: old.menuItemId })};
+  const changesFilm = !restore && date && parsed.matchedMovie && referentScope?.movieId &&
+    String(parsed.matchedMovie._id)!==referentScope.movieId && !keepsScreening && !scopeReference;
+  const startsFilmSchedule = changesFilm && rawSchedule && !snack && !menuCap && !seatRequest &&
+    !/\b(?:giu|van|nhu cu|nhu truoc|tinh lai)\b/.test(t);
+  let scope={...(restore || (!startsFilmSchedule && referentScope) || {}), ...(old?.menuItemId && { menuItemId: old.menuItemId })};
+  if (changesFilm) {
+    delete scope.roomType;
+    delete scope.time;
+    delete scope.format;
+  }
   if (removeDrinks && old?.quoteComboId) {
     return {intent:INTENTS.CONCESSION_COMBO,keepSelection:true,
       reply:'Nước trong combo đang chọn không tách giá riêng được. Mình giữ suất và ghế đang chọn. Bạn muốn bỏ combo để mình kiểm tra các món lẻ còn bán không?'};
@@ -428,7 +438,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     scope.ticketsOnly=false;
   }
   if (removeDrinks && previousDrink) {
-    const removeAll = /\b(?:khong lay|bo(?: het| tat ca)?)\s+(?:(?:ly|chai|lon)\s+)?(?:nuoc|soda)\b/.test(drinkEdit);
+    const removeAll = /\b(?:khong lay|bo(?: het| tat ca)?)\s+(?:(?:phan|ly|chai|lon)\s+)?(?:nuoc|soda)\b/.test(drinkEdit);
     const oldQuantity=previousDrink.quantity==null ? null : previousDrink.quantity*(previousDrink.perGuest?old.party:1);
     if (!removeAll && (oldQuantity==null || drinkReduction?.quantity==null)) {
       return {...simple('Bạn muốn bớt bao nhiêu ly hoặc chai nước? Mình giữ phương án đang chọn.',INTENTS.TICKET_PRICE),keepSelection:true};
@@ -572,7 +582,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const retainsCombo = old?.quoteComboQuantity && !foodNeeds.length && !specificIngredients &&
     (!statesComboCount || parsed.budgetPlan?.comboQuantity===old.quoteComboQuantity) &&
     /\bcombo\b/.test(t) && /\b(?:giu|van|nhu cu|nhu truoc)\b/.test(t);
-  const reuseQuote=Boolean((old?.quoteComboId || vietnameseQuote&&(old?.foodNeeds?.length || old?.foodQuotePending || old?.ticketsOnly)) &&
+  const reuseQuote=!startsFilmSchedule && Boolean((old?.quoteComboId || vietnameseQuote&&(old?.foodNeeds?.length || old?.foodQuotePending || old?.ticketsOnly)) &&
     (continueSearch || changedSlotConstraints || scope.party!==old.party || backRequested || backCleared || aisle ||
       vietnameseQuote&&(scope.budget!==old.budget || scope.tier!==old.tier || recalculate)) &&
     (!snack || recalculatesExistingBasket || retainsCombo) && changes.comboQuantity!==0);

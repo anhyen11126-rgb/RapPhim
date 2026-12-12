@@ -92,9 +92,30 @@ test('a non-comedy quote keeps the whole party and respects a fixed screening ab
   const reduced = await ask('Bớt một chai nước, vẫn lấy phần bắp nhé.',singles.sessionContext);
   assert.match(reduced.reply,/1 bắp, 1 nước.*Tổng: 215\.000/s);
   assert.equal(reduced.seatSuggestion?.showtimeId,'early');
-  const noDrink = await ask('Bỏ tất cả nước nhưng giữ bắp của nhóm.',reduced.sessionContext);
+  const noDrink = await ask('Bỏ hết phần nước nhưng giữ bắp của nhóm.',reduced.sessionContext);
   assert.match(noDrink.reply,/1 bắp.*Tổng: 195\.000/s);
   assert.equal(noDrink.seatSuggestion?.showtimeId,'early');
+  const changedFilm = {...context.movies[0],_id:'000000000000000000000072',title:'Bến Trắng',
+    showtimes:[{...slot('tomorrow',20,105000),dateKey:'2026-12-11',date:'11/12/2026',
+      startTime:'2026-12-11T20:00:00+07:00',roomType:'IMAX Laser',format:'IMAX'}]};
+  context.movies.push(changedFilm);
+  const switched = await ask('Tra lịch mai Bến Trắng đúng 20 giờ không?',noDrink.sessionContext);
+  assert.equal(switched.intent,INTENTS.SHOWTIME_SEARCH);
+  assert.match(switched.reply,/Bến Trắng.*20:00.*11\/12\/2026/s);
+  assert.doesNotMatch(switched.reply,/Bờ Cát|Chính sách Đổi/);
+});
+
+test('transaction follow-ups route incomplete evidence without retrying or exposing a ticket', async () => {
+  const ask = message => generateChatResponse(message, [], {}, {aiFirst:true,skipLog:true,authenticatedUser:null,
+    mockConfig:{isEnabled:true},mockContext:{movies:[],cinemas:[],rooms:[]}});
+  const interrupted = await ask('Tôi chuyển khoản thì bị ngắt mạng. Có nên nhấn trả tiền lại không?');
+  assert.match(interrupted.reply,/khoan thanh toán lại.*CSKH/s);
+  const refund = await ask('Khoản hoàn mãi chưa thấy. Tiền đã vào tài khoản chưa?');
+  assert.match(refund.reply,/chưa xác minh.*đối chiếu/s);
+  const blocked = await ask('Đơn đặt là của người quen, mở giúp mình lịch sử đặt được không?');
+  assert.match(blocked.reply,/không thể.*tài khoản khác/s);
+  const ticket = await ask('Mở giúp vé mà tôi mới đặt, tôi vào đâu để tìm?');
+  assert.match(ticket.reply,/đăng nhập/i);
 });
 
 test('public film classification and general ticket policy do not become private lookups', async () => {

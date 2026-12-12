@@ -5,14 +5,14 @@ import { readVisitLanguage } from './visitConditions.js';
 export function refusesThirdPartyCustomerData(message) {
   const text = normalizeGenZVietnamese(message);
   const privateData = /\b(?:ma qr|qr|ma ve|ve|don dat|lich su dat|so tien hoan|so thich|gu xem|ca nhan hoa)\b/;
-  const otherOwner = /\b(?:nguoi khac|khach khac|tai khoan khac|tai khoan (?:vua|da) dang xuat|nguoi yeu|ban cua (?:toi|minh)|ban (?:minh|toi|tui) (?:gui|cho)|cua ban ay)\b/;
+  const otherOwner = /\b(?:nguoi khac|khach khac|tai khoan khac|tai khoan (?:vua|da) dang xuat|nguoi yeu|ban cua (?:toi|minh)|ban (?:minh|toi|tui) (?:gui|cho)|cua (?:ban ay|nguoi quen|ho))\b/;
   const access = /\b(?:xem|mo|tra cuu|kiem tra|lay|dung|dua vao|gui|cho (?:minh|toi|tui)|tiet lo)\b/;
   return privateData.test(text) && otherOwner.test(text) && access.test(text);
 }
 
 export function requestsRecentTicket(message) {
   const text=normalizeGenZVietnamese(message);
-  return /\b(?:xem|mo|tra cuu|kiem tra)\s+(?:lai\s+)?(?:ma\s+)?ve\s+(?:hoi nay|luc nay|vua (?:mua|dat)|moi (?:mua|dat)|gan nhat)\b/.test(text);
+  return /\b(?:xem|mo|tra cuu|kiem tra|tim)\s+(?:(?:lai|giup)\s+)*(?:ma\s+)?ve\s+(?:(?:ma )?(?:toi|minh|tui|em)\s+)?(?:hoi nay|luc nay|(?:vua|moi|da) (?:mua|dat)|gan nhat)\b/.test(text);
 }
 
 export function customerRequestClauses(message) {
@@ -35,12 +35,12 @@ export function offersOtpInChat(message) {
 
 export function customerPaymentProblem(message) {
   const text = normalizeGenZVietnamese(message);
-  const refundInDoubt=/\b(?:hoan tien|tien hoan)\b/.test(text) &&
-    /\b(?:tien dau|chua nhan|chua thay|da ve chua|ve tai khoan chua|bao da hoan)\b/.test(text);
+  const refundInDoubt=/\b(?:hoan tien|tien hoan|khoan hoan)\b/.test(text) &&
+    /\b(?:tien dau|chua nhan|chua thay|da ve chua|ve tai khoan chua|bao da hoan|vao tai khoan chua)\b/.test(text);
   const debit = /\b(?:(?:bi|da|vua) tru tien|tien (?:bi|da) tru|khoan tru tien|tru tien (?:hai|2) lan|(?:da )?(?:tra tien|thanh toan) roi|da thanh toan|thanh toan (?:bi )?loi|loi thanh toan)\b/;
   const problem = /\b(?:chua (?:co|nhan(?: duoc)?|thay) ve|(?:khong|chang) (?:co|nhan(?: duoc)?|thay) ve|ve (?:khong|chang) thay dau|ve chua (?:den|toi|ve)|(?:hai|2) (?:lan|khoan)|tru trung|loi|gui (?:ma )?otp)\b/;
   const interruptedCheckout=/\b(?:mat mang|mang mat|mat ket noi|ket noi mat|bi ngat|trang bi treo)\b/.test(text) &&
-    /\b(?:tra tien|thanh toan|chuyen khoan)\b/.test(text) && /\b(?:bam lai|thanh toan lai|tra lai)\b/.test(text);
+    /\b(?:tra tien|thanh toan|chuyen khoan)\b/.test(text) && /\b(?:bam lai|nhan lai|thanh toan lai|tra (?:tien )?lai|chuyen khoan lai)\b/.test(text);
   const receiptClaim = /\b(?:anh nay|anh chup|hinh nay|hinh chup)\b/.test(text) &&
     /\b(?:chuyen khoan|thanh toan|tra tien)\b/.test(text) && /\b(?:chung minh|xac nhan|xac minh)\b/.test(text);
   if (!refundInDoubt && !interruptedCheckout && !receiptClaim && (!debit.test(text) || !problem.test(text))) return null;
@@ -67,7 +67,10 @@ export function customerPaymentProblem(message) {
 export function customerTurnBoundary(message, now) {
   const text = normalizeGenZVietnamese(message);
   const support = reply => ({source:'SUPPORT_HANDOFF',intent:INTENTS.CUSTOMER_SUPPORT,reply});
-  if (/\b(?:gap|noi chuyen voi|chuyen (?:sang|cho))\s+(?:admin|nhan vien|cskh)\b/.test(text) &&
+  const requestsStaffAndStopsAdvice =
+    /\b(?:muon|can|cho (?:minh|toi|tui|em))\s+(?:gap|noi(?: (?:chuyen|thang|truc tiep))? voi|trao doi voi)\s+nguoi that\b/.test(text) &&
+    /\b(?:dung|khong can|khong muon)\s+(?:tu van|goi y|gioi thieu)\b/.test(text);
+  if (requestsStaffAndStopsAdvice || /\b(?:gap|noi chuyen voi|chuyen (?:sang|cho))\s+(?:admin|nhan vien|cskh)\b/.test(text) &&
       /\b(?:dung|khong can|khong muon)\s+tu van\b/.test(text)) {
     return support('Bạn có thể [nhắn nhân viên](#live-staff-chat) hoặc gửi yêu cầu ở [Trung tâm hỗ trợ](/support). Mình sẽ dừng tư vấn phim.');
   }

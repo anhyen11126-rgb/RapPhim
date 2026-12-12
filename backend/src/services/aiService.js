@@ -649,7 +649,7 @@ const generateChatResponseInternal = async (
   let titleMatch = titleSpan && resolveCatalogueTitle(titleSpan, contextData.movies);
   if (options.aiFirst && !titleMatch?.ambiguous?.length &&
       (completeEntities.dateFilter || visitLanguage.date) &&
-      (visitLanguage.party || completeEntities.ticketQuantity || completeEntities.timeFilter)) {
+      (visitLanguage.party || visitLanguage.time || completeEntities.ticketQuantity || completeEntities.timeFilter)) {
     const literal=findExplicitVisitTitle(turn.query,contextData.movies);
     if (literal && !catalogueExclusions(turn.query,[literal]).length) titleMatch={movie:literal};
   }

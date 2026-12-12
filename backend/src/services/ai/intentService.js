@@ -14,7 +14,8 @@ export function ticketChangeQuery(message, movie) {
     ? String(message || '').normalize('NFC').replace(new RegExp('(?<![\\p{L}\\p{N}])' +
       RegExp.escape(title) + '(?![\\p{L}\\p{N}])', 'giu'), ' ')
     : message;
-  return withoutScreeningRetention(normalizeGenZVietnamese(query));
+  const scheduleLookup = query.replace(/(?<![\p{L}\p{N}])tra\s+(?:lịch|lich)\b/giu,'xem lịch');
+  return withoutScreeningRetention(normalizeGenZVietnamese(scheduleLookup));
 }
 
 export function asksGeneralChangePolicy(message, entities) {
@@ -1523,9 +1524,9 @@ export const extractEntities = (
       ticketChangeText
     );
   const mentionsCancelVerb =
-    (Boolean(bookingCode) && /\b(?:huy|hoan|tra)\s+duoc\b/i.test(noTone)) ||
+    (Boolean(bookingCode) && /\b(?:huy|hoan|tra)\s+duoc\b/i.test(ticketChangeText)) ||
     /\b((?:huy|hoan|tra)\s+(?:ve|don|lich|suat)|(?:ve|don)\s+(?:nay|do|ay|vua\s+dat|moi\s+dat)\s+(?:co\s+|con\s+han\s+)?(?:huy|hoan|tra)|co\s+(?:huy|hoan)\s+(?:ve|don)\s+duoc|\b(?:cancel|refund)\b)\b/i.test(
-      noTone
+      ticketChangeText
     );
   const ticketChangeAction =
     mentionsExchangeVerb && mentionsCancelVerb

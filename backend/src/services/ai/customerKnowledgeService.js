@@ -80,6 +80,10 @@ function venueSpecifications(text, context, cinemaId) {
   if (/\batmos\b/.test(text) && /\b(?:am thanh vom|surround)\b/.test(text)) {
     return 'Âm thanh vòm theo kênh gửi âm tới các kênh loa. Với Dolby Atmos, bản phối còn có thể đặt và di chuyển từng đối tượng âm thanh trong không gian. Trải nghiệm phụ thuộc bản phối và hệ thống loa của phòng.';
   }
+  if (/\bdolby atmos\b/.test(text) && /\b(?:am thanh|hieu ung am thanh)\b/.test(text) &&
+      /\b(?:phong|rap)\b/.test(text)) {
+    return 'Dolby Atmos là công nghệ âm thanh của phòng chiếu, cho phép đặt âm thanh theo vị trí trong không gian. Hiệu ứng còn phụ thuộc bản phối của phim. Tên phòng không xác nhận bản phối của từng suất.';
+  }
   if (/\bimax\b/.test(text) && /\b(?:chi chieu|gioi han)\b/.test(text) && /\b(?:the loai|bom tan)\b/.test(text)) {
     return 'IMAX là nhãn công nghệ trình chiếu, không phải thể loại phim. Phim nào chiếu IMAX cần đối chiếu định dạng từng suất trên lịch.';
   }
