@@ -978,12 +978,14 @@ const generateChatResponseInternal = async (
     if (answer && selectIntent(answer.intent) === answer.intent) {
       const { scope, keepSelection, pendingScreening, ...payload } = answer;
       if (options.visitCommand && (pendingScreening !== undefined || (!keepSelection && visit?.conditions?.pendingScreening))) {
-        options.visitCommand.conditions = { pendingScreening: pendingScreening ?? null };
+        options.visitCommand.conditions = { pendingScreening: pendingScreening ?? null,
+          ...(queryChanges.party !== undefined && {party:queryChanges.party}) };
       }
       if (scope && !keepSelection && options.visitCommand) {
         options.visitCommand.conditions = { ...options.visitCommand.conditions, ...queryChanges, consultation: scope,
-          ...(scope.party && { party: scope.party }), ...(scope.date && { date: scope.date }),
-          ...(scope.time && { time: scope.time }) };
+          party: scope.party ?? queryChanges.party, date: scope.date ?? queryChanges.date,
+          time: scope.time ?? queryChanges.time, room: scope.roomType ?? queryChanges.room };
+
         if (scope.movieId) options.visitCommand.movieId = scope.movieId;
       }
       const messageId = await saveChatLogSafe({ userId: resolveVerifiedObjectId(suppliedIdentity),

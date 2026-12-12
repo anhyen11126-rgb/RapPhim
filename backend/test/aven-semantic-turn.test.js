@@ -1561,3 +1561,92 @@ test('AVEN scoped fixes: semantic budget verifies the required drinks before sho
   assert.doesNotMatch(unavailable.reply, /\*\*Tổng/);
   assert.equal(transport.mock.callCount(), 2);
 });
+
+test('a browsed clock survives a headcount update and scopes the next seat question', async () => {
+  const nowDate = new Date('2026-12-10T02:00:00Z');
+  const title = 'Rặng Đèn Xa';
+  const movieId = '000000000000000000000081';
+  const slot = (showtimeId,time,hour) => ({
+    showtimeId, time, dayMinutes:hour*60, dateKey:'2026-12-11', date:'11/12/2026',
+    startTime:'2026-12-11T'+time+':00+07:00', roomType:'Dolby Atmos', roomName:'Dolby Atmos', format:'2D',
+    bookingLink:'/booking/seat/'+showtimeId, availableSeats:10, totalSeats:10, seatsInitialized:true,
+    saleStatus:'OPEN_FOR_SALE', priceStandard:85000, priceFormatted:'85.000đ',
+    rawSeats:Array.from({length:10},(_,index)=>({seatNumber:'D'+(index+1),row:'D',col:index+1,type:'STANDARD',status:'AVAILABLE'})),
+  });
+  const movies = [{_id:movieId,title,status:'NOW_SHOWING',showtimes:[slot('early','16:00',16),slot('wanted','20:00',20)]}];
+  const ask = (message, before) => generateChatResponse(message,[],{},{
+    aiFirst:true,skipLog:true,authenticatedUser:null,nowDate,mockConfig:{isEnabled:true},
+    mockContext:{nowIso:nowDate.toISOString(),movies},sessionContext:before?.sessionContext,
+  });
+  const schedule = await ask('Tra lịch phim “'+title+'” ngày mai.');
+  const room = await ask('Riêng phòng Dolby Atmos thôi.',schedule);
+  const clock = await ask('Suất 20:00 ấy thì sao?',room);
+  const party = await ask('Nhóm mình đi ba người.',clock);
+  const state = party.sessionContext.visit;
+  assert.equal(state.party,3);
+  assert.equal(state.conditions.pendingScreening.time.exactTime,'20:00');
+  assert.equal(state.conditions.pendingScreening.roomType,'Dolby Atmos');
+  assert.equal(state.conditions.pendingScreening.date.dateKey,'2026-12-11');
+  const seats = await ask('Suất đó còn ghế không?',party);
+  assert.match(seats.reply,/20:00.*Dolby Atmos/s);
+  assert.doesNotMatch(seats.reply,/16:00/);
+});
+
+test('a confirmed basket is repriced for the new party while a side search keeps the previous slot', async t => {
+  const nowDate = new Date('2026-12-10T02:00:00Z');
+  const title = 'Chuyến Xe Sớm';
+  const movieId = '000000000000000000000082';
+  const slot = (id,room,time,hour,price) => ({
+    showtimeId:id,time,dayMinutes:hour*60,dateKey:'2026-12-10',date:'10/12/2026',
+    startTime:'2026-12-10T'+time+':00+07:00',roomType:room,roomName:room,format:room==='Gold Class'?'GOLD_CLASS':'2D',
+    bookingLink:'/booking/seat/'+id,availableSeats:10,totalSeats:10,seatsInitialized:true,saleStatus:'OPEN_FOR_SALE',
+    priceStandard:price,priceFormatted:String(price),
+    rawSeats:Array.from({length:10},(_,index)=>({seatNumber:'D'+(index+1),row:'D',col:index+1,type:'STANDARD',status:'AVAILABLE'})),
+  });
+  const movies = [{_id:movieId,title,status:'NOW_SHOWING',showtimes:[
+    slot('chosen','Dolby Atmos','20:00',20,85000),slot('alt-room','Gold Class','21:00',21,125000),
+  ]}];
+  const ask = (message, before) => generateChatResponse(message,[],{},{
+    aiFirst:true,skipLog:true,authenticatedUser:null,nowDate,mockConfig:{isEnabled:true},
+    mockContext:{nowIso:nowDate.toISOString(),movies,concessions:[{_id:'water',name:'Nước ngọt',category:'DRINK',price:20000,stock:20}]},
+    sessionContext:before?.sessionContext,
+  });
+  const quote = await ask('Phim “'+title+'” Dolby 20:00 hôm nay. Hai người, mỗi người một ly nước, tổng không quá 650k.');
+  assert.match(quote.reply,/2 nước.*210\.000đ/s);
+  const more = await ask('Thêm một bạn đi cùng, giữ đúng suất và phần nước mỗi người.',quote);
+  assert.equal(more.sessionContext.visit.conditions.party,3);
+  assert.equal(more.sessionContext.visit.conditions.consultation.showtimeId,'chosen');
+  assert.match(more.reply,/3 nước.*315\.000đ/s);
+  const reprice = await ask('Tính lại tiền vé lẫn nước cho cả nhóm nhé.',more);
+  assert.match(reprice.reply,/3 nước.*315\.000đ/s);
+  const handoff = await ask('Giữ đúng các ghế vừa gợi ý và tiếp tục đặt vé.',reprice);
+  assert.match(handoff.reply,/315\.000đ.*Tiếp tục đặt vé/s);
+  const probe = await ask('Có suất 21:00 cùng phòng không? Chỉ kiểm tra giúp mình.',reprice);
+  assert.match(probe.reply,/21:00.*Dolby Atmos/s);
+  const alternative = await ask('Vậy nếu xem Gold Class thì sao?',probe);
+  const state = alternative.sessionContext.visit;
+  assert.equal(state.conditions.consultation.showtimeId,'chosen');
+  assert.equal(state.conditions.pendingScreening.roomType,'Gold Class');
+  assert.equal(state.conditions.pendingScreening.time.exactTime,'21:00');
+  assert.equal(state.conditions.party,3);
+  assert.doesNotMatch(alternative.reply,/mình đã chọn/i);
+
+  for (const [name,value] of Object.entries({AVEN_LLM_PROVIDER:'gemini',GEMINI_API_KEY:'fixture-local-no-network'})) {
+    const previous = process.env[name];
+    process.env[name] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+  }
+  const transport = t.mock.method(globalThis,'fetch',async url => {
+    assert.equal(new URL(url).hostname,'generativelanguage.googleapis.com');
+    const plan = {intents:[INTENTS.BUDGET_PLANNER],operation:'revise',style:'normal',goal:'plan_budget',socialReply:'',
+      evidence:{party:'Thêm một khách'},partyChange:'add',visitFacts:{partyTotal:2}};
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(plan)}]}}]}));
+  });
+  const semanticRevision = await ask('Thêm một khách đi cùng, giữ khẩu phần nước như cũ.',quote);
+  assert.equal(transport.mock.callCount(),1);
+  assert.equal(semanticRevision.sessionContext.visit.party,3);
+  assert.match(semanticRevision.reply,/3 nước.*315\.000đ/s);
+});

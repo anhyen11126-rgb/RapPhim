@@ -41,25 +41,28 @@ export function restoreConversation(snapshot) {
 export function restoreVisitSession(session = {}) {
   const visit = session.visit;
   if (!visit) return session;
-  const selected = visit.options.find(option => option.showtimeId === visit.activeOptionId);
+  const selected = visit.options?.find(option => option.showtimeId === visit.activeOptionId);
+  const conditions = mergeVisitConditions(visit);
   return {
     ...session,
     movieConversation: { ...session.movieConversation, ...visit.conversation },
     budgetPlan: visit.plan ? { ...visit.plan, selectedShowtimeId: selected?.showtimeId || null } : undefined,
-    lastTicketQuantity: visit.conditions?.party ?? visit.party ?? null,
+    lastTicketQuantity: conditions.party ?? null,
     activeMovieId: visit.movieId ?? null,
-    activeDateFilter: Object.hasOwn(visit.conditions || {}, 'date') ? visit.conditions.date : visit.date || session.activeDateFilter,
-    activeTimeFilter: Object.hasOwn(visit.conditions || {}, 'time') ? visit.conditions.time : visit.time || session.activeTimeFilter,
+    activeDateFilter: conditions.date === undefined ? session.activeDateFilter : conditions.date,
+    activeTimeFilter: conditions.time === undefined ? session.activeTimeFilter : conditions.time,
   };
 }
 
 export function mergeVisitConditions(visit, patch = {}) {
-  const state = visit?.conditions || {
+  const result = {
     party: visit?.party, childAge: visit?.childAge, date: visit?.date, time: visit?.time,
     adjacent: visit?.adjacent, budget: visit?.plan?.budget, comboQuantity: visit?.plan?.comboQuantity,
     room: visit?.plan?.roomType, tier: visit?.tier,
   };
-  const result = { ...state };
+  for (const [key,value] of Object.entries(visit?.conditions || {})) {
+    if (value !== undefined) result[key] = value;
+  }
   for (const [key, value] of Object.entries(patch)) {
     if (value !== undefined) result[key] = value;
   }
@@ -71,8 +74,17 @@ export function finishVisitTurn(previous, result, command = {}) {
   const prior = before.visit || {};
   const next = result.sessionContext || {};
   const card = result.richCard;
-  const trustedPlan = result.intent === 'BUDGET_PLANNER' ? next.budgetPlan : null;
-  const conditions = mergeVisitConditions(prior, command.conditions);
+  // Scoped replies can carry the previous budget projection unchanged. Only a new
+  // calculation can supply a replacement plan.
+  const trustedPlan = result.intent === 'BUDGET_PLANNER' && next.budgetPlan !== previous.budgetPlan
+    ? next.budgetPlan : null;
+  const patch = { ...command.conditions };
+  const projection = [['party','headcount'], ['date','date'], ['time','timeSlot'],
+    ['budget','budget'], ['comboQuantity','comboQuantity'], ['room','roomType']];
+  for (const [key, planKey] of projection) {
+    if (patch[key] === undefined) patch[key] = command[key] ?? trustedPlan?.[planKey];
+  }
+  const conditions = mergeVisitConditions(prior, patch);
   const oldOptions = prior.options || [];
   const offered = card?.withinBudget && !card?.relaxedNotes?.length && card?.bookingLink && card?.showtime?.showtimeId ? {
     showtimeId: card.showtime.showtimeId,
@@ -88,14 +100,18 @@ export function finishVisitTurn(previous, result, command = {}) {
     ? oldOptions.map(option => option.showtimeId === offered.showtimeId ? offered : option)
     : [...oldOptions, offered].slice(-8) : oldOptions;
   const explicitMovie = command.movieId || null;
-  const party = trustedPlan?.headcount || conditions.party || command.party || prior.party || before.lastTicketQuantity || null;
-  const plan = trustedPlan ? { ...trustedPlan } : (prior.plan || before.budgetPlan) ?
-    { ...(prior.plan || before.budgetPlan), ...(command.party ? { headcount: command.party } : {}),
-      ...(command.date ? { date: command.date } : {}), ...(command.time ? { timeSlot: command.time } : {}),
-      ...(explicitMovie ? { movieId: explicitMovie } : {}) } : null;
-  if (plan) delete plan.selectedShowtimeId;
+  const party = conditions.party ?? prior.party ?? before.lastTicketQuantity ?? null;
+  const previousPlan = prior.plan || before.budgetPlan;
+  const plan = trustedPlan || previousPlan ? { ...(trustedPlan || previousPlan) } : null;
+  if (plan) {
+    for (const [key, planKey] of projection) {
+      if (conditions[key] !== undefined) plan[planKey] = conditions[key];
+    }
+    if (explicitMovie) plan.movieId = explicitMovie;
+    delete plan.selectedShowtimeId;
+  }
   const pickedMovie = result.intent === 'MOVIE_RECOMMENDATION' ? (next.movieConversation?.recommendation?.movieId || (next.lastMovieIds?.length === 1 ? next.lastMovieIds[0] : null)) : null;
-  const movieId = trustedPlan?.movieId || explicitMovie || offered?.movieId || pickedMovie || prior.movieId || before.activeMovieId || null;
+  const movieId = explicitMovie || trustedPlan?.movieId || offered?.movieId || pickedMovie || prior.movieId || before.activeMovieId || null;
   const priorOption = options.find(option => option.showtimeId === prior.activeOptionId);
   const revised = command.conditions && Object.keys(command.conditions).some(key =>
     key !== 'pendingScreening' && JSON.stringify(conditions[key]) !== JSON.stringify(mergeVisitConditions(prior)[key])) ||
@@ -103,18 +119,19 @@ export function finishVisitTurn(previous, result, command = {}) {
     command.date && JSON.stringify(command.date) !== JSON.stringify(prior.date) ||
     command.time && JSON.stringify(command.time) !== JSON.stringify(prior.time) ||
     trustedPlan && ['roomType', 'budget', 'perPerson', 'comboQuantity', 'comboId'].some(key => trustedPlan[key] !== prior.plan?.[key]);
-  const activeOptionId = offered?.showtimeId || (!revised && priorOption?.movieId === movieId ? prior.activeOptionId : null);
+  const priorConfirmation = options.find(option => option.showtimeId === prior.confirmedOptionId);
+  const confirmedOptionId = offered && command.confirm ? offered.showtimeId :
+    priorConfirmation?.movieId === movieId ? priorConfirmation.showtimeId : null;
+  const activeOptionId = confirmedOptionId || offered?.showtimeId ||
+    (!revised && priorOption?.movieId === movieId ? prior.activeOptionId : null);
   const visit = {
     conversation: next.movieConversation || prior.conversation || before.movieConversation || {},
     movieId, party, plan, options, activeOptionId,
-    conditions: { ...conditions, party, budget: trustedPlan ? trustedPlan.budget : conditions.budget,
-      comboQuantity: trustedPlan ? trustedPlan.comboQuantity : conditions.comboQuantity,
-      room: trustedPlan ? trustedPlan.roomType : conditions.room },
+    conditions: { ...conditions, party },
     adjacent: Object.hasOwn(conditions, 'adjacent') ? conditions.adjacent : command.adjacent ?? prior.adjacent,
     date: Object.hasOwn(conditions, 'date') ? conditions.date : command.date || prior.date,
     time: Object.hasOwn(conditions, 'time') ? conditions.time : command.time || prior.time,
-    confirmedOptionId: offered && command.confirm ? offered.showtimeId :
-      activeOptionId === prior.confirmedOptionId ? prior.confirmedOptionId : null,
+    confirmedOptionId,
   };
   return { ...result, sessionContext: restoreVisitSession({ ...next, visit }) };
 }

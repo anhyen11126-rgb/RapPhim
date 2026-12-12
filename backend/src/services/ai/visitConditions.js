@@ -110,7 +110,8 @@ function dateFromOffset(offset, nowDate) {
 export function readVisitChanges({ message, parsed, parse, semantic, visit, intent, nowDate = new Date() }) {
   const text = normalizeGenZVietnamese(message);
   const plan = semantic?.evidence || {};
-  const active = Boolean(visit?.party || visit?.plan || visit?.movieId);
+  const previousParty = visit?.conditions?.party ?? visit?.party;
+  const active = Boolean(previousParty || visit?.plan || visit?.movieId);
   const budgetTurn = intent === INTENTS.BUDGET_PLANNER;
   const hasExplicitEdit = semantic?.operation === 'revise' || budgetTurn;
   const changes = {};
@@ -127,20 +128,20 @@ export function readVisitChanges({ message, parsed, parse, semantic, visit, inte
   const countClause = text.split(/[,;.!?]/).reverse().find(part =>
     /\b(?:con|chi con|chi|now|remaining|down to|only)\s+(?:la\s+)?\d+\s+(?:nguoi|khach|dua|ve|people|guests|of us)\b/.test(part));
   const counted = countClause ? parse(countClause).budgetPlan.headcount : null;
-  const revisedTotal = visit?.party && new RegExp('\\b(?:con(?: lai)?|xuong)\\s+(' + quantity +
+  const revisedTotal = previousParty && new RegExp('\\b(?:con(?: lai)?|xuong)\\s+(' + quantity +
     ')(?:\\s+(?:nguoi|khach|dua)\\b|\\s*(?:thoi\\b|[,.!?]|$))').exec(text);
   const evidenceCount = plan.party ? parse(plan.party).budgetPlan.headcount : null;
   const relativeParty = new RegExp('\\b(bot|giam|them)\\s+(' + quantity + ')\\s+(?:nguoi|khach|dua|ban)\\b').exec(text);
   if (revisedTotal || language.party) {
     changes.party = revisedTotal ? asCount(revisedTotal[1]) : language.party;
-  } else if (relativeParty && visit?.party) {
-    const count = visit.party + (relativeParty[1] === 'them' ? 1 : -1) * asCount(relativeParty[2]);
+  } else if (relativeParty && previousParty) {
+    const count = previousParty + (relativeParty[1] === 'them' ? 1 : -1) * asCount(relativeParty[2]);
     if (count >= 1 && count <= 8) changes.party = count;
   } else if (facts.partyTotal) {
     changes.party = facts.partyTotal;
-  } else if (counted || evidenceCount || (!visit?.party && parsed.ticketQuantity)) {
-    const relative = !counted && evidenceCount && visit?.party && ['add', 'remove'].includes(semantic?.partyChange);
-    const count = relative ? visit.party + (semantic.partyChange === 'add' ? evidenceCount : -evidenceCount) :
+  } else if (counted || evidenceCount || (!previousParty && parsed.ticketQuantity)) {
+    const relative = !counted && evidenceCount && previousParty && ['add', 'remove'].includes(semantic?.partyChange);
+    const count = relative ? previousParty + (semantic.partyChange === 'add' ? evidenceCount : -evidenceCount) :
       counted || evidenceCount || parsed.ticketQuantity;
     if (Number.isInteger(count) && count > 0 && count <= 8) changes.party = count;
   } else if (budgetTurn && parsed.ticketQuantity) changes.party = parsed.ticketQuantity;

@@ -32,9 +32,10 @@ function priceScopedFood(scope, inventory) {
       (!scope.excludePopcorn||item.category==='DRINK')),scope.foodNeeds,scope.party,scope.requiredCombo);
     return quote.state==='QUOTED' ? quote.price : null;
   }
+  if (!scope.quoteComboId) return scope.requiredCombo || scope.quoteComboQuantity ? null : 0;
   const combo=inventory.find(item=>eligibleCombo(item) && String(item._id)===scope.quoteComboId &&
     Number.isSafeInteger(scope.quoteComboQuantity) && (item.stock==null||item.stock>=scope.quoteComboQuantity));
-  return combo && Number.isFinite(combo.price) ? combo.price*scope.quoteComboQuantity : null;
+  return combo && Number.isSafeInteger(combo.price) && combo.price>=0 ? combo.price*scope.quoteComboQuantity : null;
 }
 
 function reviewCurrentQuote(scope, movie, context, displayed, targetRoom, now, needSeatDetails) {
@@ -161,10 +162,11 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     /\bchi (?:dung )?(?:imax|dolby|gold class)\s+\d{1,2}\s*(?:h|gio|:)/.test(t);
   const old=previous?.conditions?.consultation;
   const pending=previous?.conditions?.pendingScreening;
+  const refersToOldScreening = /\b(?:(?:suat|phuong an) (?:cu|da chon|ban dau)|ghe luc nay|previous (?:option|showtime))\b/.test(t);
   let largeParty=readLargeVisitGroup(message);
   const confirmsPending = pending && /\b(?:chon|chot|lay|xac nhan|confirm|choose)\s+(?:suat|gio|phuong an|that showtime)\b/.test(t) &&
     !/\b(?:cu|previous)\b/.test(t);
-  if (pending && resumesScopedTickets(message,previous) && !/\b(?:suat cu|phuong an cu|ghe luc nay|previous option)\b/.test(t)) {
+  if (pending && resumesScopedTickets(message,previous) && !refersToOldScreening) {
     return {intent:INTENTS.SHOWTIME_SEARCH,keepSelection:true,pendingScreening:pending,
       reply:'Bạn muốn tiếp tục với suất cũ hay chọn suất vừa hỏi? Mình sẽ kiểm tra lại trước khi mở trang đặt vé.'};
   }
@@ -183,7 +185,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
       reply:'Bạn đang hỏi suất nào trong yêu cầu mới? Cho mình giờ và loại phòng để kiểm tra đúng trước khi chọn.'};
   }
   const resumesTickets = resumesScopedTickets(message, previous) &&
-    (!pending || /\b(?:suat cu|phuong an cu|ghe luc nay|previous option)\b/.test(t));
+    (!pending || refersToOldScreening);
   const rechecksSeats = rechecksScopedSeats(message, previous) || Boolean(staleSeatRequest && old?.showtimeId);
   const commitsDisplayedOption = choiceIndex && /\bchot (?:phuong an|lua chon|suat)\b/.test(t);
   if (!old?.showtimeId && !choiceIndex && /\bchot (?:phuong an|lua chon) (?:vua tu van|luc nay|truoc do)\b/.test(t)) {
@@ -191,7 +193,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
       reply:'Mình chưa có phương án cụ thể để kiểm tra lại. Bạn chọn phim và suất chiếu trước nhé, rồi mình sẽ kiểm tra ghế và giá.'};
   }
   if (asksScopedAvailability(message, previous) &&
-      (!pending || /\b(?:suat cu|phuong an cu|previous option)\b/.test(t))) {
+      (!pending || refersToOldScreening)) {
     const movie = context.movies.find(item => String(item._id) === old.movieId);
     const answer = reply => ({intent:INTENTS.SEAT_AVAILABILITY, reply, keepSelection:true});
     const matches = movie?.showtimes?.filter(item => item.bookingLink && (old.showtimeId
@@ -253,7 +255,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const seatRequest=resumesTickets || rechecksSeats || maps || backRequested || backCleared || aisle || intent===INTENTS.SEAT_AVAILABILITY || parsed.requireContiguousSeats || changes.adjacent===true ||
     parsed.seatAdviceMode==='SEAT_ADVICE';
   let party=total ? Number(total[1])||namedCounts[total[1]] :
-    changes.party || (seatRequest ? parsed.ticketQuantity || old?.party || previous?.party : null);
+    changes.party || (seatRequest ? parsed.ticketQuantity || previous?.conditions?.party || old?.party || previous?.party : null);
   const age=changes.childAge;
   const combos=(context.concessions || []).filter(eligibleCombo).sort((a,b)=>a.price-b.price);
   const simple=(reply,intent=INTENTS.GENERAL_CHAT)=>({reply,intent});
@@ -317,8 +319,8 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     if (!drink) foodNeeds.push({kind:'DRINK',quantity:1,perGuest:true,details:[]});
     else if (drink.quantity==null) Object.assign(drink,{quantity:1,perGuest:true});
   }
-  if(foodNeeds.length&&foodNeeds.some(row=>row.perGuest)&&!readVisitLanguage(message,now).party){
-    party=old?.party||previous?.party||null;
+  if (!party && foodNeeds.some(row=>row.perGuest)) {
+    party=previous?.conditions?.party || old?.party || previous?.party || null;
   }
   const requestsSeparateSnacks=singlesOnly || foodNeeds.length>0 ||
     /\b(?:van lay|them|giu)\s+(?:bap|nuoc|mon)\b/.test(t);
@@ -391,7 +393,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const vietnameseQuote=language!=='en';
   const timeRequest = t.split(/[,;]\s*(?:neu|if)\b/, 1)[0];
   const exactFollowUp = timeRequest.match(new RegExp('^(?:(?:con|vay|the|doi sang|chuyen sang)\\s+)?(?:suat\\s+)?'+clockToken+
-    '\\s*(?:(?:hom nay|ngay mai|toi nay|ngay kia)\\s*)?(?:ay|do|nay)?[?.!\\s]*$'));
+    '\\s*(?:(?:hom nay|ngay mai|toi nay|ngay kia)\\s*)?(?:ay|do|nay)?(?:\\s+thi sao)?[?.!\\s]*$'));
   const requestedMinutes = exactFollowUp && clock(...exactFollowUp.slice(1,4));
   const explicitClock = Number.isInteger(requestedMinutes)
     ? {type:'EXACT', exactTime:displayClock(requestedMinutes), minMinutes:requestedMinutes, maxMinutes:requestedMinutes, label:displayClock(requestedMinutes)}
@@ -399,13 +401,19 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const activeOption = previous?.options?.find(option => option.showtimeId===previous.activeOptionId);
   const chosenSlotId = old?.showtimeId || activeOption?.showtimeId;
   const chosenSlot = chosenSlotId && context.movies.flatMap(movie=>movie.showtimes).find(slot=>slot.showtimeId===chosenSlotId);
-  const pendingFollowUp = pending && (!parsed.matchedMovie || String(parsed.matchedMovie._id) === pending.movieId) &&
-    (explicitClock || roomType || date || confirmsPending || largeParty || rawScheduleReference(t));
-  if (!largeParty && pendingFollowUp && !changes.party && !parsed.ticketQuantity) largeParty=pending.party;
+  const pendingFollowUp = pending && !refersToOldScreening &&
+    (!parsed.matchedMovie || String(parsed.matchedMovie._id) === pending.movieId) &&
+    (explicitClock || changes.time || changes.party || roomType || date || confirmsPending || largeParty || seatRequest || rawScheduleReference(t));
+  if (!largeParty && pendingFollowUp && pending.party>8 && !changes.party && !parsed.ticketQuantity) largeParty=pending.party;
   const roomLookup = roomType && !snack && !menuCap && !parsed.matchedMovie &&
     /^(?:(?:con|the con|what about|how about)\s+)?(?:phong\s+)?(?:imax(?: laser)?|dolby(?: atmos)?|gold class)(?: thi sao)?[?.!\s]*$/i.test(t);
+  const approvesChange = /\b(?:dong y|xac nhan|agree|confirm)\s+(?:doi|chuyen|to change|to switch)\b/.test(t);
+  const scheduleProbe = intent === INTENTS.SHOWTIME_SEARCH && !seatRequest && !snack && !menuCap &&
+    !fromText && !range && !approvesChange;
   const explicitScreening = Boolean((old?.roomType || old?.movieId || previous?.movieId || parsed.matchedMovie) &&
-    (explicitClock || pendingFollowUp || roomLookup && chosenSlotId));
+    (explicitClock || pendingFollowUp ||
+      scheduleProbe && (changes.time?.exactTime || roomType && (chosenSlotId || old?.time?.exactTime)) ||
+      roomLookup && chosenSlotId));
   const clockBound=endBefore==null ? parseClockBound(t) : null;
   const summary=semantic?.operation==='summarize'||/\b(?:tom tat|tong hop|noi lai|nhac lai|recap|summari[sz]e|remind me)\b/.test(t);
   const comparesShownPrices = old?.shownShowtimeIds?.length===2 && /\bso sanh\b.*\bphuong an\b/.test(t) &&
@@ -423,7 +431,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
       movieId:previous.movieId,date:previous.conditions?.date??previous.date,
       time:previous.conditions?.time??previous.time,party:previous.conditions?.party??previous.party,
     } : null;
-  const activeMovieId = previous?.movieId || existingScope?.movieId;
+  const activeMovieId = existingScope?.movieId || previous?.movieId;
   const referentScope = followUp && activeMovieId ? { ...existingScope, movieId: activeMovieId } : existingScope;
   const opensScope=Boolean(range||fromText||endBefore!=null||dubbed||requestedSubtitles||aisle||roomSwitch&&(date||roomType)||(genre.length&&(date||age!=null))||
     groupQuote || (party&&(rawSchedule||seatRequest||ticketsOnly||/\b(?:nhom|di xem|muon xem)\b/.test(t)))||
@@ -444,7 +452,9 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     const target = pendingFollowUp ? pending : null;
     scope.movieId = target?.movieId || scope.movieId || previous?.movieId;
     scope.roomType = target?.roomType || (pendingFollowUp ? null : scope.roomType) || chosenSlot?.roomType || resolveCanonicalRoomType(activeOption?.roomType || previous?.conditions?.room);
-    scope.time = target?.time || scope.time;
+    scope.time = target?.time || scope.time || (chosenSlot && {
+      type:'EXACT',exactTime:chosenSlot.time,minMinutes:chosenSlot.dayMinutes,maxMinutes:chosenSlot.dayMinutes,label:chosenSlot.time,
+    });
     if (target) scope.format=target.format;
     scope.date = target?.date || scope.date || (chosenSlot?.dateKey && {type:'DATE',dateKey:chosenSlot.dateKey, label:chosenSlot.date});
     delete scope.showtimeId;
@@ -465,11 +475,19 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     delete scope.quoteComboQuantity;
   }
   if(groupQuote&&foodNeeds.length){
-    const updates=removeDrinks ? foodNeeds.filter(need=>need.kind!=='DRINK' &&
-      (need.quantity!=null || !old.foodNeeds?.some(item=>item.kind===need.kind))) : foodNeeds;
-    scope.foodNeeds=[...(old?.foodNeeds||[]).filter(row=>!updates.some(need=>need.kind===row.kind)),...updates];
-    delete scope.quoteComboId;
-    delete scope.quoteComboQuantity;
+    const savedNeeds=scope.foodNeeds || [];
+    const updates=foodNeeds.filter(need=>!removeDrinks || need.kind!=='DRINK').map(need=>{
+      const saved=savedNeeds.find(row=>row.kind===need.kind);
+      // Mentioning a previously quantified item again is not a new quantity.
+      return need.quantity==null && saved?.quantity!=null
+        ? {...saved, details:need.details.length ? need.details : saved.details} : need;
+    });
+    const changed=updates.some(need=>JSON.stringify(need)!==JSON.stringify(savedNeeds.find(row=>row.kind===need.kind)));
+    if (changed) {
+      scope.foodNeeds=[...savedNeeds.filter(row=>!updates.some(need=>need.kind===row.kind)),...updates];
+      delete scope.quoteComboId;
+      delete scope.quoteComboQuantity;
+    }
   }
   if (ticketsOnly) {
     scope.ticketsOnly=true;
@@ -630,6 +648,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   }
   const unresolvedScreening = explicitScreening && !restore ? {
     movieId:scope.movieId, roomType:scope.roomType, date:scope.date, time:scope.time, format:scope.format,
+    party:scope.party,
   } : null;
   const selected=matching.find(({slot})=>slot.showtimeId===scope.showtimeId);
   const pinned=Boolean(scope.showtimeId);
@@ -650,6 +669,14 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     groupQuote && (changes.comboQuantity!==0 || scope.foodNeeds?.length) ||
     changes.comboQuantity!==0 && snack&&(tickets||scope.budget||scope.party)&&pricingSignal;
   const result=(reply,intent=INTENTS.SHOWTIME_SEARCH,choices=[],suggestion=null)=>{
+    const verified=choices.find(({slot})=>slot.showtimeId===scope.showtimeId);
+    if (verified) {
+      const {movie,slot}=verified;
+      scope.movieId=String(movie._id);
+      scope.date ||= {type:'DATE',dateKey:slot.dateKey,label:slot.date};
+      scope.time ||= {type:'EXACT',exactTime:slot.time,minMinutes:slot.dayMinutes,maxMinutes:slot.dayMinutes,label:slot.time};
+      scope.roomType ||= slot.roomType;
+    }
     const groups=new Map();
     for(const {movie,slot} of choices){
       const key=String(movie._id);
@@ -710,17 +737,12 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     if (!quote.hasValidPrice || !selected.slot.bookingLink) {
       return result('Mình chưa xác minh được giá hiện tại để tiếp tục đặt vé.',INTENTS.TICKET_PRICE,[selected]);
     }
-    const savedCombo = scope.quoteComboId && combos.find(item=>String(item._id)===scope.quoteComboId &&
-      (item.stock==null || item.stock>=scope.quoteComboQuantity));
-    const basket = scope.foodNeeds?.length && quoteVisitBasket(
-      (context.concessions||[]).filter(item=>(!scope.excludeCombo||item.category!=='COMBO') &&
-        (!scope.excludePopcorn||item.category==='DRINK')),scope.foodNeeds,seats.length,scope.requiredCombo);
-    if ((scope.quoteComboId && !savedCombo) || (basket && basket.state!=='QUOTED')) {
+    const food = priceScopedFood(scope, context.concessions||[]);
+    if (food==null) {
       return {...result('Mình đã kiểm tra ghế, nhưng chưa xác minh đủ món đã chọn. Bạn muốn xem lại bắp nước hay tiếp tục chỉ với vé?',
         INTENTS.TICKET_PRICE),keepSelection:true};
     }
-    const food = savedCombo ? savedCombo.price*scope.quoteComboQuantity : basket ? basket.price : null;
-    const foodSummary = Number.isFinite(food) ? ' Bắp nước '+formatVND(food)+'; tổng dự toán '+formatVND(quote.totalPrice+food)+
+    const foodSummary = !scope.ticketsOnly && (scope.quoteComboId || scope.foodNeeds?.length) ? ' Bắp nước '+formatVND(food)+'; tổng dự toán '+formatVND(quote.totalPrice+food)+
       '. Bạn sẽ chọn lại bắp nước trên trang đặt vé.' : '';
     return result('Mình đã kiểm tra lại '+selected.movie.title+' · '+selected.slot.time+' ('+selected.slot.date+') · ghế '+
       old.seatCodes.join(', ')+'. Tổng tiền vé '+formatVND(quote.totalPrice)+'.'+foodSummary+' [Tiếp tục đặt vé]('+selected.slot.bookingLink+
@@ -791,10 +813,21 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     const suggestion = seatOptions(choice.slot,scope.party,false)[0];
     const quote = suggestion && calculateTicketQuote(choice.slot,scope.party,suggestion.tier);
     if (!quote?.hasValidPrice) return {...result('Mình chưa xác minh được đủ ghế và giá cho suất đã chọn.',INTENTS.SEAT_AVAILABILITY),keepSelection:true};
+    const food = priceScopedFood(scope, context.concessions||[]);
+    const tickets = formatVND(quote.totalPrice);
+    if (food==null) return {...result('Tiền vé đã xác minh là '+tickets+
+      '. Chưa xác minh đủ bắp nước đã yêu cầu để tính tổng.',INTENTS.TICKET_PRICE),keepSelection:true};
+    const total = quote.totalPrice + food;
+    const spent = budgetedAmount(scope.budgetScope, quote.totalPrice, food);
+    if (scope.budget && (scope.budgetExclusive ? spent>=scope.budget : spent>scope.budget)) {
+      return {...result('Tổng dự toán '+formatVND(total)+' vượt điều kiện ngân sách đang giữ.',INTENTS.TICKET_PRICE),keepSelection:true};
+    }
     scope.movieId=String(choice.movie._id);
     scope.showtimeId=choice.slot.showtimeId;
     scope.seatCodes=suggestion.codes;
-    return result(choice.movie.title+' · '+choice.slot.time+' · '+formatVND(quote.totalPrice)+
+    const price = !scope.ticketsOnly && (scope.quoteComboId || scope.foodNeeds?.length)
+      ? 'vé '+tickets+' + bắp nước '+formatVND(food)+' = '+formatVND(total) : tickets;
+    return result(choice.movie.title+' · '+choice.slot.time+' · '+price+
       '. [Tiếp tục đặt vé]('+choice.slot.bookingLink+'). Ghế chưa được giữ.',INTENTS.SEAT_AVAILABILITY,[choice],suggestion);
   }
   if(restore){
@@ -863,9 +896,12 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
         : !matching.length ? noMatch
         : matching.map(({movie,slot})=>movie.title+' · '+slot.time+' ('+slot.date+') · '+slot.roomName+
           ' · '+slot.availableSeats+' ghế trống · '+slot.priceFormatted).join('\n');
-      const keepBrowse = Boolean(old?.roomType || old?.movieId || pending);
-      return {...result(reply,INTENTS.SHOWTIME_SEARCH,choices),keepSelection:Boolean(chosenSlotId || keepBrowse),
-        pendingScreening:chosenSlotId || keepBrowse ? unresolvedScreening : undefined};
+      const keepSelection = Boolean(chosenSlotId || old?.roomType || old?.movieId || pending);
+      const availability = intent === INTENTS.SEAT_AVAILABILITY && !maps &&
+        !parsed.requireContiguousSeats && !changes.adjacent;
+      return {...result(reply,availability ? INTENTS.SEAT_AVAILABILITY : INTENTS.SHOWTIME_SEARCH,choices),
+        ...(keepSelection && old && {scope:old}),keepSelection,
+        pendingScreening:keepSelection ? unresolvedScreening : undefined};
     }
   }
   if(roomChanged&&!matching.length){
@@ -912,7 +948,11 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
       (context.concessions||[]).filter(item=>(!scope.excludeCombo||item.category!=='COMBO') &&
         (!scope.excludePopcorn||item.category==='DRINK')),scope.foodNeeds,qty,scope.requiredCombo):null;
     if(basket?.state==='MISSING_QUANTITY'){
-      return unavailableQuote('Bạn xác nhận giúp mình số phần bắp và số ly nước cho mỗi người hoặc cho cả nhóm nhé.');
+      const missing=basket.requested.filter(need=>need.quantity==null)
+        .map(need=>need.kind==='POPCORN'?'số phần bắp':'số ly nước').join(' và ');
+      return unavailableQuote(missing
+        ? 'Bạn cho mình biết '+missing+' cần cho cả nhóm hoặc mỗi người nhé.'
+        : 'Mình chưa thể xác minh khẩu phần theo số lượng này. Bạn kiểm tra lại số lượng giúp mình nhé.');
     }
     const foodOptions=scope.ticketsOnly?[{price:0}]:basket
       ? basket.state==='QUOTED'?[{price:basket.price,basket}]:[]
