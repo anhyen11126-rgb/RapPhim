@@ -11,7 +11,7 @@ import { applyTurnEvidence, catalogueExclusions, currentTurnIntent, customerFeel
   shouldUnderstandTurn, understandTurn,
   useCustomerInterpreter } from './ai/semanticTurn.js';
 import { finishVisitTurn, mergeBudgetConstraints, mergeVisitConditions, resolveMovieConversation, restoreVisitSession } from './ai/conversationState.js';
-import { allowedRatings, moviePermittedForAge, readVisitChanges, readVisitLanguage } from './ai/visitConditions.js';
+import { allowedRatings, moviePermittedForAge, publicFamilyRatingGuidance, readVisitChanges, readVisitLanguage } from './ai/visitConditions.js';
 import { fallbackMoviePreferences, matchesGenre, reduceMoviePreferences, violatesMoviePreference } from './ai/moviePreferences.js';
 import { asksMovieComparison, buildMovieComparison, comparisonMovies, referToRecommendation } from './ai/movieComparison.js';
 import mongoose from 'mongoose';
@@ -48,6 +48,7 @@ import {
   startsNewTopic,
   normalizeGenZVietnamese,
   ticketChangeQuery,
+  asksGeneralChangePolicy,
   detectMessageLanguage,
   removeVietnameseTones,
   classifySecurityThreat,
@@ -623,6 +624,10 @@ const generateChatResponseInternal = async (
         entities.exchangePricing=exchangePricing;
         entities.policySnapshotQuestion=policySnapshotQuestion;
       }
+      if (asksGeneralChangePolicy(question,entities)) {
+        entities.bookingLookupMode=null;
+        entities.generalTicketChangePolicy=true;
+      }
     }
     return entities;
   };
@@ -689,6 +694,17 @@ const generateChatResponseInternal = async (
   const currentScheduleQuery = options.aiFirst && (completeEntities.dateFilter || completeEntities.timeFilter) &&
     /\b(?:co gi|co phim|phim nao)\b.*\b(?:dang chieu|chieu)\b/.test(normalizedTurn);
   const completeIntent = currentScheduleQuery ? INTENTS.SHOWTIME_SEARCH : classifyIntent(turn.query, completeEntities);
+  const familyRating = options.aiFirst && detectedLang === 'vi' && !completeEntities.matchedMovie &&
+    !completeEntities.bookingCode && !completeEntities.ticketChangeType && publicFamilyRatingGuidance(turn.query);
+  if (familyRating) {
+    return {success:true,intent:INTENTS.MOVIE_DETAIL,source:'CUSTOMER_BOUNDARY',reply:familyRating,
+      movieCard:null,movieCards:[],quickReplies:[],sessionContext:prevSession};
+  }
+  if (completeEntities.generalTicketChangePolicy) {
+    const guide = buildVerifiedDatabaseResponse({userMessage:turn.query,intent:INTENTS.BOOKING_GUIDE,
+      entities:{...completeEntities,unmatchedMovieTitle:null,language:detectedLang},contextData,userInfo:safeUserInfo,nowDate});
+    return {...guide,success:true,intent:INTENTS.BOOKING_GUIDE,source:'DATABASE_RAG',sessionContext:prevSession};
+  }
   if (options.aiFirst && completeEntities.seatType && !SUPPORTED_SEAT_TIERS.includes(completeEntities.seatType) &&
       [INTENTS.TICKET_PRICE, INTENTS.SEAT_AVAILABILITY, INTENTS.SHOWTIME_SEARCH, INTENTS.BUDGET_PLANNER].includes(completeIntent)) {
     const tiers = SUPPORTED_SEAT_TIERS.join(', ');

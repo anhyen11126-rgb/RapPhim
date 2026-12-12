@@ -61,7 +61,12 @@ test('a non-comedy quote keeps the whole party and respects a fixed screening ab
     movies:[{_id:'000000000000000000000071', title:'Bờ Cát', genre:'Adventure', verifiedAgeRating:'P',
       showtimes:[slot('early', 17, 85000), slot('late', 20, 105000)]}],
     nowIso:nowDate.toISOString(), cinemas:[], rooms:[],
-    concessions:[{_id:'water', name:'Nước lẻ', category:'DRINK', price:20000, stock:4}],
+    concessions:[
+      {_id:'water', name:'Nước lẻ', category:'DRINK', price:20000, stock:4},
+      {_id:'popcorn', name:'Bắp lẻ', category:'POPCORN', price:25000, stock:4},
+      {_id:'combo', name:'Combo giá thấp', category:'COMBO', price:30000, stock:4,
+        components:[{kind:'POPCORN',quantity:1,name:'Bắp rang'},{kind:'DRINK',quantity:1,name:'Nước lẻ'}]},
+    ],
   };
   const ask = (message, sessionContext) => generateChatResponse(message, [], {}, {
     aiFirst:true, skipLog:true, authenticatedUser:null, mockConfig:{isEnabled:true}, mockContext:context, nowDate, sessionContext,
@@ -81,6 +86,31 @@ test('a non-comedy quote keeps the whole party and respects a fixed screening ab
   assert.match(overCap.reply,/250\.000.*220\.000.*giữ nguyên suất/s);
   assert.doesNotMatch(overCap.reply,/17:00/);
   assert.equal(overCap.seatSuggestion,undefined);
+  const singles = await ask('Bờ Cát Dolby 17h hôm nay, hai vé và cả nhóm một bắp hai nước, chỉ lấy món lẻ, tối đa 250k.');
+  assert.match(singles.reply,/Tổng: 235\.000/);
+  assert.doesNotMatch(singles.reply,/Combo giá thấp/);
+  const reduced = await ask('Bớt một chai nước, vẫn lấy phần bắp nhé.',singles.sessionContext);
+  assert.match(reduced.reply,/1 bắp, 1 nước.*Tổng: 215\.000/s);
+  assert.equal(reduced.seatSuggestion?.showtimeId,'early');
+  const noDrink = await ask('Bỏ tất cả nước nhưng giữ bắp của nhóm.',reduced.sessionContext);
+  assert.match(noDrink.reply,/1 bắp.*Tổng: 195\.000/s);
+  assert.equal(noDrink.seatSuggestion?.showtimeId,'early');
+});
+
+test('public film classification and general ticket policy do not become private lookups', async () => {
+  const ask = message => generateChatResponse(message, [], {}, {aiFirst:true,skipLog:true,authenticatedUser:null,
+    mockConfig:{isEnabled:true},mockContext:{movies:[],cinemas:[],rooms:[],
+      bookingPolicy:{exchangeCutoffHours:18,cancelCutoffHours:24}}});
+  const policy = await ask('Nếu vé đã đặt rồi thì đổi thời gian chiếu trước bao lâu theo quy định chung?');
+  assert.equal(policy.intent,INTENTS.BOOKING_GUIDE);
+  assert.match(policy.reply,/đổi vé tối thiểu \*\*18 giờ/);
+  assert.doesNotMatch(policy.reply,/đăng nhập/i);
+  const privateOrder = await ask('Kiểm tra theo quy định giúp mình vé DVN-773366 còn đổi suất được không?');
+  assert.match(privateOrder.reply,/đăng nhập/i);
+  assert.doesNotMatch(privateOrder.reply,/DVN-773366/);
+  const age = await ask('Phim ghi nhãn K thì bé 9 tuổi phải đi cùng ai?');
+  assert.match(age.reply,/dưới 13 tuổi.*cha, mẹ hoặc người giám hộ/);
+  assert.equal(age.movieCards.length,0);
 });
 
 test('customer support stays available when a compound turn mentions a film or an OTP', async () => {

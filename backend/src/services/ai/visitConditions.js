@@ -11,6 +11,14 @@ export function moviePermittedForAge(movie, age) {
   return allowedRatings(age).includes(String(rating).toUpperCase());
 }
 
+// Public classifications in Circular 05/2023/TT-BVHTTDL, independent of the catalogue's labels.
+export function publicFamilyRatingGuidance(message) {
+  const rating=removeVietnameseTones(message).match(/\b(?:phan loai|nhan|xep loai)\s+([pk])\b/)?.[1];
+  if (rating === 'k') return 'Với nhãn K, khán giả dưới 13 tuổi cần xem cùng cha, mẹ hoặc người giám hộ.';
+  if (rating === 'p') return 'Phim phân loại P được phép phổ biến cho khán giả ở mọi độ tuổi.';
+  return null;
+}
+
 const numbers = { mot: 1, hai: 2, ba: 3, bon: 4, tu: 4, nam: 5, sau: 6, bay: 7, tam: 8,
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };
 const quantity = '(?:[1-8]|' + Object.keys(numbers).join('|') + ')';

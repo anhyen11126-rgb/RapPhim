@@ -17,6 +17,13 @@ export function ticketChangeQuery(message, movie) {
   return withoutScreeningRetention(normalizeGenZVietnamese(query));
 }
 
+export function asksGeneralChangePolicy(message, entities) {
+  const query = ticketChangeQuery(message, entities.matchedMovie);
+  return !entities.bookingCode && entities.ticketChangeType === 'POLICY_EXCHANGE' &&
+    /\b(?:chinh sach|quy dinh|quy tac|dieu kien chung|general policy)\b/.test(query) &&
+    !/\b(?:(?:ve|don)(?: dat)? cua (?:minh|toi|tui|em|ban|nguoi khac)|(?:ve|don)(?: dat)? (?:nay|do|ay)|(?:kiem tra|tra cuu|xem lai)\s+(?:giup\s+)?(?:ve|don)|my (?:ticket|booking)|this (?:ticket|booking))\b/.test(query);
+}
+
 export const INTENTS = {
   MOVIE_SEARCH: 'MOVIE_SEARCH',
   MOVIE_DETAIL: 'MOVIE_DETAIL',
@@ -1512,7 +1519,7 @@ export const extractEntities = (
     );
   const ticketChangeText = ticketChangeQuery(message, matchedMovie);
   const mentionsExchangeVerb =
-    /\b(doi\s+(?:suat|lich|gio|ve|don)|chuyen\s+(?:suat|lich|gio|ve)|(?:ve|don)\s+(?:nay|do|ay|vua\s+dat|moi\s+dat)\s+(?:co\s+|con\s+han\s+)?(?:doi|chuyen)|co\s+doi\s+(?:suat|lich|gio|ve)\s+duoc|\b(?:exchange|reschedule)\b)\b/i.test(
+    /\b(doi\s+(?:suat|lich|gio|thoi gian chieu|ve|don)|chuyen\s+(?:suat|lich|gio|thoi gian chieu|ve)|(?:ve|don)\s+(?:nay|do|ay|vua\s+dat|moi\s+dat)\s+(?:co\s+|con\s+han\s+)?(?:doi|chuyen)|co\s+doi\s+(?:suat|lich|gio|ve)\s+duoc|\b(?:exchange|reschedule)\b)\b/i.test(
       ticketChangeText
     );
   const mentionsCancelVerb =

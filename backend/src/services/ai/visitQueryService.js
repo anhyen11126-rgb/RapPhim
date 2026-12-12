@@ -201,16 +201,14 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     /\b\d{1,2}\s*(?:tuoi|years? old)\b/.test(t));
   const snack=/\b(?:combo|bap|popcorn|nuoc ngot|ly nuoc|chai nuoc|lon nuoc)\b/.test(t);
   const tickets=/\b(?:ve|tickets?|suat|showtimes?|ghe|seats?)\b/.test(t);
-  const excludeCombo=language!=='en' && /\b(?:khong (?:(?:lay|mua|can|kem|them) )?combo|dung them combo|bo combo|chi (?:muon )?(?:mua|lay|tinh) ve\b.*\bdung gioi thieu do an)\b/.test(t);
-  const requestsSeparateSnacks=/\b(?:van lay|them|giu)\s+(?:bap|nuoc|mon)\b/.test(t) ||
-    /\bmoi (?:nguoi|khach|dua)\s+(?:\d+|mot|hai|ba|bon)\s+(?:(?:ly|chai|lon|phan)\s+)?(?:nuoc|bap)\b/.test(t);
-  const removeBasket=excludeCombo && !requestsSeparateSnacks;
-  const ticketsOnly=language!=='en' && (removeBasket || /\b(?:chi (?:mua|lay|tinh) (?:tien )?ve|chi (?:tien )?ve|ve thoi)\b/.test(t));
-  const dropsAllDrinks = t.split(/[,;.!?]/).some(clause => /\bbo (?:het|tat ca) (?:nuoc|soda)\b/.test(clause) &&
-    !/\b(?:dung|khong(?: muon)?) bo\b/.test(clause));
-  const removeDrinks = language!=='en' && /\b(?:bo|bot|khong lay)\b[^,.!?]*\b(?:nuoc|soda)\b/.test(t) &&
-    (/\bgiu (?:nguyen )?ghe\b/.test(t) || Boolean(old?.showtimeId && dropsAllDrinks &&
-      (old.quoteComboId || old.foodNeeds?.some(need=>need.kind==='DRINK'))));
+  const singlesOnly=language!=='en' && /\b(?:chi\s+(?:(?:lay|mua|chon|tinh)\s+)?mon le|(?:lay|mua|tinh)\s+tung mon(?: le)?)\b/.test(t);
+  const excludeCombo=singlesOnly || language!=='en' && /\b(?:khong (?:(?:lay|mua|can|kem|them|dung|chot) )?combo|dung them combo|bo combo|chi (?:muon )?(?:mua|lay|tinh) ve\b.*\bdung gioi thieu do an)\b/.test(t);
+  const drinkEdit = language!=='en' && t.split(/[,;.!?]/).find(clause =>
+    /\b(?:bo|bot|khong lay)\b[^,.!?]*\b(?:nuoc|soda)\b/.test(clause) &&
+    !/\b(?:dung|khong(?: muon)?)\s+(?:bo|bot)\b/.test(clause));
+  const drinkReduction = drinkEdit && readVisitFoodNeeds(drinkEdit,[]).find(need=>need.kind==='DRINK');
+  const previousDrink=old?.foodNeeds?.find(need=>need.kind==='DRINK');
+  const removeDrinks = Boolean(drinkEdit && old?.showtimeId && (previousDrink || old.quoteComboId));
   const asksSeatView=/\b(?:goc nhin|mo phong|seat view)\b/.test(t) && /\b(?:ghe|seats?|3d)\b/.test(t) ||
     Boolean(old?.showtimeId && /\b(?:xem|mo)\s+(?:goc\s+)?3d\b/.test(t) &&
       !/\b(?:phim|suat|dinh dang)\s+3d\b/.test(t));
@@ -306,13 +304,17 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   if(foodNeeds.length&&foodNeeds.some(row=>row.perGuest)&&!readVisitLanguage(message,now).party){
     party=old?.party||previous?.party||null;
   }
+  const requestsSeparateSnacks=singlesOnly || foodNeeds.length>0 ||
+    /\b(?:van lay|them|giu)\s+(?:bap|nuoc|mon)\b/.test(t);
+  const removeBasket=excludeCombo && !requestsSeparateSnacks;
+  const ticketsOnly=language!=='en' && (removeBasket || /\b(?:chi (?:mua|lay|tinh) (?:tien )?ve|chi (?:tien )?ve|ve thoi)\b/.test(t));
   const specificIngredients=/\b(?:co chua|chua thanh phan|contains?|ingredients?|tuy chon|options?|thanh phan)\b/.test(t);
   const totalSpending=/\b(?:tong|ca nhom|tinh luon|tinh ca|bao gom|gom ca|kem theo|ngan sach)\b/.test(t) ||
     Boolean(menuCap && (parsed.matchedMovie || parsed.dateFilter || parsed.timeFilter || old?.movieId) &&
       /\bca\s+(?:bap nuoc|combo)\b/.test(t));
   const menuOnly=!tickets&&!totalSpending&&/\b(?:combo nao|combo co gi|menu|thuc don)\b/.test(t);
   const noPopcorn=excludesPopcorn(t);
-  const eligibleFood=item=>!noPopcorn || item.category==='DRINK';
+  const eligibleFood=item=>(!excludeCombo || item.category!=='COMBO') && (!noPopcorn || item.category==='DRINK');
   const comparesFoodOnly=!tickets&&!totalSpending&&foodNeeds.length&&
     /\b(?:tiet kiem(?: nhat)?|re nhat|re hon|gia thap nhat)\b/.test(t);
   if (comparesFoodOnly) {
@@ -323,7 +325,7 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     const singles=inventory.filter(item=>item.category!=='COMBO');
     const options=[
       {label:'Mua lẻ',quote:quoteVisitBasket(singles,foodNeeds,party)},
-      ...combos.filter(combo=>Array.isArray(combo.components)&&combo.components.length).slice(0,15).map(combo=>({
+      ...combos.filter(combo=>!excludeCombo&&Array.isArray(combo.components)&&combo.components.length).slice(0,15).map(combo=>({
         label:combo.name+' và món lẻ nếu cần',
         quote:quoteVisitBasket([...singles,combo],foodNeeds,party),
         comboId:String(combo._id),
@@ -411,7 +413,9 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
     delete scope.quoteComboQuantity;
   }
   if(groupQuote&&foodNeeds.length){
-    scope.foodNeeds=[...(old?.foodNeeds||[]).filter(row=>!foodNeeds.some(need=>need.kind===row.kind)),...foodNeeds];
+    const updates=removeDrinks ? foodNeeds.filter(need=>need.kind!=='DRINK' &&
+      (need.quantity!=null || !old.foodNeeds?.some(item=>item.kind===need.kind))) : foodNeeds;
+    scope.foodNeeds=[...(old?.foodNeeds||[]).filter(row=>!updates.some(need=>need.kind===row.kind)),...updates];
     delete scope.quoteComboId;
     delete scope.quoteComboQuantity;
   }
@@ -423,12 +427,14 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   } else if (groupQuote) {
     scope.ticketsOnly=false;
   }
-  if (removeDrinks && old?.foodNeeds?.some(need=>need.kind==='DRINK')) {
-    const previousDrink=scope.foodNeeds.find(need=>need.kind==='DRINK');
+  if (removeDrinks && previousDrink) {
+    const removeAll = /\b(?:khong lay|bo(?: het| tat ca)?)\s+(?:(?:ly|chai|lon)\s+)?(?:nuoc|soda)\b/.test(drinkEdit);
     const oldQuantity=previousDrink.quantity==null ? null : previousDrink.quantity*(previousDrink.perGuest?old.party:1);
-    const removed=foodNeeds.find(need=>need.kind==='DRINK')?.quantity;
-    const remaining=dropsAllDrinks || oldQuantity==null || removed==null ? 0 : Math.max(0,oldQuantity-removed);
-    scope.foodNeeds=scope.foodNeeds.filter(need=>need.kind!=='DRINK');
+    if (!removeAll && (oldQuantity==null || drinkReduction?.quantity==null)) {
+      return {...simple('Bạn muốn bớt bao nhiêu ly hoặc chai nước? Mình giữ phương án đang chọn.',INTENTS.TICKET_PRICE),keepSelection:true};
+    }
+    const remaining=removeAll ? 0 : Math.max(0,oldQuantity-drinkReduction.quantity*(drinkReduction.perGuest?scope.party:1));
+    scope.foodNeeds=(scope.foodNeeds||[]).filter(need=>need.kind!=='DRINK');
     if (remaining) scope.foodNeeds.push({...previousDrink,quantity:remaining,perGuest:false});
     scope.excludeCombo=true;
     scope.ticketsOnly=!scope.foodNeeds.length;

@@ -57,7 +57,8 @@ export function quoteVisitBasket(inventory, needs, party) {
   let states = new Map([['0,0',{counts:[0,0],price:0,lines:[]}]]);
   for (const product of inventory) {
     const category = String(product.category || '').toUpperCase();
-    if (![...kinds,'COMBO'].includes(category) || !Number.isSafeInteger(product.price) || product.price<0) continue;
+    if (product.isActive===false || ![...kinds,'COMBO'].includes(category) ||
+        !Number.isSafeInteger(product.price) || product.price<0) continue;
     const units = requested.map(({kind,details})=>{
       if (category===kind) {
         return details.every(detail=>matchesConcession({components:[{kind,quantity:1,name:product.name}]},[{kind,detail}]))?1:0;
