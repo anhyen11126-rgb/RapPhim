@@ -897,6 +897,8 @@ test('customer constraints distinguish contradictory times, ambiguity and a clea
   assert.equal(customerTurnBoundary('Mai muốn xem suất 8h', now)?.source, 'CONTEXT_CLARIFICATION');
   assert.equal(customerTurnBoundary('Mai khoảng 7 giờ lấy suất đó nha.', now)?.source, 'CONTEXT_CLARIFICATION');
   assert.equal(customerTurnBoundary('Mai muốn xem suất 8h tối.', now), null);
+  assert.equal(customerTurnBoundary('Cùng phòng có chiếu lúc 12:43 ngày mai không?', now), null);
+  assert.equal(readVisitLanguage('Suất 12:43 ngày mai',now).time.exactTime,'12:43');
   assert.equal(customerTurnBoundary('Mai muốn xem Moana 2 lúc 18h', now), null);
   assert.equal(readVisitLanguage('Mai muốn xem Moana 2 lúc 18h', now).date.dateKey, '2026-12-12');
   assert.equal(customerTurnBoundary('Thôi, đừng giới thiệu thêm phim', now)?.source, 'CUSTOMER_BOUNDARY');
@@ -936,6 +938,7 @@ test('Semantic exclusions and running-time constraints must be evidenced by the 
   assert.equal(entities.maxDuration, 100);
   assert.equal(entities.budgetPlan.budget, null);
   assert.equal(validateTurnPlan(plan({ movie: 'Invented title' }), question), null);
+  assert.deepEqual(validateTurnPlan(plan({request:question,age:'',tier:'Unused tier'}),question).evidence,{request:question});
   assert.equal(validateTurnPlan({ ...plan({}), intents: ['BOOKING_LOOKUP'] }, question), null);
 });
 
@@ -1283,6 +1286,7 @@ test('fallback distinguishes thanks, sadness and frustration without touching th
   });
   for (const [message, expected] of [
     ['Cảm ơn bạn nha, ổn rồi!', /không có gì/i],
+    ['Mình rõ chuyện rồi, đa tạ bạn nha.', /không có gì/i],
     ['Mình buồn vì vừa cãi nhau với bạn thân.', /người thân thiết|day dứt/i],
     ['Tui bực quá, cả ngày chẳng suôn sẻ.', /bực|khó chịu/i],
   ]) {
@@ -1339,6 +1343,13 @@ test('a new clock checks the selected room and keeps the earlier quote until the
   };
   const sold = ask('12:45 ấy');
   assert.match(sold.reply,/hết ghế/);
+  const direct = 'Hôm nay 12:45 phòng IMAX Laser phim Thung Lũng Mây còn chỗ không?';
+  const parsed = parse(direct);
+  const availability = resolveVisitQuery({message:direct,parsed,
+    changes:readVisitChanges({message:direct,parsed,parse,intent:INTENTS.SEAT_AVAILABILITY,nowDate:now}),
+    intent:INTENTS.SEAT_AVAILABILITY,context:{movies:[movie]},now});
+  assert.match(availability.reply,/12:45.*IMAX Laser.*hết ghế/s);
+  assert.doesNotMatch(availability.reply,/Gold/);
   assert.doesNotMatch(sold.reply,/Gold|Combo|Tổng/);
   assert.equal(sold.keepSelection,true);
   assert.equal(sold.pendingScreening.time.exactTime,'12:45');
@@ -1359,6 +1370,11 @@ test('a new clock checks the selected room and keeps the earlier quote until the
 
 test('large ticket counts are read without changing group limits for the price planner', () => {
   assert.equal(readLargeVisitGroup('Mình muốn đặt tám mươi tám chỗ ngồi.'),88);
+  const request = 'Đoàn mình đi tám mươi tám người.';
+  const parse = text=>extractEntities(text,[]);
+  const interpretation = validateTurnPlan({ ...plan({party:'tám mươi tám người'}), visitFacts:{partyTotal:8} },request);
+  assert.equal(readVisitChanges({message:request,parsed:parse(request),parse,semantic:interpretation,
+    visit:{conditions:{party:3}},intent:INTENTS.SEAT_AVAILABILITY}).party,undefined);
   assert.equal(readLargeVisitGroup('Đoàn mình cần một trăm lẻ năm vé.'),105);
   assert.equal(readLargeVisitGroup('We need eighty-six adjacent seats.'),86);
   assert.equal(readLargeVisitGroup('Ly nước giá 88k cho hai người.'),null);
@@ -1573,13 +1589,18 @@ test('a browsed clock survives a headcount update and scopes the next seat quest
     saleStatus:'OPEN_FOR_SALE', priceStandard:85000, priceFormatted:'85.000đ',
     rawSeats:Array.from({length:10},(_,index)=>({seatNumber:'D'+(index+1),row:'D',col:index+1,type:'STANDARD',status:'AVAILABLE'})),
   });
-  const movies = [{_id:movieId,title,status:'NOW_SHOWING',showtimes:[slot('early','16:00',16),slot('wanted','20:00',20)]}];
+  const movies = [{_id:movieId,title,status:'NOW_SHOWING',showtimes:[slot('st_early','16:00',16),slot('st_wanted','20:00',20)]}];
   const ask = (message, before) => generateChatResponse(message,[],{},{
     aiFirst:true,skipLog:true,authenticatedUser:null,nowDate,mockConfig:{isEnabled:true},
     mockContext:{nowIso:nowDate.toISOString(),movies},sessionContext:before?.sessionContext,
   });
-  const schedule = await ask('Tra lịch phim “'+title+'” ngày mai.');
+  const schedule = await ask('Mai bộ phim “'+title+'” có những suất nào?');
+  assert.equal(schedule.sessionContext.visit.conditions.consultation.date.dateKey,'2026-12-11');
+  assert.deepEqual(schedule.movieCards[0].showtimes.map(item=>item.showtimeId),['st_early','st_wanted']);
   const room = await ask('Riêng phòng Dolby Atmos thôi.',schedule);
+  const availability = await ask('20:00, suất này còn chỗ chứ?',room);
+  assert.match(availability.reply,/20:00.*Dolby Atmos.*còn 10 ghế trống/s);
+  assert.equal(availability.movieCards[0].showtimes[0].showtimeId,'st_wanted');
   const clock = await ask('Suất 20:00 ấy thì sao?',room);
   const party = await ask('Nhóm mình đi ba người.',clock);
   const state = party.sessionContext.visit;
@@ -1639,9 +1660,13 @@ test('a confirmed basket is repriced for the new party while a side search keeps
       else process.env[name] = previous;
     });
   }
-  const transport = t.mock.method(globalThis,'fetch',async url => {
+  const transport = t.mock.method(globalThis,'fetch',async (url,options) => {
     assert.equal(new URL(url).hostname,'generativelanguage.googleapis.com');
-    const plan = {intents:[INTENTS.BUDGET_PLANNER],operation:'revise',style:'normal',goal:'plan_budget',socialReply:'',
+    const {question}=JSON.parse(JSON.parse(options.body).contents[0].parts[0].text);
+    const wrongRoute=question.startsWith('Báo') ? INTENTS.GENERAL_CHAT : question.startsWith('Thế') ? INTENTS.ROOM_INFO : null;
+    const plan = wrongRoute
+      ? {intents:[wrongRoute],operation:'ask',style:'normal',goal:'lookup',socialReply:'',evidence:{request:question}}
+      : {intents:[INTENTS.BUDGET_PLANNER],operation:'revise',style:'normal',goal:'plan_budget',socialReply:'',
       evidence:{party:'Thêm một khách'},partyChange:'add',visitFacts:{partyTotal:2}};
     return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(plan)}]}}]}));
   });
@@ -1649,4 +1674,11 @@ test('a confirmed basket is repriced for the new party while a side search keeps
   assert.equal(transport.mock.callCount(),1);
   assert.equal(semanticRevision.sessionContext.visit.party,3);
   assert.match(semanticRevision.reply,/3 nước.*315\.000đ/s);
+  const recap = await ask('Báo lại tổng chi phí đã kiểm tra giúp mình.',semanticRevision);
+  assert.match(recap.reply,/3 nước.*315\.000đ/s);
+  const compare = await ask('Thế còn Gold Class?',probe);
+  assert.equal(compare.sessionContext.visit.conditions.consultation.showtimeId,'chosen');
+  assert.equal(compare.sessionContext.visit.conditions.pendingScreening.roomType,'Gold Class');
+  assert.equal(compare.sessionContext.visit.conditions.pendingScreening.time.exactTime,'21:00');
+  assert.equal(transport.mock.callCount(),3);
 });

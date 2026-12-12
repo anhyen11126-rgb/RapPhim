@@ -74,13 +74,13 @@ export function readVisitLanguage(message, nowDate = new Date()) {
       seatCount ? asCount(seatCount[1]) : pairedSeatCount(text);
   const ages = [...text.matchAll(/\b(\d{1,2}(?:\s*(?:,|va|and|&)\s*\d{1,2})*)(?:\s+|-)(?:tuoi|years?[- ]old)\b/g)]
     .flatMap(match => match[1].match(/\d+/g).map(Number)).filter(age => age <= 17);
-  const relativeTomorrow = /(?:^|[,.;!?]\s*)mai\s+(?:(?:tam|khoang|luc|vao|do)\s+)?(?:\d{1,2}(?::\d{2}|\s*(?:gio|h)\b)|(?:sang|trua|chieu|toi)\b|(?:muon|dinh|tinh|se)\s+(?:di\s+)?xem\s+(?!suat\b)\S)/.test(text);
+  const relativeTomorrow = /(?:^|[,.;!?]\s*)mai\s+(?:(?:tam|khoang|luc|vao|do)\s+)?(?:\d{1,2}(?::\d{2}|\s*(?:gio|h)\b)|(?:sang|trua|chieu|toi|(?:bo )?phim|rap|lich chieu|suat chieu)\b|(?:muon|dinh|tinh|se)\s+(?:di\s+)?xem\s+(?!suat\b)\S)/.test(text);
   const calendarReference = /\b(?:lich(?: chieu)?|suat(?: chieu)?)\s+(?:vao )?mai\b/.test(text) &&
     /\b\d{1,2}\s*(?:h|gio|:)\b/.test(text);
   const date = relativeTomorrow || dateOnlyRevision || calendarReference ? parseVietnameseDateFromText('ngày mai', nowDate) : null;
   const clock = /\b(?:(tam|khoang|around|about)\s+)?(\d{1,2})(?::(\d{2})|\s*(?:gio|h)\s*(\d{2})?)\s*(sang|trua|chieu|toi|dem|am|pm)?\b/.exec(text);
   let time = null;
-  if (clock && (clock[5] || Number(clock[2]) > 12)) {
+  if (clock && (clock[3] || clock[5] || Number(clock[2]) > 12)) {
     const hour = Number(clock[2]);
     const minute = Number(clock[3] || clock[4] || 0);
     const period = clock[5];
@@ -145,6 +145,9 @@ export function readVisitChanges({ message, parsed, parse, semantic, visit, inte
       counted || evidenceCount || parsed.ticketQuantity;
     if (Number.isInteger(count) && count > 0 && count <= 8) changes.party = count;
   } else if (budgetTurn && parsed.ticketQuantity) changes.party = parsed.ticketQuantity;
+  // Large requests use the pending seat inventory path, outside normal quote limits.
+  // A smaller count inferred by the interpreter must not change the active quote.
+  if (changes.party && readLargeVisitGroup(message)) delete changes.party;
   if (parsed.requireContiguousSeats || plan.seats ||
       /\b(?:ghe lien(?: nhau| ke)?|cung (?:mot )?hang|same row|sit together|seats? together)\b/.test(text)) {
     changes.adjacent = !/\b(?:khong can|khong nhat thiet|need not|no need|does not have to)\b/.test(text);

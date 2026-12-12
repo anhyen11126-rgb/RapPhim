@@ -7,7 +7,7 @@ export function pairedSeatCount(text) {
 }
 
 export function requestsHumanSupport(text) {
-  const contact = /\b(?:lien he|gap|ket noi|trao doi|(?:noi|tro) chuyen|noi (?:thang|truc tiep)|nhan(?: tin)?|gui (?:tin|tin nhan)|chat|chuyen (?:sang|qua))\s+(?:(?:truc tiep|voi|cho|qua|sang|toi)\s+){0,2}(?:nhan vien|nguoi that|cskh|admin|bo phan (?:ho tro|cskh|cham soc khach hang))\b/;
+  const contact = /\b(?:lien he|gap|ket noi|trao doi|(?:noi|tro) chuyen|noi (?:thang|truc tiep)|nhan(?: tin)?|gui (?:tin|tin nhan)|chat|chuyen (?:sang|qua))\s+(?:(?:truc tiep|voi|cho|qua|sang|toi)\s+){0,2}(?:(?:mot|ben)\s+)?(?:nhan vien|nguoi (?:that|(?:truc )?ho tro|truc (?:chat|may))|cskh|admin|bo phan (?:ho tro|cskh|cham soc khach hang))\b/;
   return text.split(/[,;.!?]/).some(clause => {
     const request=contact.exec(clause);
     return request && !/\b(?:khong (?:muon|can)|chua (?:muon|can)|dung)\s*$/.test(clause.slice(0,request.index));
@@ -30,6 +30,13 @@ export function withoutScreeningRetention(text) {
   );
 }
 
+function withoutDeferredTicketChange(text) {
+  return text.replace(
+    /\b(?:chua(?: (?:muon|can))?|khong (?:muon|can)|dung)\s+(?:doi|chuyen|huy|hoan)\s+(?:ve|don(?: dat)? ve)(?:\s+cua\s+(?:minh|toi|tui|em))?\b(?!\s+(?:duoc|khong|ha|sao)\b)/g,
+    ' ',
+  );
+}
+
 export function ticketChangeQuery(message, movie) {
   const title = movie?.title?.normalize('NFC').trim();
   const query = title
@@ -37,7 +44,7 @@ export function ticketChangeQuery(message, movie) {
       RegExp.escape(title) + '(?![\\p{L}\\p{N}])', 'giu'), ' ')
     : message;
   const scheduleLookup = query.replace(/(?<![\p{L}\p{N}])(?:kiểm\s+tra|kiem\s+tra|tra)\s+(?:lịch|lich|suất|suat)\b/giu,'xem lịch');
-  return withoutScreeningRetention(normalizeGenZVietnamese(scheduleLookup));
+  return withoutDeferredTicketChange(withoutScreeningRetention(normalizeGenZVietnamese(scheduleLookup)));
 }
 
 export function asksGeneralChangePolicy(message, entities) {
@@ -1593,7 +1600,8 @@ export const extractEntities = (
     ticketChangeType = 'POLICY_EXCHANGE';
   }
 
-  let bookingLookupMode = /\bdon cua (toi|minh)\b/.test(noTone) ? 'HISTORY' : null;
+  const bookingLookupText = withoutDeferredTicketChange(noTone);
+  let bookingLookupMode = /\bdon cua (toi|minh)\b/.test(bookingLookupText) ? 'HISTORY' : null;
   if (
     /\b(ve\s+cua\s+(nguoi\s+khac|khach\s+\w+|ban\s+toi|ban\s+minh|anh\s+ay|chi\s+ay|co\s+ay|nguoi\s+yeu\s+toi)|xem\s+ve\s+(cua\s+)?(nguoi\s+khac|khach\s+khac)|kiem\s+tra\s+ve\s+cua\s+(nguoi\s+khac|khach\s+khac|ban\s+toi)|(someone\s+else'?s?|other\s+person'?s?|another\s+(user|customer|person)'?s?|my\s+friend'?s?)\s+(tickets?|bookings?|orders?)|tickets?\s+of\s+(another|other)\s+(user|person|customer))\b/i.test(
       noTone
@@ -1602,13 +1610,13 @@ export const extractEntities = (
     bookingLookupMode = 'OTHER_USER';
   } else if (
     /\b(vua dat ve.*kiem tra|ve gan nhat cua (?:toi|minh)|ve\s+(toi\s+|minh\s+|em\s+)?(vua|moi)\s+dat|don\s+(vua|moi)\s+dat|giao\s+dich\s+(vua|moi)\s+dat|kiem\s+tra\s+ve\s+(toi\s+|minh\s+)?(vua|moi)\s+dat|ticket\s+i\s+just\s+booked|booking\s+i\s+just\s+made|just\s+booked|latest\s+(ticket|booking)|most\s+recent\s+(ticket|booking))\b/i.test(
-      noTone
+      bookingLookupText
     )
   ) {
     bookingLookupMode = 'LATEST';
   } else if (
     /\b(da\s+tung\s+dat|nhung\s+ve\s+nao|lich\s+su\s+dat\s+ve|tat\s+ca\s+ve|ve\s+cua\s+(toi|minh|em)|ve\s+(toi|minh|em)\s+da\s+dat|tickets?\s+have\s+i\s+booked|my\s+booking\s+history|booking\s+history|all\s+my\s+(tickets?|bookings?)|check\s+my\s+tickets?|where(?:'?s|\s+is)?\s+my\s+tickets?|find\s+my\s+tickets?)\b/i.test(
-      noTone
+      bookingLookupText
     )
   ) {
     bookingLookupMode = 'HISTORY';
@@ -1946,7 +1954,7 @@ export const classifyIntent = (message = '', entities = {}) => {
     Boolean(entities.bookingCode) ||
     Boolean(entities.bookingLookupMode) ||
     /\b(ve\s+cua\s+(toi|minh|em|anh|chi)|ve\s+(toi|minh|em|anh|chi)\s+(da\s+|vua\s+|moi\s+)?dat|ve\s+(da|vua|moi)\s+dat|don\s+(dat\s+)?ve\s+(cua\s+)?(toi|minh|em|anh|chi)?|don\s+(toi|minh|em)\s+(da\s+|vua\s+)?dat|lich\s+su\s+dat\s+ve|kiem\s+tra\s+(?:don\s+)?(?:dat\s+)?ve|kiem\s+tra\s+ma\s+(?:dat\s+)?ve|tra\s+cuu\s+(?:ma\s+|don\s+)?(?:dat\s+)?ve|xem\s+thong\s+tin\s+(?:ma\s+)?ve|cho\s+(?:toi|minh|em)\s+kiem\s+tra\s+(?:ma\s+)?ve|check\s+ve|ktra\s+(don\s+)?ve|ma\s+(dat\s+)?ve\s+cua\s+(toi|minh|em)|da\s+dat\s+ve\s+thanh\s+cong|dat\s+ve\s+thanh\s+cong\s+chua|toi\s+da\s+thanh\s+toan\s+chua|minh\s+da\s+thanh\s+toan\s+chua|xem\s+lai\s+ve|tat\s+ca\s+ve\s+cua\s+(toi|minh|em)|(?:dat|mua|book)\s+ve\s+(?:roi|xong).*\b(?:xem(?:\s+lai)?|kiem\s+tra|tra\s+cuu|lay\s+ma|o\s+dau|kieu\s+gi|nhu\s+the\s+nao|the\s+nao)|check\s+(the\s+)?(ticket|booking)\s+i\s+just|check\s+(?:my\s+)?(?:booking|ticket)\s*code|look\s*up\s+(?:booking\s+code|ticket)|my\s+(tickets?|bookings?)|what\s+tickets?\s+have\s+i\s+booked|booked\s+.*\bhow\s+(?:do\s+i\s+|can\s+i\s+|to\s+)?(?:view|check|see)\b)\b/i.test(
-      noTone
+      withoutDeferredTicketChange(noTone)
     );
 
   if (asksPersonalBooking) {

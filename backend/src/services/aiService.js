@@ -1,6 +1,6 @@
 import { localizeCatalogSynopsis } from './ai/catalogSynopsis.js';
 import { catalogueTitleSpan, findExplicitVisitTitle, resolveCatalogueTitle } from './ai/catalogueTitle.js';
-import { asksScopedAvailability, readShowtimeChoice, rechecksScopedSeats, resolveVisitQuery, resumesScopedTickets, reviewsScopedQuote } from './ai/visitQueryService.js';
+import { asksScopedAvailability, readScopedVisitRequest, readShowtimeChoice, rechecksScopedSeats, resolveVisitQuery, resumesScopedTickets, reviewsScopedQuote } from './ai/visitQueryService.js';
 import { resolveCustomerKnowledge } from './ai/customerKnowledgeService.js';
 import { selectCustomerGuidance } from './ai/customerCapabilityGuidance.js';
 import { describeOwnSupportStatus, readSupportStatusRequest } from './ai/supportStatusService.js';
@@ -889,21 +889,27 @@ const generateChatResponseInternal = async (
   const singleKnownChoice = options.aiFirst && prevSession.lastMovieIds?.length === 1 && asksMovieComparison(query);
   const socialOnly = localTurnIntent === INTENTS.GENERAL_CHAT ||
     (socialTurn && !openMovieRequest && !rawEntities.matchedMovie && !rawEntities.unmatchedMovieTitle);
-  const semantic = !independent && !options.customGeminiCaller &&
+  const scopedRequest = aiFirst && !independent && readScopedVisitRequest(query,visit);
+  const understanding = !independent && !options.customGeminiCaller &&
     !unresolvedNamedMovie && !namedFactLookup && !knownVisitLookup && !singleKnownChoice && (aiFirst || shouldUnderstandTurn(query, parserIntent, rawEntities, prevSession))
     ? await understandTurn(aiFirst && turn.corrected ? cleanMessage : query, safeHistory, { ...safeUserInfo, verifiedName: suppliedIdentity?.name },
       prevSession, contextData.movies.find(movie => String(movie._id) === prevSession.activeMovieId),
       rawEntities.matchedMovie ? [] : contextData.movies,
-      { aiFirst, socialOnly, guidance: aiFirst ? selectCustomerGuidance({
+      { aiFirst, socialOnly:socialOnly && !scopedRequest, guidance: aiFirst ? selectCustomerGuidance({
         socialOnly, hasVisit: Boolean(visit?.movieId || visit?.conditions), multipleRequests: questions.length > 1,
       }) : [],
         language: detectedLang, nowDate })
     : { attempted: false, plan: null };
+  // A route that cannot execute the explicit request against the active visit is invalid.
+  const modelIntent = understanding.plan?.intents[0];
+  const incompatibleScope = scopedRequest && understanding.plan && modelIntent!==scopedRequest &&
+    !(scopedRequest===INTENTS.TICKET_PRICE && modelIntent===INTENTS.BUDGET_PLANNER);
+  const semantic = incompatibleScope ? {...understanding,plan:null} : understanding;
   const plan = semantic.plan;
   const semanticIntent = aiFirst && plan
     ? plan.intents[0] || (['talk', 'consider_visit'].includes(plan.goal) ? INTENTS.GENERAL_CHAT : null)
     : null;
-  const fallbackIntent = localTurnIntent || parserIntent;
+  const fallbackIntent = scopedRequest || localTurnIntent || parserIntent;
   const selectIntent = candidate => semanticIntent || candidate;
   const requestedIntent = selectIntent(fallbackIntent);
   if (plan?.intents.length) {
@@ -958,7 +964,7 @@ const generateChatResponseInternal = async (
       scopedEntities.matchedMovie = null;
       scopedEntities.movieTitle = null;
     }
-    const scopedIntent = semanticIntent || localTurnIntent || completeIntent;
+    const scopedIntent = semanticIntent || scopedRequest || localTurnIntent || completeIntent;
     const { changes:queryChanges } = visitEdits(turn.query, scopedEntities, scopedIntent, scopedResume ? null : semantic.plan);
     let preferredRoom;
     if (scopedIntent===INTENTS.SHOWTIME_SEARCH && !scopedEntities.budgetPlan.roomType &&

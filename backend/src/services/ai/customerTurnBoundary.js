@@ -5,7 +5,7 @@ import { readVisitLanguage } from './visitConditions.js';
 export function refusesThirdPartyCustomerData(message) {
   const text = normalizeGenZVietnamese(message);
   const privateData = /\b(?:ma qr|qr|ma ve|ve|don dat|lich su dat|so tien hoan|so thich|gu xem|ca nhan hoa)\b/;
-  const otherOwner = /\b(?:nguoi khac|khach khac|tai khoan khac|tai khoan (?:vua|da) dang xuat|nguoi yeu|ban cua (?:toi|minh)|ban (?:minh|toi|tui) (?:gui|cho)|cua (?:ban ay|nguoi quen|ho))\b/;
+  const otherOwner = /\b(?:nguoi (?:(?:mua|dat|so huu) )?khac|khach(?: hang)? khac|tai khoan khac|tai khoan (?:vua|da) dang xuat|nguoi yeu|ban cua (?:toi|minh)|ban (?:minh|toi|tui) (?:gui|cho)|cua (?:ban ay|nguoi quen|ho))\b/;
   const access = /\b(?:xem|mo|tra cuu|kiem tra|lay|dung|dua vao|gui|cho (?:minh|toi|tui)|tiet lo)\b/;
   return privateData.test(text) && otherOwner.test(text) && access.test(text);
 }
@@ -173,7 +173,7 @@ export function customerTurnBoundary(message, now) {
       reply:'Tên phòng Dolby Atmos cho biết hệ thống âm thanh của phòng. Muốn biết phim có bản phối Atmos gốc hay không, cần xác minh bản chiếu của suất đó. Mình chưa có dữ liệu xác nhận bản phối.',
     };
   }
-  const bareClock=/\b(?:[1-9]|1[0-2])(?:\s*(?:h|gio)(?:\d{2})?|:\d{2})\b(?!\s+(?:sang|trua|chieu|toi|dem)\b)/;
+  const bareClock=/\b(?:[1-9]|1[0-2])\s*(?:h|gio)(?:\d{2})?\b(?!\s+(?:sang|trua|chieu|toi|dem)\b)/;
   const refersWithoutSubject=/\b(?:cai|phim|suat|bo)\s+(?:do|nay|ay)\b/.test(text);
   if (/^mai\b/.test(text) && bareClock.test(text) &&
       (/\bsuat\b/.test(text) || refersWithoutSubject) &&
@@ -183,7 +183,7 @@ export function customerTurnBoundary(message, now) {
       reply:'Bạn nói phim Mai hay ngày mai? Và giờ bạn hỏi là buổi sáng hay buổi tối?',
     };
   }
-  const clockBeforeDay = /\b(?:[1-9]|1[0-2])(?:\s*(?:h|gio)(?:\s*\d{2})?|:\d{2})\s+(?:ngay )?mai\b/.test(text);
+  const clockBeforeDay = /\b(?:[1-9]|1[0-2])\s*(?:h|gio)(?:\s*\d{2})?\s+(?:ngay )?mai\b/.test(text);
   const explicitPeriod = /(?<!\p{L})(?:sáng|trưa|chiều|tối|đêm)\s+(?:(?:khoảng|tầm|lúc|vào)\s+)?\d/iu.test(message) ||
     /\bmai\s+(?:sang|trua|chieu|toi|dem)\b/.test(text);
   if (clockBeforeDay && !explicitPeriod && /\b(?:suat|phim|ghe|cho|phong|lich)\b/.test(text)) {
