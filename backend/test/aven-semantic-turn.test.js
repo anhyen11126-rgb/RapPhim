@@ -8,7 +8,7 @@ import { fallbackMoviePreferences, fitsFallbackMood, matchesGenre, requestedMovi
 import { buildMovieComparison, comparisonMovies, referToRecommendation } from '../src/services/ai/movieComparison.js';
 import { classifyIntent, extractEntities, INTENTS, preferScheduleOverDeferredSeats, requestsHumanSupport } from '../src/services/ai/intentService.js';
 import { resolveVisitQuery } from '../src/services/ai/visitQueryService.js';
-import { readVisitFoodNeeds, quoteVisitBasket } from '../src/services/ai/visitConcessionBasket.js';
+import { describeVisitBasket, readVisitFoodNeeds, quoteVisitBasket } from '../src/services/ai/visitConcessionBasket.js';
 import { customerPaymentProblem, customerTurnBoundary, refusesThirdPartyCustomerData, requestsRecentTicket } from '../src/services/ai/customerTurnBoundary.js';
 import { detectTasteOptIn, detectTasteOptOut } from '../src/services/ai/tasteProfileService.js';
 
@@ -1312,6 +1312,24 @@ test('an explicit stocked combo stays in the basket even when buying singles cos
   assert.deepEqual(quote.lines.map(({product,quantity})=>[product._id,quantity]),[['combo',1]]);
   assert.equal(quoteVisitBasket(items.slice(0,2),needs,2,{id:'combo',quantity:1}).state,'UNAVAILABLE');
   assert.equal(quoteVisitBasket(items,needs,2,{id:'combo',quantity:2}).state,'UNAVAILABLE');
+});
+
+test('an explicit caramel serving compares checkout prices including the per-unit surcharge', () => {
+  const needs=readVisitFoodNeeds('Một bắp Caramel và hai ly nước, không quá 200k.',[]);
+  const items=[
+    {name:'Bắp rang (Bơ / Caramel)',category:'POPCORN',price:40000,stock:null},
+    {name:'Nước ngọt',category:'DRINK',price:25000,stock:null},
+    {name:'Combo Giờ Vàng',category:'COMBO',price:64000,stock:null,components:[
+      {name:'Bắp rang',kind:'POPCORN',quantity:1,options:['Bơ','Caramel']},
+      {name:'Nước ngọt',kind:'DRINK',quantity:1},
+    ]},
+  ];
+  const quote=quoteVisitBasket(items,needs,2);
+  assert.equal(quote.price,94000);
+  assert.match(describeVisitBasket(quote),/phụ thu Caramel 5\.000đ\/món/);
+  assert.equal(quoteVisitBasket(items.slice(0,2),needs,2).price,95000);
+  const unselected=readVisitFoodNeeds('Một bắp Caramel hoặc bơ và hai ly nước.',[{kind:'POPCORN',detail:'Caramel'}]);
+  assert.equal(quoteVisitBasket(items,unselected,2).price,89000);
 });
 
 

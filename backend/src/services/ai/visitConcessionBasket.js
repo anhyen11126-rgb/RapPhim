@@ -7,6 +7,9 @@ const names = { POPCORN: 'bắp', DRINK: 'nước' };
 const words = { mot: 1, hai: 2, ba: 3, bon: 4, nam: 5, sau: 6, bay: 7, tam: 8, chin: 9, muoi: 10 };
 const count = '(\\d{1,2}|' + Object.keys(words).join('|') + ')';
 const item = '(bap(?: rang)?|nuoc(?: ngot)?|soda)';
+// Checkout applies the selected Caramel flavor per unit of POPCORN or COMBO.
+const caramelSurcharge = 5000;
+const isCaramel = detail => /\bcaramel\b/.test(normalizeGenZVietnamese(detail));
 
 export function excludesPopcorn(message) {
   return /\b(?:khong|dung)\s+(?:lay |them |mua |kem )?bap\b/.test(normalizeGenZVietnamese(message));
@@ -42,7 +45,12 @@ export function readVisitFoodNeeds(message, requirements) {
     if (kind==='POPCORN' && excludesPopcorn(text)) return [];
     const mentioned = kind === 'POPCORN' ? /\bbap\b/.test(text) : /\b(?:nuoc|soda)\b/.test(text);
     if (!mentioned) return [];
-    const details = [...new Set(requirements.filter(row=>row.kind===kind&&row.detail).map(row=>row.detail))];
+    const wantsCaramel=kind==='POPCORN' && text.split(/[,;.!?]/).some(clause=>
+      /\b(?:bap|vi|chon|lay)\b[^,.!?]*\bcaramel\b/.test(clause) &&
+      !/\b(?:khong|dung|tru)\b[^,.!?]*\bcaramel\b|\b(?:hoac|hay)\b/.test(clause));
+    const details = [...new Set(requirements.filter(row=>row.kind===kind&&row.detail &&
+      (wantsCaramel || kind!=='POPCORN' || !isCaramel(row.detail))).map(row=>row.detail))];
+    if (wantsCaramel && !details.some(isCaramel)) details.push('caramel');
     const shared = kind === 'POPCORN' && sharedPopcorn;
     return [{kind, ...(amounts.get(kind) || {quantity:null,perGuest:!shared && guestMarker.test(text)}), details}];
   });
@@ -92,19 +100,23 @@ export function quoteVisitBasket(inventory, needs, party, requiredCombo = null) 
     return {state:'MISSING_QUANTITY',requested};
   }
   const limits = requested.map(row=>row.quantity);
+  const hasCaramel = requested.some(row=>row.kind==='POPCORN' && row.quantity>0 && row.details.some(isCaramel));
   const requiredQuantity = requiredCombo?.quantity || 0;
   let states = new Map([['0,0,0',{counts:[0,0],combos:0,price:0,lines:[]}]]);
   for (const product of inventory) {
     const category = String(product.category || '').toUpperCase();
     if (product.isActive===false || ![...kinds,'COMBO'].includes(category) ||
         !Number.isSafeInteger(product.price) || product.price<0) continue;
+    const surcharge = hasCaramel && category!=='DRINK' ? caramelSurcharge : 0;
     const units = requested.map(({kind,details})=>{
       if (category===kind) {
         return details.every(detail=>matchesConcession({components:[{kind,quantity:1,name:product.name}]},[{kind,detail}]))?1:0;
       }
       return category==='COMBO'?(product.components||[]).reduce((sum,component)=>sum+
         (component.kind===kind && Number.isSafeInteger(component.quantity) && component.quantity>0 &&
-          details.every(detail=>matchesConcession({components:[{...component,options:[]}]},[{kind,detail}]))?
+          details.every(detail=>matchesConcession({components:[{
+            ...component,options:kind==='POPCORN' && isCaramel(detail) ? component.options : [],
+          }]},[{kind,detail}]))?
           component.quantity:0),0):0;
     });
     const isRequiredCombo = category === 'COMBO' && requiredQuantity > 0 &&
@@ -123,9 +135,9 @@ export function quoteVisitBasket(inventory, needs, party, requiredCombo = null) 
         const combos=state.combos+(isRequiredCombo?quantity:0);
         if (combos>requiredQuantity) continue;
         const key=[...counts,combos].join(',');
-        const price=state.price+quantity*product.price;
+        const price=state.price+quantity*(product.price+surcharge);
         if ((next.get(key)?.price??Infinity)<=price) continue;
-        next.set(key,{counts,combos,price,lines:[...state.lines,{product,quantity}]});
+        next.set(key,{counts,combos,price,lines:[...state.lines,{product,quantity,...(surcharge && {surcharge})}]});
       }
     }
     states=next;
@@ -140,8 +152,9 @@ export function describeVisitNeeds(requested) {
 }
 
 export function describeVisitBasket(basket) {
-  return describeVisitNeeds(basket.requested)+'\n'+basket.lines.map(({product,quantity})=>{
+  return describeVisitNeeds(basket.requested)+'\n'+basket.lines.map(({product,quantity,surcharge=0})=>{
     const description = product.category==='COMBO'?describeConcession(product):product.name+': '+formatVND(product.price);
-    return quantity+' × '+description+' → '+formatVND(quantity*product.price);
+    const extra=surcharge ? ' (phụ thu Caramel '+formatVND(surcharge)+'/món)' : '';
+    return quantity+' × '+description+extra+' → '+formatVND(quantity*(product.price+surcharge));
   }).join('\n');
 }
