@@ -154,7 +154,8 @@ function publicProgrammeAdvice(text, context, cinemaId, entities) {
 function roomUpgradeAdvice(text, context, cinemaId, entities) {
   if (/\bimax\b/.test(text) && /\bgold class\b/.test(text) &&
       /\b(?:thoai mai|em|ngoi)\b/.test(text) && /\b(?:dang tien|nen chon|chon nao)\b/.test(text)) {
-    const slots=(context.movies||[]).flatMap(movie=>filterShowtimesByEntities(movie.showtimes||[],entities||{}))
+    const {dateFilter,timeFilter,cinemaLocation}=entities||{};
+    const slots=(context.movies||[]).flatMap(movie=>filterShowtimesByEntities(movie.showtimes||[],{dateFilter,timeFilter,cinemaLocation}))
       .filter(slot=>slot.bookingLink && (!cinemaId || String(slot.cinemaId)===String(cinemaId)));
     const prices=['IMAX Laser','Gold Class'].map(label=>{
       let min=Infinity;

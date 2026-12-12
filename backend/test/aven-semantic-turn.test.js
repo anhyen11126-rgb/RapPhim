@@ -68,9 +68,9 @@ test('public recommendations use the shown films, actual slots and verified tech
 });
 
 test('room advice uses available public ticket prices and asks for the missing total budget', () => {
-  const ask=message=>resolveCustomerKnowledge({message,context:{movies:[{showtimes:[
-    {bookingLink:'/booking/seat/a',roomType:'IMAX Laser',priceStandard:100000},
-    {bookingLink:'/booking/seat/b',roomType:'Gold Class',priceStandard:null,priceVip:160000},
+  const ask=message=>resolveCustomerKnowledge({message,entities:{format:'IMAX'},context:{movies:[{showtimes:[
+    {bookingLink:'/booking/seat/a',roomType:'IMAX Laser',format:'IMAX',priceStandard:100000},
+    {bookingLink:'/booking/seat/b',roomType:'Gold Class',format:'GOLD_CLASS',priceStandard:null,priceVip:160000},
   ]}]}});
   const result=ask('IMAX hay Gold Class đáng tiền hơn nếu mình chỉ thích ngồi thoải mái?');
   assert.match(result?.reply,/IMAX.*100\.000.*Gold Class.*160\.000.*tiện nghi.*suất/s);
