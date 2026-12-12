@@ -7,7 +7,7 @@ import { describeOwnSupportStatus, readSupportStatusRequest } from './ai/support
 import { customerPaymentProblem, customerRequestClauses, customerTurnBoundary, offersOtpInChat, refusesThirdPartyCustomerData, reportsCinemaCancellation, requestsRecentTicket } from './ai/customerTurnBoundary.js';
 import { createScopedSeatDetails, SeatVerificationUnavailable } from './ai/scopedSeatDetails.js';
 import { providerConfig } from './ai/llmProvider.js';
-import { applyTurnEvidence, catalogueExclusions, currentTurnIntent, customerFeeling, explainVerifiedAdvice, hasCinemaRequest, invitesRecommendations, isStandaloneThanks, parseClockBound,
+import { applyTurnEvidence, catalogueExclusions, currentTurnIntent, customerFeeling, explainVerifiedAdvice, hasCinemaRequest, hasOpenMovieRequest, invitesRecommendations, isStandaloneThanks, parseClockBound,
   shouldUnderstandTurn, understandTurn,
   socialAcknowledgment, useCustomerInterpreter } from './ai/semanticTurn.js';
 import { finishVisitTurn, mergeBudgetConstraints, mergeVisitConditions, resolveMovieConversation, restoreVisitSession } from './ai/conversationState.js';
@@ -523,11 +523,12 @@ const generateChatResponseInternal = async (
 
   // 4. Lấy ngữ cảnh dữ liệu rạp chiếu thực tế từ MongoDB
   const turn = splitTurnCorrection(options.aiFirst ? preferScheduleOverDeferredSeats(cleanMessage) : cleanMessage);
-  const cinemaMentioned = hasCinemaRequest(cleanMessage);
+  const openMovieRequest = options.aiFirst && hasOpenMovieRequest(turn.query);
+  const cinemaMentioned = hasCinemaRequest(cleanMessage) || openMovieRequest;
   const visitLanguage = options.aiFirst ? readVisitLanguage(turn.query, nowDate) : {};
   const explicitVisitDetails = Boolean(visitLanguage.date && (visitLanguage.party || visitLanguage.childAges?.length));
   const descriptiveRequest = Boolean(options.aiFirst && asksForMovieContent(turn.query));
-  const recommendationRequested = descriptiveRequest || invitesRecommendations(cleanMessage);
+  const recommendationRequested = descriptiveRequest || openMovieRequest || invitesRecommendations(cleanMessage);
   if (options.aiFirst && detectedLang==='vi' && !prevSession.bookingFlow?.active &&
       /\b(?:dan|dua|ru)\s+(?:ban ay|co ay|anh ay|nguoi ay|me|minh di cung)\s+(?:di\s+)?xem phim\b/.test(normalizedTurn) &&
       /\b(?:dang|hoi|rat)\s+(?:buon|met|lo lang)\b/.test(normalizedTurn) &&
@@ -677,12 +678,13 @@ const generateChatResponseInternal = async (
     completeEntities.matchedMovie = null;
     completeEntities.movieTitle = completeEntities.unmatchedMovieTitle || null;
   }
-  // Descriptive phrases in a recommendation request are preferences, even if the
-  // legacy parser produced an unmatched title candidate from the same words.
-  if (options.aiFirst && (recommendationRequested || explicitFilmTaste) && completeEntities.unmatchedMovieTitle &&
-      !/["“]|\b(?:phim ten|phim goi la|movie called|film named|movie titled)\b/.test(normalizedTurn) &&
-      (fallbackMoviePreferences('phim '+completeEntities.unmatchedMovieTitle).length ||
-        genreRequest.some(genre => matchesGenre({genre:completeEntities.unmatchedMovieTitle}, genre)))) {
+  const unresolvedNamedMovie = Boolean(titleSpan?.asserted && !completeEntities.matchedMovie && !titleMatch?.ambiguous?.length);
+  if (unresolvedNamedMovie) {
+    completeEntities.unmatchedMovieTitle = completeEntities.movieTitle = titleSpan.text;
+  } else if (options.aiFirst && completeEntities.unmatchedMovieTitle &&
+      (openMovieRequest || ((recommendationRequested || explicitFilmTaste) &&
+        (fallbackMoviePreferences('phim '+completeEntities.unmatchedMovieTitle).length ||
+          genreRequest.some(genre => matchesGenre({genre:completeEntities.unmatchedMovieTitle}, genre)))))) {
     completeEntities.unmatchedMovieTitle = null;
     completeEntities.movieTitle = null;
   }
@@ -875,14 +877,14 @@ const generateChatResponseInternal = async (
       /\b(?:suat|showtime|screening)\s+(?:chieu\s+)?(?:ke tiep|tiep theo|gan nhat|muon nhat|som nhat)\b|\bnext (?:showtime|screening)\b/.test(normalizedTurn)) {
     rawIntent = INTENTS.SHOWTIME_SEARCH;
   }
-  const knownVisitLookup = Boolean(options.aiFirst && visit?.movieId && !visit.plan &&
+  const knownVisitLookup = Boolean(options.aiFirst && visit?.movieId && !visit.plan && !openMovieRequest &&
     ((rawIntent === INTENTS.SHOWTIME_SEARCH && (rawEntities.dateFilter || rawEntities.timeFilter || parseClockBound(query))) ||
       (rawIntent === INTENTS.SEAT_AVAILABILITY && rawEntities.requireContiguousSeats && rawEntities.ticketQuantity)));
   const singleKnownChoice = options.aiFirst && prevSession.lastMovieIds?.length === 1 && asksMovieComparison(query);
   const socialOnly = localTurnIntent === INTENTS.GENERAL_CHAT ||
     (socialTurn && !rawEntities.matchedMovie && !rawEntities.unmatchedMovieTitle);
   let semantic = !independent && !options.customGeminiCaller &&
-    !namedFactLookup && !knownVisitLookup && !singleKnownChoice && (aiFirst || shouldUnderstandTurn(query, rawIntent, rawEntities, prevSession))
+    !unresolvedNamedMovie && !namedFactLookup && !knownVisitLookup && !singleKnownChoice && (aiFirst || shouldUnderstandTurn(query, rawIntent, rawEntities, prevSession))
     ? await understandTurn(aiFirst && turn.corrected ? cleanMessage : query, safeHistory, { ...safeUserInfo, verifiedName: suppliedIdentity?.name },
       prevSession, contextData.movies.find(movie => String(movie._id) === prevSession.activeMovieId),
       rawEntities.matchedMovie ? [] : contextData.movies,
@@ -891,8 +893,14 @@ const generateChatResponseInternal = async (
       }) : [],
         language: detectedLang, nowDate })
     : { attempted: false, plan: null };
-  const currentIntent = localTurnIntent || (aiFirst
+  const modelChoosesMovie = aiFirst && semantic.plan?.goal === 'choose_movie' &&
+    semantic.plan.intents[0] === INTENTS.MOVIE_RECOMMENDATION && !unresolvedNamedMovie && !currentScheduleQuery &&
+    !rawEntities.matchedMovie && !rawEntities.budgetPlan?.hasBudgetSignal && !rawEntities.movieDetailAspect;
+  const currentIntent = localTurnIntent || (modelChoosesMovie ? INTENTS.MOVIE_RECOMMENDATION : aiFirst
     ? currentTurnIntent(query, rawEntities, rawIntent, semantic.plan, titleMatch?.movie) : null);
+  if (modelChoosesMovie && currentIntent === INTENTS.MOVIE_RECOMMENDATION) {
+    rawEntities.unmatchedMovieTitle = rawEntities.movieTitle = null;
+  }
   const scopedResume = options.aiFirst &&
     (resumesScopedTickets(query,visit) || rechecksScopedSeats(query,visit) || asksScopedAvailability(query,visit) || reviewsScopedQuote(query,visit));
   const currentSocial = currentIntent === INTENTS.GENERAL_CHAT && !scopedResume;
@@ -913,7 +921,20 @@ const generateChatResponseInternal = async (
     return { changes, clockBound };
   };
   const { changes, clockBound } = visitEdits(query, rawEntities, rawIntent, semantic.plan);
+  const needsMoviePreference = openMovieRequest && !unresolvedNamedMovie && !rawEntities.matchedMovie &&
+    !rawEntities.budgetPlan?.hasBudgetSignal && !rawEntities.movieDetailAspect && !scopedResume &&
+    !explicitVisitDetails && !rawEntities.ticketQuantity &&
+    !descriptiveRequest && !genreRequest.length && !fallbackMoviePreferences(query).length && !semantic.plan;
+  if (aiFirst && !independent && needsMoviePreference) {
+    return { success:true, intent:INTENTS.MOVIE_RECOMMENDATION, source:'CONTEXT_CLARIFICATION',
+      reply: detectedLang === 'en'
+        ? 'I can help you choose. Is there a genre or tone you would like me to look for in the films currently showing?'
+        : 'Mình có thể giúp bạn chọn phim. Bạn có thích thể loại hoặc tông phim nào để mình lọc trong danh sách đang chiếu không?',
+      movieCard:null, movieCards:[], quickReplies:[], sessionContext:{ ...prevSession,
+        movieConversation:{ ...priorMovieConversation, goal:'choose_movie', selectionGoal:'choose_movie' } } };
+  }
   if (options.aiFirst && !options.customGeminiCaller && !currentSocial && !rawEntities.bookingLookupMode &&
+      !unresolvedNamedMovie && currentIntent !== INTENTS.MOVIE_RECOMMENDATION &&
       !rawEntities.ticketChangeType && !prevSession.bookingFlow?.active &&
       !detectTasteOptIn(cleanMessage) && !detectTasteOptOut(cleanMessage)) {
     const scopedEntities = { ...completeEntities, budgetPlan: { ...completeEntities.budgetPlan } };
@@ -1132,7 +1153,8 @@ const generateChatResponseInternal = async (
   const scopedLookupIntents = [INTENTS.SHOWTIME_SEARCH, INTENTS.SHOWTIME_3D, INTENTS.SEAT_AVAILABILITY, INTENTS.TICKET_PRICE];
   const operationalIntent = aiFirst && cinemaMentioned && scopedLookupIntents.includes(rawIntent) ? rawIntent : null;
   if (semantic.plan?.intents.length) {
-    const verifiedIntent = currentSeats ? currentIntent : aiFirst && explicitBudget ? INTENTS.BUDGET_PLANNER :
+    const verifiedIntent = currentSeats || currentIntent === INTENTS.MOVIE_RECOMMENDATION ? currentIntent :
+      unresolvedNamedMovie ? rawIntent : aiFirst && explicitBudget ? INTENTS.BUDGET_PLANNER :
       sideLookup ? rawIntent :
       operationalIntent || (reference.movieId && [INTENTS.SHOWTIME_SEARCH, INTENTS.MOVIE_DETAIL, INTENTS.TICKET_PRICE, INTENTS.SEAT_AVAILABILITY].includes(rawIntent) ? rawIntent :
       movieConversation?.goal === 'choose_movie' && aiFirst ? INTENTS.MOVIE_RECOMMENDATION : semantic.plan.intents[0]);
@@ -1875,7 +1897,7 @@ const generateChatResponseInternal = async (
   const hints = !complex && intent === INTENTS.UNKNOWN && !entities.unmatchedMovieTitle
     ? cinemaVocabularyHints(query)
     : [];
-  const shouldRoute = !semanticAttempted && !independent && !entities.clarification &&
+  const shouldRoute = !semanticAttempted && !independent && !unresolvedNamedMovie && !entities.clarification &&
     entities.movieDetailAspect !== 'SPOILER_REQUEST' && (complex || hints.length > 0) &&
     (typeof options.customGeminiCaller === 'function' || providerConfig());
   if (shouldRoute) {

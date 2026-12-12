@@ -22,10 +22,13 @@ function editDistance(a, b) {
 export function catalogueTitleSpan(message) {
   const text = String(message || '');
   const quoted = text.match(/["“]([^"”]{2,65})["”]/);
-  if (quoted) return { text: quoted[1], explicit: true };
   const query = normalize(text);
+  const named = /\b(?:phim (?:ten|goi la)|(?:movie|film) (?:called|named|titled))\b/.test(query);
+  if (quoted) return { text: quoted[1], explicit: true, asserted: named ||
+    /\b(?:phim|film|movie|xem|watch|suat|lich|showtimes?)\s*["“]/i.test(removeVietnameseTones(text)) ||
+    /^["“]/.test(text.trim()) };
   const match = query.match(/\b(?:phim|film|movie)\s+(?:(?:ten|goi la|called|named|titled)\s+)?(.+?)(?=\s+(?:chieu|co suat|co lich|khi nao|bao gio|dai bao|thuoc|hom nay|ngay mai|toi mai|toi nay|ngay \d|tu \d|showtimes?|screenings?|tomorrow|tonight|about|at \d|is (?:playing|showing))\b|$)/);
-  if (match) return { text: match[1].replace(/\s+(?:thi sao|co duoc khong|what about it)$/, ''), explicit: true };
+  if (match) return { text: match[1].replace(/\s+(?:thi sao|co duoc khong|what about it)$/, ''), explicit: true, asserted: named };
   const screening = query.match(/^(?:(?:cho minh|kiem tra|tra|co|con)\s+)*(?:lich|suat|showtimes?)(?:\s+(?:chieu|cua|for))?\s+([a-z][a-z0-9 ]*?)(?=\s+(?:imax|dolby|gold class|hom nay|ngay mai|toi nay|luc|at|\d{1,2}\b)|$)/);
   if (screening) return { text: screening[1], explicit: false };
   const watch = query.match(/\b(?:muon xem|chon xem|di xem)\s+(.+?)(?=\s+(?:hom nay|ngay mai|toi mai|toi nay|ngay kia|vao|luc|tu \d|truoc \d|sau \d|nhom|ca nhom|cho \d)\b|$)/);

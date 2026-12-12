@@ -389,7 +389,8 @@ export function resolveVisitQuery({message, parsed, previous, changes, context, 
   const roomSwitch=/\b(?:thu|chon)\s+(gold class|dolby atmos|dolby|imax)\b.*\bkhong (?:chon )?(?:imax|dolby|gold class)\b/.exec(t)?.[1];
   const roomType=resolveCanonicalRoomType(roomSwitch || changes.room || parsed.budgetPlan?.roomType);
   const vietnameseQuote=language!=='en';
-  const exactFollowUp = t.match(new RegExp('^(?:(?:con|vay|the|doi sang|chuyen sang)\\s+)?(?:suat\\s+)?'+clockToken+
+  const timeRequest = t.split(/[,;]\s*(?:neu|if)\b/, 1)[0];
+  const exactFollowUp = timeRequest.match(new RegExp('^(?:(?:con|vay|the|doi sang|chuyen sang)\\s+)?(?:suat\\s+)?'+clockToken+
     '\\s*(?:(?:hom nay|ngay mai|toi nay|ngay kia)\\s*)?(?:ay|do|nay)?[?.!\\s]*$'));
   const requestedMinutes = exactFollowUp && clock(...exactFollowUp.slice(1,4));
   const explicitClock = Number.isInteger(requestedMinutes)

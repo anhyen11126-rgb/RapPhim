@@ -1391,6 +1391,10 @@ test('content request, room browsing and social turns keep the pending lookup in
   assert.match(show.reply,/14:25.*hết ghế/);
   assert.doesNotMatch(show.reply,/Gold Class/);
   assert.equal(show.sessionContext.visit.conditions.pendingScreening.roomType,'IMAX Laser');
+  const conditional=await ask('Suất 14:25 ấy, nếu hết thì khoan đổi nhé.',room);
+  assert.match(conditional.reply,/14:25.*hết ghế/);
+  assert.doesNotMatch(conditional.reply,/Gold Class|booking\/seat/);
+  assert.equal(conditional.sessionContext.visit.conditions.pendingScreening.roomType,'IMAX Laser');
   const thanks=await ask('Tui cảm ơn vì đã kiểm tra lịch chiếu.',show);
   assert.equal(thanks.intent,INTENTS.GENERAL_CHAT);
   assert.match(thanks.reply,/Không có gì/);
@@ -1407,4 +1411,63 @@ test('content request, room browsing and social turns keep the pending lookup in
   assert.doesNotMatch(oversize.reply,/booking\/seat/);
   assert.match((await ask('Tui phát cáu vì bị đồng nghiệp đổ lỗi.')).reply,/chỗ làm|khó chịu/);
   assert.match((await ask('Mình chùng lòng vì vừa cãi nhau với bạn thân.')).reply,/người thân thiết|day dứt/);
+});
+
+test('open-ended film requests and explicitly named missing films take different routes', async () => {
+  const ask = (message, sessionContext) => generateChatResponse(message, [], {}, {
+    aiFirst:true, skipLog:true, authenticatedUser:null, mockConfig:{isEnabled:true},
+    mockContext:{movies:[]}, sessionContext,
+  });
+  for (const message of [
+    'Muốn xem một bộ phim để đầu óc được nghỉ một lát.',
+    'Có bộ nào coi xong thấy lòng nhẹ tênh không?',
+  ]) {
+    const result = await ask(message);
+    assert.equal(result.intent, INTENTS.MOVIE_RECOMMENDATION);
+    assert.equal(result.source, 'CONTEXT_CLARIFICATION');
+    assert.equal(result.movieCards.length, 0);
+    const preference = await ask('Nhẹ nhàng thôi.', result.sessionContext);
+    assert.equal(preference.intent, INTENTS.MOVIE_RECOMMENDATION);
+  }
+  const named = await ask('Phim tên “Đèn Ngoài Khơi” có suất nào hôm nay?');
+  assert.match(named.reply, /Đèn Ngoài Khơi.*không có trong danh sách/);
+  assert.equal(named.movieCards.length, 0);
+});
+
+test('validated movie discovery controls the read path despite a parser showtime guess', async t => {
+  const env = { AVEN_LLM_PROVIDER:'gemini', GEMINI_API_KEY:'fixture-local-no-network' };
+  for (const [name,value] of Object.entries(env)) {
+    const previous = process.env[name];
+    process.env[name] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+  }
+  const transport = t.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(new URL(url).hostname, 'generativelanguage.googleapis.com');
+    const plan = {
+      intents:[INTENTS.MOVIE_RECOMMENDATION], operation:'ask', style:'normal',
+      goal:'choose_movie', socialReply:'', evidence:{request:'xem phim cho đầu óc nhẹ bớt'},
+      preferences:[{key:'uplifting', direction:'prefer', strength:'normal', evidence:'cho đầu óc nhẹ bớt'}],
+      recommendations:[1],
+    };
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(plan)}]}}]}));
+  });
+  const title = 'Một Ngày Nắng';
+  const nowDate = new Date('2026-12-10T02:00:00Z');
+  const result = await generateChatResponse('xem phim cho đầu óc nhẹ bớt', [], {}, {
+    aiFirst:true, skipLog:true, authenticatedUser:null, mockConfig:{isEnabled:true},
+    nowDate, mockContext:{nowIso:nowDate.toISOString(),movies:[{
+      _id:'000000000000000000000091',title,genre:'Comedy',status:'NOW_SHOWING',ageRating:'P',duration:95,
+      description:'Một chuyến đi vui tươi của hai người bạn.',showtimes:[{
+        showtimeId:'st_sunny',startTime:'2026-12-10T12:00:00+07:00',dateKey:'2026-12-10',date:'10/12/2026',
+        time:'12:00',dayMinutes:720,roomType:'Dolby Atmos',roomName:'Dolby Atmos',format:'2D',
+        saleStatus:'OPEN_FOR_SALE',priceStandard:100000,availableSeats:3,bookingLink:'/booking/seat/st_sunny',
+      }]}]},
+  });
+  assert.equal(transport.mock.callCount(), 1);
+  assert.equal(result.intent, INTENTS.MOVIE_RECOMMENDATION);
+  assert.match(result.reply, /Một Ngày Nắng/);
+  assert.doesNotMatch(result.reply, /không có trong danh sách/);
 });

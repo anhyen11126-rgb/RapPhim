@@ -40,12 +40,14 @@
 
 ## Tự chủ và xác nhận
 
-- Áp dụng cho mọi công việc. Mặc định sửa trực tiếp trên source chính và commit cục bộ trong phạm vi đã duyệt. Tự đọc source, kiểm tra Git, xử lý lỗi, chạy test và build theo phạm vi. Không tạo candidate riêng cho mỗi yêu cầu. Nếu cần kiểm thử dữ liệu hoặc preview, dùng sandbox cô lập.
+- Làm trực tiếp trên nhánh main cục bộ và dùng ứng dụng đang chạy tại http://localhost:5173. Commit cục bộ đúng phạm vi được duyệt. Không tạo candidate hoặc preview riêng cho từng yêu cầu.
+- Khi đối chiếu hội thoại AVEN với movietix_db, xác minh đúng tên database rồi dùng đường chạy chỉ đọc. Bỏ qua ghi log và lưu continuation, kiểm tra đa lượt với trạng thái giữ trong bộ nhớ. API chat mặc định có thể ghi log và continuation, nên không dùng đường ghi đó để thử với dữ liệu chính. Các bài test cần ghi dùng fixture MongoDB cô lập.
+- Giữ các thay đổi AVEN đã nghiệm thu từ 349d328. Sửa theo nguyên nhân, kiểm thử tập trung phần thay đổi và các luồng liên quan. Không sửa theo từng câu hỏi hoặc train lại toàn bộ.
 - Gộp lệnh và các lượt xin quyền liên quan khi công cụ hỗ trợ, tái sử dụng quyền đã cấp. Dùng lại kết quả audit và test còn hiệu lực. Chỉ kiểm tra lại khi có thay đổi hoặc cần xác minh kết quả.
 - Chỉ xin phê duyệt nghiệp vụ bổ sung khi push GitHub, ghi DB chính hoặc thay đổi nghiệp vụ ngoài phạm vi đã duyệt. Các quy tắc bảo vệ dữ liệu, ENV và main vẫn áp dụng. Dừng và báo nếu xung đột không thể giải quyết an toàn.
 - Khi người dùng đã duyệt đúng SHA và yêu cầu cập nhật main, tự hoàn thành kiểm tra, tích hợp, push, xác minh CI và dọn candidate an toàn sau khi thành công theo phạm vi được duyệt. Nếu SHA thay đổi sau nghiệm thu, kiểm thử phần bị ảnh hưởng và trình SHA mới để duyệt.
 - Tuân thủ cơ chế bảo mật và quyền thực thi của công cụ. Xin quyền kỹ thuật khi công cụ yêu cầu, giới hạn theo thao tác cần thiết. Không bypass sandbox hoặc cấp quyền PowerShell toàn bộ.
-- Báo cáo ngắn gọn SHA, PASS/FAIL, phần chưa kiểm thử và link preview auto-login nếu có.
+- Báo cáo ngắn gọn SHA, PASS/FAIL, phần chưa kiểm thử và tình trạng tại http://localhost:5173.
 
 ## Push main an toàn
 
@@ -65,7 +67,7 @@
 
 ### Chống hồi quy AVEN theo từng ca
 
-- Sau mỗi lần sửa AVEN, chạy lại và đối chiếu toàn bộ ID đã PASS ở baseline gần nhất đã xác minh. Ghi SHA, phiên bản bộ ca, chế độ Gemini hoặc fallback và điều kiện fixture của hai lượt. Đối chiếu từng ID kể cả khi tổng số PASS tăng.
+- Sau mỗi lần sửa AVEN, chạy kiểm thử tập trung và đối chiếu các ID liên quan đã PASS. Trước nghiệm thu phát hành hoặc push, chạy lại và đối chiếu toàn bộ ID đã PASS ở baseline gần nhất đã xác minh. Ghi SHA, phiên bản bộ ca, chế độ Gemini hoặc fallback và điều kiện fixture của hai lượt. Đối chiếu từng ID kể cả khi tổng số PASS tăng.
 - Với mỗi ca mất PASS, ghi ID, kết quả trước/sau, bằng chứng và nguyên nhân. Phân biệt lỗi runtime với timeout, quota, lỗi hạ tầng, fixture thiếu hoặc sai và thiếu tín hiệu chấm. Khôi phục điều kiện kiểm thử và chạy lại các ca bị chặn khi có thể.
 - Khắc phục và kiểm thử lại mọi lỗi hồi quy runtime đã xác nhận trước khi tiếp tục nâng cấp. Giữ nguyên tiêu chí nghiệp vụ và bộ evaluation độc lập. Chỉ ghi PASS khi có bằng chứng mới trên SHA đang chấm. Các ca chưa đủ bằng chứng giữ trạng thái BLOCKED và lý do cụ thể.
 
