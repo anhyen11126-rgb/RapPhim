@@ -12,6 +12,7 @@
   - Thống kê, doanh thu, chi phí, lợi nhuận, hiệu suất và quỹ dự phòng.
   - Quản lý đơn vé, khách hàng và xuất Excel.
   - Đăng ký, đăng nhập, phân quyền, OTP và Gmail API.
+  - OTP qua Gmail OAuth2 đã nghiệm thu cho đăng ký và quên mật khẩu. Giữ scope `gmail.send`, cơ chế dùng Refresh Token để lấy Access Token, thời hạn và giới hạn gửi, giới hạn xác minh, mã dùng một lần và xử lý lỗi gửi. Chỉ thử gửi thật tới hộp thư được phép và dùng MongoDB cô lập cho dữ liệu kiểm thử. Xoay vòng thông tin xác thực theo phạm vi đã duyệt và giữ bí mật ngoài source, log và báo cáo.
   - Đồng bộ dữ liệu MongoDB và cập nhật thời gian thực.
   - AVEN Customer/Guest đã nghiệm thu tại SHA `95fdd5ca0830997a06f610a6a2217be39d9cd636`, gồm hội thoại, tư vấn phim và lịch chiếu, ghế 2D/3D, báo giá, chuyển sang đặt vé, tra cứu vé theo quyền và CSKH hai chiều.
   - Mốc hoàn thiện AVEN Customer/Guest là `035d8b6`. Giữ quyết định intent đã kiểm chứng, ngữ cảnh phim, ngày, giờ và phòng, phương án đang chọn và yêu cầu đang chờ, kiểm tra ghế cho nhóm lớn, báo giá vé và bắp nước từ danh mục hiện hành, phụ thu, quyền tra vé và chuyển CSKH. Baseline phát hành là 199 PASS và 9 BLOCKED trên 208 ca A+B.
