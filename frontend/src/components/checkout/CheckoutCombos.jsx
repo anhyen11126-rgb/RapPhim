@@ -37,7 +37,9 @@ function QuantityButton({ title, delta, disabled, onChange }) {
         if (event.detail === 0 || !repeated.current) onChange(delta);
         repeated.current = false;
       }}
-      className="min-h-9 min-w-9 touch-manipulation select-none rounded-lg bg-[var(--bg-surface)] hover:bg-slate-700 text-white text-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer">
+      className={`w-7 h-7 touch-manipulation select-none rounded-lg text-white flex items-center justify-center font-bold text-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+        delta > 0 ? 'cinema-action' : 'bg-[var(--bg-surface)] hover:bg-slate-700'
+      }`}>
       {delta > 0 ? '+' : '−'}
     </button>
   );
@@ -67,7 +69,7 @@ function ConcessionQuantity({ item, quantity, onQuantityChange }) {
   }
 
   return (
-    <div className="flex justify-center gap-1 rounded-xl border border-[var(--cyan)]/60 bg-[var(--bg-surface)] p-1.5">
+    <div className="flex items-center space-x-2 bg-[var(--bg-surface)] rounded-xl border border-transparent p-1 shadow-md">
       <QuantityButton title={'Giảm 1 ' + item.title} delta={-1} onChange={change} />
       <input type="text" inputMode="numeric" pattern="[0-9]*"
         aria-label={'Số lượng ' + item.title}
@@ -83,7 +85,7 @@ function ConcessionQuantity({ item, quantity, onQuantityChange }) {
           setEmptyInput(value === '');
           if (value) update(Math.min(Number(value), max), true);
         }}
-        className="w-16 min-w-0 rounded-lg border border-[#AA9BFF]/25 bg-[var(--bg-main)] text-center text-sm font-bold text-white" />
+        className="w-7 min-w-0 bg-transparent text-center font-black text-sm text-white focus-visible:outline focus-visible:outline-[var(--violet)] rounded-sm" />
       <QuantityButton title={'Tăng 1 ' + item.title} delta={1} disabled={quantity >= max} onChange={change} />
     </div>
   );
