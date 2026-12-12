@@ -8,6 +8,7 @@
   - Quản lý phim, phòng chiếu và ghế.
   - Quản lý lịch chiếu và phân bổ phòng.
   - Đặt vé, thanh toán, hủy vé, đổi vé và hoàn tiền.
+  - Bộ điều chỉnh số lượng bắp, nước và combo đã nghiệm thu tại `a431206`. Số lượng 0 hiển thị `+ Thêm vào vé`. Khi đã thêm, hiển thị `− số lượng +`. Bấm tăng hoặc giảm một đơn vị, nhấn giữ bằng chuột hoặc cảm ứng tăng tốc dần và dừng khi thả. Cho phép nhập trực tiếp, giới hạn theo tồn kho và cập nhật tổng tiền tức thời. Bảo vệ giao diện và logic này theo quy tắc phê duyệt bên dưới.
   - Thống kê, doanh thu, chi phí, lợi nhuận, hiệu suất và quỹ dự phòng.
   - Quản lý đơn vé, khách hàng và xuất Excel.
   - Đăng ký, đăng nhập, phân quyền, OTP và Gmail API.
