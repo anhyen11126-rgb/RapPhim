@@ -1,5 +1,6 @@
 import { ChartNoAxesCombined, Film, Receipt, Wallet } from 'lucide-react';
 import StatisticCard from '../components/StatisticCard';
+import FinanceHint from '../components/FinanceHint';
 import { formatNumber, formatPercent } from '../utils/statisticsFormatter';
 import { currency, financeBasis, financeTone, percent, ProfitReconciliation } from './AnnualFinanceOverview';
 import LiveFinanceChart from './LiveFinanceChart';
@@ -64,7 +65,7 @@ function RevenueRanking({ report, periodMovies, limit, loading, onInspectSales }
   );
 }
 
-function FinanceCard({ title, amount, missingLabel, detail, icon: Icon, accent, valueColor, loading }) {
+function FinanceCard({ title, amount, missingLabel, detail, icon: Icon, accent, valueColor, loading, topic }) {
   return (
     <article aria-busy={loading}
       className={`flex min-h-40 min-w-0 flex-col gap-4 rounded-2xl border bg-gradient-to-br p-4 shadow-lg sm:p-5 lg:min-h-44 lg:p-6 ${accent}`}>
@@ -72,7 +73,7 @@ function FinanceCard({ title, amount, missingLabel, detail, icon: Icon, accent, 
         <span className="rounded-xl border border-white/10 bg-white/5 p-2 text-slate-200">
           <Icon aria-hidden="true" className="h-5 w-5" />
         </span>
-        <h3 className="text-sm font-semibold text-slate-200">{title}</h3>
+        <h3 className="text-sm font-semibold text-slate-200">{title}<FinanceHint label={title} topic={topic} /></h3>
       </div>
       {loading ? (
         <span className="h-9 w-3/4 animate-pulse rounded-lg bg-white/10" aria-hidden="true" />
@@ -103,11 +104,12 @@ export default function OverviewTab({ data, loading, error, onRetry, financeMode
   const occupancy = data?.occupancy;
   const ops = data?.kpis;
   const cards = [
-    ['Tổng doanh thu', summary?.revenue, 'Bán thuần vé và combo · Theo ngày mua', Wallet, 'border-cyan-500/25 from-cyan-500/10', 'text-cyan-200'],
+    ['Tổng doanh thu', summary?.revenue, 'Bán thuần vé và combo · Theo ngày mua', Wallet, 'border-cyan-500/25 from-cyan-500/10', 'text-cyan-200', 'revenue'],
     ['Tổng chi phí', summary?.cost ?? summary?.fixed, summary?.cost == null && summary?.fixed != null
-      ? 'Chi phí cố định đã xác định' : source ? planned ? 'Chi phí dự toán' : 'Chi phí thực tế' : null, Receipt, 'border-fuchsia-500/25 from-fuchsia-500/10', 'text-fuchsia-200'],
-    ['Lợi nhuận', summary?.profit, 'Khai thác trước khấu hao', ChartNoAxesCombined,
-      'border-violet-500/30 from-violet-500/10', financeTone(summary?.profit)],
+      ? 'Chi phí cố định đã xác định' : source ? planned ? 'Chi phí dự toán' : 'Chi phí thực tế' : null, Receipt, 'border-fuchsia-500/25 from-fuchsia-500/10', 'text-fuchsia-200',
+    summary?.cost == null && summary?.fixed != null ? 'fixed' : 'cost'],
+    ['Lợi nhuận', summary?.profit, 'Khai thác trước khấu hao, trước thuế', ChartNoAxesCombined,
+      'border-violet-500/30 from-violet-500/10', financeTone(summary?.profit), 'profit'],
   ];
   return <div className="space-y-5">
     <section aria-label="KPI tài chính" className="space-y-3">
@@ -117,8 +119,8 @@ export default function OverviewTab({ data, loading, error, onRetry, financeMode
         {source && ` · ${planned ? 'Doanh thu mô phỏng' : 'Doanh thu đã xác minh'}`}
       </p>}
       <div className="grid gap-4 sm:grid-cols-3">
-        {cards.map(([title, amount, detail, icon, accent, valueColor]) => <FinanceCard key={title} title={title} amount={amount}
-          detail={detail} icon={icon} accent={accent + ' via-[var(--bg-secondary)] to-[var(--bg-secondary)]'}
+        {cards.map(([title, amount, detail, icon, accent, valueColor, topic]) => <FinanceCard key={title} title={title} amount={amount}
+          detail={detail} icon={icon} topic={topic} accent={accent + ' via-[var(--bg-secondary)] to-[var(--bg-secondary)]'}
           valueColor={valueColor} loading={periodFinance.loading} missingLabel="Chưa đủ dữ liệu" />)}
       </div>
       <ProfitReconciliation values={summary} />

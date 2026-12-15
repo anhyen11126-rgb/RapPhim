@@ -6,7 +6,6 @@ import Movie from '../models/Movie.js';
 import Room from '../models/Room.js';
 import PaymentIntent from '../models/PaymentIntent.js';
 import PaymentRefund from '../models/PaymentRefund.js';
-import { getMovieReleaseStatus } from '../services/bookingPolicy.js';
 import { bookingSalesStages } from '../services/bookingSalesService.js';
 
 const LIMIT = 30;
@@ -71,7 +70,25 @@ function lookup(model, localField, as, projection) {
   ];
 }
 
-function bookingPipeline(query) {
+function bookingMovieScope(query) {
+  const filter = {};
+  if (query.movieIds == null) optionalId(filter, 'movieRef', query.movieId);
+  else {
+    if (query.movieId || typeof query.movieIds !== 'string' || query.movieIds.length > 2500) throw new InvalidBookingFilter('Danh sách phim không hợp lệ.');
+    const ids = query.movieIds === 'none' ? [] : [...new Set(query.movieIds.split(','))];
+    if (ids.length > 100 || !ids.every(mongoose.isObjectIdOrHexString)) throw new InvalidBookingFilter('Danh sách phim không hợp lệ.');
+    filter.movieRef = { $in: ids.map(id => new mongoose.Types.ObjectId(id)) };
+  }
+  return Object.keys(filter).length ? [{ $match: filter }] : [];
+}
+
+const bookingMovieOptions = [
+  { $match: { 'movieDoc._id': { $ne: null } } },
+  { $group: { _id: '$movieDoc._id', title: { $first: '$movieDoc.title' } } },
+  { $sort: { title: 1, _id: 1 } },
+];
+
+function bookingPipeline(query, includeMovieScope = true) {
   const early = {};
   const related = {};
   optionalId(early, '_id', query.id);
@@ -87,7 +104,6 @@ function bookingPipeline(query) {
     early.cancelledAt = cancellation;
     early.$and = [{ status: 'CANCELLED' }];
   }
-  optionalId(related, 'movieRef', query.movieId);
   optionalId(related, 'roomRef', query.roomId);
   optionalEnum(related, 'roomDoc.roomType', query.roomType, Room.schema.path('roomType').enumValues);
   if (query.search && typeof query.search !== 'string') throw new InvalidBookingFilter('Từ khóa không hợp lệ.');
@@ -121,6 +137,7 @@ function bookingPipeline(query) {
       ] },
     } },
     { $match: related },
+    ...(includeMovieScope ? bookingMovieScope(query) : []),
   ];
 }
 
@@ -172,39 +189,14 @@ function requestFailed(res, error) {
   res.status(500).json({ message: 'Không thể tải dữ liệu đặt vé.' });
 }
 
-export async function getAdminBookingFilters(_req, res) {
+export async function getAdminBookingFilters(req, res) {
   try {
-    const [movies, rooms, showtimes, bookedMovieRefs] = await Promise.all([
-      Movie.find().select('title status releaseDate releaseEndDate releaseMonths duration').sort({ title: 1 }).lean(),
+    const [movies, rooms] = await Promise.all([
+      req.query.options === 'rooms' ? [] : Booking.aggregate([...bookingPipeline(req.query, false), ...bookingMovieOptions]).allowDiskUse(true),
       Room.find().select('name roomType').sort({ roomNumber: 1, name: 1 }).lean(),
-      Showtime.find({ cancelledAt: null, lifecycleStatus: { $ne: 'CANCELLED' } })
-        .select('movieId startTime endTime cleaningEndTime cleaningMinutes isLocked').lean(),
-      Booking.aggregate([
-        { $group: { _id: {
-          movieId: '$movieId',
-          legacyShowtimeId: { $cond: [{ $ifNull: ['$movieId', false] }, null, '$showtimeId'] },
-        } } },
-        ...lookup(Showtime, '_id.legacyShowtimeId', 'slot', { movieId: 1 }),
-        { $group: { _id: { $ifNull: ['$_id.movieId', '$slot.movieId'] } } },
-      ]),
     ]);
-    const bookedMovieIds = new Set(bookedMovieRefs.map(({ _id }) => String(_id)));
-    const slotsByMovie = new Map();
-    for (const slot of showtimes) {
-      const key = String(slot.movieId);
-      if (!slotsByMovie.has(key)) slotsByMovie.set(key, []);
-      slotsByMovie.get(key).push(slot);
-    }
-    const now = new Date();
-    const eligibleMovies = movies.filter(movie => {
-      const id = String(movie._id);
-      if (bookedMovieIds.has(id)) return true;
-      const slots = slotsByMovie.get(id) ?? [];
-      return slots.some(slot => slot.startTime && slot.startTime <= now)
-        || getMovieReleaseStatus(movie, slots, now) !== 'COMING_SOON';
-    });
     res.json({
-      movies: eligibleMovies.map(({ _id, title }) => ({ _id, title })),
+      movies,
       rooms: rooms.map(room => ({ ...room, displayName: roomDisplayNames.get(String(room._id)) || room.name })),
       roomTypes: [...new Set(rooms.map(room => room.roomType).filter(Boolean))],
     });
@@ -216,12 +208,14 @@ export async function getAdminBookings(req, res) {
     const page = Math.min(100000, Math.max(1, parseInt(req.query.page, 10) || 1));
     const sum = (condition, value = 1) => ({ $sum: { $cond: [condition, value, 0] } });
     const revenue = status => sum({ $eq: ['$paymentStatus', status] }, '$salesNet');
+    const scope = bookingMovieScope(req.query);
     const [result] = await Booking.aggregate([
-      ...bookingPipeline(req.query),
+      ...bookingPipeline(req.query, false),
       ...bookingSalesStages(),
       { $facet: {
-        page: [{ $sort: SORT }, { $skip: (page - 1) * LIMIT }, { $limit: LIMIT }],
-        stats: [{ $group: {
+        movies: bookingMovieOptions,
+        page: [...scope, { $sort: SORT }, { $skip: (page - 1) * LIMIT }, { $limit: LIMIT }],
+        stats: [...scope, { $group: {
           _id: null, total: { $sum: 1 }, paid: sum({ $eq: ['$status', 'PAID'] }),
           cancelled: sum({ $eq: ['$status', 'CANCELLED'] }),
           verifiedRevenue: revenue('VERIFIED'), simulatedRevenue: revenue('SIMULATED'),
@@ -231,7 +225,7 @@ export async function getAdminBookings(req, res) {
     const { total, paid, cancelled, verifiedRevenue, simulatedRevenue } = result.stats[0] ?? {
       total: 0, paid: 0, cancelled: 0, verifiedRevenue: 0, simulatedRevenue: 0,
     };
-    res.json({ bookings: result.page.map(row => viewBooking(row)), page, limit: LIMIT, total,
+    res.json({ bookings: result.page.map(row => viewBooking(row)), movies: result.movies, page, limit: LIMIT, total,
       stats: { total, paid, cancelled, verifiedRevenue, simulatedRevenue } });
   } catch (error) { requestFailed(res, error); }
 }

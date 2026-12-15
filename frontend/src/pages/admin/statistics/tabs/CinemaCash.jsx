@@ -2,6 +2,7 @@ import { useState } from 'react';
 import api from '../../../../services/api';
 import { cinemaDate } from '../../../../utils/cinemaCalendar';
 import { currency, field } from './AnnualFinanceOverview';
+import FinanceHint from '../components/FinanceHint';
 
 const endpoint='/admin/statistics/film-business/cash';
 const labels={RECEIPT:'Thu tiền',REFUND:'Hoàn tiền',PAYABLE:'Ghi nhận phải chi',PAYMENT:'Thanh toán khoản phải chi',
@@ -9,8 +10,8 @@ const labels={RECEIPT:'Thu tiền',REFUND:'Hoàn tiền',PAYABLE:'Ghi nhận ph�
 
 function Figures({ items }) {
   return <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-    {items.map(([label,value,color])=><div key={label}>
-      <dt className="text-slate-400">{label}</dt><dd className={color??'text-white'}>{currency(value)}</dd>
+    {items.map(([label, value, topic, color])=><div key={label}>
+      <dt className="text-slate-400">{label}<FinanceHint label={label} topic={topic} /></dt><dd className={color??'text-white'}>{currency(value)}</dd>
     </div>)}
   </dl>;
 }
@@ -44,13 +45,15 @@ export default function CinemaCash({cash,section,onRefresh,panel}) {
   }
 
   const data=fund?[
-    ['Số dư đầu kỳ',t?.reserveOpening],['Bổ sung',t?.added],['Sử dụng',t?.used],['Còn lại',t?.reserve],
-    ['Ngân sách dự phòng tháng',account?.monthlyBudget],
+    ['Số dư đầu kỳ',t?.reserveOpening,'reserveOpening'],['Bổ sung',t?.added,'reserveAdded'],
+    ['Sử dụng',t?.used,'reserveUsed'],['Còn lại',t?.reserve,'reserveBalance'],
+    ['Ngân sách dự phòng tháng',account?.monthlyBudget,'reserveBudget'],
   ]:[
-    ['Số dư đầu kỳ',t?.opening],['Tiền thu',t?.received??cash?.ticketActivity?.received],['Tiền hoàn',t?.refunds??cash?.ticketActivity?.refunds],['Tổng tiền phải chi',t?.due],
-    ['Đã chi',t?.paid],['Còn phải chi',t?.remaining],['Tiền hiện có',t?.operating,
+    ['Số dư đầu kỳ',t?.opening,'opening'],['Tiền thu',t?.received??cash?.ticketActivity?.received,'receipts'],
+    ['Tiền hoàn',t?.refunds??cash?.ticketActivity?.refunds,'refunds'],['Tổng tiền phải chi',t?.due,'due'],
+    ['Đã chi',t?.paid,'paid'],['Còn phải chi',t?.remaining,'outstanding'],['Tiền hiện có',t?.operating,'operating',
       t?.operating==null?'':t.operating<0?'text-[#F87171]':'text-[#34D399]'],
-    ['Số tiền thiếu cần bù',t?.shortfall,t?.shortfall>0?'text-[#F87171]':t?.shortfall===0?'text-[#34D399]':''],
+    ['Số tiền thiếu cần bù',t?.shortfall,'shortfall',t?.shortfall>0?'text-[#F87171]':t?.shortfall===0?'text-[#34D399]':''],
   ];
   return <section className={panel+' space-y-3'} aria-label={fund?'Quỹ dự phòng toàn rạp':'Nguồn tiền toàn rạp'}>
     <div className="flex flex-wrap items-center justify-between gap-2">

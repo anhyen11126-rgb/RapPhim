@@ -9,22 +9,29 @@ function invalid(message) {
   throw Object.assign(new Error(message), { code: 'INVALID_ROOM_ASSIGNMENT' });
 }
 
-export function validateBatchAssignments(input, movies, rooms) {
+export function validateBatchAssignments(input, movies, rooms, eligibleMonths) {
   const assignments = input ?? (movies.length === 1
     ? rooms.map(room => ({ roomId: String(room._id), movieId: movies[0] })) : []);
-  if (!Array.isArray(assignments) || assignments.length !== rooms.length) invalid('Chọn đúng một phim cho mỗi phòng.');
+  if (!Array.isArray(assignments) || !assignments.length) invalid('Chọn phim cho mỗi phòng.');
   const roomIndex = new Map(rooms.map(room => [String(room._id), room]));
-  const mapping = new Map(), pairs = new Set();
+  const mapping = new Map(), pairs = new Set(), assignedRooms = new Set(), assignedMovies = new Set();
   for (const assignment of assignments) {
     const { roomId, movieId } = assignment || {};
     const room = roomIndex.get(roomId);
-    if (!room || !movies.includes(movieId) || mapping.has(roomId)) invalid('Phòng hoặc phim bị trùng hoặc không hợp lệ.');
+    if (!room || !movies.includes(movieId)) invalid('Phòng hoặc phim không hợp lệ.');
     const pair = String(room.cinemaId) + '/' + movieId + '/' + resolveCanonicalRoomType(room);
     if (pairs.has(pair)) invalid('Mỗi phim chỉ chọn một phòng cho mỗi loại.');
-    mapping.set(roomId, movieId);
+    for (const month of eligibleMonths.get(movieId) || []) {
+      const key = month + '/' + roomId;
+      if (mapping.has(key)) invalid('Mỗi phòng chỉ được gán một phim trong cùng tháng.');
+      mapping.set(key, movieId);
+    }
     pairs.add(pair);
+    assignedRooms.add(roomId);
+    assignedMovies.add(movieId);
   }
-  if (new Set(mapping.values()).size !== movies.length) invalid('Mỗi phim đã chọn cần ít nhất một phòng.');
+  if (assignedRooms.size !== rooms.length) invalid('Mỗi phòng đã chọn cần ít nhất một phim.');
+  if (assignedMovies.size !== movies.length) invalid('Mỗi phim đã chọn cần ít nhất một phòng.');
   return mapping;
 }
 

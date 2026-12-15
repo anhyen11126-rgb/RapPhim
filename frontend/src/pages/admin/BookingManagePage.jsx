@@ -35,8 +35,9 @@ const filterClass = 'min-w-0 rounded-lg border border-slate-700 bg-slate-900 px-
 const menuItemClass = 'w-full px-3 py-1.5 text-left hover:bg-slate-800 text-slate-200';
 
 function bookingFilterParams(filters) {
-  const { axis, period, customStart, year, month, ...values } = filters;
+  const { axis, period, customStart, year, month, movieIds, ...values } = filters;
   const params = Object.fromEntries(Object.entries(values).filter(([, value]) => value));
+  if (movieIds !== null) params.movieIds = movieIds.length ? movieIds.join(',') : 'none';
   if (!period) return params;
 
   const yearLabel = String(year).padStart(4, '0');
@@ -92,15 +93,13 @@ function BookingPeriodPicker({ filters, onChange }) {
   </div>;
 }
 
-function BookingMovieFilter({ movies, value, onChange }) {
+function BookingMovieFilter({ movies, value, onChange, loading }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef(null);
-  const label = movies.find(movie => movie._id === value)?.title ?? 'Tất cả phim';
-  const choose = (id) => {
-    onChange(id);
-    setOpen(false);
-    trigger.current.focus();
-  };
+  const selected = new Set(value ?? movies.map(movie => movie._id));
+  const count = movies.filter(movie => selected.has(movie._id)).length;
+  const label = value === null ? `Tất cả phim (${movies.length})`
+    : count === 1 ? movies.find(movie => selected.has(movie._id)).title : `${count} phim đã chọn`;
 
   return (
     <div
@@ -122,13 +121,20 @@ function BookingMovieFilter({ movies, value, onChange }) {
       {open && (
         <div id="booking-movie-options" role="group" aria-label="Danh sách phim"
           className="absolute inset-x-0 top-full z-30 mt-1 max-h-64 overflow-y-auto overscroll-contain rounded-lg border border-slate-700 bg-slate-900 py-1 shadow-xl">
-          {[{ _id: '', title: 'Tất cả phim' }, ...movies].map(movie => (
-            <button key={movie._id} type="button" aria-pressed={movie._id === value}
-              className={`${menuItemClass} break-words aria-pressed:bg-cyan-500/15`}
-              onClick={() => choose(movie._id)}>
-              {movie.title}
-            </button>
-          ))}
+          <div className="flex flex-wrap gap-1 border-b border-slate-700 px-2 pb-1">
+            <button type="button" className="rounded px-1 text-cyan-200" onClick={() => onChange(null)}>Chọn tất cả</button>
+            <button type="button" className="rounded px-1 text-slate-300" onClick={() => onChange([])}>Bỏ chọn tất cả</button>
+          </div>
+          {movies.map(movie => <label key={movie._id} className={`${menuItemClass} flex items-start gap-2 break-words`}>
+            <input type="checkbox" checked={selected.has(movie._id)} onChange={event => {
+              const next = new Set(movies.filter(item => selected.has(item._id)).map(item => item._id));
+              if (event.target.checked) next.add(movie._id); else next.delete(movie._id);
+              onChange([...next]);
+            }} />{movie.title}
+          </label>)}
+          {!movies.length && <p role="status" className="px-3 py-2 text-slate-400">
+            {loading ? 'Đang tải phim…' : 'Không có phim có đơn trong phạm vi này.'}
+          </p>}
         </div>
       )}
     </div>
@@ -166,7 +172,7 @@ export default function BookingManagePage() {
       axis: 'booked',
       period: 'day',
       customStart, year, month,
-      movieId: '',
+      movieIds: null,
       roomId: '',
       roomType: '',
       status: '',
@@ -174,7 +180,8 @@ export default function BookingManagePage() {
     };
   });
   const queryParams = useMemo(() => bookingFilterParams(filters), [filters]);
-  const [filterOptions, setFilterOptions] = useState({ movies: [], rooms: [], roomTypes: [] });
+  const [filterOptions, setFilterOptions] = useState({ rooms: [], roomTypes: [] });
+  const movieOptionsKey = JSON.stringify(Object.fromEntries(Object.entries(queryParams).filter(([key]) => key !== 'movieIds')));
   const [page, setPage] = useState(1);
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -232,9 +239,8 @@ export default function BookingManagePage() {
   }, [detailId]);
 
   useEffect(() => {
-    api.get('/admin/bookings/filters').then(({ data }) => {
+    api.get('/admin/bookings/filters', { params: { options: 'rooms' } }).then(({ data }) => {
       setFilterOptions({
-        movies: data.movies || [],
         rooms: data.rooms || [],
         roomTypes: data.roomTypes || [],
       });
@@ -250,7 +256,7 @@ export default function BookingManagePage() {
         const params = { ...queryParams, page };
         const { data } = await api.get('/admin/bookings', { params, signal: controller.signal });
         if (!controller.signal.aborted) {
-          setResult({ ...data, queryParams });
+          setResult({ ...data, queryParams, movieOptionsKey });
           setError('');
         }
       } catch (err) {
@@ -266,7 +272,7 @@ export default function BookingManagePage() {
     };
     timeout = setTimeout(() => refresh(true), 200);
     return () => { clearTimeout(timeout); controller.abort(); };
-  }, [queryParams, page, retry]);
+  }, [queryParams, movieOptionsKey, page, retry]);
 
   const updateFilter = (key, value) => {
     setFilters((prev) => ({ ...prev, [key]: value }));
@@ -309,6 +315,7 @@ export default function BookingManagePage() {
   };
 
   const scopedResult = result?.queryParams === queryParams ? result : null;
+  const movieOptions = result?.movieOptionsKey === movieOptionsKey ? result.movies || [] : [];
   const stats = scopedResult?.stats;
   const bookings = scopedResult?.page === page ? scopedResult.bookings : [];
   const menuBooking = bookings.find((booking) => booking.id === openMenu?.id);
@@ -369,10 +376,12 @@ export default function BookingManagePage() {
             <div className="rounded-xl border border-cyan-500/25 bg-cyan-950/20 p-3.5">
               <div className="text-[11px] text-cyan-300">Doanh thu đã xác minh</div>
               <div className="text-lg font-black text-cyan-300 mt-1 font-mono">{stats ? money.format(stats.verifiedRevenue) : '—'}</div>
+              <p className="mt-1 text-[10px] text-slate-400">Đơn đã thanh toán và được xác minh.</p>
             </div>
             <div className="rounded-xl border border-amber-500/25 bg-amber-950/20 p-3.5">
               <div className="text-[11px] text-amber-300">Doanh thu mô phỏng</div>
               <div className="text-lg font-black text-amber-300 mt-1 font-mono">{stats ? money.format(stats.simulatedRevenue) : '—'}</div>
+              <p className="mt-1 text-[10px] text-slate-400">Đơn hợp lệ trong chế độ mô phỏng.</p>
             </div>
           </div>
 
@@ -387,7 +396,8 @@ export default function BookingManagePage() {
                 className="w-full rounded-lg border border-slate-700 bg-slate-900 pl-8 pr-3 py-2 text-white focus:outline-none focus:border-cyan-400"
               />
             </div>
-            <BookingMovieFilter movies={filterOptions.movies} value={filters.movieId} onChange={id => updateFilter('movieId', id)} />
+            <BookingMovieFilter movies={movieOptions} value={filters.movieIds}
+              onChange={ids => updateFilter('movieIds', ids)} loading={loading} />
             <select aria-label="Nhóm hoặc phòng chiếu" value={selectedRoom} onChange={(e) => updateRoom(e.target.value)} className={filterClass}>
               <option value="">Tất cả phòng</option>
               {[...roomGroups, ...otherRoomTypes].map((type) => (

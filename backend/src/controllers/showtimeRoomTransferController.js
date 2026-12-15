@@ -39,7 +39,7 @@ function parseDay(text) {
 
 async function readChange(body, session) {
   const { mode, toRoomId, showtimeId } = body;
-  const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+  const reason = typeof body.reason === 'string' && body.reason.trim() ? body.reason : '';
   if (!['SINGLE', 'RANGE', 'FUTURE'].includes(mode) || !oid(toRoomId) || !reason || reason.length > 300) {
     invalid('Chọn phạm vi, phòng đích và lý do điều chuyển.');
   }
@@ -174,7 +174,9 @@ export const confirmShowtimeRoomTransfer = wrap(async req => mongoose.connection
     const replacement = await scheduleInRoom({ room: rooms.target, movie, start: item.startTime, price: item.price,
       cleaningMinutes: item.cleaningMinutes, pricing: result.pricing, session, createdBy: req.admin._id,
       replacesShowtimeId: original._id });
-    replacements.push({ previousId: original._id, showtimeId: replacement._id });
+    replacements.push({ previousId: original._id, showtimeId: replacement._id,
+      before: { roomId: rooms.source._id, room: rooms.source.name, start: original.startTime, end: original.endTime },
+      after: { roomId: rooms.target._id, room: rooms.target.name, start: replacement.startTime, end: replacement.endTime } });
   }
   const [history] = await ShowtimeRoomTransfer.create([{ cinemaId: rooms.source.cinemaId, mode: change.mode,
     fromRoomId: rooms.source._id, toRoomId: rooms.target._id, reason: change.reason,

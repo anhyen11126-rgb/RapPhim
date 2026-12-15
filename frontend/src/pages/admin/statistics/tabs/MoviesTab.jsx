@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import SeatScope from '../components/SeatScope';
+import SoldOutCount from '../components/SoldOutCount';
 import { formatNumber } from '../utils/statisticsFormatter';
 
 const SORT_OPTIONS = [
@@ -98,7 +99,9 @@ const MoviesTab = ({
     <div className="space-y-6">
       <SeatScope scope={moviesData?.summary?.seatScope}/>
       {moviesData&&<p className="text-xs text-slate-400">
-        Vé giao dịch được đếm theo ngày mua. Ghế đã bán và công suất được đếm theo ngày chiếu.
+        {moviesData.timeRangeLabel && <>{moviesData.timeRangeLabel} · </>}
+        Vé giao dịch theo ngày mua. Ghế đã bán và công suất theo ngày chiếu.
+        {' '}Suất bán hết vé: <SoldOutCount sold={moviesData.summary?.totalSoldOutShowtimes} total={moviesData.summary?.totalShowtimes} />.
       </p>}
       {/* Bảng hiệu suất từng phim */}
       <div className="bg-[var(--bg-secondary)] border border-[var(--border-default)] rounded-3xl p-6 space-y-5 shadow-xl">
@@ -165,7 +168,7 @@ const MoviesTab = ({
                   <th className="py-3 px-2.5 text-center">Ghế theo suất</th>
                   <th className="py-3 px-2.5 text-center font-bold text-cyan-300">Vé giao dịch</th>
                   <th className="py-3 px-2.5 text-center">Ghế trống</th>
-                  <th className="py-3 px-2.5 text-center">Suất cháy vé</th>
+                  <th className="py-3 px-2.5 text-center">Suất bán hết vé</th>
                   <th className="py-3 px-3 min-w-[140px]">Bán ghế trên suất đã mở bán</th>
                   <th className="py-3 px-3 text-center">Trạng thái</th>
                   <th className="py-3 px-2.5 text-right">Chi tiết</th>
@@ -220,7 +223,7 @@ const MoviesTab = ({
                           <strong className="text-white block">{formatNumber(m.showtimesCount)} suất</strong>
                           {m.showtimesCount > 0 && (
                             <span className="text-[10px] text-slate-400 block">
-                              Đã chiếu: {m.screenedShowtimesCount || 0} • Sắp: {m.upcomingShowtimesCount || 0}
+                              Đã chiếu: {m.completedShowtimesCount || 0} · Đang chiếu/dọn phòng: {(m.nowShowingShowtimesCount || 0) + (m.cleaningShowtimesCount || 0)} · Sắp: {m.upcomingShowtimesCount || 0}
                             </span>
                           )}
                         </td>
@@ -246,12 +249,10 @@ const MoviesTab = ({
                           )}
                         </td>
 
-                        {/* Suất cháy vé (Sold Out) */}
                         <td className="py-3 px-2.5 text-center">
                           <strong className={m.soldOutShowtimesCount > 0 ? 'text-amber-400' : 'text-slate-400'}>
-                            {formatNumber(m.soldOutShowtimesCount || 0)}
+                            <SoldOutCount sold={m.soldOutShowtimesCount} total={m.showtimesCount} />
                           </strong>
-                          <span className="text-[10px] text-slate-500 block">({m.soldOutRate || 0}%)</span>
                         </td>
 
                         {/* Bán ghế trên suất đã mở bán */}

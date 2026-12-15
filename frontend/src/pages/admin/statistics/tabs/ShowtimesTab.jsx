@@ -1,4 +1,5 @@
 import SeatScope from '../components/SeatScope';
+import SoldOutCount from '../components/SoldOutCount';
 import React, { useState } from 'react';
 import { formatCurrency, formatNumber, formatPercent } from '../utils/statisticsFormatter';
 
@@ -46,7 +47,7 @@ const ShowtimesTab = ({
 
   const items = showtimesData?.items || [];
   const showRevenue = !operationalOnly || Boolean(onSort);
-  const columnCount = showRevenue ? 11 : 10;
+  const columnCount = showRevenue ? 10 : 9;
   const total = showtimesData?.total || 0;
   const page = showtimesData?.page || 1;
   const totalPages = showtimesData?.totalPages || 1;
@@ -110,6 +111,11 @@ const ShowtimesTab = ({
             {purchaseScope ? `${purchaseScope.title} · Ngày mua ${purchaseScope.start} – ${purchaseScope.end}` :
               'Sức chứa, ghế đã bán, ghế trống và doanh thu theo suất chiếu'}
           </p>
+          <p className="text-xs text-slate-400">
+            {showtimesData?.timeRangeLabel && <>{showtimesData.timeRangeLabel} · </>}
+            Suất bán hết vé: <SoldOutCount sold={showtimesData?.soldOutShowtimesCount} total={showtimesData?.soldOutScopeCount} />
+            {' '}· Phạm vi tính chỉ gồm suất không hủy.
+          </p>
           {purchaseScope && <button type="button" className="text-xs text-cyan-300 hover:underline" onClick={onExitPurchase}>
             Trở về thống kê theo ngày chiếu
           </button>}
@@ -160,15 +166,14 @@ const ShowtimesTab = ({
       </div>
 
       {/* Bảng dữ liệu suất chiếu */}
-      <div className="overflow-x-auto">
+      <div className="min-w-0 max-w-full overflow-x-auto" data-testid="statistics-showtimes-scroll">
         <table className="w-full text-left text-xs text-slate-300">
-          <thead className="bg-[var(--bg-surface)]/80 text-slate-400 font-bold uppercase text-[10px] tracking-wider border-b border-slate-700">
+          <thead className="whitespace-nowrap bg-[var(--bg-surface)]/80 text-slate-400 font-bold uppercase text-[10px] tracking-wider border-b border-slate-700">
             <tr>
               <th className="py-3 px-4 min-w-[200px]">Phim & Rạp</th>
               <th className="py-3 px-3">Phòng chiếu</th>
               <th className="py-3 px-3">Loại phòng</th>
               <th className="py-3 px-3">Ngày & Giờ chiếu</th>
-              <th className="py-3 px-2.5 text-center" title="Số đơn đã thanh toán trong phạm vi báo cáo">Đơn đã trả</th>
               <th className="py-3 px-2.5 text-center">Ghế đã bán</th>
               <th className="py-3 px-2.5 text-center">Ghế trống</th>
               <th className="py-3 px-3 min-w-[120px]">Lấp đầy (%)</th>
@@ -236,31 +241,26 @@ const ShowtimesTab = ({
                     {/* Thời gian */}
                     <td className="py-3 px-3">
                       <span className="text-white font-semibold block">
-                        {dateObj.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
+                        {dateObj.toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit' })}
                       </span>
                       <span className="text-[10px] text-slate-400">
-                        {dateObj.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })}
+                        {dateObj.toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric' })}
                       </span>
-                    </td>
-
-                    {/* Khách */}
-                    <td className="py-3 px-2.5 text-center text-cyan-300 font-bold">
-                      {formatNumber(st.orderCount)}
                     </td>
 
                     {/* Ghế đã bán */}
-                    <td className="py-3 px-2.5 text-center font-bold text-white">
-                      {st.bookedSeats ?? 0}{' '}
+                    <td data-testid="statistics-sold-seats" className="whitespace-nowrap py-3 px-2.5 text-center font-bold tabular-nums text-white">
+                      {st.bookedSeats ?? 0}
                       <span className="text-[10px] text-slate-500 font-normal">
-                        / {st.totalSeats ?? '—'}
+                        /{st.totalSeats ?? '—'}
                       </span>
                     </td>
 
                     {/* Còn trống */}
                     <td className="py-3 px-2.5 text-center text-emerald-400 font-semibold">
                       <span>{st.availableSeats ?? '—'}</span>
-                      <span className="block text-[10px] text-slate-400">
-                        Đóng: {st.closedUnsoldSeats} • Đặt được: {st.bookableAvailableSeats} • Chưa mở: {st.unopenedSeats ?? 0}
+                      <span className="block whitespace-nowrap text-[10px] text-slate-400">
+                        Đóng: {st.closedUnsoldSeats} · Đặt được: {st.bookableAvailableSeats} · Chưa mở: {st.unopenedSeats ?? 0}
                       </span>
                     </td>
 
@@ -272,7 +272,7 @@ const ShowtimesTab = ({
                             {formatPercent(st.occupancyRate || 0)}
                           </span>
                           {st.isSoldOut && (
-                            <span className="text-[9px] font-black text-rose-400 uppercase">Cháy vé</span>
+                            <span className="whitespace-nowrap pl-1 text-[9px] font-black text-rose-400 uppercase">Bán hết vé</span>
                           )}
                         </div>
                         <div className="h-1.5 bg-[var(--bg-surface)] rounded-full overflow-hidden">
@@ -297,7 +297,7 @@ const ShowtimesTab = ({
                     {/* Trạng thái */}
                     <td className="py-3 px-3 text-center">
                       {renderLifecycleBadge(st)}
-                      {st.saleStatus && <span className="block text-[10px] text-slate-400 mt-1">
+                      {st.saleStatus && <span className="block whitespace-nowrap text-[10px] text-slate-400 mt-1">
                         Vé: {{ CLOSED: 'Đã đóng bán', UNAVAILABLE: 'Không mở bán', NOT_OPEN: 'Chưa mở bán', OPEN: 'Đang mở bán', SOLD_OUT: 'Hết vé' }[st.saleStatus]}
                       </span>}
                     </td>
@@ -307,7 +307,7 @@ const ShowtimesTab = ({
                       <button
                         type="button"
                         onClick={() => onSelectShowtime && onSelectShowtime(st.id)}
-                        className="px-2.5 py-1 bg-[var(--bg-surface)] hover:bg-violet-600 hover:text-white text-slate-300 rounded-lg text-xs font-semibold border border-slate-700 transition-all cursor-pointer"
+                        className="whitespace-nowrap px-2.5 py-1 bg-[var(--bg-surface)] hover:bg-violet-600 hover:text-white text-slate-300 rounded-lg text-xs font-semibold border border-slate-700 transition-all cursor-pointer"
                         title="Xem sơ đồ ghế và vé đã đặt"
                       >
                         Sơ đồ ghế

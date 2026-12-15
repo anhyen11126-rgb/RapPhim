@@ -12,6 +12,7 @@ import Cinema from '../src/models/Cinema.js';
 import Room from '../src/models/Room.js';
 import Movie from '../src/models/Movie.js';
 import Booking from '../src/models/Booking.js';
+import AuditLog from '../src/models/AuditLog.js';
 import Showtime from '../src/models/Showtime.js';
 import ShowtimeSeat from '../src/models/ShowtimeSeat.js';
 import { ACTIVE_CINEMA_ROOM_TYPES } from '../src/utils/roomLayoutConfig.js';
@@ -63,6 +64,8 @@ after(async () => {
   await mongoose.disconnect();
   if (mongo) await mongo.stop();
 });
+
+
 
 
 test('fixed batch assignments, supplements and safe single/range/future transfers', async () => {
@@ -287,4 +290,84 @@ test('three films stay in nine physical rooms across days and supplements and ca
   });
   assert.equal(options.preferences.length, 9);
   assert(options.preferences.every(row => !row.legacyConflict));
+});
+
+test('monthly catalogue uses release boundaries and keeps historically scheduled films', async t => {
+  const boundary = await Movie.create({ title: 'Boundary film', slug: 'boundary-film', posterUrl: '/fixture', genre: 'Fixture',
+    duration: 100, releaseMonths: [month], releaseDate: new Date(month + '-10T00:00:00+07:00'),
+    releaseEndDate: new Date(month + '-12T23:59:00+07:00') });
+  const catalogue = await expect(200, '/api/admin/showtimes/batch-movies?startDate=' + month + '-09&endDate=' + month + '-13');
+  assert.deepEqual(catalogue.movies.find(item => item.id === id(boundary)).eligibleDates, ['10', '11', '12'].map(day => month + '-' + day));
+  const old = await Movie.create({ title: 'Historic film', slug: 'historic-film', posterUrl: '/fixture', genre: 'Fixture',
+    duration: 100, status: 'ENDED', releaseDate: new Date('2025-01-01') });
+  const view = '/api/admin/showtimes/batch-movies?viewMonth=' + month;
+  assert.ok(!(await expect(200, view)).movies.some(item => item.id === id(old)));
+  await Showtime.create({ movieId: old._id, cinemaId: cinema._id, roomId: rooms[0]._id, roomName: rooms[0].name,
+    startTime: new Date(date('03') + ':00+07:00'), price: 120000, cancelledAt: new Date() });
+  assert.ok((await expect(200, view)).movies.some(item => item.id === id(old)));
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(month + '-12T00:01:00+07:00') });
+  const historical = await expect(200, '/api/admin/showtimes/batch-movies?startDate=' + month + '-10&endDate=' + month + '-11');
+  const film = historical.movies.find(item => item.id === id(boundary));
+  assert.deepEqual(film.eligibleDates, ['10', '11'].map(day => month + '-' + day));
+  assert.deepEqual(film.schedulableDates, []);
+  assert.equal(historical.coverage[0].daysWithAllMoviesScheduled.length, 0);
+  const mixed = await expect(200, '/api/admin/showtimes/batch-movies?startDate=' + month + '-11&endDate=' + month + '-13');
+  assert.deepEqual(mixed.movies.find(item => item.id === id(boundary)).schedulableDates, [month + '-12']);
+});
+
+test('selected incident only changes requested slots and keeps literal reason and before/after history', async () => {
+  const route = '/api/admin/showtimes/room-transfers/incident';
+  const [first, second] = await Promise.all(['08:10', '13:10'].map(async time =>
+    (await expect(201, '/api/admin/showtimes', 'POST', single(rooms[7], movies[0], '06', time))).showtime));
+  const scope = { mode: 'RANGE', fromRoomId: id(rooms[7]), ...dates('06'), showtimeIds: [id(first)] };
+  const initial = await expect(200, route + '/analyze', 'POST', scope);
+  assert.deepEqual(initial.affected.map(item => item.id), [id(first)]);
+  const reason = '  Máy chiếu lỗi\n Cầu chì đã ngắt.  ';
+  const { replacements } = await expect(200, route + '/confirm', 'POST', { scope, signature: initial.plans[0].signature, reason });
+  assert.equal(replacements.length, 1);
+  assert.equal(await Showtime.findById(second._id).distinct('cancelledAt').then(values => values.filter(Boolean).length), 0);
+  const slots = await expect(200, '/api/admin/showtimes?viewDate=' + month + '-06&includeCoordination=true&includeCancelled=true&readOnly=true');
+  const history = slots.find(slot => id(slot) === replacements[0].showtimeId).coordination;
+  assert.equal(history[0].reason, reason);
+  assert.equal(String(history[0].before.roomId), id(rooms[7]));
+  assert.notEqual(String(history[0].after.roomId), id(rooms[7]));
+  const target = replacements[0].showtimeId;
+  const archived = await expect(200, '/api/admin/showtimes/' + target, 'DELETE');
+  assert.equal(archived.deletedCompletely, true);
+  const audit = await AuditLog.findOne({ actionType: 'SINGLE_DELETE', showtimeIds: target }).lean();
+  assert.equal(audit.deletedShowtimesInfo[0].startTime.toISOString(), history[0].after.start);
+  // Reproduce earlier records that stored IDs only.
+  const transfers = mongoose.connection.collection('showtimeroomtransfers');
+  await transfers.updateOne({ 'replacements.showtimeId': new mongoose.Types.ObjectId(target) }, { $unset: { 'replacements.0.after': '' } });
+  const historical = await expect(200, '/api/admin/showtimes?viewDate=' + month + '-06&includeCoordination=true&includeCancelled=true&readOnly=true');
+  const change = historical.find(slot => id(slot) === id(first)).coordination[0];
+  assert.equal(change.after.start, history[0].after.start);
+  assert.equal(change.after.room, history[0].after.room);
+  assert.equal(change.reason, reason);
+});
+
+test('cross-month batch can use the same physical room for separate monthly film assignments', async () => {
+  const next = nextBusinessMonth(month);
+  const theatre = await Cinema.create({ name: 'Cross-month fixture', slug: 'cross-month-fixture', city: 'Đà Nẵng', address: 'Fixture' });
+  const room = await Room.create({ cinemaId: theatre._id, roomNumber: 1, name: 'Cross-month room',
+    roomType: ACTIVE_CINEMA_ROOM_TYPES[0], totalSeats: 88 });
+  const [earlier, later] = await Movie.create([month, next].map(key => ({
+    title: 'Cross month ' + key, genre: 'Fixture', duration: 100, posterUrl: '/fixture',
+    releaseMonths: [key], releaseDate: new Date(key + '-01T00:00:00+07:00'),
+  })));
+  const endOfMonth = new Date(Date.UTC(Number(next.slice(0, 4)), Number(next.slice(5, 7)) - 1, 0)).toISOString().slice(0, 10);
+  const roomId = id(room);
+  const input = {
+    startDate: endOfMonth, endDate: next + '-01', movieIds: [id(earlier), id(later)], roomIds: [roomId],
+    roomAssignments: [earlier, later].map(movie => ({ roomId, movieId: id(movie) })),
+    scheduleMode: 'manual', timeSlots: ['09:30'],
+  };
+  const route = '/api/admin/showtimes/schedule-batch';
+  const preview = await expect(200, route, 'POST', { ...input, preview: true });
+  assert.deepEqual(preview.validSlots.map(slot => [slot.date, slot.roomId, slot.movieId]), [
+    [endOfMonth, roomId, id(earlier)], [next + '-01', roomId, id(later)],
+  ]);
+  const confirmed = await expect(200, route, 'POST', { ...input, expectedSignature: preview.validSignature });
+  assert.equal(confirmed.createdSlotIds.length, 2);
+  assert.equal(await ShowtimeSeat.countDocuments({ showtimeId: { $in: confirmed.createdSlotIds } }), 176);
 });

@@ -18,6 +18,7 @@ import Room from '../src/models/Room.js';
 import Showtime from '../src/models/Showtime.js';
 import ShowtimeSeat from '../src/models/ShowtimeSeat.js';
 import User from '../src/models/User.js';
+import statisticsService from '../src/services/statisticsService.js';
 
 let server;
 let mongo;
@@ -126,6 +127,41 @@ after(async () => {
   if (server) await new Promise((resolve) => server.close(resolve));
   if (mongoose.connection.readyState) await mongoose.disconnect();
   if (mongo) await mongo.stop();
+});
+
+test('Admin analytics separates cleaning from completed and requires valid issued sales for sold-out counts', async t => {
+  const slot = await createTestShowtime();
+  const day = '2031-01-03';
+  const start = new Date(day + 'T22:30:00+07:00');
+  const end = new Date('2031-01-04T01:00:00+07:00');
+  const time = new Date('2031-01-04T01:19:59+07:00');
+  const exactBoundary = new Date('2031-01-04T01:20:00+07:00');
+  await Showtime.updateOne({ _id: slot._id }, { $set: { startTime: start, endTime: end, cleaningMinutes: 20, cleaningEndTime: end } });
+  t.mock.timers.enable({ apis: ['Date'], now: time });
+  t.after(async () => {
+    await Booking.deleteMany({ showtimeId: slot._id });
+    await ShowtimeSeat.deleteMany({ showtimeId: slot._id });
+    await Showtime.deleteOne({ _id: slot._id });
+  });
+  const filters = { timeRange: 'custom', customStart: day, customEnd: day, movieId: String(movie._id) };
+  const current = async () => (await statisticsService.getShowtimesStats(filters)).items.find(item => String(item.id) === String(slot._id));
+  t.mock.timers.setTime(+start - 1);
+  assert.equal((await current()).lifecycleStatus, 'UPCOMING');
+  t.mock.timers.setTime(+start);
+  assert.equal((await current()).lifecycleStatus, 'NOW_SHOWING');
+  t.mock.timers.setTime(+time);
+  assert.equal((await current()).lifecycleStatus, 'CLEANING');
+  await ShowtimeSeat.updateMany({ showtimeId: slot._id }, { $set: { status: 'BOOKED' } });
+  assert.equal((await current()).isSoldOut, false);
+  const { insertedId } = await Booking.collection.insertOne({ showtimeId: slot._id, movieId: movie._id, status: 'PAID',
+    paymentStatus: 'SIMULATED', bookingCode: 'SOLD-OUT-PHASE05', totalAmount: 88, createdAt: start });
+  await ShowtimeSeat.updateMany({ showtimeId: slot._id }, { $set: { bookingId: insertedId } });
+  let result = await statisticsService.getShowtimesStats(filters);
+  assert.equal(result.items[0].isSoldOut, true);
+  assert.equal(result.soldOutShowtimesCount, 1);
+  assert.equal(result.soldOutScopeCount, 1);
+  t.mock.timers.setTime(+exactBoundary);
+  assert.equal((await current()).lifecycleStatus, 'COMPLETED');
 });
 
 test('P5-1: GET /api/showtimes/:id/seats?lite=1 reduces payload significantly and isolates isHeldByMe per user', async () => {

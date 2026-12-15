@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import statisticsApi from '../services/statisticsApi';
+import SoldOutCount from '../components/SoldOutCount';
 import { formatCurrency, formatNumber, formatPercent } from '../utils/statisticsFormatter';
 
 const MovieDetailDrawer = ({ operationalOnly=false, movieId, filters = {}, onClose, onSelectShowtime }) => {
@@ -259,7 +260,7 @@ const MovieDetailDrawer = ({ operationalOnly=false, movieId, filters = {}, onClo
                   4. Chi tiết từng suất chiếu của phim ({data.showtimesList?.length || 0} suất)
                 </h4>
                 <span className="text-[11px] text-slate-400">
-                  Suất cháy vé: <strong className="text-amber-400">{data.stats.soldOutShowtimesCount || 0}</strong>
+                  Suất bán hết vé: <strong className="text-amber-400"><SoldOutCount sold={data.stats.soldOutShowtimesCount} total={data.stats.showtimesCount} /></strong>
                 </span>
               </div>
 

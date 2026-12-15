@@ -705,6 +705,23 @@ test('Admin bookings share VN date filters, pagination, five KPIs and Excel acro
   await workbook.xlsx.load(Buffer.from(await response.arrayBuffer()));
   assert.equal(workbook.getWorksheet('Đơn vé 1').rowCount, 34);
   assert.deepEqual(workbook.getWorksheet('Tổng hợp').getColumn(2).values.slice(1), [33, 31, 2, 200, 6000]);
+  const otherMovie = await Movie.create({ title: 'Phim lịch sử QA', genre: 'Drama', posterUrl: '/fixture', duration: 95, status: 'ENDED' });
+  t.after(() => Movie.deleteOne({ _id: otherMovie._id }));
+  await Booking.collection.insertOne({ ...common, bookingCode: prefix + '-historical', movieId: otherMovie._id,
+    status: 'PAID', paymentStatus: 'SIMULATED' });
+  const reference = await Showtime.findById(slot._id).select('movieId').lean();
+  const only = await list({ ...booked, status: 'PAID', movieIds: String(otherMovie._id) });
+  assert.equal(only.total, 1);
+  assert.equal(only.stats.simulatedRevenue, 200);
+  assert.deepEqual(only.movies.map(item => String(item._id)).sort(), [String(reference.movieId), String(otherMovie._id)].sort());
+  const multiple = await list({ ...booked, status: 'PAID', movieIds: [reference.movieId, otherMovie._id].join(',') });
+  assert.equal(multiple.total, 32);
+  assert.equal((await list({ ...booked, status: 'CANCELLED', movieIds: 'none' })).total, 0);
+  assert.deepEqual((await list({ ...booked, status: 'CANCELLED' })).movies.map(item => String(item._id)), [String(reference.movieId)]);
+  const selectedExport = await fetch(url + '/admin/bookings/export?' + query({ ...booked, movieIds: String(otherMovie._id) }),
+    { headers: { authorization: 'Bearer ' + token(admin) } });
+  await workbook.xlsx.load(Buffer.from(await selectedExport.arrayBuffer()));
+  assert.deepEqual(workbook.getWorksheet('Tổng hợp').getColumn(2).values.slice(1), [1, 1, 0, 0, 200]);
 });
 
 test('tokens issued by the normal login route work for customer and admin APIs', { skip }, async () => {

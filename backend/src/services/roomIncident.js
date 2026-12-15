@@ -46,11 +46,23 @@ async function inventory(rows, now, session) {
     paymentIds: new Set(intents.map(textId)), bookingIds: new Set(bookingIds.map(textId)) };
 }
 
+const canCoordinate = (slot, life, now, protectedIds) => Boolean(slot.roomId && slot.movieId?.duration > 0
+  && life.lifecycleStatus === 'UPCOMING' && life.startTime > now && !protectedIds.has(key(slot)));
+
+export async function readIncidentEligibility(slots, lifecycles, now) {
+  const candidates = slots.filter(slot => lifecycles.get(key(slot))?.lifecycleStatus === 'UPCOMING');
+  if (!candidates.length) return new Set();
+  const { protectedIds } = await inventory(candidates, now);
+  return new Set(candidates.filter(slot => canCoordinate(slot, lifecycles.get(key(slot)), now, protectedIds)).map(key));
+}
+
 async function readIncident(scope, session) {
   const now = new Date();
-  const { mode, showtimeId, fromRoomId, startDate, endDate } = scope;
+  const { mode, showtimeId, fromRoomId, startDate, endDate, showtimeIds } = scope;
   const validId = mongoose.isObjectIdOrHexString;
   if (!['SINGLE', 'RANGE', 'FUTURE'].includes(mode) || !validId(mode === 'SINGLE' ? showtimeId : fromRoomId)) fail('Chọn nguồn sự cố.');
+  if (showtimeIds != null && (mode !== 'RANGE' || !Array.isArray(showtimeIds) || !showtimeIds.length
+    || showtimeIds.length > 250 || !showtimeIds.every(validId))) fail('Danh sách suất điều phối không hợp lệ.');
   const selected = mode === 'SINGLE' ? await Showtime.findById(showtimeId).session(session || null).lean() : null;
   const source = await Room.findById(selected?.roomId || fromRoomId).session(session || null).lean();
   if (!source) fail('Không tìm thấy phòng nguồn.');
@@ -64,6 +76,7 @@ async function readIncident(scope, session) {
   } else {
     filter.startTime = { $gte: new Date(+now - dayMs) };
   }
+  if (showtimeIds != null) filter._id = { $in: showtimeIds };
   let rooms = await Room.find({ cinemaId: source.cinemaId }).sort({ _id: 1 }).session(session || null).lean();
   if (session) {
     const locked = [];
@@ -77,6 +90,7 @@ async function readIncident(scope, session) {
     .populate('movieId', 'title duration releaseDate releaseEndDate releaseMonths status').session(session || null).lean())
     .filter(slot => !scope.maintenanceOnly || roomUnavailable(currentSource, slot.startTime, computeShowtimeLifecycle(slot, now).cleaningEndTime))
     .filter(slot => mode !== 'FUTURE' || +computeShowtimeLifecycle(slot, now).cleaningEndTime > +now);
+  if (showtimeIds != null && origin.length !== new Set(showtimeIds.map(String)).size) fail('Suất được chọn không còn thuộc phòng hoặc phạm vi điều phối.');
   if (!origin.length) fail('Không có suất thuộc phạm vi sự cố.');
   if (origin.length > 250) fail('Phạm vi vượt 250 suất. Chọn khoảng ngày ngắn hơn.');
   const before = midnight(origin[0].startTime) - dayMs;
@@ -92,10 +106,11 @@ async function readIncident(scope, session) {
     const id = key(row);
     return [id, { id, row, movie: row.movieId, title: row.movieId?.title, cleaning: life.cleaningMinutes,
       start: +life.startTime, end: +life.cleaningEndTime, roomId: row.roomId ? textId(row.roomId) : roomNames.get(row.roomName),
-      changeable: Boolean(row.roomId && row.movieId?.duration > 0 && life.lifecycleStatus === 'UPCOMING' && +life.startTime > +now && !parties.protectedIds.has(id)),
+      changeable: canCoordinate(row, life, now, parties.protectedIds),
       sold: parties.sold.get(id) || 0, payment: parties.paymentIds.has(id), hasBooking: parties.bookingIds.has(id), status: life.lifecycleStatus }];
   }));
-  return { now: +now, mode, source: currentSource, rooms, roomMap, slots, affected: origin.map(row => slots.get(key(row))) };
+  return { now: +now, mode, source: currentSource, rooms, roomMap, slots, restricted: showtimeIds != null,
+    affected: origin.map(row => slots.get(key(row))) };
 }
 
 function placement(ctx, slot, room, start) {
@@ -139,7 +154,7 @@ function propose(ctx, strategy) {
         const collisions = conflicts(occupied, candidate);
         if (!collisions.length) { chosen = [candidate]; break; }
         const [other] = collisions;
-        if (strategy !== 4 || collisions.length !== 1 || !other.changeable) continue;
+        if (ctx.restricted || strategy !== 4 || collisions.length !== 1 || !other.changeable) continue;
         for (const spare of all.filter(item => key(item) !== other.roomId)) {
           const alternative = placement(ctx, other, spare, other.start);
           if (alternative && !conflicts([...occupied, candidate], alternative).length) {
@@ -169,8 +184,8 @@ function summarize(ctx, strategy, changes) {
     const target = ctx.roomMap.get(change.roomId);
     const source = ctx.roomMap.get(slot.roomId);
     return { id: slot.id, title: slot.title, sold: slot.sold,
-      before: { roomId: slot.roomId, room: source.name, start: new Date(slot.start), end: new Date(slot.end) },
-      after: target ? { roomId: change.roomId, room: target.name, start: new Date(change.start), end: new Date(change.end) } : null,
+      before: { roomId: slot.roomId, room: source.name, roomNumber: source.roomNumber, start: new Date(slot.start), end: new Date(slot.end) },
+      after: target ? { roomId: change.roomId, room: target.name, roomNumber: target.roomNumber, start: new Date(change.start), end: new Date(change.end) } : null,
       capacityLost: Math.max(0, (source.totalSeats || 0) - (target?.totalSeats || 0)) };
   });
   const signature = createHash('sha256').update(JSON.stringify([strategy, rows])).digest('hex');
@@ -212,6 +227,7 @@ export async function analyzeRoomIncident(scope) {
     }
   }
   return { count: ctx.affected.length, rooms: ctx.rooms.length, plans: plans(ctx), conflicts: [...conflictsById.values()],
+    affected: ctx.affected.map(({ id, title, sold, status, start, changeable }) => ({ id, title, sold, status, start: new Date(start), changeable })),
     protected: ctx.affected.filter(slot => !slot.changeable).map(slot => {
       const { id, title, sold, payment, status, start } = slot;
       const record = cases.get(id);
@@ -236,7 +252,7 @@ export async function applyRoomIncident(scope, signature, reason, adminId) {
     const replacements = [];
     for (const change of plan.changes) {
       const updated = await Showtime.updateOne({ _id: change.id, ...active, startTime: { $eq: change.before.start, $gt: new Date() } },
-        { $set: { cancelledAt: new Date(), isLocked: true, lifecycleStatus: 'CANCELLED', cancelReason: reason.trim() },
+        { $set: { cancelledAt: new Date(), isLocked: true, lifecycleStatus: 'CANCELLED', cancelReason: reason },
           $inc: { bookingRevision: 1 } }, { session });
       if (!updated.modifiedCount) fail('Suất đã bắt đầu hoặc thay đổi.');
     }
@@ -253,11 +269,11 @@ export async function applyRoomIncident(scope, signature, reason, adminId) {
         showtimeId = (await scheduleInRoom({ room, movie, start, price, pricing, session,
           cleaningMinutes: slot.cleaning, createdBy: adminId, replacesShowtimeId: change.id }))._id;
       }
-      replacements.push({ previousId: change.id, showtimeId });
+      replacements.push({ previousId: change.id, showtimeId, before: change.before, after: change.after });
     }
     await ShowtimeRoomTransfer.create([{ cinemaId: ctx.source.cinemaId, fromRoomId: ctx.source._id,
       toRoomId: plan.changes.find(item => item.after)?.after.roomId || ctx.source._id,
-      mode: ctx.mode, reason: reason.trim(), createdBy: adminId, replacements }], { session });
+      mode: ctx.mode, reason, createdBy: adminId, replacements }], { session });
     return { replacements, plan };
   });
 }
@@ -272,7 +288,7 @@ export async function handoffRoomIncident(scope, reason, adminId) {
     for (const slot of protectedSlots) {
       const bookingIds = await Booking.distinct('_id', { showtimeId: slot.id }).session(session);
       const recorded = await ShowtimeIncidentCase.findOneAndUpdate({ _id: slot.id }, { $setOnInsert: {
-        roomId: slot.roomId, createdBy: adminId, reason: reason.trim(), status: 'NEEDS_REVIEW', kind: incidentKind(slot),
+        roomId: slot.roomId, createdBy: adminId, reason, status: 'NEEDS_REVIEW', kind: incidentKind(slot),
       }, $addToSet: { bookingIds: { $each: bookingIds } } }, { session, upsert: true, returnDocument: 'after' }).lean();
       cases.push(caseDetails(recorded, slot));
     }

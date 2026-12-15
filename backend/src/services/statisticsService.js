@@ -1,7 +1,7 @@
 import '../models/Cinema.js';
 import { summarizeMovieReviews, summarizeReviews, verifyMovieReviewAttendance } from './reviewSummary.js';
 import { businessDate, getMovieReleaseStatus, nextBusinessMonth, DEFAULT_BOOKING_POLICY, getBookingPolicy, isBeforeSalesWindow } from './bookingPolicy.js';
-import { DEFAULT_CLEANING_MINUTES, normalizeCleaningMinutes } from './showtimeLifecycleService.js';
+import { computeShowtimeLifecycle } from './showtimeLifecycleService.js';
 import mongoose from 'mongoose';
 import Booking from '../models/Booking.js';
 import { attachBookingSales, bookingRevenueBreakdown, reportedBookingRevenue as recognizedRevenue } from './bookingSalesService.js';
@@ -35,6 +35,29 @@ const profitLabel = (value, planned = false) => {
 const profitFormatted = value => value == null ? 'Chưa đủ dữ liệu' : formatCurrency(value);
 
 const validPayments = { $in: ['VERIFIED', 'SIMULATED'] };
+
+async function soldOutShowtimeIds(showtimes, seatStats, rooms) {
+  const candidates = new Map();
+  for (const slot of showtimes) {
+    const id = String(slot._id);
+    const seats = seatStats.perShowtimeMap.get(id);
+    const room = rooms.get(String(slot.roomId?._id || slot.roomId));
+    if (seats?.hasSeatRecords && seats.lifecycle !== 'CANCELLED' && seats.totalSeats > 0
+      && seats.totalSeats === (room?.totalSeats || seats.totalSeats)
+      && seats.bookedSeatsFromSeatDoc === seats.totalSeats) candidates.set(id, seats.totalSeats);
+  }
+  if (!candidates.size) return new Set();
+  const sold = await ShowtimeSeat.aggregate([
+    { $match: { showtimeId: { $in: [...candidates.keys()].map(id => new mongoose.Types.ObjectId(id)) },
+      status: 'BOOKED', bookingId: { $ne: null } } },
+    { $lookup: { from: Booking.collection.name, localField: 'bookingId', foreignField: '_id', as: 'sale',
+      pipeline: [{ $match: { status: 'PAID', paymentStatus: { $in: ['VERIFIED', 'SIMULATED', 'SANDBOX'] } } },
+        { $project: { showtimeId: 1 } }] } },
+    { $match: { $expr: { $eq: ['$showtimeId', { $first: '$sale.showtimeId' }] } } },
+    { $group: { _id: '$showtimeId', seats: { $sum: 1 } } },
+  ]);
+  return new Set(sold.filter(row => row.seats === candidates.get(String(row._id))).map(row => String(row._id)));
+}
 
 function financialSummary(mode, bookings, actualExpenses, plannedExpenses) {
   if (!mode) return null;
@@ -154,33 +177,7 @@ class StatisticsService {
    * - UPCOMING: now < startTime (chưa bắt đầu chiếu)
    */
   resolveShowtimeLifecycle(showtime, now = new Date()) {
-    if (showtime.cancelledAt || showtime.lifecycleStatus === 'CANCELLED') {
-      return 'CANCELLED';
-    }
-    const startMs = new Date(showtime.startTime).getTime();
-    const durationMin = Number(showtime.movieDuration ?? showtime.movieId?.duration ?? 120);
-    const endMs = showtime.endTime
-      ? new Date(showtime.endTime).getTime()
-      : startMs + durationMin * 60 * 1000;
-    const cleaningMinutes = normalizeCleaningMinutes(
-      showtime.cleaningMinutes,
-      DEFAULT_CLEANING_MINUTES
-    );
-    const cleaningEndMs = showtime.cleaningEndTime
-      ? new Date(showtime.cleaningEndTime).getTime()
-      : endMs + cleaningMinutes * 60 * 1000;
-    const nowMs = now.getTime();
-
-    if (nowMs >= cleaningEndMs) {
-      return 'COMPLETED';
-    }
-    if (nowMs >= endMs) {
-      return 'CLEANING';
-    }
-    if (nowMs >= startMs) {
-      return 'NOW_SHOWING';
-    }
-    return 'UPCOMING';
+    return showtime.lifecycleStatus === 'CANCELLED' ? 'CANCELLED' : computeShowtimeLifecycle(showtime, now).lifecycleStatus;
   }
 
   /**
@@ -2645,6 +2642,7 @@ class StatisticsService {
     const allPeriodExpenses = this.scopeExpenses(periodAllocation, showtimeFilterMatch);
     const now = new Date();
     const seatStats = await this.computeShowtimeSeatStats(periodShowtimes, roomMap, now);
+    const soldOutIds = await soldOutShowtimeIds(periodShowtimes, seatStats, roomMap);
     const activePeriodShowtimes = periodShowtimes.filter(
       (st) => !st.cancelledAt && st.lifecycleStatus !== 'CANCELLED'
     );
@@ -2854,7 +2852,7 @@ class StatisticsService {
         holdingSeatsCount += stHold;
 
         totalSellableSeats += stCap;
-        if (stSold >= stCap && stCap > 0) {
+        if (soldOutIds.has(stId)) {
           soldOutShowtimesCount += 1;
         }
 
@@ -2865,14 +2863,8 @@ class StatisticsService {
           completedHoldingSeatsCount += stHold;
         } else if (lifecycle === 'CLEANING') {
           cleaningShowtimesCount += 1;
-          completedSellableSeats += stCap;
-          completedSoldSeats += stSold;
-          completedHoldingSeatsCount += stHold;
         } else if (lifecycle === 'NOW_SHOWING') {
           nowShowingShowtimesCount += 1;
-          completedSellableSeats += stCap;
-          completedSoldSeats += stSold;
-          completedHoldingSeatsCount += stHold;
         } else {
           upcomingShowtimesCount += 1;
           upcomingSellableSeats += stCap;
@@ -3225,6 +3217,7 @@ class StatisticsService {
 
     return {
       timeRangeLabel: label,
+      lifecycleAsOf: now,
       salesRankBasis: 'BOOKING_CREATED_AT',
       occupancyBasis: 'SHOWTIME_START_TIME',
       schedulePolicyWarning,
@@ -3270,7 +3263,7 @@ class StatisticsService {
         missingSeatShowtimesCount: seatStats.missingSeatShowtimesCount,
         overallOccupancyRate:
           totalSellableAll > 0
-            ? Number(((totalTicketsAll / totalSellableAll) * 100).toFixed(2))
+            ? Number((Object.values(seatsByPhase).reduce((sum, phase) => sum + phase.sold, 0) / totalSellableAll * 100).toFixed(2))
             : 0,
         completedOccupancyRate:
           totalCompletedSellableAll > 0
@@ -3345,6 +3338,7 @@ class StatisticsService {
 
     const now = new Date();
     const seatStats = await this.computeShowtimeSeatStats(showtimes, roomMap, now);
+    const soldOutIds = await soldOutShowtimeIds(showtimes, seatStats, roomMap);
 
     const stIds = showtimes.map((s) => s._id);
 
@@ -3521,7 +3515,7 @@ class StatisticsService {
         bookableAvailableSeats: seatInfo?.bookableAvailableSeats || 0,
         closedUnsoldSeats: unsoldSeats - (seatInfo?.bookableAvailableSeats || 0),
         occupancyRate: occ,
-        isSoldOut: soldSeats >= totalSeats && totalSeats > 0,
+        isSoldOut: soldOutIds.has(sId),
         revenue: bkInfo.revenue,
         revenueFormatted: formatCurrency(bkInfo.revenue),
         ordersCount: bkInfo.orders,
@@ -3706,6 +3700,7 @@ class StatisticsService {
         startTime: { $gte: previousDay, $lt: new Date(`${nextBusinessMonth(businessMonth)}-01T00:00:00+07:00`) },
       }).select('movieId startTime endTime cleaningMinutes isLocked').lean(),
     ]);
+    const soldOutIds = await soldOutShowtimeIds(showtimes, seatStats, roomMap);
     const slotsByMovie = new Map();
     for (const slot of currentMovieSlots) {
       const id = String(slot.movieId);
@@ -3796,7 +3791,7 @@ class StatisticsService {
         isWithinImmediateSalesWindow: Boolean(seats.isWithinImmediateSalesWindow),
         isLocked: Boolean(st.isLocked),
         occupancyRate,
-        isSoldOut: bookedSeats >= totalSeats && totalSeats > 0,
+        isSoldOut: soldOutIds.has(String(st._id)),
         revenue,
         ...split,
         verifiedRevenue: revenue - simulatedRevenue,
@@ -3824,6 +3819,9 @@ class StatisticsService {
       financialPresentation: financialPresentation(financeMode),
       schedulePolicyWarning,
       total,
+      soldOutShowtimesCount: soldOutIds.size,
+      soldOutScopeCount: [...seatStats.perShowtimeMap.values()].filter(seat => seat.lifecycle !== 'CANCELLED').length,
+      lifecycleAsOf: now,
       capacityPeriodBasis: 'SHOWTIME_START_TIME',
       revenueBasis: purchases ? 'BOOKING_DATE' : 'SHOWTIME_START_TIME',
       seatScope,
@@ -4294,10 +4292,10 @@ class StatisticsService {
       csvContent += `Thời điểm xuất: ${nowStr}\n\n`;
       csvContent += movieScopeCsv;
       if (filters.financeMode === 'SYSTEM') csvContent += `Nguồn chi tiết,${data.financialPresentation.source}\n`;
-      csvContent += `Hạng,Tên phim,Thể loại,Trạng thái,Số suất chiếu,Suất đã chiếu,Suất sắp chiếu,Suất cháy vé,Tổng ghế mở bán,Vé giao dịch trong kỳ,Ghế đã đặt (Suất trong kỳ),Ghế không bán được (Đã chiếu),Ghế thực sự còn đặt được (Sắp chiếu),Tỷ lệ bán vé toàn kỳ (%),Tỷ lệ lấp đầy suất đã chiếu (%),Tỷ lệ đặt trước suất sắp chiếu (%),Ghế đã bán trên suất đã mở bán,Tổng ghế trên suất đã mở bán,Tỷ lệ bán ghế trên suất đã mở bán (%)${operationalOnly?"":",Doanh thu thuần (đ),Doanh thu xác minh (đ),Doanh thu mô phỏng (đ),Chi phí trực tiếp (đ),Chi phí phân bổ (đ),Tổng chi phí (đ),Lợi nhuận (đ),Biên LN (%),ROI (%),Trạng thái LN"}\n`;
+      csvContent += `Hạng,Tên phim,Thể loại,Trạng thái,Số suất chiếu,Suất đã chiếu,Suất sắp chiếu,Suất bán hết vé,Tổng ghế mở bán,Vé giao dịch trong kỳ,Ghế đã đặt (Suất trong kỳ),Ghế không bán được (Đã chiếu),Ghế thực sự còn đặt được (Sắp chiếu),Tỷ lệ bán vé toàn kỳ (%),Tỷ lệ lấp đầy suất đã chiếu (%),Tỷ lệ đặt trước suất sắp chiếu (%),Ghế đã bán trên suất đã mở bán,Tổng ghế trên suất đã mở bán,Tỷ lệ bán ghế trên suất đã mở bán (%)${operationalOnly?"":",Doanh thu thuần (đ),Doanh thu xác minh (đ),Doanh thu mô phỏng (đ),Chi phí trực tiếp (đ),Chi phí phân bổ (đ),Tổng chi phí (đ),Lợi nhuận (đ),Biên LN (%),ROI (%),Trạng thái LN"}\n`;
 
       data.items.forEach((m) => {
-        csvContent += `${m.salesRank || ''},${csvTitle(m.title)},"${m.genre}","${m.status}",${m.showtimesCount},${m.screenedShowtimesCount},${m.upcomingShowtimesCount},${m.soldOutShowtimesCount},${m.totalSellableSeats},${m.transactionTicketsSold},${m.showtimeBookedSeats},${m.completedUnsoldSeats},${m.upcomingAvailableSeats},${m.occupancyRate}%,${m.completedOccupancyRate ?? 0}%,${m.upcomingOccupancyRate ?? 0}%,${m.openedSold},${m.openedCapacity},${m.openedOccupancyRate==null?'':m.openedOccupancyRate.toFixed(2)+'%'}${operationalOnly?"":`,${m.revenue},${m.verifiedRevenue},${m.simulatedRevenue},${m.hasExpenseData ? m.directExpenses : 'N/A'},${m.hasExpenseData ? m.allocatedExpenses : 'N/A'},${m.hasExpenseData ? m.totalExpenses : 'N/A'},${m.profit ?? 'N/A'},${m.profitMargin != null ? m.profitMargin + '%' : 'N/A'},${m.roi != null ? m.roi + '%' : 'N/A'},"${m.statusLabel}"`}\n`;
+        csvContent += `${m.salesRank || ''},${csvTitle(m.title)},"${m.genre}","${m.status}",${m.showtimesCount},${m.completedShowtimesCount},${m.upcomingShowtimesCount},${m.soldOutShowtimesCount},${m.totalSellableSeats},${m.transactionTicketsSold},${m.showtimeBookedSeats},${m.completedUnsoldSeats},${m.upcomingAvailableSeats},${m.occupancyRate}%,${m.completedOccupancyRate ?? 0}%,${m.upcomingOccupancyRate ?? 0}%,${m.openedSold},${m.openedCapacity},${m.openedOccupancyRate==null?'':m.openedOccupancyRate.toFixed(2)+'%'}${operationalOnly?"":`,${m.revenue},${m.verifiedRevenue},${m.simulatedRevenue},${m.hasExpenseData ? m.directExpenses : 'N/A'},${m.hasExpenseData ? m.allocatedExpenses : 'N/A'},${m.hasExpenseData ? m.totalExpenses : 'N/A'},${m.profit ?? 'N/A'},${m.profitMargin != null ? m.profitMargin + '%' : 'N/A'},${m.roi != null ? m.roi + '%' : 'N/A'},"${m.statusLabel}"`}\n`;
       });
     } else if (type === 'showtimes') {
       const data = await this.getShowtimesStats(filters, { paginate: false });

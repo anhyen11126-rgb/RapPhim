@@ -191,6 +191,23 @@ after(async () => {
   if (mongo) await mongo.stop();
 });
 
+test('Availability checks the exact selected time and reports cleaning collisions by physical room', async () => {
+  const data = { movieId: String(movieActive._id), roomId: String(roomImax._id), startTime: '2026-12-10T18:00' };
+  const created = await apiReq('/api/admin/showtimes', { account: admin, method: 'POST', data });
+  assert.equal(created.status, 201);
+  const query = (room, time) => apiReq('/api/admin/showtimes/available-slots?' + new URLSearchParams({
+    movieId: data.movieId, roomId: String(room._id), date: '2026-12-10', time,
+  }), { account: admin });
+  const [collision, otherRoom, offGrid, closed] = await Promise.all([
+    query(roomImax, '20:01'), query(roomAtmos, '20:01'), query(roomImax, '20:21'), query(roomImax, '23:00'),
+  ]);
+  assert.equal(collision.body.requestedSlot.code, 'CLEANING');
+  assert.equal(String(collision.body.requestedSlot.conflict.id), String(created.body.showtime._id));
+  assert.equal(otherRoom.body.requestedSlot.available, true);
+  assert.equal(offGrid.body.requestedSlot.available, true);
+  assert.equal(closed.body.requestedSlot.available, false);
+});
+
 // 1. Tạo 1 suất lẻ như hiện tại vẫn hoạt động bình thường
 test('01. Tạo 1 suất lẻ qua POST /api/admin/showtimes vẫn hoạt động bình thường và đủ 88 ghế', async () => {
   const res = await apiReq('/api/admin/showtimes', {
