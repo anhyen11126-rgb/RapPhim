@@ -16,7 +16,7 @@ const otpVerificationSchema = new mongoose.Schema(
     },
     type: {
       type: String,
-      enum: ['register', 'reset_password', 'social_register'],
+      enum: ['register', 'reset_password', 'social_register', 'change_email', 'change_phone', 'change_password'],
       default: 'register',
     },
     status: {

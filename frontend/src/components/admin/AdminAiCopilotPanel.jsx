@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import api from '../../services/api';
+import AvenAvatar from '../chat/AvenAvatar';
 
 const QUICK_PROMPTS = [
   { label: 'Tổng quan 7 ngày', query: 'Tổng quan vận hành 7 ngày qua' },
@@ -251,12 +252,7 @@ const AdminAiCopilotPanel = () => {
         {/* Header gọn của khung chat */}
         <div className="px-4 py-3.5 border-b border-slate-800 flex items-center justify-between gap-2 bg-slate-950/70">
           <div className="flex items-center gap-2.5 min-w-0">
-            <img
-              src="/aven-avatar.jpg"
-              alt="AVEN AI"
-              draggable={false}
-              className="w-8 h-8 rounded-xl object-cover border border-cyan-400/50 shadow-sm shrink-0"
-            />
+            <AvenAvatar />
             <div className="min-w-0">
               <div className="text-sm font-extrabold text-white truncate">AVEN AI</div>
               <div className="text-[11px] text-cyan-300 font-semibold">Chỉ đọc & đề xuất</div>

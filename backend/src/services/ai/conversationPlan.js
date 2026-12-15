@@ -16,7 +16,7 @@ export function cinemaVocabularyHints(query) {
 }
 
 export function splitIndependentQuestions(message) {
-  return message.split(/;\s*|\?\s+|\s+(?:and\s+(?=what\b|when\b|how\b|where\b)|và\s+(?=mấy\b|bao\b|khi\b|ở\b))/iu)
+  return message.split(/;\s*|\?\s+|\.\s+(?=also\b|separately\b|ngoài ra\b|đồng thời\b|riêng\b)|\s+(?:and\s+(?=what\b|when\b|how\b|where\b)|và\s+(?=mấy\b|bao\b|khi\b|ở\b))/iu)
     .map((question) => question.trim()).filter(Boolean);
 }
 

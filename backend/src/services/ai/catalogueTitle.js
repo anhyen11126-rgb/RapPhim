@@ -29,7 +29,7 @@ export function catalogueTitleSpan(message) {
     /^["“]/.test(text.trim()) };
   const match = query.match(/\b(?:phim|film|movie)\s+(?:(?:ten|goi la|called|named|titled)\s+)?(.+?)(?=\s+(?:chieu|co suat|co lich|khi nao|bao gio|dai bao|thuoc|hom nay|ngay mai|toi mai|toi nay|ngay \d|tu \d|showtimes?|screenings?|tomorrow|tonight|about|at \d|is (?:playing|showing))\b|$)/);
   if (match) return { text: match[1].replace(/\s+(?:thi sao|co duoc khong|what about it)$/, ''), explicit: true, asserted: named };
-  const screening = query.match(/^(?:(?:cho minh|kiem tra|tra|co|con)\s+)*(?:lich|suat|showtimes?)(?:\s+(?:chieu|cua|for))?\s+([a-z][a-z0-9 ]*?)(?=\s+(?:imax|dolby|gold class|hom nay|ngay mai|toi nay|luc|at|\d{1,2}\b)|$)/);
+  const screening = query.match(/^(?:(?:cho minh|kiem tra|tra|co|con|du toan|bao gia|tinh gia|quote)\s+)*(?:lich|suat|showtimes?)(?:\s+(?:chieu|cua|for))?\s+([a-z][a-z0-9 ]*?)(?=\s+(?:imax|dolby|gold class|hom nay|ngay mai|toi nay|luc|at|\d{1,2}\b)|$)/);
   if (screening) return { text: screening[1], explicit: false };
   const watch = query.match(/\b(?:muon xem|chon xem|di xem)\s+(.+?)(?=\s+(?:hom nay|ngay mai|toi mai|toi nay|ngay kia|vao|luc|tu \d|truoc \d|sau \d|nhom|ca nhom|cho \d)\b|$)/);
   if (watch) return { text: watch[1], explicit: false };
@@ -42,9 +42,59 @@ export function catalogueTitleSpan(message) {
   return null;
 }
 
+export function chosenScreeningTitle(message, movies) {
+  const text = normalize(message);
+  const choice = /\b(?:chon|chot|choose|select)\s+(?:(?:xem|phim|movie|film)\s+)?(.+?)\s+(?=(?:imax|dolby|gold class|standard|hom nay|ngay mai|tomorrow|tonight|luc|at)\b|\d{1,2}\s+\d{2}\b)/.exec(text);
+  return choice && resolveCatalogueTitle({text:choice[1],explicit:false},movies,{allowTypos:false}).movie;
+}
+
+// Film selection uses the order delivered to the customer, never catalogue order.
+export function resolveMovieSelection(message, movies, session) {
+  const text=normalize(message);
+  const sentenceBreak=String(message).match(/[.!?;]\s+/u);
+  const firstClause=sentenceBreak ? message.slice(0,sentenceBreak.index) : message;
+  const firstSentence=normalize(firstClause);
+  const action=/^(?:(?:the|vay|ok|roi|duoc|thoi|minh|toi|tui|em|chung minh|we|i|ll|let s|please)\s+)*(?:muon\s+)?(?:chon|chot|lay|choose|select|pick|go with|(?:doi|chuyen)(?: phim)? sang|switch to)\s+(?:(?:giup|cho)\s+(?:minh|toi|tui|em)\s+|xem\s+)?(.+)$/.exec(firstSentence);
+  const referenceOnly=/^(?:phim|bo phim|movie|film)\s+(?:dau tien|thu\s+(?:\d+|nhat|hai|ba|tu|bon|nam|sau|bay|tam)|do|ay|nay|first|second|third|fourth)$/;
+  const bareReference=!action && !/[?]/.test(message) && referenceOnly.test(text);
+  if ((!action && !bareReference) || /\b(?:gia su|neu|if|suppose|thi sao|what if|co duoc khong|duoc khong|hay la|hoac|or)\b/.test(text)) return null;
+  const object=action?.[1] || text;
+  const language=/^(?:(?:i|we|ll|let s|please)\s+)*(?:choose|select|pick|go with)\b/.test(text) ? 'en' : undefined;
+  if (/^(?:suat|gio|phong|ghe|ve|combo|phuong an|lua chon|showtime|screening|room|seat|ticket|option)\b/.test(object) ||
+      /\b(?:luc|at)\s+\d|\b(?:dat ve|book (?:the )?tickets)\b/.test(object)) return null;
+  const titlePart=object.split(/\s+(?:hom nay|ngay mai|toi mai|ngay kia|toi nay|tomorrow|today|tonight|(?:ngay|suat|showtime|screening|luc|at|cho|nhom) \d+|phong(?= )|room(?= )|ngan sach|budget|va (?:xem|tra|cho|kiem tra)|and (?:show|find|check))\b/,1)[0];
+  const followUp=sentenceBreak ? message.slice(sentenceBreak.index + sentenceBreak[0].length).trim() : '';
+  const prefix=firstSentence.slice(0, firstSentence.length-object.length+titlePart.length);
+  const boundary=[...firstClause.matchAll(/[\p{L}\p{N}\p{M}]+/gu)][prefix.split(' ').length]?.index;
+  const details=[boundary===undefined ? '' : firstClause.slice(boundary),followUp].filter(Boolean).join(' ');
+  const title=titlePart
+    .replace(/^(?:bo phim|phim|bo|movie|film)\s+/, '')
+    .replace(/(?:\s+(?:giup (?:minh|toi|tui|em)|nhe ban|nhe|nha|thoi|please))+$/, '')
+    .replace(/\s+(?:trong danh sach|on the list|in the list|from the list)$/,'').trim();
+  const ordinal=/^(?:(?:thu|the)\s+)?(dau tien|nhat|hai|ba|tu|bon|nam|sau|bay|tam|\d+|first|second|third|fourth)(?:\s+(?:movie|film|one))?$/.exec(title)?.[1];
+  const ordinals={'dau tien':1,nhat:1,hai:2,ba:3,tu:4,bon:4,nam:5,sau:6,bay:7,tam:8,first:1,second:2,third:3,fourth:4};
+  const index=ordinal && (ordinals[ordinal] || Number(ordinal));
+  const demonstrative=/^(?:do|ay|nay|(?:(?:ban|aven) )?vua (?:goi y|de xuat|nhac)|(?:the )?(?:one|film|movie) you (?:just )?(?:suggested|recommended)|that one|this one|that film|this film|that movie|this movie)$/.test(title);
+  if (ordinal || demonstrative) {
+    const displayed=session.lastDisplayedMovieIds || session.lastMovieIds || session.movieConversation?.recommendation?.candidateIds || [];
+    const suggestion=session.movieConversation?.recommendation;
+    const id=ordinal ? displayed[index-1] : session.lastIntent==='MOVIE_RECOMMENDATION' && suggestion?.personalized ? suggestion.movieId : displayed.length===1 ? displayed[0] :
+      displayed.length===0 ? session.visit?.movieId : null;
+    const movie=movies.find(item=>String(item._id)===id);
+    return movie ? {movie,details,language} : {clarify:true,language};
+  }
+  const result=resolveCatalogueTitle({text:title,explicit:true},movies,{allowTypos:false,allowShortTitle:true});
+  if (result.movie) return {movie:result.movie,details,language};
+  if (result.ambiguous || /^(?:bo phim|phim|movie|film)\s+/.test(object)) return {clarify:true,language};
+  return null;
+}
+
 export function findExplicitVisitTitle(message, movies) {
   const text=' '+normalize(message)+' ';
-  const candidates=movies.flatMap(movie=>[movie.title,...(movie.alternateTitles||[])].flatMap(value=>{
+  const candidates=movies.flatMap(movie=>[
+    movie.title, ...(movie.alternateTitles||[]),
+    ...Array.from((movie.title || '').matchAll(/\(([^()]+)\)|\[([^\[\]]+)\]/g), match=>match[1] ?? match[2]),
+  ].flatMap(value=>{
     const term=normalize(value||'');
     const tokens=term.split(' ');
     if (tokens.length<2 || !tokens.some(token=>/[a-z]/.test(token)&&!NON_MOVIE_STOP_TOKENS.has(token))) return [];
@@ -57,7 +107,7 @@ export function findExplicitVisitTitle(message, movies) {
   return titles.length===1?titles[0]:null;
 }
 
-export function resolveCatalogueTitle(span, movies, { allowTypos = true } = {}) {
+export function resolveCatalogueTitle(span, movies, { allowTypos = true, allowShortTitle = false } = {}) {
   const query = normalize(span?.text || '');
   const tokens = query.split(' ');
   const allStopWords = tokens.every(token => NON_MOVIE_STOP_TOKENS.has(token)) && !timeWord.test(query);
@@ -88,6 +138,9 @@ export function resolveCatalogueTitle(span, movies, { allowTypos = true } = {}) 
       .filter(alias => /[a-z]/.test(alias) && !alias.split(' ').every(token => NON_MOVIE_STOP_TOKENS.has(token)));
     if (validAliases.includes(query) || (compact(query).length >= 5 && validAliases.some(alias => compact(alias) === compact(query)))) {
       return [{ movie, score: 0.94 }];
+    }
+    if(allowShortTitle && tokens.length===1 && query.length>=4 && !timeWord.test(query) && words.includes(query)) {
+      return [{movie,score:0.90}];
     }
     if (!allowTypos || query.length < 5 || (!span.explicit && /^[a-z]{1,4}\b/.test(query))) return [];
     const score = Math.max(0, ...[title, ...validAliases].map(alias => {

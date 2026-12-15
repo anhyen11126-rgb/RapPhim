@@ -6,6 +6,9 @@ import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import Showtime from '../models/Showtime.js';
 import ShowtimeSeat from '../models/ShowtimeSeat.js';
+import User from '../models/User.js';
+import { matchCustomerSession } from '../services/customerSession.js';
+import { isJwtTokenRevoked } from '../middleware/cskhChatSecurity.js';
 import {
   SEAT_GRID_CONFIG,
   resolveCanonicalRoomType,
@@ -152,8 +155,12 @@ export const getShowtimeSeats = async (req, res) => {
     const authHeader = req.get('Authorization') || '';
     if (authHeader.startsWith('Bearer ') && process.env.JWT_SECRET) {
       try {
-        const decoded = jwt.verify(authHeader.slice(7).trim(), process.env.JWT_SECRET);
-        if (decoded?.id) currentUserId = String(decoded.id);
+        const token = authHeader.slice(7).trim();
+        const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+        if (!isJwtTokenRevoked(token) && mongoose.isObjectIdOrHexString(decoded?.id) &&
+            await User.exists({ _id: decoded.id, role: { $in: ['CUSTOMER', 'VIP'] }, ...matchCustomerSession(decoded) })) {
+          currentUserId = String(decoded.id);
+        }
       } catch {
         currentUserId = null;
       }

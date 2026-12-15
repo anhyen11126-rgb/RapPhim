@@ -29,16 +29,25 @@ export async function sendOtpEmail({ email, type, code: otpCode, config }) {
   const subject =
     type === 'reset_password'
       ? "[D'AVENOR CINEMA] Mã OTP Khôi phục mật khẩu tài khoản"
+      : type === 'change_email' ? "[D'AVENOR CINEMA] Mã OTP xác nhận email mới"
+      : type === 'change_phone' ? "[D'AVENOR CINEMA] Mã OTP đổi số điện thoại"
+      : type === 'change_password' ? "[D'AVENOR CINEMA] Mã OTP đổi mật khẩu"
       : "[D'AVENOR CINEMA] Mã OTP Xác thực kích hoạt tài khoản";
 
   const title =
     type === 'reset_password'
       ? 'Khôi phục mật khẩu tài khoản'
+      : type === 'change_email' ? 'Xác nhận email mới'
+      : type === 'change_phone' ? 'Xác nhận đổi số điện thoại'
+      : type === 'change_password' ? 'Xác nhận đổi mật khẩu'
       : 'Xác thực kích hoạt tài khoản';
 
   const introText =
     type === 'reset_password'
       ? "Bạn vừa gửi yêu cầu đặt lại mật khẩu cho tài khoản tại D'AVENOR CINEMA."
+      : type === 'change_email' ? "Bạn vừa yêu cầu đổi email đăng nhập tại D'AVENOR CINEMA."
+      : type === 'change_phone' ? "Bạn vừa yêu cầu đổi số điện thoại đăng nhập tại D'AVENOR CINEMA."
+      : type === 'change_password' ? "Bạn vừa yêu cầu đổi mật khẩu trong hồ sơ tại D'AVENOR CINEMA."
       : "Chào mừng bạn gia nhập D'AVENOR CINEMA! Để hoàn tất kích hoạt tài khoản hội viên:";
 
   const htmlBody = `

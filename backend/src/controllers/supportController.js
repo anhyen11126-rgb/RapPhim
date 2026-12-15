@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import Faq from '../models/Faq.js';
 import SupportTicket from '../models/SupportTicket.js';
 import SupportConversation from '../models/SupportConversation.js';
+import User from '../models/User.js';
 import {
   registerCustomerStream,
   registerStaffStream,
@@ -507,6 +508,16 @@ export const getStaffConversations = async (req, res) => {
     res.status(500).json({ message: 'Lỗi tải danh sách hội thoại CSKH', error: error.message });
   }
 };
+
+export async function getStaffConversationAvatar(req, res) {
+  if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.sendStatus(400);
+  const conversation = await SupportConversation.findById(req.params.id).select('userId').lean();
+  if (!conversation) return res.sendStatus(404);
+  const customer = conversation.userId
+    ? await User.findOne({ _id: conversation.userId, role: { $in: ['CUSTOMER', 'VIP'] } }).select('avatar').lean()
+    : null;
+  return res.set('Cache-Control', 'no-store').json({ avatar: customer?.avatar || '' });
+}
 
 export const getStaffConversationDetail = async (req, res) => {
   try {

@@ -7,9 +7,11 @@ import mongoose from 'mongoose';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import OtpSendLimit from '../src/models/OtpSendLimit.js';
 import OtpVerification from '../src/models/OtpVerification.js';
+import AdminUser from '../src/models/AdminUser.js';
 import SocialLoginGrant from '../src/models/SocialLoginGrant.js';
 import User from '../src/models/User.js';
 import authRoutes from '../src/routes/authRoutes.js';
+import bcrypt from 'bcryptjs';
 import { getOtpEmailConfig, sendOtpEmail } from '../src/services/emailService.js';
 
 let mongo, http, base;
@@ -99,6 +101,74 @@ function deliveredCode() {
   return otp;
 }
 
+test('signed-in password change verifies Gmail OTP and revokes all customer sessions', async () => {
+  const email = 'profile-password-otp@example.invalid';
+  const currentPassword = 'Fixture-password-original';
+  const newPassword = 'Fixture-password-updated';
+  const details = { currentPassword, newPassword, confirmPassword: newPassword };
+  const account = await User.create({ name: 'Password OTP fixture', email, phone: '0900004451',
+    password: await bcrypt.hash(currentPassword, 10) });
+  const request = (path, method, body, token) => fetch(base + path, {
+    method, headers: { 'X-Forwarded-For': '192.0.2.55',
+      ...(body && { 'Content-Type': 'application/json' }), ...(token && { Authorization: 'Bearer ' + token }) },
+    body: body && JSON.stringify(body),
+  });
+  const login = password => request('/login', 'POST', { identifier: email, password });
+  const first = (await (await login(currentPassword)).json()).token;
+  const other = (await (await login(currentPassword)).json()).token;
+  const send = body => request('/profile/password/otp', 'POST', body, first);
+  const confirm = (body, token = first) => request('/profile/password', 'PUT', body, token);
+  const originalStillValid = async () => {
+    const user = await User.findById(account._id).lean();
+    assert.equal(user.password, account.password);
+  };
+
+  const before = messages.length;
+  assert.equal((await send({ ...details, confirmPassword: 'mismatch' })).status, 400);
+  assert.equal((await send({ ...details, currentPassword: 'wrong-password' })).status, 400);
+  assert.equal((await send({ currentPassword, newPassword: currentPassword, confirmPassword: currentPassword })).status, 400);
+  assert.equal((await send({ currentPassword, newPassword: 'ắ'.repeat(25), confirmPassword: 'ắ'.repeat(25) })).status, 400);
+  assert.equal(messages.length, before);
+  assert.equal((await confirm(details)).status, 400);
+  const sent = await send(details);
+  assert.equal(sent.status, 200);
+  const { challenge } = await sent.json();
+  assert.equal(messages.at(-1).email, email);
+  assert.match(messages.at(-1).subject, /OTP đổi mật khẩu/);
+  const otp = deliveredCode();
+  assert.equal((await send(details)).status, 429);
+  await originalStillValid();
+  assert.equal((await confirm({ ...details, challenge, otp }, other)).status, 400);
+  assert.equal((await confirm({ ...details, newPassword: 'Different-password', confirmPassword: 'Different-password', challenge, otp })).status, 400);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    assert.equal((await confirm({ ...details, challenge, otp: '000000' })).status, 400);
+  }
+  assert.equal((await confirm({ ...details, challenge, otp })).status, 400);
+  await originalStillValid();
+
+  const limits = [email, 'change-password:' + account._id].map(value =>
+    createHash('sha256').update(JSON.stringify([value, 'send-limit'])).digest('hex'));
+  await OtpSendLimit.deleteMany({ _id: { $in: limits } });
+  const resent = await send(details);
+  assert.equal(resent.status, 200);
+  const second = { ...details, challenge: (await resent.json()).challenge, otp: deliveredCode() };
+  const newer = await OtpVerification.findOne({ email, type: 'change_password', attempts: 0 });
+  await OtpVerification.updateOne({ _id: newer._id }, { expiresAt: new Date(Date.now() - 1000) });
+  assert.equal((await confirm(second)).status, 400);
+  await originalStillValid();
+  await OtpSendLimit.deleteMany({ _id: { $in: limits } });
+
+  const finalSend = await send(details);
+  assert.equal(finalSend.status, 200);
+  const final = { ...details, challenge: (await finalSend.json()).challenge, otp: deliveredCode() };
+  assert.equal((await confirm(final)).status, 204);
+  assert.equal((await confirm(final)).status, 401);
+  assert.equal((await request('/profile', 'GET', undefined, first)).status, 401);
+  assert.equal((await request('/profile', 'GET', undefined, other)).status, 401);
+  assert.equal((await login(currentPassword)).status, 401);
+  assert.equal((await login(newPassword)).status, 200);
+});
+
 const registerEmail = 'register@example.invalid';
 const password = 'Isolated-password-1!';
 
@@ -159,25 +229,53 @@ test('recovery expires and replaces old codes, caps sending and changes the pass
   assert.equal(refreshAttempts, 1);
 });
 
-test('social enrollment uses the emailed OTP and preserves the customer role', async () => {
+test('social enrollment fills a missing email, binds OTP to the grant and sets a verified login password', async () => {
   const email = 'social@example.invalid';
   const code = randomBytes(32).toString('base64url');
   const verifier = randomBytes(32).toString('base64url');
   const digest = value => createHash('sha256').update(value).digest('base64url');
   await SocialLoginGrant.create({
-    provider: 'google', subject: 'isolated-provider-subject', name: 'Social Fixture', email,
+    provider: 'google', subject: 'isolated-provider-subject', name: 'Social Fixture',
     digest: digest(code), browserChallenge: digest(verifier), expiresAt: new Date(Date.now() + 60_000),
   });
   const complete = (action, extra) => post('/social/complete', { code, verifier, action, ...extra });
-  assert.equal((await complete('send-otp')).status, 200);
+  assert.deepEqual((await complete('inspect')).body, { step: 'enroll', email: '' });
+  assert.equal((await complete('send-otp', { email: registerEmail })).status, 409);
+  assert.equal((await complete('send-otp', { email })).status, 200);
   assert.equal(messages.at(-1).email, email);
   const otp = deliveredCode();
   const phone = '0901234568';
-  assert.equal((await complete('enroll', { phone, otp: '000000' })).status, 400);
-  const enrolled = await complete('enroll', { phone, otp });
+  const password = 'SocialProfileFixture';
+  assert.equal((await complete('enroll', { email, phone, otp })).status, 400);
+  assert.equal((await complete('enroll', { email, phone, password, otp: '000000' })).status, 400);
+  const enrolled = await complete('enroll', { email, phone, password, otp });
   assert.equal(enrolled.status, 200);
   assert.equal(enrolled.body.user.role, 'CUSTOMER');
-  assert.equal((await complete('enroll', { phone, otp })).status, 400);
+  assert.equal((await post('/login', { identifier: email, password })).body.user.id, enrolled.body.user.id);
+  assert.equal((await complete('enroll', { email, phone, password, otp })).status, 400);
+});
+
+test('a provider grant for an existing email links only with the current password and preserves the profile', async () => {
+  const email = 'safe-link@example.invalid';
+  const password = 'SocialLinkFixture';
+  const avatar = 'https://example.invalid/existing.png';
+  const user = await User.create({ name: 'Existing profile', email, avatar, phone: '0901234569', password: await bcrypt.hash(password, 10) });
+  const code = randomBytes(32).toString('base64url');
+  const verifier = randomBytes(32).toString('base64url');
+  const hash = value => createHash('sha256').update(value).digest('base64url');
+  await SocialLoginGrant.create({
+    provider: 'google', subject: 'isolated-link-subject', email, digest: hash(code),
+    browserChallenge: hash(verifier), expiresAt: new Date(Date.now() + 60000),
+  });
+  const complete = (action, input) => post('/social/complete', { code, verifier, action, ...input });
+  assert.deepEqual((await complete('inspect')).body, { step: 'link', email });
+  assert.equal((await complete('link', { identifier: email, password: 'incorrect' })).status, 400);
+  assert.equal(await User.exists({ googleSubject: 'isolated-link-subject' }), null);
+  const result = await complete('link', { identifier: email, password });
+  assert.equal(result.status, 200);
+  assert.equal(result.body.user.id, user.id);
+  assert.equal(result.body.user.avatar, avatar);
+  assert.equal((await complete('link', { identifier: email, password })).status, 400);
 });
 
 test('Gmail refusal and DB errors fail closed without a second delivery attempt', async t => {
@@ -271,4 +369,78 @@ test('backup providers are usable only by explicit selection', async t => {
       { [provider + 'MessageId']: provider + '-fixture' });
   }
   assert.equal(outbound.mock.callCount(), 2);
+});
+
+test('contact change proves the new email, binds OTP to the initiating session and revokes other sessions', async () => {
+  const oldEmail = 'contact-old@example.invalid';
+  const email = 'contact-new@example.invalid';
+  const password = 'contact-fixture-password';
+  const customer = await User.create({
+    name: 'Contact fixture', email: oldEmail, phone: '0900004439',
+    password: await bcrypt.hash(password, 10), googleSubject: 'contact-old-provider-fixture', avatar: 'https://example.invalid/avatar.png',
+  });
+  const admin = await AdminUser.create({ name: 'Contact admin', email: 'contact-admin@movietix.vn',
+    password: await bcrypt.hash(password, 10) });
+  const request = (path, method = 'GET', body, bearer) => fetch(base + path, { method, headers: {
+    ...(body && { 'Content-Type': 'application/json' }), ...(bearer && { Authorization: 'Bearer ' + bearer }),
+  }, body: body && JSON.stringify(body) });
+  const login = identifier => request('/login', 'POST', { identifier, password });
+  const first = (await (await login(oldEmail)).json()).token;
+  const second = (await (await login(oldEmail)).json()).token;
+  const adminToken = (await (await login(admin.email)).json()).token;
+  const send = '/profile/contact/email/otp';
+  const confirm = '/profile/contact/email';
+  assert.equal((await request(send, 'POST', { email })).status, 401);
+  assert.equal((await request(send, 'POST', { email }, adminToken)).status, 403);
+  assert.equal((await request(send, 'POST', { email: 'contact-admin@davenor.vn' }, first)).status, 409);
+  assert.equal((await request(send, 'POST', { email }, first)).status, 200);
+  assert.equal(messages.at(-1).email, email);
+  assert.match(messages.at(-1).subject, /email mới/);
+  const otp = messages.at(-1).htmlContent.match(/(?<=\n)\s*(\d{6})\s*(?=\n)/)[1];
+  assert.equal((await request(send, 'POST', { email: 'different-contact@example.invalid' }, first)).status, 429);
+  assert.equal((await request(confirm, 'PUT', { email, otp }, second)).status, 400);
+  assert.equal((await request(confirm, 'PUT', { email, otp: '000000' }, first)).status, 400);
+  assert.equal((await request(confirm, 'PUT', { email, otp }, first)).status, 200);
+  assert.equal((await request(confirm, 'PUT', { email, otp }, first)).status, 400);
+  assert.equal((await request('/profile', 'GET', undefined, second)).status, 401);
+  assert.equal((await request('/me', 'GET', undefined, second)).status, 401);
+  assert.equal((await request('/avatar', 'PUT', { avatar: '' }, second)).status, 401);
+  assert.equal((await login(oldEmail)).status, 401);
+  assert.equal((await login(email)).status, 200);
+  assert.equal((await login(customer.phone)).status, 200);
+  const saved = await (await request('/profile', 'GET', undefined, first)).json();
+  assert.equal(saved.id, customer.id);
+  assert.equal(saved.avatar, customer.avatar);
+  assert.equal(saved.email, email);
+  assert.equal(await User.exists({ googleSubject: 'contact-old-provider-fixture' }), null);
+  const audit = await mongoose.connection.collection('account_contact_audits').findOne({ userId: customer._id });
+  assert.equal(audit.action, 'EMAIL_CHANGED');
+  assert.equal(audit.sessionVersion, 1);
+  assert.ok(!JSON.stringify(audit).includes(email) && !JSON.stringify(audit).includes(oldEmail));
+  const phone = '0900004440';
+  const phoneEndpoint = '/profile/contact/phone';
+  const customerBeforePhone = (await (await login(email)).json()).token;
+  assert.equal((await request(phoneEndpoint + '/otp', 'POST', { phone: '+84901234568' }, first)).status, 409);
+  assert.equal((await request(phoneEndpoint + '/otp', 'POST', { phone }, first)).status, 429);
+  // Simulate an elapsed recipient cooldown on the isolated fixture.
+  const limitId = createHash('sha256').update(JSON.stringify([email, 'send-limit'])).digest('hex');
+  await OtpSendLimit.updateOne({ _id: limitId }, { $set: { sentAt: [new Date(Date.now() - 61000)] } });
+  // Destination throttling also reserved the preceding per-account attempt.
+  const phoneLimitId = createHash('sha256').update(JSON.stringify(['change-phone:' + customer.id, 'send-limit'])).digest('hex');
+  await OtpSendLimit.updateOne({ _id: phoneLimitId }, { $set: { sentAt: [new Date(Date.now() - 61000)] } });
+  assert.equal((await request(phoneEndpoint + '/otp', 'POST', { phone, email: oldEmail }, first)).status, 200);
+  assert.equal(messages.at(-1).email, email);
+  assert.match(messages.at(-1).subject, /đổi số điện thoại/);
+  const phoneOtp = deliveredCode();
+  assert.equal((await request(phoneEndpoint, 'PUT', { phone: '0900004441', otp: phoneOtp }, first)).status, 400);
+  assert.equal((await request(phoneEndpoint, 'PUT', { phone, otp: phoneOtp }, customerBeforePhone)).status, 400);
+  const changedPhone = await request(phoneEndpoint, 'PUT', { phone: '+84900004440', otp: phoneOtp }, first);
+  assert.equal(changedPhone.status, 200);
+  assert.deepEqual(await changedPhone.json(), { phone });
+  assert.equal((await request('/profile', 'GET', undefined, customerBeforePhone)).status, 401);
+  assert.equal((await login(customer.phone)).status, 401);
+  assert.equal((await login('+84900004440')).status, 200);
+  assert.equal(await mongoose.connection.collection('account_contact_audits').countDocuments({ userId: customer._id, action: 'PHONE_CHANGED' }), 1);
+  assert.equal((await request('/logout', 'POST', undefined, first)).status, 204);
+  assert.equal((await request('/profile', 'GET', undefined, first)).status, 401);
 });

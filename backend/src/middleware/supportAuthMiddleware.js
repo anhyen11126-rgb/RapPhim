@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import AdminUser from '../models/AdminUser.js';
 import User from '../models/User.js';
 import { isJwtTokenRevoked } from './cskhChatSecurity.js';
+import { customerSessionFields, isCurrentCustomerSession, isCustomerRole } from '../services/customerSession.js';
 
 const extractToken = req => req.get('authorization')?.match(/^Bearer ([^\s]+)$/i)?.[1] || '';
 
@@ -14,9 +15,11 @@ export const optionalAuthenticateSupportCustomer = async (req, res, next) => {
   try {
     const identity = jwt.verify(token, secret, { algorithms: ['HS256'] });
     if (!mongoose.isObjectIdOrHexString(identity?.id)) return next();
-    const account = await User.findById(identity.id).select('name email phone role').lean();
+    const account = await User.findById(identity.id).select(`name email phone role ${customerSessionFields}`).lean();
     if (account && ['CUSTOMER', 'VIP', 'STAFF', 'ADMIN'].includes(account.role)) {
-      req.user = { ...account, id: String(account._id) };
+      if (isCustomerRole(account.role) && !isCurrentCustomerSession(identity, account)) return res.sendStatus(401);
+      const { sessionVersion: _version, retainedSessionId: _retained, ...publicAccount } = account;
+      req.user = { ...publicAccount, id: String(account._id) };
     }
   } catch {
     // Nếu token khách hết hạn vẫn cho phép tiếp tục qua guestToken

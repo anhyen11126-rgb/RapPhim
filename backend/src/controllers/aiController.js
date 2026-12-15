@@ -3,8 +3,7 @@ import mongoose from 'mongoose';
 import AiChatLog from '../models/AiChatLog.js';
 import AiFeedback from '../models/AiFeedback.js';
 import AvenContinuation from '../models/AvenContinuation.js';
-import { redactAvenText } from '../services/ai/privacy.js';
-import { restoreConversation, snapshotConversation } from '../services/ai/conversationState.js';
+import { appendPublicConversation, buildDurableContinuation, restoreConversation, snapshotConversation } from '../services/ai/conversationState.js';
 import { extractAuthenticatedUserFromHeader } from '../services/ai/bookingLookupService.js';
 import { ALLOWED_PAGE_TYPES, buildSmartSuggestions } from '../services/ai/pageContextService.js';
 import {
@@ -15,25 +14,11 @@ import {
   sanitizeRawPageContext,
 } from '../services/aiService.js';
 
-const durableFields = new Set([
-  'activeLanguage', 'lastIntent', 'activeMovieId', 'activeShowtimeId', 'activeDateFilter', 'activeTimeFilter',
-  'lastListDateFilter', 'lastListTimeFilter', 'lastMovieIds', 'lastShowtimeIds', 'lastTicketQuantity',
-  'budgetPlan', 'brief', 'activeCinema', 'lastSuggestedSeatType', 'lastTicketQuote', 'bundleSelection',
-  'tasteOptIn', 'disableTasteProfile',
-  'movieConversation', 'visit', 'bookingFlow',
-]);
-const visitProjections = new Set(['budgetPlan', 'movieConversation', 'lastTicketQuantity']);
-const draftFields = new Set(['active', 'step', 'language', 'ticketQuantity', 'dateKey', 'dateLabel', 'dateLabelEn',
-  'timeFilter', 'movieId', 'movieTitle', 'showtimeId', 'selectedSeats']);
-
 async function persistContinuation(id) {
   const entry = continuations.get(id);
   if (!entry || mongoose.connection.readyState !== 1) return;
-  const state = Object.fromEntries(Object.entries(entry.snapshot.state).filter(([key]) =>
-    durableFields.has(key) && !(entry.snapshot.state.visit && visitProjections.has(key))));
-  if (state.bookingFlow) state.bookingFlow = Object.fromEntries(Object.entries(state.bookingFlow)
-    .filter(([key]) => draftFields.has(key)));
-  await AvenContinuation.create({ _id: id, owner: entry.owner, expiresAt: new Date(entry.expires), snapshot: snapshotConversation(state, entry.history) });
+  await AvenContinuation.create({ _id: id, owner: entry.owner, expiresAt: new Date(entry.expires),
+    snapshot: buildDurableContinuation(entry.snapshot.state,entry.snapshot.history) });
 }
 
 // Each response has an immutable continuation, scoped to the credential that produced it.
@@ -46,10 +31,8 @@ function rememberTurn(owner, history, message, result, identity) {
     continuations.delete(id);
   }
   const id = randomUUID();
-  const privateLookup = ['MEMBERSHIP_LOOKUP','BOOKING_AUTH_LOOKUP','BOOKING_POLICY_CHECK','SECURITY_GUARD','SUPPORT_HANDOFF','CUSTOMER_SAFETY'].includes(result.source) ||
-    ['PROMOTION_VOUCHER','BOOKING_LOOKUP','CUSTOMER_SUPPORT'].includes(result.intent);
-  const nextHistory = privateLookup ? history : [...history, {sender:'user',text:redactAvenText(message, identity).slice(0,500)}, {sender:'bot',text:redactAvenText(result.reply, identity).slice(0,1000)}].slice(-8);
-  continuations.set(id, {owner, expires:now + SESSION_TTL, snapshot:snapshotConversation(result.sessionContext), history:nextHistory});
+  const nextHistory = appendPublicConversation(history,message,result,identity);
+  continuations.set(id, {owner, expires:now + SESSION_TTL, snapshot:snapshotConversation(result.sessionContext,nextHistory)});
   return id;
 }
 
@@ -78,13 +61,13 @@ export const chatWithAI = async (req, res) => {
         /^[0-9a-f-]{36}$/.test(id) && mongoose.connection.readyState === 1) {
       try {
         const stored = await AvenContinuation.findOne({ _id: id, owner, expiresAt: { $gt: new Date() } }).lean();
-        if (stored) candidate = { owner, expires: stored.expiresAt.getTime(), snapshot: stored.snapshot, history: stored.snapshot?.history };
+        if (stored) candidate = { owner, expires: stored.expiresAt.getTime(), snapshot: stored.snapshot };
       } catch (error) {
         console.warn('[AVEN] Continuation read unavailable', error.name);
       }
     }
     const previous = owner && candidate?.owner === owner && candidate.expires > Date.now() ? candidate : null;
-    const history = previous?.history || [];
+    const history = previous?.snapshot?.history || [];
     const previousState = restoreConversation(previous?.snapshot);
     const aiResult = await generateChatResponse(
       message,

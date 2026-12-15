@@ -32,19 +32,19 @@
 ## Phạm vi và dữ liệu
 
 - Chỉ sửa phần được yêu cầu. Giữ thay đổi sẵn có trong workspace và tái sử dụng luồng hiện tại. Giữ bố cục, màu sắc, hiệu ứng, sơ đồ ghế, 3D và giao diện Admin trừ khi yêu cầu có chỉ định khác.
-- Duy trì một phiên bản chính dùng `movietix_db`. Database CDIO cũ (`movietix_demo_cdio_db`) đã ngừng vận hành và được lưu trong bản sao mã hóa đã thử phục hồi. Nếu cần đối chiếu dữ liệu CDIO cũ, chỉ phục hồi bản sao vào MongoDB cô lập. VNPay Sandbox dùng `movietix_sandbox_db` khi cần kiểm thử tích hợp. Đối chiếu tên database thực tế trước mọi thao tác ghi.
+- Duy trì một website chính ở http://localhost:5173, dùng backend cổng 5000 và database nghiệp vụ `movietix_db`. Website phục vụ CDIO với checkout `SIMULATED`. Customer, Admin và AVEN dùng chung dữ liệu nghiệp vụ và đồng hồ hệ thống. Database CDIO cũ (`movietix_demo_cdio_db`) đã ngừng vận hành và được lưu trong bản sao mã hóa đã thử phục hồi. Nếu cần đối chiếu bản sao, chỉ thực hiện trong kiểm tra tự động cô lập theo phạm vi đã duyệt. Đối chiếu tên database thực tế trước mọi thao tác ghi.
 - Dùng MongoDB cô lập có transaction cho kiểm thử ghi. Sao chép hoặc migration cần kiểm tra đích, sao lưu, chạy dry run và được người dùng phê duyệt trước khi áp dụng. Bảo toàn tài khoản, `_id`, phân quyền và liên kết dữ liệu gốc trong `movietix_db`. Không nhập tài khoản trình diễn, đơn thử hoặc dữ liệu kiểm thử từ CDIO vào bản chính. Không reset, seed, ghi đè hoặc xóa database, đổi ngày phát hành hay tạo lịch ngoài phạm vi được duyệt. Giữ Cinema Flagship và ánh xạ URL cũ. Lưu trữ Cinema phụ cần xác minh tham chiếu và phê duyệt.
 - Đọc cấu hình mẫu trong `backend/.env.example`. Giữ bí mật, thông tin đăng nhập và dữ liệu cá nhân ngoài source, log và báo cáo.
 
 ## Tích hợp vào phiên bản chính
 
 - Tái sử dụng giao diện, API và nghiệp vụ chung cho Admin và khách hàng. Đối chiếu từng nhóm chức năng CDIO với bản chính để tích hợp có chọn lọc.
-- Kiểm thử phiên bản ứng viên trong môi trường cô lập theo phạm vi thay đổi. Chỉ cập nhật bản chính khi đúng phiên bản đã PASS và người dùng đã phê duyệt. Nếu có mục bắt buộc FAIL, chưa kiểm thử hoặc chưa nghiệm thu thì dừng cập nhật. Nếu phiên bản thay đổi sau nghiệm thu, kiểm thử và xin phê duyệt lại.
+- Dùng fixture cô lập cho kiểm thử tự động và dùng website chính cho kiểm thử thủ công. Chỉ cập nhật bản chính khi đúng phiên bản đã PASS và người dùng đã phê duyệt. Nếu có mục bắt buộc FAIL, chưa kiểm thử hoặc chưa nghiệm thu thì dừng cập nhật. Nếu phiên bản thay đổi sau nghiệm thu, kiểm thử và xin phê duyệt lại.
 - Trả bảng nghiệm thu hai phía, Admin và khách hàng. Ghi kết quả thực tế và các mục chưa kiểm thử. Báo cáo sai lệch ngoài phạm vi và giữ nguyên các phần đó.
 
 ## Tự chủ và xác nhận
 
-- Làm trực tiếp trên nhánh main cục bộ và dùng ứng dụng đang chạy tại http://localhost:5173. Commit cục bộ đúng phạm vi được duyệt. Không tạo candidate hoặc preview riêng cho từng yêu cầu.
+- Làm trực tiếp trên nhánh main cục bộ và dùng ứng dụng đang chạy tại http://localhost:5173. Chỉ commit, push hoặc deploy khi được duyệt. Việc tạo DEMO, website sandbox, cổng preview hoặc bản sao dự án cần phê duyệt riêng.
 - Khi đối chiếu hội thoại AVEN với movietix_db, xác minh đúng tên database rồi dùng đường chạy chỉ đọc. Bỏ qua ghi log và lưu continuation, kiểm tra đa lượt với trạng thái giữ trong bộ nhớ. API chat mặc định có thể ghi log và continuation, nên không dùng đường ghi đó để thử với dữ liệu chính. Các bài test cần ghi dùng fixture MongoDB cô lập.
 - Giữ các thay đổi AVEN đã nghiệm thu từ 349d328. Sửa theo nguyên nhân, kiểm thử tập trung phần thay đổi và các luồng liên quan. Không sửa theo từng câu hỏi hoặc train lại toàn bộ.
 - Gộp lệnh và các lượt xin quyền liên quan khi công cụ hỗ trợ, tái sử dụng quyền đã cấp. Dùng lại kết quả audit và test còn hiệu lực. Chỉ kiểm tra lại khi có thay đổi hoặc cần xác minh kết quả.

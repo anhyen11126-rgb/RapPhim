@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import jwt from 'jsonwebtoken';
+import { customerSessionFields, isCurrentCustomerSession, matchCustomerSession } from '../services/customerSession.js';
 import mongoose from 'mongoose';
 import User from '../models/User.js';
 import CskhSecurityLog from '../models/CskhSecurityLog.js';
@@ -208,7 +209,7 @@ export const requireAuthenticatedCskhCustomer = async (req, res, next) => {
   }
 
   try {
-    const account = await User.findById(decoded.id).select('name email phone role').lean();
+    const account = await User.findById(decoded.id).select(`name email phone role ${customerSessionFields}`).lean();
     if (!account) {
       clearMatchingCskhCookie(req, res, token);
       await logDeniedCskhAccess(req, 401, 'ACCOUNT_NOT_FOUND', { userId: String(decoded.id) });
@@ -217,6 +218,10 @@ export const requireAuthenticatedCskhCustomer = async (req, res, next) => {
     if (!customerRoles.has(account.role)) {
       await logDeniedCskhAccess(req, 403, 'CUSTOMER_ROLE_REQUIRED');
       return res.status(403).json({ message: 'Kênh này dành cho tài khoản khách hàng.' });
+    }
+    if (!isCurrentCustomerSession(decoded, account)) {
+      clearMatchingCskhCookie(req, res, token);
+      return res.status(401).json({ message: 'Phiên đăng nhập đã bị thu hồi.' });
     }
 
     req.user = {
@@ -228,7 +233,7 @@ export const requireAuthenticatedCskhCustomer = async (req, res, next) => {
     };
     req.rawAuthToken = token;
     req.tokenExp = decoded.exp || 0;
-    req.streamRoleValid = () => User.exists({ _id: account._id, role: { $in: [...customerRoles] } });
+    req.streamRoleValid = () => User.exists({ _id: account._id, role: { $in: [...customerRoles] }, ...matchCustomerSession(decoded) });
     return next();
   } catch (err) {
     return next(err);

@@ -1,5 +1,5 @@
 import { businessDate, DEFAULT_BOOKING_POLICY } from '../bookingPolicy.js';
-import { INTENTS, missedSeats, customerGuidance, assistantTopic, asksVoucherQuota, removeVietnameseTones } from './intentService.js';
+import { INTENTS, missedSeats, customerGuidance, requestsBookingInstructions, assistantTopic, asksVoucherQuota, removeVietnameseTones } from './intentService.js';
 import { calculateTicketQuote, formatVND } from './pricingService.js';
 import { getDailyDealForDate } from './dailyPromotionService.js';
 import {
@@ -414,6 +414,23 @@ export function findQuotaVoucher(message, context) {
     p.type === 'VOUCHER' && p.code && tokens.includes(p.code.toLowerCase()));
 }
 
+export function describeAssistant(topic, language) {
+  const isEn = language === 'en';
+  const answers = {
+    identity: isEn ? "I'm AVEN. I can help you plan your cinema visit." : 'Mình là **AVEN**. Mình có thể giúp bạn chọn phim cho buổi đi rạp.',
+    name: isEn ? "I'm AVEN." : 'Mình là **AVEN**.',
+    role: isEn ? "I'm AVEN, an AI. You can reach the cinema team in [Support](/support)." : 'Mình là **AVEN**, một AI. Nếu bạn muốn trao đổi với nhân viên rạp, bạn có thể [nhắn CSKH](/support).',
+    comparison: isEn ? "I'm AVEN. I can look up this cinema’s showtimes and available seats." : 'ChatGPT hỗ trợ nhiều chủ đề. Còn mình là **AVEN**. Mình có thể tra lịch của rạp và kiểm tra ghế còn trống theo từng suất cho bạn.',
+    helpAndCheckout: isEn
+      ? 'I can recommend films, find showtimes and seats, and estimate ticket and snack prices. To buy tickets, select a showtime and continue to the booking page to choose seats and check out.'
+      : 'Mình có thể gợi ý phim, tra suất và ghế, tính tiền vé và bắp nước. Để mua vé, chọn suất rồi sang trang đặt vé để chọn ghế và thanh toán.',
+    help: isEn
+      ? 'I can recommend a film, find showtimes, check available seats and estimate tickets and snacks. Once you sign in, I can help you find your bookings. What would you like to start with?'
+      : 'Mình có thể giúp bạn chọn phim, tra lịch chiếu, kiểm tra ghế trống và tính giá vé, bắp nước. Khi bạn đăng nhập, mình có thể giúp tra vé của bạn. Bạn muốn bắt đầu từ đâu?',
+  };
+  return answers[topic];
+}
+
 export const buildVerifiedDatabaseResponse = ({
   userMessage = '',
   intent = INTENTS.UNKNOWN,
@@ -596,15 +613,9 @@ export const buildVerifiedDatabaseResponse = ({
       };
     }
 
-    const answers = {
-      identity: isEn ? "I'm AVEN. I can help you plan your cinema visit." : 'Mình là **AVEN**. Mình có thể giúp bạn chọn phim cho buổi đi rạp.',
-      name: isEn ? "I'm AVEN." : 'Mình là **AVEN**.',
-      role: isEn ? "I'm AVEN, an AI. You can reach the cinema team in [Support](/support)." : 'Mình là **AVEN**, một AI. Nếu bạn muốn trao đổi với nhân viên rạp, bạn có thể [nhắn CSKH](/support).',
-      comparison: isEn ? "I'm AVEN. I can look up this cinema’s showtimes and available seats." : 'ChatGPT hỗ trợ nhiều chủ đề. Còn mình là **AVEN**. Mình có thể tra lịch của rạp và kiểm tra ghế còn trống theo từng suất cho bạn.',
-      help: isEn ? 'I can help you choose a movie, find a showtime, check seats or look up your booking.' : 'Mình có thể giúp bạn chọn phim, tìm suất chiếu, xem ghế còn trống hoặc tra lại vé đã đặt. Bạn đang cần phần nào nhỉ?',
-    };
     return {
-      reply: answers[assistantTopic(userMessage)] || (isEn ? 'Hi! How can I help you today?' : 'Chào bạn! Mình là AVEN. Mình có thể giúp gì cho bạn?'),
+      reply: describeAssistant(assistantTopic(userMessage), entities.language) ||
+        (isEn ? 'Hi! How can I help you today?' : 'Chào bạn! Mình là AVEN. Mình có thể giúp gì cho bạn?'),
       movieCard: null,
       movieCards: [],
       quickReplies: [],
@@ -616,6 +627,20 @@ export const buildVerifiedDatabaseResponse = ({
   // 1b. ROOM_INFO (Mục 4: Thông tin phòng chiếu từ MongoDB)
   // =========================================================================
   if (intent === INTENTS.ROOM_INFO) {
+    if (entities.roomSubQuery === 'PHYSICAL_ROOM') {
+      const number = entities.roomNumber;
+      const matches = rooms.filter(room => room.roomNumber === number);
+      if (matches.length > 1) return { reply: isEn
+        ? `Which cinema do you mean for room ${number}?` : `Bạn muốn hỏi phòng số ${number} ở rạp nào?` };
+      if (!matches.length) return { reply: isEn
+        ? `I couldn't verify room ${number} in the current cinema catalogue.`
+        : `Mình chưa xác minh được phòng số ${number} trong danh sách phòng hiện tại.` };
+      const [room] = matches;
+      const seats = room.verifiedTotalSeats;
+      return { reply: isEn
+        ? `**${room.name}** is a **${room.roomType}** auditorium. ${seats ? `Capacity: **${seats} seats**.` : 'Capacity is unverified.'}`
+        : `**${room.name}** thuộc loại **${room.roomType}**. ${seats ? `Sức chứa: **${seats} ghế**.` : 'Mình chưa xác minh được sức chứa.'}` };
+    }
     const noToneMsg = removeVietnameseTones(userMessage);
     const roomTypesList = roomSummary?.roomTypes || [];
     const totalPhysicalRooms = roomSummary?.totalRooms ?? rooms.length;
@@ -663,13 +688,30 @@ export const buildVerifiedDatabaseResponse = ({
 
     // So sánh IMAX Laser vs Dolby Atmos
     if (entities.roomSubQuery === 'COMPARE') {
+      const requestedTypes = [...new Set((noToneMsg.match(/\b(?:imax|dolby|gold(?:\s*class)?)\b/g) || [])
+        .map(type => type.split(/\s/)[0]))];
+      if (requestedTypes.length >= 2 && requestedTypes.includes('gold')) {
+        const lines = requestedTypes.map(type => {
+          const room = roomTypesList.find(entry => removeVietnameseTones(entry.roomType).startsWith(type));
+          const name = { imax:'IMAX Laser', dolby:'Dolby Atmos', gold:'Gold Class' }[type];
+          if (!room) return `• **${name}** — ${isEn ? 'not listed in the current cinema data' : 'chưa được khai báo ở rạp'}.`;
+          const facts = [room.sampleFeature, room.totalCount > 0 && (isEn ? `${room.totalCount} room(s)` : `${room.totalCount} phòng`)].filter(Boolean);
+          return `• **${room.roomType}**${facts.length ? ' — ' + facts.join(' · ') : ''}`;
+        });
+        return { reply: lines.join('\n') };
+      }
       if (hasImax && hasDolby) {
         const imaxInfo = roomTypesList.find((t) => /imax/i.test(t.roomType));
         const dolbyInfo = roomTypesList.find((t) => /dolby/i.test(t.roomType));
+        const dialoguePreference=/\b(?:loi thoai|dialogue|voices?)\b/.test(noToneMsg) &&
+          /\b(?:uu tien|quan tam|nghe ro|care|prioriti[sz]e|prefer)\b/.test(noToneMsg);
         return {
-          reply: isEn
+          reply: (isEn
             ? `At **${cinemaName}**, **IMAX Laser** and **Dolby Atmos** differ in projection and sound focus:\n\n• **IMAX Laser** (${imaxInfo.totalCount} room(s), ${imaxInfo.totalSeatsPerRoom} seats/room): Uses **4K Laser projection** on a giant curved floor-to-ceiling screen for maximum brightness, contrast, and expanded aspect ratio, paired with precision multi-channel IMAX audio.\n• **Dolby Atmos** (${dolbyInfo.totalCount} room(s), ${dolbyInfo.totalSeatsPerRoom} seats/room): Standard 2D digital projection focused on **360° object-based surround sound** (overhead & surround speakers moving sound around the auditorium) at a more economical ticket price than IMAX Laser.`
-            : `Tại **${cinemaName}**, sự khác nhau giữa **IMAX Laser** và **Dolby Atmos** như sau:\n\n• **IMAX Laser** (${imaxInfo.totalCount} phòng, ${imaxInfo.totalSeatsPerRoom} ghế/phòng): Nổi bật về **hình ảnh khổ lớn kết hợp âm thanh IMAX** — sử dụng máy chiếu Laser 4K độ sáng và tương phản cao trên màn hình cong tràn viền cỡ đại (${imaxInfo.sampleFeature || 'Màn hình cong Laser 4K'}).\n• **Dolby Atmos** (${dolbyInfo.totalCount} phòng, ${dolbyInfo.totalSeatsPerRoom} ghế/phòng): Tập trung vào **công nghệ âm thanh vòm đa chiều 360°** với hệ thống loa trần và bao quanh khán phòng giúp âm thanh di chuyển chân thực theo vật thể trên màn ảnh (${dolbyInfo.sampleFeature || 'Âm thanh vòm 360°'}), mức giá vé mềm hơn so với IMAX Laser.`,
+            : `Tại **${cinemaName}**, sự khác nhau giữa **IMAX Laser** và **Dolby Atmos** như sau:\n\n• **IMAX Laser** (${imaxInfo.totalCount} phòng, ${imaxInfo.totalSeatsPerRoom} ghế/phòng): Nổi bật về **hình ảnh khổ lớn kết hợp âm thanh IMAX** — sử dụng máy chiếu Laser 4K độ sáng và tương phản cao trên màn hình cong tràn viền cỡ đại (${imaxInfo.sampleFeature || 'Màn hình cong Laser 4K'}).\n• **Dolby Atmos** (${dolbyInfo.totalCount} phòng, ${dolbyInfo.totalSeatsPerRoom} ghế/phòng): Tập trung vào **công nghệ âm thanh vòm đa chiều 360°** với hệ thống loa trần và bao quanh khán phòng giúp âm thanh di chuyển chân thực theo vật thể trên màn ảnh (${dolbyInfo.sampleFeature || 'Âm thanh vòm 360°'}), mức giá vé mềm hơn so với IMAX Laser.`) +
+            (dialoguePreference ? (isEn
+              ? '\n\nI’d start with Dolby Atmos if sound matters more to you than screen size. Dialogue clarity also depends on the film mix and seat position.'
+              : '\n\nNếu bạn ưu tiên âm thanh hơn kích thước màn hình, mình gợi ý Dolby Atmos. Độ rõ lời thoại còn tùy bản phối âm của phim và vị trí ghế.') : ''),
           movieCard: null,
           movieCards: [],
           quickReplies: [],
@@ -692,10 +734,14 @@ export const buildVerifiedDatabaseResponse = ({
         };
       }
       const goldInfo = roomTypesList.find((t) => /gold/i.test(t.roomType));
+      const asksPicture=/\b(?:picture format|projection format|screening format|dinh dang (?:chieu|hinh)|hinh anh|2d|3d)\b/.test(noToneMsg);
       return {
-        reply: isEn
+        reply: (isEn
           ? `👑 **Gold Class at ${cinemaName}** (${goldInfo.totalCount} room(s), ${goldInfo.totalSeatsPerRoom} seats/room):\n• Premium **Gold Class** luxury auditorium featuring leather recliner seating, spacious legroom, and a quiet, upscale viewing environment (${goldInfo.sampleFeature || 'Luxury Recliner & VIP Service'}).`
-          : `👑 **Điểm đặc biệt của phòng Gold Class tại ${cinemaName}** (hiện có **${goldInfo.totalCount} phòng**, mỗi phòng **${goldInfo.totalSeatsPerRoom} ghế**):\n• Không gian phòng chiếu hạng thương gia sang trọng, trang bị ghế da cao cấp êm ái, khoảng cách hàng ghế rộng rãi và trải nghiệm xem phim riêng tư (${goldInfo.sampleFeature || 'Ghế da cao cấp & không gian VIP'}).`,
+          : `👑 **Điểm đặc biệt của phòng Gold Class tại ${cinemaName}** (hiện có **${goldInfo.totalCount} phòng**, mỗi phòng **${goldInfo.totalSeatsPerRoom} ghế**):\n• Không gian phòng chiếu hạng thương gia sang trọng, trang bị ghế da cao cấp êm ái, khoảng cách hàng ghế rộng rãi và trải nghiệm xem phim riêng tư (${goldInfo.sampleFeature || 'Ghế da cao cấp & không gian VIP'}).`) +
+          (asksPicture ? (isEn
+            ? '\nGold Class describes the auditorium and seating experience. Check the chosen screening’s listing for its picture format.'
+            : '\nGold Class mô tả phòng và trải nghiệm chỗ ngồi. Định dạng hình chiếu xem theo thông tin của suất cụ thể.') : ''),
         movieCard: null,
         movieCards: [],
         quickReplies: [],
@@ -2563,13 +2609,8 @@ export const buildVerifiedDatabaseResponse = ({
           : `vào **${entities.dateFilter.label}**`
       );
     }
-    if (entities.timeFilter) {
-      filterLabels.push(
-        isEn
-          ? `${entities.timeFilter.labelEn || entities.timeFilter.label}`
-          : `khung giờ **${entities.timeFilter.label}**`
-      );
-    }
+    const timeLabel = (isEn && entities.timeFilter?.labelEn) || entities.timeFilter?.label || entities.timeFilter?.exactTime;
+    if (timeLabel) filterLabels.push(isEn ? timeLabel : `khung giờ **${timeLabel}**`);
     const descText =
       filterLabels.length > 0
         ? filterLabels.join(' ')
@@ -2786,6 +2827,10 @@ export const buildVerifiedDatabaseResponse = ({
   // 9. BOOKING_GUIDE (Xin link đặt vé / chính sách đổi trả / hỏi muốn đặt vé chung)
   // =========================================================================
   if (intent === INTENTS.BOOKING_GUIDE) {
+    if (requestsBookingInstructions(userMessage)) return {
+      reply:isEn ? 'Choose a film and a screening in [showtimes](/theaters), select available seats, and review the date, seats and total before confirming payment.' : customerGuidance(userMessage),
+      movieCard:null, movieCards:[], quickReplies:[],
+    };
     const { salesLeadHours, cancelCutoffHours, exchangeCutoffHours } =
       contextData.bookingPolicy ?? DEFAULT_BOOKING_POLICY;
 

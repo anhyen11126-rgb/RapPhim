@@ -1,5 +1,7 @@
 import ChatSeatMap from './ChatSeatMap';
 import ChatMovieShowtimes from './ChatMovieShowtimes';
+import ChatCustomerAvatar from './ChatCustomerAvatar';
+import AvenAvatar from './AvenAvatar';
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { useNavigate, useLocation, useMatch } from 'react-router-dom';
 import api, { invalidateStoredSession } from '../../services/api';
@@ -51,8 +53,6 @@ const createEphemeralNonce = () => {
   }
   return `ephem_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 14)}`;
 };
-
-const AVEN_AVATAR_URL = '/aven-avatar.jpg';
 
 const DEFAULT_WELCOME_TEMPLATE =
   "Chào {name}! Mình là AVEN. Mình có thể giúp gì cho bạn hôm nay?";
@@ -304,6 +304,7 @@ const ChatWidget = () => {
   const currentUser = authState.user;
   const authToken = authState.token;
   const isLoggedIn = Boolean(authToken && isCskhCustomer(currentUser?.role));
+  const customerAvatar = isLoggedIn ? currentUser.avatar : '';
   const [verifiedCskhToken, setVerifiedCskhToken] = useState('');
   const cskhReady = isLoggedIn && verifiedCskhToken === authToken;
 
@@ -1003,10 +1004,7 @@ const ChatWidget = () => {
         ...prev,
         {
           id: `b-${Date.now()}`,
-          messageId: res.data.messageId || null,
           intent: res.data.intent || null,
-          feedbackRating: null,
-          feedbackSubmitting: false,
           sender: 'bot',
           time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
           text: botReply,
@@ -1040,46 +1038,6 @@ const ChatWidget = () => {
         pendingAi.current = null;
         if (isCurrent()) setLoadingAi(false);
       }
-    }
-  };
-
-  const handleSubmitFeedback = async (msg, rating) => {
-    if (!msg?.messageId || msg.feedbackRating || msg.feedbackSubmitting) return;
-
-    setAiMessages((prev) =>
-      prev.map((m) => (m.id === msg.id ? { ...m, feedbackSubmitting: true } : m))
-    );
-
-    try {
-      const payload = {
-        messageId: msg.messageId,
-        rating,
-        page: currentPageContext.page,
-      };
-      if (!authToken) {
-        payload.clientKey = ephemeralNonceRef.current;
-      }
-
-      const res = await session.post('/ai/feedback', payload);
-      if (!session.current()) return;
-      if (res.data?.success) {
-        setAiMessages((prev) =>
-          prev.map((m) =>
-            m.id === msg.id
-              ? { ...m, feedbackRating: rating, feedbackSubmitting: false }
-              : m
-          )
-        );
-      } else {
-        setAiMessages((prev) =>
-          prev.map((m) => (m.id === msg.id ? { ...m, feedbackSubmitting: false } : m))
-        );
-      }
-    } catch {
-      if (!session.current()) return;
-      setAiMessages((prev) =>
-        prev.map((m) => (m.id === msg.id ? { ...m, feedbackSubmitting: false } : m))
-      );
     }
   };
 
@@ -1444,15 +1402,16 @@ const ChatWidget = () => {
     <div
       ref={containerRef}
       style={getContainerStyle()}
+      data-chat-launcher-position={!isOpen && !position ? (isSeatSelection ? 'seat-selection' : 'default') : undefined}
       className={`fixed select-none ${isSeatSelection ? 'z-40' : 'z-50'} ${
         !position ? (isSeatSelection ? 'bottom-36 right-6' : 'bottom-6 right-6') : ''
       } ${
         isDragging || isResizing ? 'transition-none' : 'transition-all duration-300 ease-out'
       }`}
     >
-      {/* 1. NÚT MỞ WIDGET NỔI (Thu gọn dạng tròn, rê chuột vào mở rộng sang trái: chữ bên trái, logo AI bên phải) */}
+      {/* 1. NÚT MỞ WIDGET NỔI */}
       {!isOpen && (
-        <div className="w-[50px] h-[50px] flex items-center justify-end">
+        <div className="flex h-12 w-[140px] items-center justify-end">
           <button
             type="button"
             data-chat-toggle="true"
@@ -1464,32 +1423,27 @@ const ChatWidget = () => {
               setIsOpen(true);
               setIsMinimized(false);
             }}
-            className={`group relative shrink-0 origin-right bg-[#11152F]/95 hover:bg-[#20204B] border border-[#AA9BFF]/45 hover:border-[#42DFFF]/65 text-[#F8F7FF] rounded-full hover:rounded-[28px] p-1.5 hover:pl-4 shadow-[0_0_18px_rgba(66,223,255,0.32)] hover:shadow-[0_0_28px_rgba(66,223,255,0.5)] flex items-center backdrop-blur-xl transition-all duration-300 ease-out ${
+            className={`relative flex h-full w-full shrink-0 origin-right items-center gap-1 rounded-[999px] bg-[#20204B] px-1 text-[#F8F7FF] transition-all duration-300 ease-out ${
               isDragging
                 ? 'cursor-grabbing scale-105 shadow-[0_0_30px_rgba(168,85,247,0.6)] ring-2 ring-[#42DFFF]/60'
-                : 'cursor-grab hover:scale-105'
+                : 'cursor-grab'
             }`}
             title="Kéo thả để di chuyển • Bấm để trò chuyện"
           >
-            <div className="max-w-0 opacity-0 overflow-hidden whitespace-nowrap group-hover:max-w-[185px] group-hover:opacity-100 group-hover:mr-2.5 text-right transition-all duration-300 ease-out">
-              <span className="text-xs font-black text-[#F8F7FF] tracking-wide block">
+            <div className="min-w-0 flex-1 text-right">
+              <span className="block text-[13px] font-bold leading-4 tracking-wide text-[#F8F7FF]">
                 AVEN AI
               </span>
-              <span className="text-[10px] text-[#42DFFF] font-semibold block leading-tight">
+              <span className="block truncate text-[11px] font-semibold leading-[14px] text-[#42DFFF]">
                 {isLoggedIn && unreadCount > 0
                   ? `${unreadCount} tin nhắn CSKH mới`
                   : 'Trợ lý AI & CSKH'}
               </span>
             </div>
 
-            <div className="relative w-9 h-9 shrink-0 rounded-full bg-[#0B1026] ring-2 ring-[#42DFFF]/70 shadow-[0_0_12px_rgba(66,223,255,0.45)] flex items-center justify-center group-hover:scale-105 transition-transform duration-300">
-              <img
-                src={AVEN_AVATAR_URL}
-                alt="AVEN AI"
-                draggable={false}
-                className="w-full h-full rounded-full object-cover"
-              />
-              <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-[#11152F] animate-pulse" />
+            <div className="relative shrink-0">
+              <AvenAvatar size="launcher" busy={loadingAi} />
+              <span className="absolute top-0.5 right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-[#11152F]" />
             </div>
 
             {isLoggedIn && unreadCount > 0 && (
@@ -1540,10 +1494,10 @@ const ChatWidget = () => {
           >
             <div className="flex items-center space-x-2.5 min-w-0">
               <div
-                className={`relative w-9 h-9 rounded-2xl flex items-center justify-center text-base shrink-0 ${
+                className={`relative flex items-center justify-center text-base shrink-0 ${
                   chatMode === 'STAFF'
-                    ? 'bg-gradient-to-br from-emerald-500/20 via-cyan-500/20 to-[#20204B] border border-emerald-400/50 shadow-[0_0_14px_rgba(52,211,153,0.28)]'
-                    : 'bg-[#20204B] border border-[#AA9BFF]/40 shadow-[0_0_14px_rgba(66,223,255,0.22)]'
+                    ? 'w-9 h-9 rounded-2xl bg-gradient-to-br from-emerald-500/20 via-cyan-500/20 to-[#20204B] border border-emerald-400/50 shadow-[0_0_14px_rgba(52,211,153,0.28)]'
+                    : ''
                 }`}
               >
                 {chatMode === 'STAFF' ? (
@@ -1560,12 +1514,7 @@ const ChatWidget = () => {
                     <path d="M9.5 12l2 2 3.5-3.5" />
                   </svg>
                 ) : (
-                  <img
-                    src={AVEN_AVATAR_URL}
-                    alt="AVEN AI"
-                    draggable={false}
-                    className="w-full h-full rounded-2xl object-cover"
-                  />
+                  <AvenAvatar size="header" busy={loadingAi} />
                 )}
                 <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-[#11152F]" />
               </div>
@@ -1617,12 +1566,7 @@ const ChatWidget = () => {
                   className="p-1 hover:bg-[#20204B] rounded-lg border border-transparent hover:border-[#42DFFF]/40 transition-colors cursor-pointer"
                   title="Quay lại AVEN AI"
                 >
-                  <img
-                    src={AVEN_AVATAR_URL}
-                    alt="AVEN AI"
-                    draggable={false}
-                    className="w-5 h-5 rounded-full object-cover ring-1 ring-[#42DFFF]/60"
-                  />
+                  <AvenAvatar size="compact" />
                 </button>
               )}
 
@@ -1819,9 +1763,7 @@ const ChatWidget = () => {
                               </div>
 
                               {isCustomer && (
-                                <div className="w-7 h-7 rounded-full bg-[#A855F7]/20 border border-[#A855F7]/40 text-[#F4A5FF] flex items-center justify-center text-xs shrink-0 mt-0.5">
-                                  👤
-                                </div>
+                                <ChatCustomerAvatar avatar={customerAvatar} />
                               )}
                             </div>
                           </React.Fragment>
@@ -1846,13 +1788,8 @@ const ChatWidget = () => {
                         }`}
                       >
                         {msg.sender === 'bot' && (
-                          <div className="w-7 h-7 rounded-xl overflow-hidden bg-[#0B1026] border border-[#AA9BFF]/45 flex items-center justify-center shrink-0 shadow-sm mt-0.5">
-                            <img
-                              src={AVEN_AVATAR_URL}
-                              alt="AVEN AI"
-                              draggable={false}
-                              className="w-full h-full object-cover"
-                            />
+                          <div className="mt-0.5">
+                            <AvenAvatar />
                           </div>
                         )}
 
@@ -2004,63 +1941,20 @@ const ChatWidget = () => {
                                   <span className="text-[#42DFFF] font-bold">✔✔</span>
                                 )}
                                 <span>{msg.time}</span>
-                                {msg.sender === 'bot' && msg.messageId && (
-                                  <div className="inline-flex items-center gap-1 ml-1">
-                                    <button
-                                      type="button"
-                                      disabled={Boolean(msg.feedbackRating) || msg.feedbackSubmitting}
-                                      onClick={() => handleSubmitFeedback(msg, 'UP')}
-                                      title="Câu trả lời hữu ích"
-                                      className={`px-1.5 py-0.5 rounded border text-[10px] transition-colors ${
-                                        msg.feedbackRating === 'UP'
-                                          ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
-                                          : msg.feedbackRating
-                                            ? 'opacity-35 border-transparent cursor-not-allowed'
-                                            : 'border-[#AA9BFF]/20 hover:border-emerald-400/50 hover:text-emerald-300 cursor-pointer'
-                                      }`}
-                                    >
-                                      👍
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={Boolean(msg.feedbackRating) || msg.feedbackSubmitting}
-                                      onClick={() => handleSubmitFeedback(msg, 'DOWN')}
-                                      title="Câu trả lời chưa tốt"
-                                      className={`px-1.5 py-0.5 rounded border text-[10px] transition-colors ${
-                                        msg.feedbackRating === 'DOWN'
-                                          ? 'bg-rose-500/20 border-rose-400/50 text-rose-300'
-                                          : msg.feedbackRating
-                                            ? 'opacity-35 border-transparent cursor-not-allowed'
-                                            : 'border-[#AA9BFF]/20 hover:border-rose-400/50 hover:text-rose-300 cursor-pointer'
-                                      }`}
-                                    >
-                                      👎
-                                    </button>
-                                  </div>
-                                )}
                               </div>
                             </div>
                           );
                         })()}
 
                         {msg.sender === 'user' && (
-                          <div className="w-7 h-7 rounded-full bg-[#A855F7]/20 border border-[#A855F7]/40 text-[#F4A5FF] flex items-center justify-center text-xs shrink-0 mt-0.5">
-                            👤
-                          </div>
+                          <ChatCustomerAvatar avatar={customerAvatar} />
                         )}
                       </div>
                     ))}
 
                     {loadingAi && (
                       <div className="flex items-start gap-2.5">
-                        <div className="w-7 h-7 rounded-xl overflow-hidden bg-[#0B1026] border border-[#42DFFF]/50 flex items-center justify-center shrink-0 shadow-sm">
-                          <img
-                            src={AVEN_AVATAR_URL}
-                            alt="AVEN AI"
-                            draggable={false}
-                            className="w-full h-full object-cover"
-                          />
-                        </div>
+                        <AvenAvatar busy />
                         <div className="bg-[#11152F] border border-[#AA9BFF]/25 rounded-2xl rounded-tl-xs px-4 py-3 text-[#BEC5E5] text-xs flex items-center space-x-2">
                           <span className="w-2 h-2 rounded-full bg-[#42DFFF] animate-bounce" />
                           <span className="w-2 h-2 rounded-full bg-[#A855F7] animate-bounce [animation-delay:0.2s]" />

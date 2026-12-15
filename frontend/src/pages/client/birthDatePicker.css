@@ -1,0 +1,93 @@
+.birth-date-picker {
+  --birth-row: 42px;
+  --birth-label: 24px;
+  scrollbar-width: none;
+}
+
+.birth-date-picker__wheels {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-block: 20px 16px;
+}
+
+.birth-date-picker__wheels::before {
+  position: absolute;
+  z-index: 0;
+  inset: calc(var(--birth-label) + 2 * var(--birth-row)) 0 auto;
+  height: var(--birth-row);
+  border-radius: 10px;
+  background: linear-gradient(90deg, #f9b8ff42, #a855f74d, #83f5ff42);
+  box-shadow: inset 0 1px #f9b8ff70, inset 0 -1px #83f5ff66, 0 0 18px #a855f733;
+  pointer-events: none;
+  content: '';
+}
+
+.birth-date-picker__column { z-index: 1; min-width: 0; text-align: center; }
+
+.birth-date-picker__label {
+  height: var(--birth-label);
+  color: #bec5e5;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.12em;
+}
+
+.birth-date-picker__wheel {
+  box-sizing: border-box;
+  height: calc(5 * var(--birth-row));
+  padding-block: calc(2 * var(--birth-row));
+  overflow-y: hidden;
+  overflow-anchor: none;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+  touch-action: none;
+}
+
+.birth-date-picker::-webkit-scrollbar,
+.birth-date-picker__wheel::-webkit-scrollbar { display: none; }
+
+.birth-date-picker__option {
+  position: relative;
+  display: grid;
+  height: var(--birth-row);
+  place-items: center;
+  color: #d7c8f1;
+  font-size: clamp(15px, 4vw, 19px);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  user-select: none;
+}
+
+.birth-date-picker__option[data-distance="1"] { opacity: 0.7; }
+.birth-date-picker__option[data-distance="2"] { opacity: 0.42; }
+.birth-date-picker__option[data-distance="3"] { opacity: 0.24; }
+
+.birth-date-picker__option[aria-selected="true"] {
+  color: white;
+  font-size: clamp(22px, 5.5vw, 28px);
+  font-weight: 750;
+  text-shadow: 0 0 14px #e9b5ff91;
+}
+
+.birth-date-picker__form { display: grid; gap: 14px; }
+.birth-date-picker__form fieldset { min-width: 0; }
+.birth-date-picker__form legend { margin-bottom: 8px; color: #bec5e5; font-size: 13px; }
+.birth-date-picker__inputs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+
+.birth-date-picker__inputs input {
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  border: 1px solid #aa9bff59;
+  border-radius: 9px;
+  background: var(--bg-main);
+  color: white;
+  text-align: center;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-height: 570px) {
+  .birth-date-picker { --birth-row: 34px; }
+}

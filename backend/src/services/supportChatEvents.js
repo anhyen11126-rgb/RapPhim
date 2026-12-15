@@ -6,6 +6,8 @@
  */
 
 import { isJwtTokenRevoked } from '../middleware/cskhChatSecurity.js';
+import User from '../models/User.js';
+import SupportConversation from '../models/SupportConversation.js';
 
 // Map userId (từ JWT đã xác thực) -> Set<res>
 const authenticatedUserStreams = new Map();
@@ -16,6 +18,33 @@ const ephemeralGuestStreams = new Map();
 // Set<res> cho toàn bộ nhân viên CSKH / Admin đang mở trang trực
 const staffStreams = new Set();
 const authorizedStreams = new WeakMap();
+let staffAvatarWatch;
+
+function closeStaffAvatarWatch(watch) {
+  if (!watch || staffAvatarWatch !== watch) return;
+  staffAvatarWatch = undefined;
+  void watch.close().catch(() => {});
+}
+
+function startStaffAvatarWatch() {
+  if (staffAvatarWatch) return;
+  const watch = User.watch([{
+    $match: { operationType: 'update', 'updateDescription.updatedFields.avatar': { $exists: true } },
+  }]);
+  staffAvatarWatch = watch;
+  watch.on('error', () => closeStaffAvatarWatch(watch));
+  watch.on('close', () => closeStaffAvatarWatch(watch));
+  watch.on('change', async change => {
+    const userId = change.documentKey._id;
+    try {
+      if (await SupportConversation.exists({ userId }) && staffAvatarWatch === watch) {
+        notifyAllStaff('customer_avatar_changed', { userId: String(userId) });
+      }
+    } catch {
+      // The selected conversation's regular read can still refresh its avatar.
+    }
+  });
+}
 
 // Serialize delivery for each private stream. A role change while the connection
 // is idle must take effect before the next message is written.
@@ -176,6 +205,7 @@ export const notifyCustomerConversation = (conversationId, eventName, payload) =
 
 export const registerStaffStream = (res) => {
   staffStreams.add(res);
+  startStaffAvatarWatch();
 
   const heartbeat = setInterval(() => {
     safeWriteSse(res, 'ping', { ts: Date.now() });
@@ -184,6 +214,7 @@ export const registerStaffStream = (res) => {
   const cleanup = () => {
     clearInterval(heartbeat);
     staffStreams.delete(res);
+    if (!staffStreams.size) closeStaffAvatarWatch(staffAvatarWatch);
   };
 
   res.on('close', cleanup);

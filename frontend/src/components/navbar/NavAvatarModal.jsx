@@ -1,6 +1,11 @@
-import React, { useState, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import api, { avatarSrc } from '../../services/api';
+import api from '../../services/api';
+import AvatarCropEditor from './AvatarCropEditor';
+
+const hologram = 'bg-gradient-to-r from-[#F9B8FF] via-[#D99BFF] to-[#86DEFF] text-[#0B1026]';
+const supportedImages = ['image/png', 'image/jpeg', 'image/webp'];
+const maxImageBytes = 2 * 1024 * 1024;
 
 const PRESET_AVATARS = [
   {
@@ -53,355 +58,215 @@ const PRESET_AVATARS = [
   },
 ];
 
-const NavAvatarModal = ({ isOpen, onClose, currentUser, setCurrentUser }) => {
-  const [avatarActiveTab, setAvatarActiveTab] = useState('presets'); // 'presets' | 'upload' | 'url'
-  const [selectedAvatarUrl, setSelectedAvatarUrl] = useState(currentUser?.avatar || '');
-  const [customAvatarInput, setCustomAvatarInput] = useState(
-    currentUser?.avatar && currentUser.avatar.startsWith('http') ? currentUser.avatar : ''
-  );
-  const [isUpdatingAvatar, setIsUpdatingAvatar] = useState(false);
-  const [avatarMessage, setAvatarMessage] = useState({ type: '', text: '' });
+export default function NavAvatarModal({ isOpen, ...props }) {
+  return isOpen ? <AvatarDialog {...props} /> : null;
+}
+
+function AvatarDialog({ onClose, currentUser, setCurrentUser, onCustomerAvatarChange }) {
+  const existingAvatar = currentUser?.avatar || '';
+  const [tab, setTab] = useState('presets');
+  const [selection, setSelection] = useState({ url: existingAvatar, file: null, version: 0 });
+  const [editorStatus, setEditorStatus] = useState(existingAvatar ? 'loading' : 'idle');
+  const [adjusted, setAdjusted] = useState(false);
+  const [urlInput, setUrlInput] = useState(existingAvatar.startsWith('https://') ? existingAvatar : '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const dialogRef = useRef(null);
   const fileInputRef = useRef(null);
+  const canvasRef = useRef(null);
+  const titleId = useId();
+  const hasSelection = Boolean(selection.file || selection.url);
+  const unchanged = !selection.file && selection.url === existingAvatar && !adjusted;
+  const canSave = !saving && (unchanged || !hasSelection || ['ready', 'external'].includes(editorStatus));
 
-  if (!isOpen) return null;
-
-  const handleFileUpload = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
-      setAvatarMessage({
-        type: 'error',
-        text: 'Vui lòng chọn file hình ảnh hợp lệ (PNG, JPG, WEBP, JPEG)!',
-      });
-      return;
-    }
-
-    if (file.size > 2 * 1024 * 1024) {
-      setAvatarMessage({
-        type: 'error',
-        text: 'Kích thước file ảnh không được vượt quá 2 MB!',
-      });
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      setSelectedAvatarUrl(event.target.result);
-      setAvatarMessage({
-        type: 'success',
-        text: 'Đã tải ảnh lên thành công. Bấm "Lưu Thay Đổi" để áp dụng ảnh mới!',
-      });
+  useEffect(() => {
+    const previous = document.activeElement;
+    dialogRef.current.focus({ preventScroll: true });
+    return () => {
+      if (previous?.isConnected) previous.focus({ preventScroll: true });
     };
-    reader.readAsDataURL(file);
-  };
+  }, []);
 
-  const handleSaveAvatar = async () => {
-    if (selectedAvatarUrl === (currentUser?.avatar || '')) {
+  function selectImage({ url = '', file = null } = {}) {
+    setSelection(current => ({ url, file, version: current.version + 1 }));
+    setEditorStatus(url || file ? 'loading' : 'idle');
+    setAdjusted(false);
+    setError('');
+  }
+
+  function selectFile(file) {
+    if (!file || saving) return;
+    if (!supportedImages.includes(file.type)) return setError('Chỉ hỗ trợ ảnh PNG, JPEG hoặc WebP.');
+    if (file.size > maxImageBytes) return setError('Kích thước file ảnh không được vượt quá 2 MB.');
+    selectImage({ file });
+    setTab('upload');
+  }
+
+  function pasteImage(event) {
+    if (saving || event.target.closest('input:not([type="range"]), textarea, [contenteditable="true"]')) return;
+    const file = Array.from(event.clipboardData.files).find(item => item.type.startsWith('image/'));
+    if (!file) return;
+    event.preventDefault();
+    selectFile(file);
+  }
+
+  function dropImage(event) {
+    const file = event.dataTransfer.files[0];
+    if (!file) return;
+    event.preventDefault();
+    selectFile(file);
+  }
+
+  function selectUrl() {
+    const value = urlInput.trim();
+    let url;
+    try { if (value.length <= 2048) url = new URL(value); } catch { /* Invalid URL. */ }
+    if (url?.protocol !== 'https:' || url.username || url.password) {
+      return setError('Chỉ nhận URL ảnh HTTPS không chứa thông tin đăng nhập.');
+    }
+    selectImage({ url: url.href });
+  }
+
+  async function save() {
+    if (!canSave) return;
+    if (unchanged) {
       onClose();
       return;
     }
+
     try {
-      setIsUpdatingAvatar(true);
-      setAvatarMessage({ type: '', text: '' });
-
-      const newAvatar = selectedAvatarUrl ? selectedAvatarUrl.trim() : '';
-      const res = await api.put('/auth/avatar', { avatar: newAvatar });
-
-      const updatedUser = {
-        ...currentUser,
-        avatar: res.data.user.avatar,
-      };
-      for (const storage of [localStorage, sessionStorage]) {
-        if (!storage.getItem('token')) continue;
-        for (const key of ['user', 'adminUser']) {
-          if (storage.getItem(key)) storage.setItem(key, JSON.stringify(updatedUser));
+      setSaving(true);
+      setError('');
+      const avatar = editorStatus === 'ready'
+        ? canvasRef.current.toDataURL('image/png')
+        : selection.url;
+      const { data } = await api.put('/auth/avatar', { avatar });
+      if (onCustomerAvatarChange) {
+        onCustomerAvatarChange(data.user);
+      } else {
+        const updatedUser = { ...currentUser, avatar: data.user.avatar };
+        for (const storage of [localStorage, sessionStorage]) {
+          if (!storage.getItem('token')) continue;
+          for (const key of ['user', 'adminUser']) {
+            if (storage.getItem(key)) storage.setItem(key, JSON.stringify(updatedUser));
+          }
         }
+        setCurrentUser(updatedUser);
+        window.dispatchEvent(new Event('authChange'));
       }
-      setCurrentUser(updatedUser);
-      window.dispatchEvent(new Event('authChange'));
-
-      setAvatarMessage({
-        type: 'success',
-        text: res.data?.message || 'Cập nhật ảnh đại diện thành công!',
-      });
-
       onClose();
     } catch (err) {
-      setAvatarMessage({
-        type: 'error',
-        text: err.response?.data?.message || 'Không thể cập nhật ảnh đại diện. Vui lòng thử lại!',
-      });
+      setError(err.response?.data?.message || 'Không thể cập nhật ảnh đại diện. Vui lòng thử lại.');
     } finally {
-      setIsUpdatingAvatar(false);
+      setSaving(false);
     }
-  };
-
-  const handleResetToDefaultAvatar = () => {
-    setSelectedAvatarUrl('');
-    setCustomAvatarInput('');
-    setAvatarMessage({
-      type: 'info',
-      text: 'Đã chọn ảnh đại diện con người mặc định. Bấm "Lưu Thay Đổi" để xác nhận.',
-    });
-  };
+  }
 
   return createPortal(
     <div className="fixed inset-0 z-[100] grid place-items-center p-3 sm:p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-200">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="avatar-dialog-title"
-        onKeyDown={event => { if (event.key === 'Escape' && !isUpdatingAvatar) onClose(); }}
-        className="w-full max-w-lg max-h-[calc(100dvh-1.5rem)] overflow-y-auto bg-[#0e1424] border border-slate-800 rounded-3xl shadow-2xl p-4 sm:p-6 space-y-5 animate-in zoom-in-95 duration-200"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header Modal */}
-        <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-          <div className="flex items-center space-x-2.5">
-            <span className="text-xl">🖼️</span>
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
+        onPaste={pasteImage}
+        onDragOver={event => {
+          if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+        }}
+        onDrop={dropImage}
+        onKeyDown={event => { if (event.key === 'Escape' && !saving) onClose(); }}
+        className="w-full min-w-0 max-w-lg max-h-[calc(100dvh-1.5rem)] overflow-x-hidden overflow-y-auto overscroll-contain bg-[var(--bg-secondary)] border border-[#AA9BFF]/30 rounded-3xl shadow-2xl p-4 sm:p-6 space-y-4 outline-none animate-in zoom-in-95 duration-200">
+        <div className="flex items-center justify-between gap-2 border-b border-[#AA9BFF]/20 pb-3">
+          <div className="flex items-center gap-2.5">
+            <span className="text-xl" aria-hidden="true">🖼️</span>
             <div>
-              <h3 id="avatar-dialog-title" className="text-base font-black text-white uppercase tracking-wider">
-                Đổi Ảnh Đại Diện
-              </h3>
-              <p className="text-[11px] text-slate-400">
-                Cá nhân hóa tài khoản D'AVENOR CINEMA của bạn
-              </p>
+              <h3 id={titleId} className="text-base font-black uppercase tracking-wider text-white">Đổi ảnh đại diện</h3>
+              <p className="text-[11px] text-[#BEC5E5]">Cá nhân hóa tài khoản D'AVENOR CINEMA của bạn</p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-8 h-8 rounded-full bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center text-xs transition-colors cursor-pointer"
-          >
+          <button type="button" onClick={onClose} disabled={saving} aria-label="Đóng"
+            className="grid size-8 shrink-0 place-items-center rounded-full border border-[#AA9BFF]/30 text-xs text-[#BEC5E5] hover:bg-[#20204B] hover:text-white">
             ✕
           </button>
         </div>
 
-        {/* Xem trước Avatar */}
-        <div className="flex flex-col sm:flex-row items-center gap-4 bg-[#141b2e] p-4 rounded-2xl border border-slate-800/80">
-          <div className="relative group w-20 h-20 rounded-full overflow-hidden bg-gradient-to-tr from-slate-800 to-slate-700 border-2 border-blue-500 shadow-lg shadow-blue-500/20 shrink-0 flex items-center justify-center">
-            {selectedAvatarUrl ? (
-              <img
-                src={avatarSrc(selectedAvatarUrl)}
-                referrerPolicy="no-referrer"
-                alt="Preview Avatar"
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <svg className="w-10 h-10 text-slate-300" viewBox="0 0 24 24" fill="currentColor">
-                <path
-                  fillRule="evenodd"
-                  d="M7.5 6a4.5 4.5 0 119 0 4.5 4.5 0 01-9 0zM3.751 20.105a8.25 8.25 0 0116.498 0 .75.75 0 01-.437.695A18.683 18.683 0 0112 22.5c-2.786 0-5.433-.608-7.812-1.7a.75.75 0 01-.437-.695z"
-                  clipRule="evenodd"
-                />
-              </svg>
-            )}
+        <fieldset disabled={saving} className="min-w-0 space-y-4">
+          <div className="rounded-2xl border border-[#AA9BFF]/25 bg-[var(--bg-main)] p-4">
+            <AvatarCropEditor key={selection.version} selection={selection} canvasRef={canvasRef}
+              onStatus={setEditorStatus} onAdjust={() => setAdjusted(true)}>
+              <p className="break-words text-xs font-bold text-white">{currentUser?.name}</p>
+              {hasSelection && <button type="button" onClick={() => { selectImage(); setUrlInput(''); }}
+                className="text-[11px] font-semibold text-[#D99BFF] underline hover:text-[#83F5FF]">
+                Gỡ ảnh đại diện
+              </button>}
+            </AvatarCropEditor>
           </div>
-          <div className="flex-1 text-center sm:text-left space-y-1">
-            <span className="text-xs font-bold text-white block">
-              {currentUser?.name}
-            </span>
-            <p className="text-[11px] text-slate-400">
-              {selectedAvatarUrl
-                ? 'Đang xem trước ảnh bạn vừa chọn. Hãy bấm "Lưu Thay Đổi" để cập nhật.'
-                : 'Đang dùng hình đại diện mặc định (icon con người).'}
-            </p>
-            {selectedAvatarUrl && (
-              <button
-                type="button"
-                onClick={handleResetToDefaultAvatar}
-                className="text-[11px] text-amber-400 hover:text-amber-300 font-semibold underline inline-flex items-center space-x-1 cursor-pointer pt-0.5"
-              >
-                <span>↺ Gỡ ảnh (Về icon con người mặc định)</span>
+
+          {error && <p role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">{error}</p>}
+
+          <div className="grid grid-cols-3 gap-1 rounded-xl border border-[#AA9BFF]/20 bg-[var(--bg-main)] p-1 text-xs">
+            {[['presets', 'Bộ sưu tập phim'], ['upload', 'Tải ảnh lên'], ['url', 'Dán link ảnh']].map(([value, label]) => (
+              <button key={value} type="button" aria-pressed={tab === value} onClick={() => setTab(value)}
+                className={`min-w-0 rounded-lg px-1 py-1.5 font-bold transition-colors ${tab === value ? hologram : 'text-[#BEC5E5] hover:bg-[#20204B] hover:text-white'}`}>
+                {label}
               </button>
-            )}
+            ))}
           </div>
-        </div>
 
-        {/* Thông báo phản hồi */}
-        {avatarMessage.text && (
-          <div
-            className={`p-3 rounded-xl text-xs flex items-center space-x-2 ${
-              avatarMessage.type === 'success'
-                ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
-                : avatarMessage.type === 'info'
-                ? 'bg-blue-500/10 text-blue-400 border border-blue-500/30'
-                : 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
-            }`}
-          >
-            <span>
-              {avatarMessage.type === 'success' ? '✓' : avatarMessage.type === 'info' ? 'ℹ️' : '⚠️'}
-            </span>
-            <span>{avatarMessage.text}</span>
-          </div>
-        )}
-
-        {/* 3 Tabs chọn cách đổi */}
-        <div className="flex items-center p-1 bg-[#121828] rounded-xl border border-slate-800 text-xs">
-          <button
-            type="button"
-            onClick={() => setAvatarActiveTab('presets')}
-            className={`flex-1 py-1.5 rounded-lg font-bold transition-all cursor-pointer ${
-              avatarActiveTab === 'presets'
-                ? 'bg-[#2563eb] text-white shadow-md'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            Bộ Sưu Tập Phim
-          </button>
-          <button
-            type="button"
-            onClick={() => setAvatarActiveTab('upload')}
-            className={`flex-1 py-1.5 rounded-lg font-bold transition-all cursor-pointer ${
-              avatarActiveTab === 'upload'
-                ? 'bg-[#2563eb] text-white shadow-md'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            Tải Ảnh Lên
-          </button>
-          <button
-            type="button"
-            onClick={() => setAvatarActiveTab('url')}
-            className={`flex-1 py-1.5 rounded-lg font-bold transition-all cursor-pointer ${
-              avatarActiveTab === 'url'
-                ? 'bg-[#2563eb] text-white shadow-md'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            Dán Link Ảnh
-          </button>
-        </div>
-
-        {/* Nội dung Tab 1: Bộ sưu tập mẫu */}
-        {avatarActiveTab === 'presets' && (
-          <div className="space-y-2">
-            <span className="text-[11px] font-semibold text-slate-400 block">
-              Chọn nhân vật điện ảnh bạn yêu thích:
-            </span>
-            <div className="grid grid-cols-4 gap-2.5 max-h-48 overflow-y-auto pr-1">
-              {PRESET_AVATARS.map((item) => {
-                const isSelected = selectedAvatarUrl === item.url;
+          {tab === 'presets' && (
+            <div className="grid max-h-48 grid-cols-4 gap-2 overflow-y-auto pr-1">
+              {PRESET_AVATARS.map(item => {
+                const selected = selection.url === item.url;
                 return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedAvatarUrl(item.url);
-                      setAvatarMessage({
-                        type: 'info',
-                        text: `Đã chọn "${item.name}". Bấm "Lưu Thay Đổi" để cập nhật!`,
-                      });
-                    }}
-                    className={`relative rounded-xl overflow-hidden border-2 transition-all p-1 group flex flex-col items-center bg-[#151c2e] cursor-pointer ${
-                      isSelected
-                        ? 'border-blue-500 ring-2 ring-blue-500/30'
-                        : 'border-slate-800 hover:border-slate-600'
-                    }`}
-                  >
-                    <div className="w-12 h-12 rounded-full overflow-hidden mb-1">
-                      <img src={item.url} alt={item.name} className="w-full h-full object-cover" />
-                    </div>
-                    <span className="text-[10px] font-bold text-white truncate max-w-[70px]">
-                      {item.name}
-                    </span>
-                    <span className="text-[9px] text-amber-400 font-semibold">{item.tag}</span>
-                    {isSelected && (
-                      <div className="absolute top-1 right-1 w-4 h-4 bg-blue-500 rounded-full flex items-center justify-center text-[9px] text-white font-black shadow">
-                        ✓
-                      </div>
-                    )}
+                  <button key={item.id} type="button" aria-pressed={selected} onClick={() => selectImage({ url: item.url })}
+                    className={`relative flex min-w-0 flex-col items-center rounded-xl border p-1 transition-colors ${selected ? 'border-[#D99BFF] bg-[#20204B]' : 'border-[#AA9BFF]/20 bg-[var(--bg-main)] hover:border-[#83F5FF]'}`}>
+                    <img src={item.url} alt="" referrerPolicy="no-referrer" className="mb-1 size-10 rounded-full object-cover sm:size-12" />
+                    <span className="w-full truncate text-[10px] font-bold text-white" title={item.name}>{item.name}</span>
+                    <span className="text-[9px] font-semibold text-[#D99BFF]">{item.tag}</span>
+                    {selected && <span aria-hidden="true" className={`absolute right-1 top-1 grid size-4 place-items-center rounded-full text-[9px] font-black ${hologram}`}>✓</span>}
                   </button>
                 );
               })}
             </div>
-          </div>
-        )}
+          )}
 
-        {/* Nội dung Tab 2: Tải file từ máy tính */}
-        {avatarActiveTab === 'upload' && (
-          <div className="space-y-3 py-2">
-            <input
-              type="file"
-              ref={fileInputRef}
-              accept="image/png,image/jpeg,image/webp"
-              onChange={handleFileUpload}
-              className="hidden"
-            />
-            <button type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="w-full border-2 border-dashed border-slate-700 hover:border-blue-500 rounded-2xl p-6 text-center cursor-pointer bg-[#131929] hover:bg-[#182136] transition-colors"
-            >
-              <span className="text-3xl block mb-2">📁</span>
-              <p className="text-xs font-bold text-white">Bấm vào đây để chọn ảnh từ thiết bị</p>
-              <p className="text-[11px] text-slate-400 mt-1">Hỗ trợ PNG, JPEG, WebP dung lượng tối đa 2 MB</p>
+          {tab === 'upload' && (
+            <button type="button" onClick={() => fileInputRef.current?.click()}
+              className="w-full rounded-2xl border border-dashed border-[#AA9BFF]/45 bg-[var(--bg-main)] p-4 text-center hover:border-[#83F5FF]">
+              <span className="block text-xs font-bold text-white">Chọn ảnh, kéo thả hoặc nhấn Ctrl + V để dán ảnh</span>
+              <span className="mt-1 block text-[11px] text-[#BEC5E5]">PNG, JPEG, WebP · Tối đa 2 MB · Cmd + V trên Mac</span>
             </button>
-          </div>
-        )}
+          )}
+          <input ref={fileInputRef} type="file" accept={supportedImages.join(',')} className="hidden"
+            onChange={event => {
+              selectFile(event.target.files?.[0]);
+              event.target.value = '';
+            }}
+          />
 
-        {/* Nội dung Tab 3: Nhập link ảnh trực tiếp */}
-        {avatarActiveTab === 'url' && (
-          <div className="space-y-3 py-2">
-            <label className="text-xs font-bold text-slate-300 block">
-              Dán đường dẫn ảnh đại diện (URL trực tiếp):
-            </label>
+          {tab === 'url' && (
             <div className="flex gap-2">
-              <input
-                type="url"
-                aria-label="URL ảnh HTTPS"
-                value={customAvatarInput}
-                onChange={(e) => setCustomAvatarInput(e.target.value)}
+              <input type="url" aria-label="URL ảnh HTTPS" value={urlInput} maxLength={2048}
+                onChange={event => setUrlInput(event.target.value)}
                 placeholder="https://example.com/my-photo.jpg"
-                className="min-w-0 flex-1 bg-[#13192a] border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                className="min-w-0 flex-1 rounded-xl border border-[#AA9BFF]/30 bg-[var(--bg-main)] px-3 py-2 text-xs text-white placeholder:text-[#929ABD] focus:border-[#83F5FF] focus:outline-none"
               />
-              <button
-                type="button"
-                onClick={() => {
-                  let url;
-                  try { url = new URL(customAvatarInput.trim()); } catch { /* Invalid input */ }
-                  if (url?.protocol === 'https:' && !url.username && !url.password) {
-                    setSelectedAvatarUrl(url.href);
-                    setAvatarMessage({
-                      type: 'info',
-                      text: 'Đã tải link xem trước! Bấm "Lưu Thay Đổi" để cập nhật.',
-                    });
-                  } else setAvatarMessage({ type: 'error', text: 'Chỉ nhận URL ảnh HTTPS không chứa thông tin đăng nhập.' });
-                }}
-                className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
-              >
+              <button type="button" onClick={selectUrl}
+                className="shrink-0 rounded-xl border border-[#AA9BFF]/35 px-3 py-2 text-xs font-bold text-white hover:bg-[#20204B]">
                 Xem thử
               </button>
             </div>
-          </div>
-        )}
+          )}
+        </fieldset>
 
-        {/* Footer Modal */}
-        <div className="flex items-center justify-end space-x-3 pt-3 border-t border-slate-800">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 rounded-xl text-xs font-bold text-slate-400 hover:text-white bg-slate-800/80 hover:bg-slate-700 transition-colors cursor-pointer"
-          >
-            Hủy Bỏ
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#AA9BFF]/20 pt-3">
+          <button type="button" onClick={onClose} disabled={saving}
+            className="rounded-xl border border-[#AA9BFF]/30 px-4 py-2 text-xs font-bold text-[#BEC5E5] hover:bg-[#20204B] hover:text-white">
+            Hủy bỏ
           </button>
-          <button
-            type="button"
-            onClick={handleSaveAvatar}
-            disabled={isUpdatingAvatar}
-            className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-[#2563eb] hover:bg-blue-600 transition-colors shadow-md shadow-blue-600/30 flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
-          >
-            {isUpdatingAvatar && (
-              <span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
-            )}
-            <span>{isUpdatingAvatar ? 'Đang lưu...' : 'Lưu Thay Đổi'}</span>
+          <button type="button" onClick={save} disabled={!canSave}
+            className={`rounded-xl px-5 py-2 text-xs font-black shadow-[0_0_16px_#A855F73A] hover:brightness-105 disabled:opacity-50 ${hologram}`}>
+            {saving ? 'Đang lưu…' : 'Lưu thay đổi'}
           </button>
         </div>
       </div>
     </div>,
     document.body
   );
-};
-
-export default NavAvatarModal;
-
+}

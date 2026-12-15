@@ -8,18 +8,30 @@ import { clearMatchingCskhCookie, isJwtTokenRevoked, revokeJwtToken } from '../m
 import { disconnectAuthenticatedUserStreams } from '../services/supportChatEvents.js';
 import { parseAvatar } from '../services/avatarImage.js';
 import { consumeDeliveredOtp, generateAndSendEmailOtp, isOtpEmail, respondOtpSendError, verifyDeliveredOtp } from '../services/emailOtpService.js';
+import { customerSessionFields, isCurrentCustomerSession, isCustomerRole, matchCustomerSession, matchSessionVersion, sessionVersion } from '../services/customerSession.js';
 
 export { resolveUserTier };
 
-export function logout(req, res) {
+export function endSession(req, res, token, identity) {
+  revokeJwtToken(token, identity.exp);
+  disconnectAuthenticatedUserStreams(identity.id);
+  clearMatchingCskhCookie(req, res, token);
+  return res.sendStatus(204);
+}
+
+export async function logout(req, res) {
   const token = req.get('authorization')?.match(/^Bearer ([^\s]+)$/i)?.[1];
   if (!token) return res.sendStatus(401);
   try {
     const identity = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
-    revokeJwtToken(token, identity.exp);
-    disconnectAuthenticatedUserStreams(identity.id);
-    clearMatchingCskhCookie(req, res, token);
-    return res.sendStatus(204);
+    if (isCustomerRole(identity.role)) {
+      const account = await User.findById(identity.id).select(customerSessionFields).lean();
+      if (!account || !isCurrentCustomerSession(identity, account)) return res.sendStatus(401);
+      if (identity.jti && identity.jti === account.retainedSessionId) {
+        await User.updateOne({ _id: identity.id, retainedSessionId: identity.jti }, { $unset: { retainedSessionId: 1 } });
+      }
+    }
+    return endSession(req, res, token, identity);
   } catch {
     return res.sendStatus(401);
   }
@@ -104,6 +116,7 @@ export const register = async (req, res) => {
         email: newUser.email,
         phone: newUser.phone,
         role: newUser.role,
+        sv: sessionVersion(newUser),
       },
       process.env.JWT_SECRET,
       { expiresIn: '30d' }
@@ -156,7 +169,7 @@ export const login = async (req, res) => {
         { email: cleanIdentifier.toLowerCase() },
         { phone: { $in: phoneVariants(cleanIdentifier) } },
       ],
-    });
+    }).select(customerSessionFields);
 
     let isAdminUser = false;
     // Nếu không tìm thấy trong User, thử tìm trong AdminUser để hỗ trợ đăng nhập Admin từ giao diện chung
@@ -193,6 +206,7 @@ export const login = async (req, res) => {
         email: user.email,
         phone: user.phone || '',
         role: user.role || (isAdminUser ? 'ADMIN' : 'CUSTOMER'),
+        sv: sessionVersion(user),
       },
       process.env.JWT_SECRET,
       { expiresIn: rememberMe === false ? '8h' : '30d' }
@@ -246,10 +260,11 @@ export const getMe = async (req, res) => {
     if (isJwtTokenRevoked(token)) return res.sendStatus(401);
     const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
 
-    const user = await User.findById(decoded.id).select('-password');
+    const user = await User.findById(decoded.id).select(`-password ${customerSessionFields}`);
     if (!user) {
       return res.status(404).json({ message: 'Không tìm thấy người dùng' });
     }
+    if (isCustomerRole(user.role) && !isCurrentCustomerSession(decoded, user)) return res.sendStatus(401);
 
     const actualTier = resolveUserTier(user);
     if (user.role !== 'ADMIN' && user.tier !== actualTier) {
@@ -320,11 +335,14 @@ export const updateAvatar = async (req, res) => {
       ? { $set: { avatar: `/auth/avatar/image/${account}/${identity.id}/${randomUUID()}`, avatarImage: parsed.image } }
       : { $set: { avatar: parsed.avatar }, $unset: { avatarImage: 1 } };
     const options = { returnDocument: 'after' };
-    let user = await User.findOneAndUpdate({ _id: identity.id, role: identity.role }, updateFor('user'), options);
+    let user = await User.findOneAndUpdate({
+      _id: identity.id, role: identity.role, ...(isCustomerRole(identity.role) ? matchCustomerSession(identity) : {}),
+    }, updateFor('user'), options);
     const isAdminAccount = !user;
     if (!user && identity.role === 'ADMIN') user = await AdminUser.findByIdAndUpdate(identity.id, updateFor('admin'), options);
 
     if (!user) {
+      if (isCustomerRole(identity.role) && await User.exists({ _id: identity.id, role: identity.role })) return res.sendStatus(401);
       return res.status(404).json({ message: 'Không tìm thấy tài khoản người dùng để đổi avatar' });
     }
 
@@ -424,7 +442,7 @@ export const resetPassword = async (req, res) => {
         { email: targetEmail },
         { phone: targetEmail },
       ],
-    });
+    }).select(customerSessionFields);
 
     if (!user) {
       return res.status(404).json({ message: 'Không tìm thấy tài khoản với Email này' });
@@ -436,8 +454,16 @@ export const resetPassword = async (req, res) => {
 
     // Băm mật khẩu mới với bcrypt
     const hashedPassword = await bcrypt.hash(newPassword, 10);
-    user.password = hashedPassword;
-    await user.save();
+    if (isCustomerRole(user.role)) {
+      const updated = await User.updateOne({
+        _id: user._id, email: user.email, role: user.role, ...matchSessionVersion(sessionVersion(user)),
+      }, { $set: { password: hashedPassword }, $inc: { sessionVersion: 1 }, $unset: { retainedSessionId: 1 } });
+      if (!updated.modifiedCount) return res.status(409).json({ message: 'Tài khoản vừa thay đổi. Vui lòng thử lại.' });
+      disconnectAuthenticatedUserStreams(user.id);
+    } else {
+      user.password = hashedPassword;
+      await user.save();
+    }
 
     res.json({
       success: true,

@@ -197,12 +197,19 @@ const AuthPage = ({ initialMode = 'login' }) => {
     event.preventDefault();
     if (socialBusy || (resend && socialCountdown > 0)) return;
     const fields = new FormData(resend ? event.currentTarget.form : event.currentTarget);
+    const enrolling = socialOtpSent && !resend;
+    if (enrolling && (fields.get('password') !== fields.get('confirmPassword') ||
+        new TextEncoder().encode(fields.get('password')).length > 72)) {
+      setSocialError('Xác nhận mật khẩu phải khớp, tối đa 72 byte.');
+      return;
+    }
     setSocialBusy(true);
     setSocialError('');
     try {
       const data = await socialRequest('/complete', {
         code: socialFlow.code, verifier: socialFlow.verifier, rememberMe: socialFlow.rememberMe,
-        action: socialOtpSent && !resend ? 'enroll' : 'send-otp', phone: fields.get('phone'), otp: fields.get('otp'),
+        action: enrolling ? 'enroll' : 'send-otp', email: fields.get('email'),
+        ...(enrolling && { phone: fields.get('phone'), otp: fields.get('otp'), password: fields.get('password') }),
       });
       if (data.token) finishSocialLogin(data, socialFlow);
       else {
@@ -699,12 +706,19 @@ const AuthPage = ({ initialMode = 'login' }) => {
         <AuthDialog title="Xác minh tài khoản" onClose={() => {
           if (!socialBusy) { setSocialFlow(null); setSocialOtpSent(false); setSocialError(''); }
         }}>
-          <p className="auth-intro">{socialOtpSent ? 'Nhập mã gửi tới ' : 'Xác minh email '}<strong>{socialFlow.email}</strong>{socialOtpSent ? '.' : ' và bổ sung số điện thoại để tạo tài khoản.'}</p>
+          <p className="auth-intro">{socialOtpSent
+            ? 'Nhập mã gửi đến email và đặt mật khẩu đăng nhập.'
+            : 'Xác minh email và bổ sung số điện thoại để tạo tài khoản.'} {socialFlow.email && <strong>{socialFlow.email}</strong>}</p>
           <AuthMessage error={socialError} />
           <form className="auth-form" method="post" onSubmit={handleSocialEnrollment}>
+            {!socialFlow.email && <AuthField icon={Mail} label="Email" type="email" name="email" autoComplete="email" maxLength={254} readOnly={socialOtpSent} />}
             <AuthField icon={Phone} label="Số điện thoại" type="tel" name="phone" autoComplete="tel" />
             {socialOtpSent && <AuthField icon={KeyRound} label="Mã OTP" name="otp" autoComplete="one-time-code"
               inputMode="numeric" pattern="[0-9]{6}" maxLength={6} />}
+            {socialOtpSent && <>
+              <AuthField icon={LockKeyhole} label="Mật khẩu mới" name="password" type="password" autoComplete="new-password" minLength={6} maxLength={72} />
+              <AuthField icon={LockKeyhole} label="Xác nhận mật khẩu" name="confirmPassword" type="password" autoComplete="new-password" minLength={6} maxLength={72} />
+            </>}
             {socialOtpSent && <button className="auth-link" type="button" disabled={socialCountdown > 0 || socialBusy}
               onClick={event => handleSocialEnrollment(event, true)}>
               {socialCountdown > 0 ? 'Gửi lại sau ' + socialCountdown + ' giây' : 'Gửi lại mã'}
@@ -735,6 +749,10 @@ const AuthPage = ({ initialMode = 'login' }) => {
         <AuthDialog title="Khôi phục mật khẩu" className="auth-dialog--forgot-password" onClose={() => setShowForgotModal(false)}>
           <p className="auth-intro">{forgotStep === 1 ? 'Nhập email đã đăng ký để nhận mã OTP.'
             : forgotStep === 2 ? 'Nhập mã gồm 6 chữ số gửi tới ' + forgotIdentifier : 'Tạo mật khẩu mới cho tài khoản của bạn.'}</p>
+          {forgotStep === 1 && <p className="auth-intro">
+            Nếu đã đăng xuất và không còn phương thức xác minh, hãy <Link className="auth-link" to="/register" onClick={() => setShowForgotModal(false)}>đăng ký tài khoản mới</Link>.
+            Tài khoản cũ vẫn được giữ.
+          </p>}
           <AuthMessage error={forgotError} success={forgotSuccess} />
           <form key={forgotStep} className="auth-form" method="post" onSubmit={[handleSendForgotOtp, handleVerifyForgotOtp, handleResetPassword][forgotStep - 1]}>
             {forgotStep === 1 && <AuthField label="Email" icon={Mail} type="email" autoComplete="email" value={forgotIdentifier}

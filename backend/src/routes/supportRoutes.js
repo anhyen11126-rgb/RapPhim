@@ -7,6 +7,7 @@ import {
   lookupSupportTicket,
   getStaffUnreadSummary,
   getStaffConversations,
+  getStaffConversationAvatar,
   getStaffConversationDetail,
   claimStaffConversation,
   replyStaffConversation,
@@ -34,6 +35,7 @@ router.get('/tickets/lookup', identifyTicketCustomer, createCskhRateLimiter({ wi
 // Cổng quản trị & phản hồi trực tiếp cho Nhân viên CSKH / Admin
 router.get('/admin/unread-summary', authenticateStaff, getStaffUnreadSummary);
 router.get('/admin/conversations', authenticateStaff, getStaffConversations);
+router.get('/admin/conversations/:id/avatar', authenticateStaff, getStaffConversationAvatar);
 router.get('/admin/conversations/:id', authenticateStaff, getStaffConversationDetail);
 router.post('/admin/conversations/:id/claim', authenticateStaff, claimStaffConversation);
 router.post('/admin/conversations/:id/reply', authenticateStaff, replyStaffConversation);

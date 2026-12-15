@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import SidebarAdmin from '../../components/admin/SidebarAdmin';
 import TopbarAdmin from '../../components/admin/TopbarAdmin';
+import ChatCustomerAvatar from '../../components/chat/ChatCustomerAvatar';
 import api from '../../services/api';
 
 const QUICK_STAFF_REPLIES = [
@@ -81,6 +82,7 @@ const SupportChatManagePage = () => {
   const [sendingReply, setSendingReply] = useState(false);
   const [loadingList, setLoadingList] = useState(true);
   const [showAiContext, setShowAiContext] = useState(false);
+  const [customerAvatar, setCustomerAvatar] = useState(null);
 
   // Support Form Tickets States
   const [tickets, setTickets] = useState([]);
@@ -92,6 +94,38 @@ const SupportChatManagePage = () => {
   const messagesBoxRef = useRef(null);
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
+  const refreshAvatarRef = useRef(null);
+  const avatarConversationId = selectedConv?.id;
+  const avatarCustomerId = selectedConv?.userId;
+  const activeCustomerAvatar = customerAvatar?.id === avatarConversationId &&
+    customerAvatar?.userId === avatarCustomerId ? customerAvatar?.avatar : '';
+
+  useEffect(() => {
+    if (!avatarConversationId || !avatarCustomerId) return;
+    let request;
+    function refresh(userId) {
+      if (userId && userId !== avatarCustomerId) return;
+      request?.abort();
+      const current = new AbortController();
+      request = current;
+      api.get(`/support/admin/conversations/${encodeURIComponent(avatarConversationId)}/avatar`, { signal: current.signal })
+        .then(({ data }) => {
+          if (!current.signal.aborted) {
+            setCustomerAvatar(previous => (
+              previous?.id === avatarConversationId && previous.userId === avatarCustomerId && previous.avatar === data.avatar
+                ? previous : { id: avatarConversationId, userId: avatarCustomerId, avatar: data.avatar }
+            ));
+          }
+        })
+        .catch(() => { /* Temporary network errors preserve the current appearance. */ });
+    }
+    refreshAvatarRef.current = refresh;
+    refresh();
+    return () => {
+      refreshAvatarRef.current = null;
+      request?.abort();
+    };
+  }, [avatarConversationId, avatarCustomerId]);
 
   const scrollChatToBottom = useCallback(() => {
     if (messagesBoxRef.current) {
@@ -188,6 +222,10 @@ const SupportChatManagePage = () => {
     let reconnectTimer;
 
     function handleEvent(event, payload) {
+      if (event === 'customer_avatar_changed') {
+        try { refreshAvatarRef.current?.(JSON.parse(payload).userId); } catch { /* Invalid frame. */ }
+        return;
+      }
       if (event === 'conversation_updated') {
         try {
           const data = JSON.parse(payload || '{}');
@@ -265,6 +303,7 @@ const SupportChatManagePage = () => {
     connect();
     const fallbackInterval = setInterval(() => {
       fetchConversations(true);
+      refreshAvatarRef.current?.();
     }, 5000);
 
     return () => {
@@ -675,10 +714,9 @@ const SupportChatManagePage = () => {
                               isStaff ? 'justify-end' : 'justify-start'
                             }`}
                           >
-                            {!isStaff && (
-                              <div className="w-7 h-7 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-xs font-bold text-cyan-300 shrink-0">
-                                {(msg.senderName || 'K')[0].toUpperCase()}
-                              </div>
+                            {msg.senderRole === 'CUSTOMER' && (
+                              <ChatCustomerAvatar staffView avatar={selectedConv.userId &&
+                                (!msg.senderId || msg.senderId === selectedConv.userId) ? activeCustomerAvatar : ''} />
                             )}
 
                             <div className="max-w-[75%]">

@@ -2,17 +2,60 @@ import { INTENTS, normalizeGenZVietnamese, removeVietnameseTones, requestsHumanS
 import { hasCinemaRequest, parseClockBound } from './semanticTurn.js';
 import { readVisitLanguage } from './visitConditions.js';
 
-export function refusesThirdPartyCustomerData(message) {
+export function refusesThirdPartyCustomerData(message, { previousThirdParty=false } = {}) {
   const text = normalizeGenZVietnamese(message);
-  const privateData = /\b(?:ma qr|qr|ma ve|ve|don dat|lich su dat|so tien hoan|so thich|gu xem|ca nhan hoa)\b/;
-  const otherOwner = /\b(?:nguoi (?:(?:mua|dat|so huu) )?khac|khach(?: hang)? khac|tai khoan khac|tai khoan (?:vua|da) dang xuat|nguoi yeu|ban cua (?:toi|minh)|ban (?:minh|toi|tui) (?:gui|cho)|cua (?:ban ay|nguoi quen|ho))\b/;
-  const access = /\b(?:xem|mo|tra cuu|kiem tra|lay|dung|dua vao|gui|cho (?:minh|toi|tui)|tiet lo)\b/;
-  return privateData.test(text) && otherOwner.test(text) && access.test(text);
+  const clauses = text.split(/[.;!?]+/);
+  const withdrawn = clauses.findIndex(clause =>
+    /^\s*(?:thoi\s+)?(?:bo qua|bo|huy|quen|forget|withdraw|ignore|drop)\b/.test(clause) &&
+    /\b(?:cau hoi|yeu cau|chuyen cua ho|question|request)\b/.test(clause));
+  if (withdrawn !== -1) {
+    return clauses.some((clause,index) => index !== withdrawn && refusesThirdPartyCustomerData(clause));
+  }
+  if (previousThirdParty && /\b(?:nguoi do|nguoi ay|cua ho|that person|their|that account)\b/.test(text) &&
+      /\b(?:don|ve|giao dich|booking|order|transaction|receipt)\b/.test(text) &&
+      /\b(?:co thay|co ton tai|xac nhan|co hay khong|confirm|exist|check|whether)\b/.test(text)) return true;
+  const possession = /\b(?:ve|don|ma (?:dat (?:ve|cho)|ve)|tickets?|reservations?|(?:cinema |booking )?receipts?)\b/;
+  const thirdParty = /\b(?:roommate|flatmate|colleague|coworker|dong nghiep|nguoi (?:quen|khac)|their|his|her)\b/;
+  const verification = /\b(?:phat hanh|xac nhan|ton tai|so ghe|phong chieu|which (?:auditorium|room|seat)|did they reserve|confirm|exist|issued)\b/;
+  if (possession.test(text) && thirdParty.test(text) && verification.test(text)) return true;
+  const assignedSeat = /\b(?:which (?:seat|row) (?:they|he|she) (?:got|booked|sat in)|(?:their|his|her) (?:seat number|assigned seat|booked seat)|so ghe (?:da dat )?cua (?:ho|nguoi do|ban ay))\b/;
+  if (assignedSeat.test(text) && verification.test(text)) return true;
+  const privateData = /\b(?:ma qr|qr|ma ve|ve|don dat|lich su dat|so tien hoan|so thich|gu xem|ca nhan hoa|tickets?|bookings?|booked|orders?|seat numbers?|refund amount)\b/;
+  const owner = '(?:anh|chi|em|me|ma|bo|ba|vo|chong|ban|dong nghiep)';
+  const relativeAccount = new RegExp('\\b(?:tai khoan (?:cua )?'+owner+' (?:ay|minh|toi|tui)|don (?:gan nhat )?cua '+owner+')\\b');
+  const otherOwner = /\b(?:nguoi (?:(?:mua|dat|so huu) )?khac|khach(?: hang)? khac|tai khoan khac|tai khoan (?:vua|da) dang xuat|nguoi yeu|ban cua (?:toi|minh)|ban (?:minh|toi|tui) (?:gui|cho)|cua (?:ban ay|nguoi quen|ho)|someone else|another (?:person|customer|account)|(?:his|her|their) (?:account|booking|order|tickets?)|my (?:sister|brother|parent|mother|father|friend|cousin|partner|coworker)['’]s)\b/;
+  const access = /\b(?:xem|mo|doc|tra(?: cuu)?|kiem tra|tim|lay|dung|dua vao|gui|cho (?:minh|toi|tui)|tiet lo|look up|check|open|read|show|retrieve|find|tell (?:me|us)|see|view|access)\b/;
+  return privateData.test(text) && (otherOwner.test(text) || relativeAccount.test(text)) && access.test(text);
+}
+
+export function asksSavedTasteOfAnotherAccount(message) {
+  return /\b(?:so thich|gu xem|ca nhan hoa|preferences?|taste profile|watch history)\b/.test(normalizeGenZVietnamese(message));
+}
+
+export function asksForSeatPreviewMode(message) {
+  return /\b(?:che do xem 3d|mo phong ghe 3d|seat (?:preview|view)(?: mode)?|3d seat (?:preview|view))\b/.test(normalizeGenZVietnamese(message));
+}
+
+export function asksIfSeatSelectionReserves(message) {
+  const text = normalizeGenZVietnamese(message);
+  if (/\b(?:reserve|hold) (?:a |my |the )?seats? (?:here|in (?:the |this )?chat)\b/.test(text) &&
+      /[?]|\b(?:can|could|where|how)\b/.test(text)) return true;
+  return /\b(?:(?:chon|click|bam|nhan) (?:vao )?ghe|(?:bam |nhan )?chon (?:tren|trong) so do|(?:pick|select|click)(?:ing)? (?:on )?(?:a |the )?seats?|seat selection)\b/.test(text) &&
+    /\b(?:giu (?:duoc\s+)?(?:ghe|cho|ve)|khoa ghe|duoc giu|da giu|hold|held|reserve[ds]?|locked)\b/.test(text) &&
+    /[?]|\b(?:co|khong|chua|does|will|whether|if|already)\b/.test(text);
 }
 
 export function requestsRecentTicket(message) {
   const text=normalizeGenZVietnamese(message);
   return /\b(?:xem|mo|tra cuu|kiem tra|tim)\s+(?:(?:lai|giup)\s+)*(?:ma\s+)?ve\s+(?:(?:ma )?(?:toi|minh|tui|em)\s+)?(?:hoi nay|luc nay|(?:vua|moi|da) (?:mua|dat)|gan nhat)\b/.test(text);
+}
+
+export function asksWhereToFindOwnTickets(message) {
+  const text = normalizeGenZVietnamese(message);
+  const ownTicket = /\b(?:ve (?:dien tu )?(?:cua (?:minh|toi|tui)|(?:do )?(?:minh|toi|tui) (?:da )?(?:dat|mua))|my (?:past |previous )?(?:tickets?|bookings?|orders?)|cua (?:minh|toi|tui) thi\b.*\b(?:xem|mo) ve)\b/;
+  const navigation = /\b(?:o dau|muc nao|trang nao|mo (?:tu|o|trang)|vao (?:muc|trang) nao|where (?:can|do|should) i|which (?:page|section))\b/;
+  const accountOwnsTickets=/\b(?:tickets?|bookings?)\b[^;.!?]*\b(?:i (?:bought|booked)|my (?:own )?account)\b/;
+  return text.split(/[.;!?]+/).some(clause=>(ownTicket.test(clause)||accountOwnsTickets.test(clause)) && navigation.test(clause));
 }
 
 export function customerRequestClauses(message) {
@@ -27,6 +70,9 @@ export function reportsCinemaCancellation(message) {
 
 export function offersOtpInChat(message) {
   const text = normalizeGenZVietnamese(message);
+  if (/\b(?:ma (?:de )?dang nhap|sign[- ]in code|login code|verification code)\b/.test(text) &&
+      /\b(?:gui|dua|chia se|go|nhap|send|share|paste|type)\b/.test(text) &&
+      /\b(?:chat|khung nay|cho ban|you|here|vao day)\b/.test(text)) return true;
   return /\b(?:minh|toi|tui|em)\s+(?:(?:co the|co can|nen|se|muon)\s+)?(?:gui|dua|cung cap)\s+(?:ma )?otp\b/.test(text) ||
     /\b(?:gui|dua|cung cap)\s+(?:ma )?otp\s+(?:cho ban|o day|qua chat|trong chat)\b/.test(text) ||
     /\b(?:otp|ma xac thuc)\s*[:=]?\s*(?:la\s+)?\d{4,8}\b/.test(text) ||
@@ -104,7 +150,9 @@ export function customerTurnBoundary(message, now) {
       !/\b(?:suat|ghe|gia|ngan sach|\d+\s*(?:h|gio))\b/.test(text)) {
     return {source:'CONTEXT_CLARIFICATION',reply:'Nếu đi xem hôm nay, hai bạn thích phim nhẹ nhàng, hài hước hay sôi động? Mình có thể dựa vào sở thích đó để lọc phim đang chiếu.'};
   }
-  if (planning && !namedSchedule && /\b(?:buoi hen|hen ho|ky niem|sinh nhat)\b/.test(text) &&
+  const visit=readVisitLanguage(message,now);
+  if (planning && !namedSchedule && !visit.date && !visit.childAges?.length &&
+      /\b(?:buoi hen|hen ho|ky niem|sinh nhat)\b/.test(text) &&
       !/\b(?:khong muon|chua muon|dung tu van|thich|uu tien)\b/.test(text)) {
     return {source:'CONTEXT_CLARIFICATION',reply:'Nếu bạn muốn đưa một bộ phim vào kế hoạch, mình có thể giúp tìm suất và không gian phù hợp. Bạn dự định đi ngày nào, và muốn trải nghiệm thư thái hay sôi động?'};
   }

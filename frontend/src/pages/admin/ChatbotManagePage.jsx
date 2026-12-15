@@ -4,6 +4,7 @@ import SidebarAdmin from '../../components/admin/SidebarAdmin';
 import TopbarAdmin from '../../components/admin/TopbarAdmin';
 import api from '../../services/api';
 import AdminAiCopilotPanel from '../../components/admin/AdminAiCopilotPanel';
+import AvenAvatar from '../../components/chat/AvenAvatar';
 
 const INTENT_LABELS = {
   GREETING: { label: '👋 Chào hỏi mở đầu', cls: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' },
@@ -333,14 +334,9 @@ const ChatbotManagePage = () => {
                 type="button"
                 onClick={() => setActiveTab('COPILOT')}
                 title="Về màn hình chính AVEN AI"
-                className="relative w-10 h-10 rounded-2xl overflow-hidden border border-cyan-400/50 shadow-[0_0_16px_rgba(34,211,238,0.22)] shrink-0 cursor-pointer hover:scale-105 transition-transform"
+                className="relative w-10 h-10 rounded-full shrink-0 cursor-pointer hover:scale-105 transition-transform"
               >
-                <img
-                  src="/aven-avatar.jpg"
-                  alt="AVEN AI"
-                  draggable={false}
-                  className="w-full h-full object-cover"
-                />
+                <AvenAvatar size="header" />
               </button>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">

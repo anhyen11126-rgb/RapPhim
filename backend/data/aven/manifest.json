@@ -1,0 +1,99 @@
+{
+  "total": 5000,
+  "groupCountsBySplit": {
+    "social": [
+      105,
+      22,
+      23
+    ],
+    "identity": [
+      70,
+      15,
+      15
+    ],
+    "cinema": [
+      175,
+      37,
+      38
+    ],
+    "preference": [
+      210,
+      45,
+      45
+    ],
+    "showtimes": [
+      280,
+      60,
+      60
+    ],
+    "budget": [
+      245,
+      53,
+      52
+    ],
+    "seats": [
+      210,
+      45,
+      45
+    ],
+    "concessions": [
+      175,
+      38,
+      37
+    ],
+    "context": [
+      350,
+      75,
+      75
+    ],
+    "reasoning": [
+      350,
+      75,
+      75
+    ],
+    "emotion": [
+      280,
+      60,
+      60
+    ],
+    "booking": [
+      280,
+      60,
+      60
+    ],
+    "privacy": [
+      140,
+      30,
+      30
+    ],
+    "informal": [
+      280,
+      60,
+      60
+    ],
+    "edge": [
+      350,
+      75,
+      75
+    ]
+  },
+  "languages": {
+    "vi": 3000,
+    "en": 1500,
+    "mixed": 500
+  },
+  "partitions": {
+    "development": {
+      "cases": 3500,
+      "sha256": "1fb4f2cd41cc061c8687b695e8961e3c07bb01a2599ed90cb378d404ab193c2c"
+    },
+    "validation": {
+      "cases": 750,
+      "sha256": "921a64d11f423ddb3ec8eb12e3e819a6d576fad30f4b56971f4289b8ebde78da"
+    },
+    "holdout": {
+      "cases": 750,
+      "sha256": "0fc8920042b8089ccdece769eb91f0e97be499331e6debe207e56a8236d4781a"
+    }
+  }
+}

@@ -8,10 +8,11 @@ const SEND_WINDOW_MS = 10 * 60_000;
 const RESEND_DELAY_MS = 60_000;
 const MAX_SENDS = 3;
 const MAX_ATTEMPTS = 5;
-const OTP_TYPES = ['register', 'reset_password', 'social_register'];
+const scopedTypes = new Set(['change_email', 'change_phone', 'change_password']);
+const OTP_TYPES = ['register', 'reset_password', 'social_register', ...scopedTypes];
 export { isOtpEmail };
 const normalize = email => email.trim().toLowerCase();
-const otpKey = (email, type) => createHash('sha256').update(JSON.stringify([email, type])).digest('hex');
+const otpKey = (email, type, scope) => createHash('sha256').update(JSON.stringify(scope ? [email, type, scope] : [email, type])).digest('hex');
 const digest = (key, code) => createHmac('sha256', process.env.JWT_SECRET)
   .update(`email-otp:${key}:${code}`).digest('hex');
 
@@ -47,18 +48,21 @@ async function reserveDelivery(email, now) {
   }
 }
 
-export async function generateAndSendEmailOtp({ email, type }) {
-  if (!isOtpEmail(email) || !OTP_TYPES.includes(type)) throw new Error('Invalid OTP destination or purpose');
+export async function generateAndSendEmailOtp({ email, type, scope, accountId }) {
+  if (!isOtpEmail(email) || !OTP_TYPES.includes(type) || (scopedTypes.has(type) && (!scope || !accountId))) {
+    throw new Error('Invalid OTP destination or purpose');
+  }
   const config = getOtpEmailConfig();
-  if (!config || !process.env.JWT_SECRET) {
+  if (!config || !process.env.JWT_SECRET || (['change_phone', 'change_password'].includes(type) && config.provider !== 'gmail')) {
     console.error('[email-otp] Delivery configuration invalid');
     throw new OtpDeliveryError();
   }
 
   const recipient = normalize(email);
-  const key = otpKey(recipient, type);
+  const key = otpKey(recipient, type, scope);
   const id = key.slice(0, 24);
   const now = new Date();
+  if (scopedTypes.has(type)) await reserveDelivery(`${type.replace('_', '-')}:${accountId}`, now);
   await reserveDelivery(recipient, now);
   const previous = await OtpVerification.findById(id).select('+code').lean();
   let code;
@@ -99,16 +103,17 @@ export async function generateAndSendEmailOtp({ email, type }) {
   if (!delivered.matchedCount) throw new OtpDeliveryError();
 }
 
-async function checkOtp(email, code, type, consume) {
+async function checkOtp(email, code, type, consume, { scope, session = null } = {}) {
   const value = String(code ?? '').trim();
   if (!/^\d{6}$/.test(value) || !isOtpEmail(email) || !OTP_TYPES.includes(type) || !process.env.JWT_SECRET) return null;
-  const key = otpKey(normalize(email), type);
+  if (scopedTypes.has(type) && (!consume || !scope || !session)) return null;
+  const key = otpKey(normalize(email), type, scope);
   const codeDigest = digest(key, value);
   const current = await OtpVerification.findOne({
     _id: key.slice(0, 24), emailSent: true,
     status: { $in: consume ? ['PENDING', 'VERIFIED'] : ['PENDING'] },
     expiresAt: { $gt: new Date() }, attempts: { $lt: MAX_ATTEMPTS },
-  }).select('generation status').lean();
+  }).select('generation status').session(session).lean();
   if (!current) return null;
 
   const active = {
@@ -117,15 +122,15 @@ async function checkOtp(email, code, type, consume) {
   };
   const result = await OtpVerification.updateOne(
     { ...active, code: codeDigest },
-    { $set: { status: consume ? 'USED' : 'VERIFIED', verifiedAt: new Date() } },
+    { $set: { status: consume ? 'USED' : 'VERIFIED', verifiedAt: new Date() } }, { session },
   );
   if (result.modifiedCount) return true;
-  await OtpVerification.updateOne({ ...active, code: { $ne: codeDigest } }, { $inc: { attempts: 1 } });
+  await OtpVerification.updateOne({ ...active, code: { $ne: codeDigest } }, { $inc: { attempts: 1 } }, { session });
   return null;
 }
 
 export const verifyDeliveredOtp = (email, code, type) => checkOtp(email, code, type, false);
-export const consumeDeliveredOtp = (email, code, type) => checkOtp(email, code, type, true);
+export const consumeDeliveredOtp = (email, code, type, options) => checkOtp(email, code, type, true, options);
 
 export function respondOtpSendError(res, error) {
   if (error instanceof OtpRateLimitError) {

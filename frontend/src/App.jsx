@@ -20,6 +20,8 @@ import PromotionsPage from './pages/client/PromotionsPage';
 import SupportPage from './pages/client/SupportPage';
 import AuthPage from './pages/client/AuthPage';
 
+const CustomerProfilePage = lazy(() => import('./pages/client/CustomerProfilePage'));
+
 // Pages Admin (Lazy-loaded để tách bundle Quản trị khỏi bundle Khách hàng)
 const StatisticsPage = lazy(() => import('./pages/admin/statistics/StatisticsPage'));
 const MovieManagePage = lazy(() => import('./pages/admin/MovieManagePage'));
@@ -73,6 +75,7 @@ function App() {
           <Route path="/checkout" element={<CheckoutPage />} />
           <Route path="/booking-success" element={<BookingSuccessPage />} />
           <Route path="/my-tickets" element={<MyTicketsPage />} />
+          <Route path="/profile" element={<CustomerProfilePage />} />
         </Route>
 
         {/* Cụm màn hình Đăng ký / Đăng nhập khách hàng */}

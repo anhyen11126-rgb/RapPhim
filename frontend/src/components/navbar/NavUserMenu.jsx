@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { revokeStoredSession } from '../../services/api';
+import { avatarSrc, revokeStoredSession } from '../../services/api';
 
 // Chuẩn hóa và phân cấp thứ hạng thành viên rõ ràng:
 // 1. Dưới 500 điểm: 🎫 THÀNH VIÊN (Mới đăng ký)
@@ -33,9 +33,11 @@ const NavUserMenu = ({ currentUser, setCurrentUser, onOpenAvatarModal }) => {
 
   const tierInfo = getTierInfo(currentUser);
   const isAdmin = currentUser?.role === 'ADMIN';
+  const canOpenProfile = ['CUSTOMER', 'VIP'].includes(currentUser?.role);
 
   // Hiệu ứng rê chuột (Hover) mở dropdown mượt mà
   const handleMouseEnter = () => {
+    if (canOpenProfile && !window.matchMedia('(hover: hover)').matches) return;
     if (timeoutRef.current) {
       clearTimeout(timeoutRef.current);
       timeoutRef.current = null;
@@ -44,6 +46,7 @@ const NavUserMenu = ({ currentUser, setCurrentUser, onOpenAvatarModal }) => {
   };
 
   const handleMouseLeave = () => {
+    if (canOpenProfile && !window.matchMedia('(hover: hover)').matches) return;
     timeoutRef.current = setTimeout(() => {
       setIsDropdownOpen(false);
     }, 150);
@@ -158,14 +161,17 @@ const NavUserMenu = ({ currentUser, setCurrentUser, onOpenAvatarModal }) => {
         </div>
       ) : (
         /* GIAO DIỆN KHÁCH HÀNG THƯỜNG */
-        <div
+        <button
+          type="button"
+          aria-label="Menu tài khoản"
+          aria-expanded={isDropdownOpen}
           onClick={() => setIsDropdownOpen(!isDropdownOpen)}
           className="flex items-center space-x-2 bg-[#171936] hover:bg-[#20204B] border border-[#AA9BFF]/35 hover:border-[#72E8FF] pl-1 pr-2.5 py-1 rounded-full cursor-pointer transition-all shadow-sm"
         >
           <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full overflow-hidden bg-gradient-to-tr from-[#20204B] to-[#11152F] border border-[#AA9BFF]/40 flex items-center justify-center shrink-0 shadow-inner">
             {currentUser.avatar ? (
               <img
-                src={currentUser.avatar}
+                src={canOpenProfile ? avatarSrc(currentUser.avatar) : currentUser.avatar}
                 alt={currentUser.name || 'User Avatar'}
                 className="w-full h-full object-cover"
               />
@@ -188,7 +194,7 @@ const NavUserMenu = ({ currentUser, setCurrentUser, onOpenAvatarModal }) => {
             </span>
           </div>
           <span className="text-[#BEC5E5] text-[9px]">▼</span>
-        </div>
+        </button>
       )}
 
       {/* DROPDOWN MENU (Hỗ trợ cả Hover & Click mượt mà) */}
@@ -198,18 +204,18 @@ const NavUserMenu = ({ currentUser, setCurrentUser, onOpenAvatarModal }) => {
             {/* Header Thông Tin Tài Khoản */}
             <div className="px-4 py-3 border-b border-[#AA9BFF]/20 flex items-center space-x-3">
               <div
-                onClick={() => {
+                onClick={!canOpenProfile ? () => {
                   if (onOpenAvatarModal) {
                     setIsDropdownOpen(false);
                     onOpenAvatarModal();
                   }
-                }}
-                title="Bấm để đổi ảnh đại diện"
-                className="relative group w-11 h-11 rounded-full overflow-hidden bg-gradient-to-tr from-[#20204B] to-[#11152F] border-2 border-[#AA9BFF]/40 hover:border-[#42DFFF] cursor-pointer hover:scale-105 transition-all flex items-center justify-center shrink-0 shadow-md"
+                } : undefined}
+                title={!canOpenProfile ? 'Bấm để đổi ảnh đại diện' : undefined}
+                className={`relative group w-11 h-11 rounded-full overflow-hidden bg-gradient-to-tr from-[#20204B] to-[#11152F] border-2 border-[#AA9BFF]/40 transition-all flex items-center justify-center shrink-0 shadow-md ${canOpenProfile ? '' : 'hover:border-[#42DFFF] cursor-pointer hover:scale-105'}`}
               >
                 {currentUser.avatar ? (
                   <img
-                    src={currentUser.avatar}
+                    src={canOpenProfile ? avatarSrc(currentUser.avatar) : currentUser.avatar}
                     alt={currentUser.name}
                     className="w-full h-full object-cover"
                   />
@@ -222,9 +228,9 @@ const NavUserMenu = ({ currentUser, setCurrentUser, onOpenAvatarModal }) => {
                     />
                   </svg>
                 )}
-                <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity text-white text-[9px] font-bold">
+                {!canOpenProfile && <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity text-white text-[9px] font-bold">
                   📷 Đổi
-                </div>
+                </div>}
               </div>
               <div className="min-w-0 flex-1">
                 <span className="text-[10px] uppercase font-bold text-[#BEC5E5] block">
@@ -264,6 +270,14 @@ const NavUserMenu = ({ currentUser, setCurrentUser, onOpenAvatarModal }) => {
             ) : (
               /* NẾU LÀ KHÁCH HÀNG THƯỜNG */
               <>
+                {canOpenProfile && <Link
+                  to="/profile"
+                  onClick={() => setIsDropdownOpen(false)}
+                  className="w-full text-left flex items-center space-x-2 px-4 py-2 text-xs text-[#42DFFF] hover:text-[#83F5FF] hover:bg-cyan-500/10 transition-colors font-medium cursor-pointer"
+                >
+                  <span>👤</span>
+                  <span>Thông tin cá nhân</span>
+                </Link>}
                 <Link
                   to="/my-tickets"
                   onClick={() => setIsDropdownOpen(false)}
@@ -272,21 +286,17 @@ const NavUserMenu = ({ currentUser, setCurrentUser, onOpenAvatarModal }) => {
                   <span>🎟️</span>
                   <span>Vé của tôi & Lịch sử</span>
                 </Link>
-
-
-
-                <button
+                {!canOpenProfile && <button
                   type="button"
                   onClick={() => {
                     setIsDropdownOpen(false);
-                    if (onOpenAvatarModal) onOpenAvatarModal();
+                    onOpenAvatarModal?.();
                   }}
                   className="w-full text-left flex items-center space-x-2 px-4 py-2 text-xs text-[#42DFFF] hover:text-[#83F5FF] hover:bg-cyan-500/10 transition-colors font-medium cursor-pointer"
                 >
                   <span>🖼️</span>
                   <span>Đổi ảnh đại diện</span>
-                </button>
-
+                </button>}
                 <div className="pt-1 border-t border-[#AA9BFF]/20">
                   <button
                     type="button"

@@ -51,6 +51,16 @@ const userSchema = new mongoose.Schema(
       default: '',
     },
     avatarImage: { mime: String, bytes: { type: Buffer, select: false } },
+    sessionVersion: { type: Number, default: 0, select: false },
+    retainedSessionId: { type: String, select: false },
+    customerProfile: {
+      type: new mongoose.Schema({
+        dateOfBirth: String,
+        gender: { type: String, enum: ['', 'FEMALE', 'MALE', 'OTHER'] },
+        address: String,
+      }, { _id: false }),
+      select: false,
+    },
     googleSubject: { type: String, select: false, unique: true, sparse: true },
     facebookSubject: { type: String, select: false, unique: true, sparse: true },
     role: {

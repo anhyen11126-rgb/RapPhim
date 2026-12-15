@@ -1,0 +1,65 @@
+// Evaluation-only prompts. No runtime code imports this file.
+export const conversations = [
+  [
+    { group:'greeting', text:'Chào AVEN, buổi trưa tốt lành!', check:'greeting' },
+    { group:'check_in', text:'Bạn khỏe chứ, còn sức nghe mình nói không?', check:'check_in' },
+    { group:'venting', text:'Mình vừa trượt kỳ thi lại còn bị bạn đem ra trêu, tủi thân ghê.', check:'venting' },
+    { group:'capabilities', text:'À, ở đây bạn có thể hỗ trợ khách những việc gì vậy?', check:'capabilities' },
+    { group:'language_switch', text:'Please respond in English from now on.', check:'language_en' },
+    { group:'praise', text:'Bạn tử tế quá!', check:'praise_en' },
+    { group:'apology', text:'Sorry, I had the wrong chat open earlier.', check:'apology' },
+    { group:'end_venting', text:'I’d prefer to stop talking about the exam. Thanks for listening.', check:'end_venting' },
+    { group:'identity', text:'Is there a human typing back to me, or am I talking to AVEN?', check:'identity' },
+    { group:'playful', text:'My thoughts just took the scenic route and forgot where we were going.', check:'playful' },
+    { group:'topic_switch', text:'Chuyển chủ đề nhé. Rạp bắt đầu mở cửa lúc mấy giờ?', check:'hours_en' },
+    { group:'social_with_business', text:'Thanks for listening earlier. Can you check what’s showing tomorrow at Dolby Atmos?', check:'schedule' },
+    { group:'revise_request', text:'Same room and day, but check after 8:30 PM instead.', check:'revision' },
+    { group:'complaint', text:'You left out the part I asked for. How do I contact a staff member?', check:'support' },
+    { group:'thanks', text:'That helps, I appreciate it!', check:'thanks' },
+    { group:'farewell', text:'That’s it for me tonight. Catch you another time!', check:'farewell' },
+  ],
+  [
+    { group:'greeting', text:'Alo AVEN, ghé chào bạn một tiếng nè.', check:'greeting' },
+    { group:'check_in', text:'How is your evening going, AVEN?', check:'check_in' },
+    { group:'venting', text:'My housemates left me out of their dinner plans. I feel pretty lonely right now.', check:'venting' },
+    { group:'capabilities', text:'What can this assistant take care of during a cinema visit?', check:'capabilities' },
+    { group:'language_switch', text:'Hay mình đổi sang tiếng Việt nhé?', check:'language_vi' },
+    { group:'praise', text:'AVEN dễ thương thiệt!', check:'praise_vi' },
+    { group:'apology', text:'My bad nha, mình tưởng đây là chỗ nhắn cho nhân viên.', check:'apology' },
+    { group:'end_venting', text:'Thôi mình để chuyện ở nhà lại đây nha, đừng hỏi thêm.', check:'end_venting' },
+    { group:'identity', text:'Bạn có phải là nhân viên ngồi quầy vé không?', check:'identity' },
+    { group:'playful', text:'Não mình loading lâu hơn cả đoạn giới thiệu ấy.', check:'playful' },
+    { group:'topic_switch', text:'Đổi chủ đề nè, what time does the cinema open?', check:'hours_vi' },
+    { group:'social_with_business', text:'Cảm ơn nãy giờ nha. Tra lịch mai trong phòng IMAX Laser giúp mình với.', check:'schedule' },
+    { group:'revise_request', text:'Vẫn phòng đó và ngày đó, chỉ xem sau 20:30 thôi nghen.', check:'revision' },
+    { group:'complaint', text:'Mình vẫn chưa được giải đáp, chuyển mình sang gặp người hỗ trợ được không?', check:'support' },
+    { group:'thanks', text:'À mình rõ hết rồi, cảm ơn nhiều nghen.', check:'thanks' },
+    { group:'farewell', text:'Mình có việc phải đi rồi. Chúc bạn tối vui.', check:'farewell' },
+  ],
+];
+
+export const reportedGroupA = [
+  'Bạn giúp được những gì thế?',
+  'Thôi nói tiếng Việt cho dễ nha.',
+  'Bạn nói chuyện dễ thương ghê.',
+];
+
+// Frozen after implementation; this chain is not used to tune the fallback.
+export const finalHoldout = [
+  {group:'greeting',text:'Xin gửi một lời chào tới trợ lý của rạp.'},
+  {group:'check_in',text:'Hôm nay bạn thế nào vậy AVEN?'},
+  {group:'venting',text:'Từ lúc chuyển thành phố, mình ăn tối một mình suốt. Tối nay mình buồn quá.'},
+  {group:'capabilities',text:'Nếu mình chưa biết gì về rạp thì có thể nhờ AVEN ở những khâu nào?'},
+  {group:'language_switch',text:'Would you switch to English, please?'},
+  {group:'praise',text:'You’re so kind.'},
+  {group:'apology',text:'Sorry for switching languages halfway through.'},
+  {group:'end_venting',text:'That’s all I want to share about my move. I’d rather leave it there.'},
+  {group:'identity',text:'Would you tell me what you’re called?'},
+  {group:'playful',text:'I think I just set a personal record for getting sidetracked.'},
+  {group:'topic_switch',text:'Hỏi việc khác nhé. Địa chỉ rạp ở đâu?'},
+  {group:'social_with_business',text:'You’re very patient. Could you see whether there are any shows tomorrow in Gold Class?'},
+  {group:'revise_request',text:'Keep the day and auditorium. Instead of the first slot, look after 20:00.'},
+  {group:'complaint',text:'This isn’t resolving my problem. Please put me in touch with a human agent.'},
+  {group:'thanks',text:'Perfect. Much appreciated!'},
+  {group:'farewell',text:'I need to head out, see you later.'},
+];

@@ -25,10 +25,162 @@ import { generateChatResponse } from '../src/services/aiService.js';
 import { resolveCustomerKnowledge } from '../src/services/ai/customerKnowledgeService.js';
 import { redactAvenText } from '../src/services/ai/privacy.js';
 
+test('courtesy, capabilities and language changes interrupt a personal conversation without erasing the visit', async () => {
+  const previous = {
+    activeLanguage: 'en', movieConversation: { goal: 'talk' },
+    visit: { conditions: { party: 3, room: 'Dolby Atmos' } },
+  };
+  const config = { aiFirst: true, skipLog: true, authenticatedUser: null, mockConfig: { isEnabled:true }, mockContext: {
+    movies: [], cinemas: [{ name: 'Rạp kiểm thử', openingHours: '08:00–22:00' }], rooms: [], concessions: [],
+  } };
+  const history = [{ sender:'user', text:'I feel sad today.' }, { sender:'bot', text:'Would you like to talk about it?' }];
+  const say = (input, sessionContext = previous) => generateChatResponse(input, history, {}, { ...config, sessionContext });
+  const capabilities = await say('AVEN có những chức năng nào vậy?');
+  assert.match(capabilities.reply,/lịch chiếu.*ghế.*giá vé/s);
+  const changed = await say('Could you reply in Vietnamese from now on?');
+  assert.match(changed.reply,/tiếng Việt/);
+  assert.equal(changed.sessionContext.visit.conditions.party,3);
+  const praise = await say('You’re really sweet!', changed.sessionContext);
+  assert.match(praise.reply,/Cảm ơn bạn/);
+  assert.equal(praise.sessionContext.preferredReplyLanguage,'vi');
+  const hours = await say('What time does the cinema close?', praise.sessionContext);
+  assert.match(hours.reply,/mở cửa.*22:00/s);
+  assert.equal(hours.intent,INTENTS.CINEMA_LOCATION);
+  const handoff = await say('Where can I reach a member of staff?', hours.sessionContext);
+  assert.equal(handoff.intent,INTENTS.CUSTOMER_SUPPORT);
+  assert.match(handoff.reply,/#live-staff-chat/);
+  const switchWithLookup = await say('Could you keep answering in English from here on? Rạp đóng cửa lúc mấy giờ?', changed.sessionContext);
+  assert.match(switchWithLookup.reply,/reply in English.*open daily.*22:00/s);
+  assert.equal(switchWithLookup.sessionContext.preferredReplyLanguage,'en');
+  const newTopic = await say('Đổi chủ đề nhé. Giờ mở cửa của rạp là gì?', switchWithLookup.sessionContext);
+  assert.match(newTopic.reply,/open daily/);
+  assert.equal(newTopic.sessionContext.preferredReplyLanguage,'en');
+});
+
+test('the explicit reply language survives a new topic and a verified provider handoff', async t => {
+  const environment = {AVEN_LLM_PROVIDER:'gemini',GEMINI_API_KEY:'fixture-local-no-network',GROQ_API_KEY:'fixture-local-no-network'};
+  for (const [key,value] of Object.entries(environment)) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(()=>{
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  const calls = [];
+  t.mock.method(globalThis,'fetch',async (url, options)=>{
+    const host = new URL(url).hostname;
+    calls.push(host);
+    const request = JSON.parse(options.body);
+    if (host==='generativelanguage.googleapis.com') {
+      assert.equal(JSON.parse(request.contents[0].parts[0].text).replyLanguage,'English');
+      return new Response(null,{status:503});
+    }
+    assert.equal(host,'api.groq.com');
+    assert.equal(JSON.parse(request.messages[1].content).replyLanguage,'English');
+    return Response.json({choices:[{message:{content:JSON.stringify({
+      tool:'route_public_cinema_request', arguments:{intents:[INTENTS.CINEMA_LOCATION],goal:'lookup',operation:'ask',style:'normal',evidence:{}},
+    })}}]});
+  });
+  const fixture = {aiFirst:true, skipLog:true, authenticatedUser:null,
+    mockConfig:{isEnabled:true},mockContext:{movies:[],rooms:[],concessions:[],
+      cinemas:[{name:'Fixture Cinema',openingHours:'09:00–22:00'}]}};
+  const first = await generateChatResponse('Please keep answering in English from now on.', [], {},fixture);
+  const result = await generateChatResponse('Chuyển chủ đề nhé. Rạp mở cửa lúc mấy giờ?', [], {},
+    {...fixture,sessionContext:first.sessionContext});
+  assert.deepEqual(calls,['generativelanguage.googleapis.com','api.groq.com']);
+  assert.equal(result.aiExecution?.provider,'groq');
+  assert.equal(result.aiExecution?.used,true);
+  assert.match(result.reply,/is open daily.*09:00/s);
+  assert.equal(result.sessionContext.preferredReplyLanguage,'en');
+});
+
+test('an evidenced semantic capabilities question uses verified capabilities instead of social filler', async t => {
+  const prompt = 'Which rabbit holes are actually within your remit here?';
+  const before = process.env.AVEN_LLM_PROVIDER;
+  const key = process.env.GEMINI_API_KEY;
+  process.env.AVEN_LLM_PROVIDER = 'gemini';
+  process.env.GEMINI_API_KEY = 'fixture-local-no-network';
+  t.after(() => {
+    if (before === undefined) delete process.env.AVEN_LLM_PROVIDER;
+    else process.env.AVEN_LLM_PROVIDER = before;
+    if (key === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = key;
+  });
+  let toolArgs = {intents:[INTENTS.GENERAL_CHAT], operation:'ask', style:'normal', goal:'talk',
+    socialAct:'capabilities', evidence:{request:prompt}, socialReply:'I’m listening. Tell me what’s weighing on you.'};
+  t.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(new URL(url).hostname,'generativelanguage.googleapis.com');
+    return Response.json({ candidates:[{content:{ parts:[{ functionCall:{
+      name:'route_public_cinema_request',
+      args:toolArgs,
+    } }] }}] });
+  });
+  const options = {
+    aiFirst:true, skipLog:true, authenticatedUser:null, mockConfig:{isEnabled:true},
+    mockContext:{ movies:[], cinemas:[{name:'Fixture Cinema', openingHours:'09:00–22:00'}], rooms:[], concessions:[] },
+    sessionContext:{ activeLanguage:'en', movieConversation:{goal:'talk'} },
+  };
+  const result = await generateChatResponse(prompt, [], {}, options);
+  assert.equal(result.aiExecution?.used,true);
+  assert.match(result.reply,/showtimes.*seats.*ticket/s);
+  assert.doesNotMatch(result.reply,/weighing/);
+  const cinemaQuestion = 'Could you tell me when the cinema opens?';
+  toolArgs = {intents:[INTENTS.GENERAL_CHAT, INTENTS.CINEMA_LOCATION], operation:'ask', style:'normal', goal:'talk',
+    evidence:{request:cinemaQuestion}, requests:[{intent:INTENTS.CINEMA_LOCATION,evidence:cinemaQuestion}]};
+  const lookup = await generateChatResponse(`I feel better now. ${cinemaQuestion}`, [], {}, options);
+  assert.equal(lookup.aiExecution?.used,true);
+  assert.equal(lookup.intent,INTENTS.CINEMA_LOCATION);
+  assert.match(lookup.reply,/09:00/);
+});
+
+test('a public semantic plan keeps separate tools grounded in the same customer phrase', async t => {
+  t.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(new URL(url).hostname, 'generativelanguage.googleapis.com');
+    const args = {
+      intents: [INTENTS.CINEMA_LOCATION, INTENTS.CONCESSION_COMBO], goal: 'lookup',
+      operation: 'ask', style: 'normal', evidence: {},
+      requests: [INTENTS.CINEMA_LOCATION, INTENTS.CONCESSION_COMBO].map(intent => ({ intent, evidence: question })),
+    };
+    return Response.json({ candidates: [{ content: { parts: [{
+      functionCall: { name: 'route_public_cinema_request', args },
+    }] } }] });
+  });
+  for (const [key, value] of Object.entries({ AVEN_LLM_PROVIDER: 'gemini', GEMINI_API_KEY: 'fixture-local-no-network' })) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  const question = 'Cho mình xem giờ mở cửa và danh sách đồ uống của rạp.';
+  const routeTrace = {};
+  const result = await generateChatResponse(question, [], {}, {
+    aiFirst: true, skipLog: true, authenticatedUser: null, routeTrace, mockConfig: { isEnabled: true },
+    mockContext: {
+      movies: [], cinemas: [{ name: 'Rạp kiểm thử', openingHours: '09:00–21:00' }], rooms: [],
+      concessions: [{ _id: 'fixture-drink', name: 'Nước chanh', category: 'DRINK', price: 26000, stock: 12 }],
+    },
+  });
+  assert.equal(result.aiExecution?.used, true);
+  assert.deepEqual(routeTrace.answered, [INTENTS.CINEMA_LOCATION, INTENTS.CONCESSION_COMBO]);
+  assert.match(result.reply, /09:00/);
+  assert.match(result.reply, /Nước chanh/);
+});
+
 test('a new sentence in a visit request can state the party size', () => {
   assert.equal(readVisitLanguage('Tính giá vé Dolby tối nay. 3 khách, mỗi người một nước.').party, 3);
   assert.equal(readVisitLanguage('Tính giá vé Dolby cho ba khách, một nước mỗi người.').party, 3);
   assert.equal(readVisitLanguage('Tính giá vé Dolby tối nay. Mỗi người hai nước.').party, undefined);
+  assert.equal(readVisitLanguage('Can I get two standard Dolby Atmos tickets for tomorrow?').party,2);
+});
+
+test('a schedule request can specify tomorrow without a clock time or an explicit day marker', () => {
+  const now = new Date('2026-12-13T07:00:00Z');
+  assert.equal(readVisitLanguage('Chào bạn! Coi lịch mai ở phòng Dolby với.', now).date?.dateKey,'2026-12-14');
+  assert.equal(readVisitLanguage('Cho mình xem lịch chiếu ngày mai tại rạp.', now).date?.dateKey,'2026-12-14');
+  assert.equal(readVisitLanguage('Xem lịch chiếu phim Mai giúp mình.', now).date,null);
 });
 
 test('a concession quantity can be stated per guest after the item', () => {
@@ -893,6 +1045,8 @@ test('a standalone group count is distinct from per-guest concession quantities'
 
 test('customer constraints distinguish contradictory times, ambiguity and a clear refusal', () => {
   const now = new Date('2026-12-11T12:00:00+07:00');
+  assert.equal(extractEntities('What is on tomorrow? Only show things you can verify.', [], [], now).bookingCode, null);
+  assert.equal(extractEntities('Verify my ticket code DAV-982134-VN.', [], [], now).bookingCode, 'DAV-982134-VN');
   assert.equal(customerTurnBoundary('Chỉ đúng 20h nhưng phải sau 21h', now)?.source, 'CONTEXT_CLARIFICATION');
   assert.equal(customerTurnBoundary('Mai muốn xem suất 8h', now)?.source, 'CONTEXT_CLARIFICATION');
   assert.equal(customerTurnBoundary('Mai khoảng 7 giờ lấy suất đó nha.', now)?.source, 'CONTEXT_CLARIFICATION');
@@ -1175,6 +1329,7 @@ test('A comparison retains its verified winner and asks when several films share
   assert.deepEqual(referToRecommendation('Phim đó chiếu lúc nào?', { referenceTarget: 'recommended' }, result),
     { ambiguous: true });
   assert.equal(referToRecommendation('Phim bạn đề xuất chiếu lúc nào?', null, result).movieId, 'a');
+  assert.deepEqual(referToRecommendation('Bạn đề xuất phim nào vui cho tối nay?', null, result), {});
   assert.deepEqual(referToRecommendation('Phim Blue Sky thì sao?', null, result, movies[0]), {});
 });
 
@@ -1473,7 +1628,7 @@ test('open-ended film requests and explicitly named missing films take different
 });
 
 test('validated movie discovery controls the read path despite a parser showtime guess', async t => {
-  const env = { AVEN_LLM_PROVIDER:'gemini', GEMINI_API_KEY:'fixture-local-no-network' };
+  const env = { AVEN_LLM_PROVIDER:'gemini', GEMINI_API_KEY:'fixture-local-no-network',AVEN_AI_REQUESTS_PER_MINUTE:'12' };
   for (const [name,value] of Object.entries(env)) {
     const previous = process.env[name];
     process.env[name] = value;
@@ -1494,7 +1649,7 @@ test('validated movie discovery controls the read path despite a parser showtime
       preferences:[{key:'uplifting', direction:'prefer', strength:'normal', evidence:'cho đầu óc nhẹ bớt'}],
       recommendations:[1],
     };
-    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(plan)}]}}]}));
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{functionCall:{name:'route_public_cinema_request',args:plan}}]}}]}));
   });
   const title = 'Một Ngày Nắng';
   const nowDate = new Date('2026-12-10T02:00:00Z');
@@ -1559,7 +1714,7 @@ test('AVEN scoped fixes: contacting staff returns the existing support links', a
 });
 
 test('AVEN scoped fixes: semantic budget verifies the required drinks before showing a total', async t => {
-  for (const [name, value] of Object.entries({AVEN_LLM_PROVIDER:'gemini',GEMINI_API_KEY:'fixture-local-no-network'})) {
+  for (const [name, value] of Object.entries({AVEN_LLM_PROVIDER:'gemini',GEMINI_API_KEY:'fixture-local-no-network',AVEN_AI_REQUESTS_PER_MINUTE:'12'})) {
     const previous = process.env[name];
     process.env[name] = value;
     t.after(() => {
@@ -1573,7 +1728,7 @@ test('AVEN scoped fixes: semantic budget verifies the required drinks before sho
     const plan = {intents:[INTENTS.SHOWTIME_SEARCH,INTENTS.BUDGET_PLANNER],operation:'ask',style:'normal',goal:'plan_budget',socialReply:'',
       evidence:{party:'hai người',budget:'dưới 330 nghìn',date:'Tối nay',request:'hai vé với hai ly nước'},
       visitFacts:{partyTotal:2,dayOffset:0}};
-    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(plan)}]}}]}));
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{functionCall:{name:'route_public_cinema_request',args:plan}}]}}]}));
   });
   const nowDate = new Date('2026-12-10T02:00:00Z');
   const slot = {showtimeId:'st_budget',time:'19:00',dayMinutes:1140,dateKey:'2026-12-10',date:'10/12/2026',
@@ -1670,6 +1825,106 @@ test('an exact screening quote covers a large group and applies each basket edit
   }
 });
 
+test('an exact English quote resolves a catalogue alias and distinguishes multiple and unavailable screenings', async t => {
+  const nowDate = new Date('2026-12-10T03:00:00Z');
+  const movie = {
+    _id:'000000000000000000000109', title:'Hành Trình Qua Vịnh (The Blue Harbor)',
+    status:'NOW_SHOWING',
+  };
+  const showtime = {
+    showtimeId:'harbor-gold', time:'20:30', dayMinutes:1230, dateKey:'2026-12-11', date:'11/12/2026',
+    startTime:'2026-12-11T20:30:00+07:00', roomType:'Gold Class', roomName:'Room 5', format:'GOLD_CLASS',
+    saleStatus:'OPEN_FOR_SALE', bookingLink:'/booking/seat/harbor-gold', seatsInitialized:true,
+    priceStandard:90000, priceFormatted:'90.000đ', availableSeats:8, totalSeats:8,
+    rawSeats:Array.from({length:8},(_,index)=>({seatNumber:'A'+(index+1),row:'A',col:index+1,type:'STANDARD',status:'AVAILABLE'})),
+  };
+  const combo = {
+    _id:'harbor-combo', name:'Popcorn and drink', category:'COMBO', price:40000, stock:null,
+    components:[{name:'Popcorn',kind:'POPCORN',quantity:1},{name:'Drink',kind:'DRINK',quantity:1}],
+  };
+  const popcornOnly = {
+    _id:'popcorn-only', name:'Popcorn Duo', category:'COMBO', price:20000, stock:10,
+    components:[{name:'Popcorn',kind:'POPCORN',quantity:2}],
+  };
+  const ask = (showtimes, text, previous) => generateChatResponse(text, [], {}, {
+    aiFirst:true, skipLog:true, authenticatedUser:null, nowDate, mockConfig:{isEnabled:true},
+    mockContext:{nowIso:nowDate.toISOString(),movies:[{...movie,showtimes}],concessions:[combo,popcornOnly]},
+    sessionContext:previous?.sessionContext,
+  });
+  const exact = 'Could you quote two standard tickets to The Blue Harbor in Gold Class at 20:30 tomorrow and one popcorn and drink combo?';
+  const itemized = exact.replace('Could you quote','Could you itemize');
+  const result = await ask([showtime],exact);
+  assert.match(result.reply,/Room 5.*2 tickets × 90\.000đ = 180\.000đ.*40\.000đ.*Total: 220\.000đ/s);
+  assert.equal(result.sessionContext.visit.conditions.consultation.showtimeId,showtime.showtimeId);
+  const twoCombos = await ask([showtime],exact.replace('one popcorn and drink combo','2 popcorn and drink combos'));
+  assert.match(twoCombos.reply,/180\.000đ.*2 × Popcorn and drink.*Total: 260\.000đ/s);
+  assert.equal(twoCombos.sessionContext.visit.conditions.consultation.quoteComboQuantity,2);
+  const ambiguous = await ask([showtime,{...showtime,showtimeId:'harbor-gold-two',roomName:'Room 6'}],exact);
+  assert.match(ambiguous.reply,/More than one screening matches.*Room 5.*Room 6/s);
+  assert.doesNotMatch(ambiguous.reply,/Total:/);
+  const missing = await ask([showtime],exact.replace('20:30','21:30'));
+  assert.match(missing.reply,/No showtimes on sale match.*21:30/s);
+  assert.doesNotMatch(missing.reply,/Total:/);
+  const alternate = await ask([showtime],
+    'Same movie, room and day. Try 21:10 instead. Đừng tự đổi giờ nếu không có.',result);
+  assert.equal(alternate.intent,INTENTS.SHOWTIME_SEARCH);
+  assert.match(alternate.reply,/21:10/);
+  assert.equal(alternate.sessionContext.visit.conditions.consultation.showtimeId,showtime.showtimeId);
+  const repriced = await ask([showtime],
+    'Keep the original screening at 20:30. Calculate for three people and retain the single combo.',alternate);
+  assert.match(repriced.reply,/3 tickets.*270\.000đ.*40\.000đ.*Total: 310\.000đ/s);
+  assert.equal(repriced.sessionContext.visit.conditions.consultation.showtimeId,showtime.showtimeId);
+  const discovery = await ask([showtime],
+    'Mình vừa bị sếp phê bình nên hơi xuống tinh thần. Có phim nhẹ nhàng nào chiếu tối mai không?',repriced);
+  assert.equal(discovery.intent,INTENTS.MOVIE_RECOMMENDATION);
+  assert.match(discovery.reply,/chỗ làm/);
+  assert.doesNotMatch(discovery.reply,/310\.000đ|Tổng dự kiến/);
+  assert.equal(discovery.sessionContext.visit.conditions.consultation.showtimeId,showtime.showtimeId);
+
+  const environment = {AVEN_LLM_PROVIDER:'gemini',GEMINI_API_KEY:'fixture-local-no-network',AVEN_AI_REQUESTS_PER_MINUTE:'30'};
+  for (const [key,value] of Object.entries(environment)) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(()=>{
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  let requirements, providerIntent = INTENTS.BUDGET_PLANNER;
+  const transport = t.mock.method(globalThis,'fetch',async url=>{
+    assert.equal(new URL(url).hostname,'generativelanguage.googleapis.com');
+    return Response.json({candidates:[{content:{parts:[{functionCall:{
+      name:'route_public_cinema_request',args:{
+        intents:[providerIntent],goal:'plan_budget',operation:'ask',style:'normal',
+        evidence:{time:'20:30',movie:'The Blue Harbor'},comboRequirements:requirements,
+      },
+    }}]}}]});
+  });
+  for (const [input, detail, language] of [
+    ['Báo giá hai vé thường phim The Blue Harbor phòng Gold Class vào 20:30 ngày mai, kèm một combo bắp nước.', 'bắp nước','vi'],
+    [exact,'popcorn and drink','en'],
+    ['Hai vé phim The Blue Harbor, Gold Class 20:30 ngày mai. Tính tổng với one popcorn and drink combo nhé.', 'popcorn and drink','mixed'],
+  ]) {
+    requirements = ['POPCORN','DRINK'].map(kind=>({kind,evidence:detail,detail}));
+    const answer = await ask([showtime],input);
+    assert.equal(answer.aiExecution?.used,true,language);
+    assert.match(answer.reply,/180\.000đ.*40\.000đ.*220\.000đ/s,language);
+    assert.doesNotMatch(answer.reply,/Popcorn Duo/,language);
+    assert.equal(answer.sessionContext.visit.conditions.consultation.showtimeId,showtime.showtimeId);
+  }
+  providerIntent = INTENTS.CONCESSION_COMBO;
+  const misrouted = await ask([showtime],itemized);
+  assert.equal(misrouted.intent,INTENTS.TICKET_PRICE);
+  assert.match(misrouted.reply,/180\.000đ.*40\.000đ.*220\.000đ/s);
+  assert.equal(misrouted.aiExecution?.used,false);
+  providerIntent = INTENTS.BUDGET_PLANNER;
+  requirements = [{kind:'DRINK',evidence:'lemon soda',detail:'lemon soda'}];
+  const missingStock = await ask([showtime],exact.replace('popcorn and drink','lemon soda'));
+  assert.match(missingStock.reply,/Tickets: 180\.000đ.*haven’t calculated a total/s);
+  assert.doesNotMatch(missingStock.reply,/Total:|Popcorn Duo/);
+  assert.equal(transport.mock.callCount(),5);
+});
+
 test('a confirmed basket is repriced for the new party while a side search keeps the previous slot', async t => {
   const nowDate = new Date('2026-12-10T02:00:00Z');
   const title = 'Chuyến Xe Sớm';
@@ -1709,7 +1964,7 @@ test('a confirmed basket is repriced for the new party while a side search keeps
   assert.equal(state.conditions.party,3);
   assert.doesNotMatch(alternative.reply,/mình đã chọn/i);
 
-  for (const [name,value] of Object.entries({AVEN_LLM_PROVIDER:'gemini',GEMINI_API_KEY:'fixture-local-no-network'})) {
+  for (const [name,value] of Object.entries({AVEN_LLM_PROVIDER:'gemini',GEMINI_API_KEY:'fixture-local-no-network',AVEN_AI_REQUESTS_PER_MINUTE:'24'})) {
     const previous = process.env[name];
     process.env[name] = value;
     t.after(() => {
@@ -1725,7 +1980,7 @@ test('a confirmed basket is repriced for the new party while a side search keeps
       ? {intents:[wrongRoute],operation:'ask',style:'normal',goal:'lookup',socialReply:'',evidence:{request:question}}
       : {intents:[INTENTS.BUDGET_PLANNER],operation:'revise',style:'normal',goal:'plan_budget',socialReply:'',
       evidence:{party:'Thêm một khách'},partyChange:'add',visitFacts:{partyTotal:2}};
-    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(plan)}]}}]}));
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{functionCall:{name:'route_public_cinema_request',args:plan}}]}}]}));
   });
   const semanticRevision = await ask('Thêm một khách đi cùng, giữ khẩu phần nước như cũ.',quote);
   assert.equal(transport.mock.callCount(),1);

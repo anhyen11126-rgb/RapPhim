@@ -1,6 +1,9 @@
 import express from 'express';
 import { register, login, logout, getMe, getAvatarImage, updateAvatar, resetPassword, sendEmailOtp, verifyEmailOtp } from '../controllers/authController.js';
 import { completeSocialLogin, socialCallback, socialStatus, startSocialLogin } from '../controllers/socialAuthController.js';
+import { authenticateCustomer } from '../middleware/authMiddleware.js';
+import { getCustomerProfile, updateCustomerProfile, sendCustomerPasswordOtp, changeCustomerPassword } from '../controllers/customerProfileController.js';
+import { sendContactOtp, confirmContactChange } from '../controllers/customerContactController.js';
 
 const router = express.Router();
 
@@ -36,11 +39,21 @@ function limitAuthRequests(maxRequests, windowMs, includeRetryAfter = false) {
 const loginLimit = limitAuthRequests(15, 10 * 60 * 1000);
 const otpSendLimit = limitAuthRequests(8, 10 * 60 * 1000, true);
 const otpVerifyLimit = limitAuthRequests(20, 10 * 60 * 1000);
+const passwordOtpSendLimit = limitAuthRequests(8, 10 * 60 * 1000, true);
+const passwordOtpVerifyLimit = limitAuthRequests(20, 10 * 60 * 1000, true);
+const contactSendLimit = limitAuthRequests(8, 10 * 60 * 1000, true);
+const contactVerifyLimit = limitAuthRequests(20, 10 * 60 * 1000, true);
 
 router.post('/register', otpVerifyLimit, register);
 router.post('/login', loginLimit, login);
 router.post('/logout', logout);
 router.get('/me', getMe);
+router.get('/profile', authenticateCustomer, getCustomerProfile);
+router.patch('/profile', authenticateCustomer, updateCustomerProfile);
+router.post('/profile/password/otp', authenticateCustomer, passwordOtpSendLimit, sendCustomerPasswordOtp);
+router.put('/profile/password', authenticateCustomer, passwordOtpVerifyLimit, changeCustomerPassword);
+router.post('/profile/contact/:channel/otp', authenticateCustomer, contactSendLimit, sendContactOtp);
+router.put('/profile/contact/:channel', authenticateCustomer, contactVerifyLimit, confirmContactChange);
 router.get('/avatar/image/:account/:id/:version', getAvatarImage);
 router.put('/avatar', updateAvatar);
 router.post('/avatar', updateAvatar);

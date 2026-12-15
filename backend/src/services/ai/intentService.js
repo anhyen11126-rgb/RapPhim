@@ -8,9 +8,10 @@ export function pairedSeatCount(text) {
 
 export function requestsHumanSupport(text) {
   const contact = /\b(?:lien he|gap|ket noi|trao doi|(?:noi|tro) chuyen|noi (?:thang|truc tiep)|nhan(?: tin)?|gui (?:tin|tin nhan)|chat|chuyen (?:sang|qua))\s+(?:(?:truc tiep|voi|cho|qua|sang|toi)\s+){0,2}(?:(?:mot|ben)\s+)?(?:nhan vien|nguoi (?:that|(?:truc )?ho tro|truc (?:chat|may))|cskh|admin|bo phan (?:ho tro|cskh|cham soc khach hang))\b/;
+  const contactStaff = /\b(?:contact|reach|get (?:me )?in touch with)\s+(?:(?:a|the|your)\s+)?(?:(?:cinema|customer support)\s+)?(?:staff(?: member)?|member of staff|(?:human|live|support) agent)\b/;
   return text.split(/[,;.!?]/).some(clause => {
-    const request=contact.exec(clause);
-    return request && !/\b(?:khong (?:muon|can)|chua (?:muon|can)|dung)\s*$/.test(clause.slice(0,request.index));
+    const request=contact.exec(clause) || contactStaff.exec(clause);
+    return request && !/\b(?:khong (?:muon|can)|chua (?:muon|can)|dung|(?:do not|don['’]t|never)(?: want to| need to)?)\s*$/.test(clause.slice(0,request.index));
   });
 }
 
@@ -25,7 +26,7 @@ export function preferScheduleOverDeferredSeats(message) {
 
 export function withoutScreeningRetention(text) {
   return text.replace(
-    /\b(?:khong(?: (?:can|muon))?|dung|khoi) (?:doi|thay|chuyen) (?:gio|suat|lich)\b(?! (?:nay |do |ay )?duoc\b)/g,
+    /\b(?:khong(?: (?:can|muon))?|dung|khoi) (?:tu |tu dong )?(?:doi|thay|chuyen) (?:gio|suat|lich)\b(?! (?:nay |do |ay )?duoc\b)/g,
     (phrase, index) => /\b(?:sao|neu|lieu|khi)\s*$/.test(text.slice(0, index)) ? phrase : ' '
   );
 }
@@ -242,6 +243,9 @@ export const validateAndSanitizeInput = (rawMessage, rawHistory = [], rawUserInf
               showtimeId: String(mc?.showtimeId || '').slice(0, 40),
             }))
           : [],
+        ...(rawSender !== 'user' && Array.isArray(item.references) && {references:item.references.slice(0,8).flatMap(ref=>
+          /^[a-f0-9]{24}$/i.test(ref?.movieId) ? [{movieId:ref.movieId,showtimeIds:Array.isArray(ref.showtimeIds)
+            ? ref.showtimeIds.filter(id=>typeof id==='string'&&/^[a-f0-9]{24}$/i.test(id)).slice(0,12) : []}] : [])}),
       });
     }
   }
@@ -1319,7 +1323,8 @@ export const extractEntities = (
 
   // 12. Mã đặt vé nếu khách cung cấp (VD: MTX-<32 hex>, DAV-982134-VN, BK-123456, hoặc mã ABC123 sau từ khóa tra cứu)
   const rawMsgStr = String(message || '');
-  const prefixedCodeMatch = rawMsgStr.match(/\b((?:MTX|DAV|DVN|BK|VE)[-_]?[A-Z0-9]{4,36}(?:[-_][A-Z0-9]{2,8})?)\b/i);
+  const prefixedCodeMatch = [...rawMsgStr.matchAll(/\b((?:MTX|DAV|DVN|BK|VE)[-_]?[A-Z0-9]{4,36}(?:[-_][A-Z0-9]{2,8})?)\b/gi)]
+    .find(([, code]) => /[-_\d]/.test(code));
   let bookingCode = prefixedCodeMatch ? prefixedCodeMatch[1].toUpperCase() : null;
   if (!bookingCode) {
     const contextCodeMatch = rawMsgStr.match(
@@ -1408,7 +1413,7 @@ export const extractEntities = (
 
   const cinemaSubQueries = [];
   if (
-    /\b(mo\s+cua|dong\s+cua|gio\s+hoat\s+dong|gio\s+lam\s+viec|hoat\s+dong\s+(?:tu|den)\s+may\s+gio|mo\s+den\s+may\s+gio|dong\s+luc\s+may\s+gio|open(ing)?\s+hours?|operating\s+hours?|working\s+hours?|what\s+time\s+does\s+(the\s+)?(cinema|theater)\s+(open|close)|open\s+until|close\s+at)\b/i.test(
+    /\b(mo\s+cua|dong\s+cua|gio\s+hoat\s+dong|gio\s+lam\s+viec|hoat\s+dong\s+(?:tu|den)\s+may\s+gio|mo\s+den\s+may\s+gio|dong\s+luc\s+may\s+gio|open(ing)?\s+hours?|operating\s+hours?|working\s+hours?|(?:what\s+time|when)\s+does\s+(the\s+)?(cinema|theat(?:er|re))\s+(open|close)|open\s+until|close\s+at)\b/i.test(
       noTone
     )
   ) {
@@ -1434,6 +1439,9 @@ export const extractEntities = (
   const cinemaSubQuery = cinemaSubQueries[0] || null;
 
   let roomSubQuery = null;
+  const physicalRoom = /\b(?:phong(?: chieu)?(?: so)?|(?:screen(?:ing)? )?room(?: number)?|auditorium)\s*#?\s*0*([1-9]\d{0,2})\b/.exec(noTone);
+  const roomNumber = physicalRoom && /\b(?:loai gi|loai nao|bao nhieu ghe|may ghe|suc chua|thong tin|what (?:kind|type)|how many seats|capacity|details)\b/.test(noTone)
+    ? Number(physicalRoom[1]) : null;
   const asksShowtimeExplicitly = /\b(suat\s+chieu|lich\s+chieu|chieu\s+luc|chieu\s+may\s+gio|showtimes?|what\s+movies?\s+are\s+showing|movies?\s+showing)\b/i.test(noTone);
   if (!asksShowtimeExplicitly) {
     const roomTypesMentioned = new Set((noTone.match(/\b(?:imax|dolby|gold class)\b/g) || []));
@@ -1444,7 +1452,9 @@ export const extractEntities = (
     const asksRoomTypesToo = /\b((?:nhung|cac|may|bao nhieu)\s+loai\s+phong|loai\s+phong(\s+chieu)?\s+nao|types?\s+of\s+(screening\s+)?(?:rooms?|halls?|auditoriums?))\b/i.test(noTone);
     const asksTotalCount = /\b(bao\s+nhieu\s+phong|may\s+phong(\s+chieu)?|tong\s+(cong\s+|so\s+)?(bao\s+nhieu\s+|may\s+)?phong|how\s+many\s+(screening\s+)?(rooms?|screens?|halls?|auditoriums?))\b/i.test(noTone);
 
-    if (roomExperienceType) {
+    if (roomNumber) {
+      roomSubQuery = 'PHYSICAL_ROOM';
+    } else if (roomExperienceType) {
       roomSubQuery = roomExperienceType;
     } else if (
       /\b(khac\s+(gi|nhau|biet|o\s+dau)|(?:imax|dolby|gold|2d|3d).*?\bkhac\b.*?(?:imax|dolby|gold|2d|3d)|so\s+sanh\s+.*(imax|dolby|gold|2d|3d)|difference\s+between|how\s+(does|do|is|are)\s+.*differ(ent)?|compare\s+.*(imax|dolby|gold))\b/i.test(
@@ -1741,6 +1751,7 @@ export const extractEntities = (
     /\b(gia\s+(?:ve|ghe|combo)|(?:ve|ghe|combo)\s+bao\s+nhieu|bao\s+nhieu\s+tien|bang\s+gia|ticket\s+prices?|how\s+much)\b/i.test(
       noTone
     ) && !hasExplicitBudgetKeyword && !parsedBudget;
+  const perPersonBudget = /\b(?:moi nguoi|mot nguoi mot|per person|each|everyone (?:has|can spend))\b|\/\s*(?:nguoi|person)\b/.test(noTone);
 
   const hasBudgetAmountWithContext =
     Boolean(parsedBudget) &&
@@ -1750,12 +1761,14 @@ export const extractEntities = (
       Boolean(timeFilter) ||
       Boolean(matchedGenres?.length) ||
       Boolean(matchedMovie) ||
-      /\b(xem\s+(?:phim|gi)|di\s+xem|bap\s+nuoc|combo|ghe|ve|suat|movie|cinema|seats?|popcorn|plan|package)\b/i.test(
+      /\b(xem\s+(?:phim|gi)|di\s+xem|bap\s+nuoc|combo|ghe|ve|suat|movie|cinema|tickets?|seats?|popcorn|plan|package)\b/i.test(
         noTone
       ));
 
   const comboMention = /\b(combo|combos|bap (?:nuoc|nc)|popcorn)\b/.test(noTone) && !/\b(khong|bo|without|no)\s+(?:them\s+|can\s+)?(?:combo|bap (?:nuoc|nc)|popcorn)/.test(noTone);
-  const comboQuantity = comboMention ? Number(quantityText.match(/\b(\d+)\s*combos?\b/)?.[1] || 1) : 0;
+  const comboQuantity = comboMention
+    ? Number(partyText.match(/\b(\d+)\s*(?:(?:popcorn|bap(?: rang)?)(?:\s+(?:and|with|va)\s+(?:soft drinks?|drinks?|sodas?|nuoc(?: ngot)?))?\s+)?combos?\b/)?.[1] || 1)
+    : 0;
   const budgetPlan = {
     budgetScope: readBudgetScope(noTone),
     cheaper: /\b(re hon|cheaper|more affordable)\b/.test(noTone),
@@ -1765,7 +1778,7 @@ export const extractEntities = (
     roomType: /\b(imax|laser)\b/i.test(noTone) ? 'IMAX' :
       /\bdolby(?:\s+atmos)?\b/i.test(noTone) ? 'DOLBY' :
       /\bgold(?:\s+class)?\b/i.test(noTone) ? 'GOLD' : null,
-    perPerson: /\b(moi nguoi|mot nguoi mot|per person|each)\b|\/\s*(nguoi|person)/.test(noTone),
+    perPerson: perPersonBudget,
     unclearScope: /\b(?:tong|ca nhom|total)\b.*\b(?:hay|or)\b.*\b(?:moi nguoi|per person)\b|\b(?:moi nguoi|per person)\b.*\b(?:hay|or)\b.*\b(?:tong|ca nhom|total)\b/.test(noTone),
     hasBudgetSignal: !isPurePriceInquiry && (hasExplicitBudgetKeyword || hasBudgetAmountWithContext),
     headcount: budgetHeadcount,
@@ -1811,6 +1824,7 @@ export const extractEntities = (
     cinemaSubQuery,
     cinemaSubQueries,
     roomSubQuery,
+    roomNumber,
     policySubType,
     selectedSeatCodes,
     wantsSmartBooking,
@@ -1834,11 +1848,20 @@ export const extractEntities = (
  */
 export const assistantTopic = (message) => {
   const q = removeVietnameseTones(message).replace(/[!?.]+$/g, '').trim();
+  if (/\b(?:nguoi dang truc|nguoi truc|nhan vien that|human agent)\b.*\b(?:hay|or)\b.*\b(?:phan mem|tro ly|bot|automated)\b/.test(q)) return 'role';
+  if (/\b(?:cai gi|nhung gi|what)\b.*\b(?:ho tro duoc|giup duoc|can you help)\b/.test(q)) return 'help';
+  if (/\bwhat (?:can|could) you (?:check|look up|do) for (?:me|us)\b/.test(q)) return 'help';
+  if (/\b(?:dang (?:nhan(?: tin)?|chat|noi chuyen) voi ai|who am i (?:speaking|talking|chatting) (?:to|with))\b/.test(q)) return 'identity';
+  if (/\b(?:nhung|cac) viec nao\b[^.!?]*\b(?:nho ban|ban giup|ban ho tro)\b/.test(q)) return 'help';
+  if (/\b(?:dang (?:nhan|nhan tin|chat|noi chuyen) voi|am i (?:speaking|talking|chatting) (?:to|with))\b/.test(q) &&
+      /\b(?:tro ly tu dong|ai|bot|automated assistant)\b/.test(q) &&
+      /\b(?:nhan vien|nguoi that|staff|human|person)\b/.test(q)) return 'role';
   if (/^(?:ban|aven) .*chatgpt|^chatgpt .*aven/.test(q)) return 'comparison';
-  if (/^(?:ban|aven) la .*?(?:nhan vien|nguoi that|nguoi hay|bot)|^ban (?:co phai )?la ai (?:khong|hay)/.test(q)) return 'role';
-  if (/^(?:ban la ai|who are you)$/.test(q)) return 'identity';
-  if (/^(?:ban (?:ten (?:la )?gi)|ten (?:cua )?ban la gi|who are you|what is your name)$/.test(q)) return 'name';
-  if (/^(?:ban (?:co the )?(?:giup|ho tro|lam) (?:duoc )?gi|what can you (?:do|help))/.test(q)) return 'help';
+  if (/^(?:ban|aven) (?:(?:co phai )?la |co phai ).*?(?:nhan vien|nguoi that|nguoi hay|bot)|^ban (?:co phai )?la ai (?:khong|hay)|^(?:is there|are you) (?:a )?(?:human|real person|live agent)\b/.test(q)) return 'role';
+  if (/^(?:ban la ai|who are you|who am i (?:speaking|talking) (?:to|with)|(?:what should i call you|(?:(?:would|could|can) you tell me )?what you['’]re called))$/.test(q)) return 'identity';
+  if (/^(?:ban (?:ten (?:la )?gi)|ten (?:cua )?ban la gi|(?:rap|he thong|cong ty) (?:da )?dat ten (?:cho )?(?:ban|cau|tro ly) la gi|who are you|what is your name)(?: (?:vay|nhi|the|please))?$/.test(q)) return 'name';
+  if (/^(?:(?:a|vay|the)[,\s]+)?(?:(?:o day\s+)?(?:ban|aven|cau)\s+(?:co the |biet )?(?:(?:giup|ho tro|lam)\s+(?:(?:minh|toi|tui|khach|duoc)\s+)*(?:nhung\s+)?(?:viec\s+)?gi|co\s+(?:nhung\s+)?(?:chuc nang|kha nang)\s+(?:nao|gi))|(?:what (?:can|do) (?:you|this assistant) (?:do|help|handle|take care of)|how can you help|what are your (?:features|capabilities)))\b/.test(q)) return 'help';
+  if (/\b(?:nho (?:ban|aven|tro ly)\s+(?:(?:ho tro|giup)\s+)?(?:o |trong )?(?:nhung )?(?:buoc|khau|viec|phan) (?:nao|gi)|which (?:parts|steps) .*\b(?:can you|could you) (?:help|handle)|what (?:is|are) (?:this assistant|you) (?:able to do|here for))\b/.test(q)) return 'help';
   return null;
 };
 
@@ -1849,10 +1872,12 @@ export const dismissesMovie = message => /^(?:thoi |minh |toi )*(?:khong (?:muon
 
 export const missedSeats = message => /ghe.*(?:het mat|het roi|bi dat mat)|(?:tiec|chan).*het ghe|het ghe.*(?:tiec|chan)/.test(removeVietnameseTones(message));
 
+export const requestsBookingInstructions = message => /lan dau.*dat ve|chua (?:tung|biet).*dat ve|chua (?:tung )?di rap.*huong dan|\b(?:huong dan|chi)\s+(?:(?:giup|cho)\s+)?(?:(?:minh|toi|tui)\s+)?(?:cach|cac buoc)\s+dat\s+(?:(?:\d{1,2}|mot|hai|ba|bon|nam|sau|bay|tam)\s+)?ve\b/.test(removeVietnameseTones(message));
+
 export const customerGuidance = (message) => {
   const q = removeVietnameseTones(message);
   if (dismissesMovie(message)) return 'Được nhé, mình bỏ qua phim đó.';
-  if (/lan dau.*dat ve|chua (?:tung|biet).*dat ve|chua (?:tung )?di rap.*huong dan/.test(q))
+  if (requestsBookingInstructions(message))
     return 'Bạn làm theo ba bước nhé.\n1. Chọn phim và suất ở [lịch chiếu](/theaters).\n2. Chọn ghế còn trống trên sơ đồ.\n3. Kiểm tra ngày giờ, ghế và tổng tiền trước khi xác nhận thanh toán.';
   if (/cuon cuon/.test(q) && /spoil/.test(q)) return 'Bạn thích thể loại nào? Mình sẽ gợi ý theo sở thích và giữ kín tình tiết phim.';
   if (/tu dat ve|xac nhan thanh toan (?:cho|ho)/.test(q) && /cho minh|giup|ho minh/.test(q)) return 'Bạn cần tự kiểm tra đơn và xác nhận thanh toán ở bước cuối. Mình có thể giúp bạn chọn phim và tìm suất phù hợp.';
@@ -1968,6 +1993,7 @@ export const classifyIntent = (message = '', entities = {}) => {
   }
 
   // 1f. Tư vấn vị trí ghế đẹp / chọn chỗ ngồi xem phim ("Có chỗ nào đẹp để xem không?", "con ghe nao dep ko")
+  if (entities.roomSubQuery === 'PHYSICAL_ROOM') return INTENTS.ROOM_INFO;
   if (entities.seatAdviceMode) {
     return INTENTS.SEAT_AVAILABILITY;
   }
@@ -1999,7 +2025,8 @@ export const classifyIntent = (message = '', entities = {}) => {
     /\b(thanh\s+toan|vnpay|momo|zalopay|chuyen\s+khoan|qr\s+code|the\s+ngan\s+hang|atm|visa|tru\s+tien|loi\s+thanh\s+toan|payment\s+failed|payment\s+methods?|charged\s+but)\b/i.test(
       noTone
     ) &&
-    !entities.wantsSmartBooking
+    !entities.wantsSmartBooking &&
+    !/\b(?:chua|khong can|chua can) thanh toan\b/.test(noTone)
   ) {
     return INTENTS.PAYMENT_SUPPORT;
   }
@@ -2056,7 +2083,7 @@ export const classifyIntent = (message = '', entities = {}) => {
   }
 
   // 5. Combo bắp nước (ưu tiên bắt trước TICKET_PRICE để "combo cho 2 người giá bao nhiêu" không nhảy sang TICKET_PRICE)
-  if (/\b(bap\s+rang|bap\s+nuoc|bong\s+ngo|combo|combos|popcorn|nuoc\s+ngot|pepsi|coca|snack\s+rap|mua\s+bap)\b/i.test(noTone)) {
+  if (/\b(bap\s+rang|bap\s+nuoc|bong\s+ngo|combo|combos|popcorn|nuoc\s+ngot|pepsi|coca|snacks?|mua\s+bap)\b/i.test(noTone)) {
     return INTENTS.CONCESSION_COMBO;
   }
 

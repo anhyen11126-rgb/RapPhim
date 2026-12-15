@@ -5,7 +5,8 @@ import AdminUser from '../models/AdminUser.js';
 import User from '../models/User.js';
 import SocialLoginGrant from '../models/SocialLoginGrant.js';
 import { phoneVariants, resolveUserTier } from './authController.js';
-import { consumeDeliveredOtp, generateAndSendEmailOtp, respondOtpSendError } from '../services/emailOtpService.js';
+import { customerSessionFields, sessionVersion } from '../services/customerSession.js';
+import { consumeDeliveredOtp, generateAndSendEmailOtp, isOtpEmail, respondOtpSendError } from '../services/emailOtpService.js';
 import { authorizationUrl, providerConfig, providers, verifiedIdentity } from '../services/socialOAuth.js';
 
 const audience = 'davenor-social-oauth-state';
@@ -80,14 +81,14 @@ function issueSession(res, user, rememberMe) {
     id: user.id, name: user.name, email: user.email, phone: user.phone || '', role: user.role,
   };
   return res.json({
-    token: jwt.sign(identity, process.env.JWT_SECRET, { jwtid: randomBytes(16).toString('hex'), expiresIn: rememberMe === true ? '30d' : '8h' }),
+    token: jwt.sign({ ...identity, sv: sessionVersion(user) }, process.env.JWT_SECRET, { jwtid: randomBytes(16).toString('hex'), expiresIn: rememberMe === true ? '30d' : '8h' }),
     user: { ...identity, tier: resolveUserTier(user), points: user.points ?? 0, avatar: user.avatar || '' },
   });
 }
 
 export async function completeSocialLogin(req, res) {
   res.set('Cache-Control', 'no-store');
-  const { code, verifier, action, rememberMe, identifier, password, phone, otp } = req.body || {};
+  const { code, verifier, action, rememberMe, identifier, password, phone, otp, email } = req.body || {};
   if (!opaque(code) || !opaque(verifier) || !['inspect', 'link', 'send-otp', 'enroll'].includes(action)) {
     return res.status(400).json({ message: 'Yêu cầu đăng nhập không hợp lệ.' });
   }
@@ -103,18 +104,23 @@ export async function completeSocialLogin(req, res) {
       { $inc: { proofAttempts: 1 } },
     );
     const field = subjectField(grant.provider);
-    const linked = await User.findOne({ [field]: grant.subject });
+    const linked = await User.findOne({ [field]: grant.subject }).select(customerSessionFields);
     if (linked) return await consume() ? issueSession(res, linked, rememberMe) : expired();
-    if (!grant.email) {
-      return res.status(400).json({ message: 'Nhà cung cấp chưa chia sẻ email hợp lệ. Vui lòng cấp quyền email rồi thử lại.' });
+    const recipient = grant.email || (typeof email === 'string' ? email.trim().toLowerCase() : '');
+    if (!isOtpEmail(recipient)) {
+      if (!grant.email && action === 'inspect') return res.json({ step: 'enroll', email: '' });
+      return res.status(400).json({ message: 'Vui lòng nhập email hợp lệ để nhận mã xác minh.' });
     }
-    const account = await User.findOne({ email: grant.email }).select('+' + field);
-    const adminEmails = [grant.email, grant.email.replace(/@davenor\.vn$/, '@movietix.vn'),
-      grant.email.replace(/@movietix\.vn$/, '@davenor.vn')];
+    const account = await User.findOne({ email: recipient }).select('+' + field);
+    const adminEmails = [recipient, recipient.replace(/@davenor\.vn$/, '@movietix.vn'),
+      recipient.replace(/@movietix\.vn$/, '@davenor.vn')];
     if ((account && !customer(account)) || await AdminUser.exists({ email: { $in: adminEmails } })) {
       return res.status(403).json({ message: 'Phương thức này chỉ dành cho khách hàng.' });
     }
     if (account) {
+      if (!grant.email) {
+        return res.status(409).json({ message: 'Email đã có tài khoản. Hãy đăng nhập bằng phương thức đã đăng ký.' });
+      }
       if (action === 'inspect') return res.json({ step: 'link', email: grant.email });
       if (action !== 'link') {
         return res.status(409).json({ message: 'Email đã có tài khoản. Hãy bắt đầu lại và xác minh bằng mật khẩu hiện tại.' });
@@ -132,19 +138,24 @@ export async function completeSocialLogin(req, res) {
       const updated = await User.findOneAndUpdate({
         _id: account._id, email: grant.email, role: { $in: ['CUSTOMER', 'VIP'] },
         password: account.password, [field]: { $exists: false },
-      }, { $set: { [field]: grant.subject } }, { new: true });
+      }, { $set: { [field]: grant.subject } }, { new: true }).select(customerSessionFields);
       return updated ? issueSession(res, updated, rememberMe) : expired();
     }
     if (action === 'inspect') return res.json({ step: 'enroll', email: grant.email });
+    const scope = grant.digest;
     if (action === 'send-otp') {
       try {
-        await generateAndSendEmailOtp({ email: grant.email, type: 'social_register' });
+        if (!await allowProofAttempt()) return expired();
+        await generateAndSendEmailOtp({ email: recipient, type: 'social_register', scope });
         return res.json({ sent: true });
       } catch (error) {
         return respondOtpSendError(res, error);
       }
     }
     if (action !== 'enroll') return expired();
+    if (typeof password !== 'string' || password.length < 6 || Buffer.byteLength(password) > 72) {
+      return res.status(400).json({ message: 'Nhập mật khẩu từ 6 ký tự, tối đa 72 byte.' });
+    }
     const phones = typeof phone === 'string' && phone.length <= 32 ? phoneVariants(phone) : [];
     if (!/^(0|\+84)(3|5|7|8|9)\d{8}$/.test(phones[0] || '')) {
       return res.status(400).json({ message: 'Vui lòng nhập số điện thoại Việt Nam hợp lệ.' });
@@ -154,13 +165,13 @@ export async function completeSocialLogin(req, res) {
     }
     await User.init();
     if (!await allowProofAttempt()) return expired();
-    if (typeof otp !== 'string' || !await consumeDeliveredOtp(grant.email, otp, 'social_register')) {
+    if (typeof otp !== 'string' || !await consumeDeliveredOtp(recipient, otp, 'social_register', { scope })) {
       return res.status(400).json({ message: 'Mã xác minh không đúng hoặc đã hết hạn.' });
     }
     if (!await consume()) return expired();
     const user = await User.create({
-      name: grant.name || grant.email.split('@')[0], email: grant.email, phone: phones[0],
-      password: await bcrypt.hash(secret(), 10), role: 'CUSTOMER', [field]: grant.subject,
+      name: grant.name || recipient.split('@')[0], email: recipient, phone: phones[0],
+      password: await bcrypt.hash(password, 10), role: 'CUSTOMER', [field]: grant.subject,
     });
     return issueSession(res, user, rememberMe);
   } catch (error) {

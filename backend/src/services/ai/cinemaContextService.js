@@ -52,7 +52,8 @@ export const findContiguousAvailableSeats = (
   seats = [],
   requiredCount = 2,
   nowDate = new Date(),
-  preferredSeatType = null
+  preferredSeatType = null,
+  { allWindows = false } = {},
 ) => {
   const count = Math.max(1, Number(requiredCount) || 1);
   if (!Array.isArray(seats) || seats.length === 0) return [];
@@ -86,6 +87,12 @@ export const findContiguousAvailableSeats = (
   }
 
   const contiguousBlocks = [];
+  function collect(streak) {
+    const windows = Math.min(streak.length - count + 1, allWindows ? Infinity : 1);
+    for (let index = 0; index < windows; index++) {
+      contiguousBlocks.push(streak.slice(index, index + count).map(seat => seat.seatNumber));
+    }
+  }
 
   // Ưu tiên sắp xếp các hàng trung tâm đẹp trước (E, F, G -> D, C -> B, A -> H)
   const rowPriority = ['F', 'E', 'G', 'D', 'C', 'B', 'A', 'H'];
@@ -110,15 +117,11 @@ export const findContiguousAvailableSeats = (
       if (currCol === prevCol + 1 && !crossesAisle) {
         streak.push(rowSeats[i]);
       } else {
-        if (streak.length >= count) {
-          contiguousBlocks.push(streak.slice(0, count).map((x) => x.seatNumber));
-        }
+        collect(streak);
         streak = [rowSeats[i]];
       }
     }
-    if (streak.length >= count) {
-      contiguousBlocks.push(streak.slice(0, count).map((x) => x.seatNumber));
-    }
+    collect(streak);
   }
 
   return contiguousBlocks;
@@ -549,6 +552,7 @@ export const buildNormalizedCinemaContext = ({
           roomType: r.roomType || '2D Tiêu chuẩn',
           formatFeature: r.formatFeature || '',
           totalSeats: Number(r.totalSeats) > 0 ? Number(r.totalSeats) : 88,
+          verifiedTotalSeats: Number.isSafeInteger(r.totalSeats) && r.totalSeats > 0 ? r.totalSeats : null,
           status: String(r.status || 'ACTIVE').toUpperCase(),
         }))
         .sort((a, b) => a.roomNumber - b.roomNumber)

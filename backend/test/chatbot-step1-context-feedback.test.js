@@ -18,6 +18,7 @@ import AdminUser from '../src/models/AdminUser.js';
 import AiChatLog from '../src/models/AiChatLog.js';
 import AiConfig from '../src/models/AiConfig.js';
 import AiFeedback from '../src/models/AiFeedback.js';
+import AvenContinuation from '../src/models/AvenContinuation.js';
 import Booking from '../src/models/Booking.js';
 import BookingPolicyConfig, { POLICY_ID } from '../src/models/BookingPolicyConfig.js';
 import Cinema from '../src/models/Cinema.js';
@@ -414,7 +415,17 @@ test('3. Seat-selection pageContext advises best seats from real ShowtimeSeat (e
   assert.match(seatEn.reply, /F5|F6/);
 });
 
-test('4. My-bookings pageContext checks exact policySnapshot hours/minutes for authenticated owner', async () => {
+test('4. My-bookings pageContext checks exact policySnapshot hours/minutes for authenticated owner', async t => {
+  // The fixture ticket was paid with the simulator. Check exchange eligibility
+  // with the same mode on this test's isolated MongoDB connection.
+  for (const [key, value] of Object.entries({ PAYMENT_MODE:'simulated', BOOKING_SIMULATION_ENABLED:'true', DB_MODE:'LIVE' })) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
   const tokenA = signToken(userA);
   const pageContext = { page: 'my-bookings' };
 
@@ -940,6 +951,35 @@ test('AVEN AI keeps a verified continuation within one signed-in session', async
   assert.equal(forged.sessionContext.tasteOptIn, false);
 });
 
+test('AVEN HTTP resumes a persisted transcript and enforces owner and expiry after a cache miss',async()=>{
+  const guest='ca'.repeat(24);
+  const send=async (key,message,continuation)=>{
+    const response=await fetch(baseUrl+'/api/ai/chat',{method:'POST',headers:{'content-type':'application/json','x-aven-session':key},
+      body:JSON.stringify({message,sessionContext:{continuation}})});
+    assert.equal(response.status,200);
+    return response.json();
+  };
+  const first=await send(guest,'Mình đang mệt mỏi vì áp lực ở chỗ làm.');
+  const record=await AvenContinuation.findById(first.sessionContext.continuation).lean();
+  assert.ok(record);
+  assert.deepEqual(record.snapshot.history.map(turn=>turn.sender),['user','bot']);
+  assert.equal(record.snapshot.history[1].text,first.reply);
+  assert.ok(record.snapshot.state.visit.conversation.viewerTaste.moods.includes('stressed'));
+  const cold='97fb4a04-81e6-4ec1-be26-47b9859c699b';
+  await AvenContinuation.create({...record,_id:cold});
+  const rival=await send('cb'.repeat(24),'Cảm ơn bạn.',cold);
+  assert.equal(rival.sessionContext.visit.conversation.viewerTaste,undefined);
+  const resumed=await send(guest,'Mình thích âm nhạc.',cold);
+  const saved=await AvenContinuation.findById(resumed.sessionContext.continuation).lean();
+  assert.ok(saved.snapshot.state.visit.conversation.viewerTaste.moods.includes('stressed'));
+  assert.ok(saved.snapshot.state.visit.conversation.viewerTaste.preferences.some(value=>value.key==='music'));
+  assert.equal(saved.snapshot.history.length,4);
+  const expired='97fb4a04-81e6-4ec1-be26-47b9859c699c';
+  await AvenContinuation.create({...record,_id:expired,expiresAt:new Date(0)});
+  const afterExpiry=await send(guest,'Cảm ơn bạn.',expired);
+  assert.equal(afterExpiry.sessionContext.visit.conversation.viewerTaste,undefined);
+});
+
 test('GĐ18 guest continuation ownership, voucher write refusal and quota source failure', async t => {
   const Promotion = mongoose.model('Promotion');
   const voucher = await Promotion.create({ type: 'VOUCHER', code: 'SAFE18', expiryDate: '31/12/2099', usageLimit: 10, perUserLimit: 1, discountValue: '10K' });
@@ -1200,12 +1240,17 @@ test('GĐ14 customer conversations use verified data and keep their context', as
     if(group==='C-ambiguous') assert.match(results[1].reply,/Venom.*hay Dune/);
     if(group==='G') assert.match(results[0].reply,/mình hiểu.*khoan thanh toán lại.*#live-staff-chat/s);
     if(group==='D'){
-      assert.match(results[1].reply,/340.000đ.*2 người.*chưa được giữ/s);
+      const {richCard,movieCard}=results[1];
+      // The first turn fixes the screening and seat quote. Adding an unspecified
+      // combo uses the cheapest eligible basket rather than spending the cap.
+      assert.equal(richCard.seats.total,250000);
+      assert.equal(richCard.combo.name,combo.name);
+      assert.equal(richCard.totalCost,250000+combo.price);
+      assert.match(results[1].reply,/275\.000đ.*2 người.*chưa được giữ/s);
       assert.doesNotMatch(results[1].reply,/Với \*\*350/);
       assert.equal(results[1].richCard.headcount,2);
       assert.equal(results[1].richCard.budget,350000);
       assert.equal(results[1].richCard.combo.quantity,1);
-      const {richCard,movieCard}=results[1];
       const item=await Concession.findOne({name:richCard.combo.name,isActive:true});
       assert.equal(richCard.totalCost,richCard.seats.total+item.price);
       assert.equal(movieCard.showtimeId,richCard.showtime.showtimeId);

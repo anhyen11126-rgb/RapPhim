@@ -5,6 +5,7 @@ import Booking from '../../models/Booking.js';
 import PaymentIntent from '../../models/PaymentIntent.js';
 import User from '../../models/User.js';
 import AdminUser from '../../models/AdminUser.js';
+import { customerSessionFields, isCurrentCustomerSession, isCustomerRole } from '../customerSession.js';
 import {
   DEFAULT_BOOKING_POLICY,
   canChangeTicket,
@@ -54,8 +55,9 @@ export const extractAuthenticatedUserFromHeader = async (authHeader = '', {inclu
 
     if (userId && mongoose.connection.readyState === 1 && mongoose.Types.ObjectId.isValid(String(userId))) {
       const fields = includeMembership ? 'points role' : 'name email phone role';
-      const dbUser = await User.findById(userId).select(fields).lean().catch(() => null);
+      const dbUser = await User.findById(userId).select(`${fields} ${customerSessionFields}`).lean().catch(() => null);
       if (dbUser) {
+        if (isCustomerRole(dbUser.role) && !isCurrentCustomerSession(decoded, dbUser)) return null;
         return {
           id: String(dbUser._id),
           name: dbUser.name || decoded.name || 'Khách hàng',
@@ -354,8 +356,8 @@ export const buildBookingLookupReply = ({
   if (lookupResult.requiresAuth) {
     return {
       reply: isEn
-        ? '🔐 Please **sign in to your account** first so I can securely check your ticket bookings.\n\n👉 [Sign in ➔](/auth)'
-        : '🔐 Để bảo mật thông tin đặt vé, bạn vui lòng **đăng nhập tài khoản** trước khi tra cứu nhé!\n\n👉 [Đăng nhập ngay ➔](/auth)',
+        ? '🔐 Please [sign in to your account](/auth), then open [My Tickets](/my-tickets) to see your bookings.'
+        : '🔐 Bạn vui lòng [đăng nhập tài khoản đã đặt vé](/auth), rồi mở [Vé của tôi](/my-tickets) để xem các đơn của mình.',
       movieCard: null,
       movieCards: [],
       quickReplies: [],
