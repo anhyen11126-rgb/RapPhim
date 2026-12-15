@@ -19,6 +19,7 @@ const TABS = [
   { id: 'revenue', label: 'Doanh thu & Chi phí', icon: '💳' },
   { id: 'efficiency', label: 'Hiệu suất', icon: '🎬' },
 ];
+const REPORT_REFRESH_MS = 15000;
 
 const roomsForMovie = (catalog, movieId) => {
   const ids = new Set(catalog.showtimes.filter(slot => movieId === 'ALL' || slot.movieId === movieId).map(slot => slot.roomId));
@@ -59,6 +60,8 @@ const StatisticsPage = () => {
   const [activeTab, setActiveTab] = useState('overview');
   const [efficiency, setEfficiency] = useState('movies');
   const [efficiencySelection, setEfficiencySelection] = useState(null);
+  const [purchaseScope, setPurchaseScope] = useState(null);
+  const [showtimeSort, setShowtimeSort] = useState('');
   const activeReport = activeTab === 'efficiency' ? efficiency : activeTab;
 
   const [filters, setFilters] = useState(() => {
@@ -89,7 +92,6 @@ const StatisticsPage = () => {
   // Dữ liệu cho các Tabs chính
   const [financeMode, setFinanceMode] = useState(null);
   const [overviewData, setOverviewData] = useState(null);
-  const [, setRevenueData] = useState(null);
   const [moviesData, setMoviesData] = useState(null);
   const [showtimesData, setShowtimesData] = useState(null);
 
@@ -103,6 +105,14 @@ const StatisticsPage = () => {
   const catalogReady = loadedPeriod === periodKey;
   const periodFinance = useAnnualFinance(filters,`${catalogRevision}:${financeDayRevision}`,'period',
     catalogReady&&activeTab!=='efficiency',activeTab==='revenue',activeTab==='overview');
+  useEffect(() => {
+    if (activeTab === 'revenue' && periodFinance.status === 401) {
+      navigate('/login', {
+        replace: true,
+        state: { from: '/admin/statistics', adminRequired: true, message: periodFinance.error },
+      });
+    }
+  }, [activeTab, navigate, periodFinance.error, periodFinance.status]);
   const moviesList = catalogReady ? catalog.movies : catalog.movies.filter(movie => movie.id === filters.movieId);
   const roomsList = catalogReady ? roomsForFilter(catalog, filters.movieId) : [];
   const scopeKey = efficiencyScopeFor(filters, periodKey);
@@ -117,7 +127,22 @@ const StatisticsPage = () => {
     }
     return filters;
   }, [selection, catalogReady, catalog, filters]);
-  const reportFilters = activeTab === 'efficiency' ? efficiencyFilters : filters;
+  const reportFilters = useMemo(() => {
+    if (activeReport !== 'showtimes') return activeTab === 'efficiency' ? efficiencyFilters : filters;
+    const [sortBy, sortOrder = 'desc'] = showtimeSort.split(':');
+    return { ...efficiencyFilters, ...(sortBy && { sortBy, sortOrder }),
+      ...(purchaseScope && { revenueBasis: 'purchase', movieId: purchaseScope.movieId, timeRange: 'custom',
+        customStart: purchaseScope.start, customEnd: purchaseScope.end }) };
+  }, [activeReport, activeTab, efficiencyFilters, filters, purchaseScope, showtimeSort]);
+  const inspectFilmSales = (movie, period) => {
+    if (!period?.start || !period?.end) return;
+    setEfficiencySelection(null);
+    setPurchaseScope({ movieId: movie.id, title: movie.title, start: period.start, end: period.end });
+    setShowtimeSort('revenue');
+    setFilters(current => ({ ...current, page: 1, search: '', status: 'ALL' }));
+    setEfficiency('showtimes');
+    setActiveTab('efficiency');
+  };
   const showtimeOptions = activeTab === 'efficiency' && catalogReady ? showtimesForFilters(catalog, efficiencyFilters) : [];
   const efficiencyBoundaries = useMemo(() => {
     if (activeTab !== 'efficiency' || !catalogReady) return [];
@@ -171,7 +196,7 @@ const StatisticsPage = () => {
   // 2. Nạp dữ liệu theo Tab và Bộ lọc đang kích hoạt (Chống race-condition bằng requestSeqRef + AbortController)
   const fetchTabData = useCallback(
     async (isManualRefresh = false, background = false) => {
-      if (!catalogReady) return;
+      if (!catalogReady || activeReport === 'revenue') return;
       const inFlight = requestControllerRef.current;
       if (background && inFlight && !inFlight.signal.aborted) return;
       requestControllerRef.current?.abort();
@@ -185,7 +210,6 @@ const StatisticsPage = () => {
       }
       if (!isManualRefresh) {
         setOverviewData(null);
-        setRevenueData(null);
         setMoviesData(null);
         setShowtimesData(null);
       }
@@ -195,7 +219,6 @@ const StatisticsPage = () => {
 
         const reports = {
           overview: [statisticsApi.getOverview, setOverviewData],
-          revenue: [statisticsApi.getRevenue, setRevenueData],
           movies: [statisticsApi.getMovies, setMoviesData],
           showtimes: [statisticsApi.getShowtimes, setShowtimesData],
         };
@@ -259,7 +282,7 @@ const StatisticsPage = () => {
 
   useEffect(() => {
     if (!retryConnection || loading || isRefreshing) return;
-    const timer = window.setTimeout(refreshReports, 5000);
+    const timer = window.setTimeout(refreshReports, REPORT_REFRESH_MS);
     return () => window.clearTimeout(timer);
   }, [retryConnection, loading, isRefreshing, refreshReports]);
 
@@ -269,23 +292,24 @@ const StatisticsPage = () => {
   }, [fetchTabData]);
 
   useEffect(() => {
-    if (!catalogReady) return;
+    if (!catalogReady || activeReport === 'revenue') return;
     let timer;
     let stopped = false;
-    const schedule = () => {
+    const schedule = (earliest = Date.now() + REPORT_REFRESH_MS) => {
       const now = Date.now();
       const nextBoundary = activeTab === 'efficiency' ? efficiencyBoundaries.find(at => at > now) ?? Infinity : Infinity;
       timer = window.setTimeout(async () => {
+        const started = Date.now();
         await fetchTabData(true, true);
-        if (!stopped) schedule();
-      }, Math.min(5000, nextBoundary - now));
+        if (!stopped) schedule(started + REPORT_REFRESH_MS);
+      }, Math.max(1000, Math.min(earliest, nextBoundary) - now));
     };
     schedule();
     return () => {
       stopped = true;
       window.clearTimeout(timer);
     };
-  }, [activeTab, catalogReady, efficiencyBoundaries, fetchTabData]);
+  }, [activeReport, activeTab, catalogReady, efficiencyBoundaries, fetchTabData]);
 
   useEffect(() => {
     if (activeReport !== 'overview' && activeReport !== 'revenue') return;
@@ -349,8 +373,13 @@ const StatisticsPage = () => {
   };
 
   const currentRequest = settledKey === requestKey;
-  const visibleLoading = !catalogReady ? !catalogError : loading || !currentRequest;
+  const revenueActive = activeReport === 'revenue';
+  const visibleLoading = !catalogReady ? !catalogError : revenueActive ? periodFinance.loading : loading || !currentRequest;
   const visibleError = !catalogReady ? catalogError : currentRequest ? loadError : '';
+  const revenueFinanceMode = periodFinance.data?.source || financeMode;
+  const revenueUpdated = periodFinance.updatedAt?.toLocaleTimeString('vi-VN', {
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  }) || '';
   const currentSortValue = `${filters.sortBy || 'ticketsSold'}:${filters.sortOrder || 'desc'}`;
 
   return (
@@ -365,12 +394,12 @@ const StatisticsPage = () => {
         <main className="min-w-0 p-4 sm:p-6 lg:p-8 space-y-6 max-w-[1720px] mx-auto w-full">
           {/* 1. Header Trang Thống Kê & Báo Cáo */}
           <StatisticsHeader
-            lastUpdated={lastUpdated}
-            hasError={Boolean(loadError)}
+            lastUpdated={revenueActive ? revenueUpdated : lastUpdated}
+            hasError={revenueActive ? Boolean(catalogError || periodFinance.error) : Boolean(loadError)}
             onRefresh={refreshReports}
             onExport={handleExportReport}
-            isRefreshing={isRefreshing}
-            isExporting={isExporting || !catalogReady || visibleLoading}
+            isRefreshing={revenueActive ? periodFinance.loading : isRefreshing}
+            isExporting={isExporting || !catalogReady || visibleLoading || Boolean(purchaseScope)}
             activeTab={activeTab}
           />
 
@@ -388,6 +417,7 @@ const StatisticsPage = () => {
           <StatisticsFilter
             filters={filters}
             onChange={(newFilters) => {
+              setPurchaseScope(null);
               const nextPeriod = periodKeyFor(newFilters);
               if (efficiencyScopeFor(newFilters, nextPeriod) !== scopeKey) {
                 setEfficiencySelection(null);
@@ -412,6 +442,7 @@ const StatisticsPage = () => {
                   key={tab.id}
                   type="button"
                   onClick={() => {
+                    setPurchaseScope(null);
                     setActiveTab(tab.id);
                   }}
                   className={`flex items-center space-x-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap cursor-pointer ${
@@ -438,14 +469,15 @@ const StatisticsPage = () => {
                 onRetry={refreshReports}
                 financeMode={financeMode}
                 periodFinance={periodFinance}
+                onInspectSales={inspectFilmSales}
               />
             )}
 
             {activeTab === 'revenue' && (
               <RevenueTab
-                key={financeMode}
+                key={revenueFinanceMode}
                 filters={filters}
-                financeMode={financeMode}
+                financeMode={revenueFinanceMode}
                 periodFinance={periodFinance}
                 onFinanceRefresh={()=>setCatalogRevision(value=>value+1)}
                 moviesList={moviesList}
@@ -467,6 +499,7 @@ const StatisticsPage = () => {
                     key={key}
                     aria-pressed={efficiency === key}
                     onClick={() => {
+                      setPurchaseScope(null);
                       setEfficiency(key);
                       setFilters((current) => ({ ...current, page: 1, search: '' }));
                     }}
@@ -475,7 +508,7 @@ const StatisticsPage = () => {
                     {label}
                   </button>
                 ))}
-                <div className="statistics-filter-field w-full sm:w-64">
+                {!purchaseScope && <div className="statistics-filter-field w-full sm:w-64">
                   <span>Suất chiếu</span>
                   <ShowtimePicker filters={efficiencyFilters} showtimes={showtimeOptions} movies={moviesList}
                     rooms={catalogReady ? catalog.rooms : []}
@@ -485,7 +518,7 @@ const StatisticsPage = () => {
                       setEfficiencySelection({ scopeKey, movieId, showtimeId });
                       setFilters(current => ({ ...current, page: 1, search: '' }));
                     }} />
-                </div>
+                </div>}
               </div>
             )}
 
@@ -517,6 +550,10 @@ const StatisticsPage = () => {
                 onSearch={(term) => setFilters({ ...filters, search: term, page: 1 })}
                 currentStatus={filters.status || 'ALL'}
                 onStatusFilter={(st) => setFilters({ ...filters, status: st, page: 1 })}
+                sortBy={showtimeSort}
+                onSort={value => { setShowtimeSort(value); setFilters(current => ({ ...current, page: 1 })); }}
+                purchaseScope={purchaseScope}
+                onExitPurchase={() => { setPurchaseScope(null); setFilters(current => ({ ...current, page: 1 })); }}
               />
             )}
           </div>

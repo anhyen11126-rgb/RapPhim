@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import Showtime from '../models/Showtime.js';
 import ShowtimeSeat from '../models/ShowtimeSeat.js';
 import Booking from '../models/Booking.js';
+import PaymentIntent from '../models/PaymentIntent.js';
 import Room from '../models/Room.js';
 import Movie from '../models/Movie.js';
 import AuditLog from '../models/AuditLog.js';
@@ -67,7 +68,7 @@ export const previewBulkDeleteShowtimes = async (req, res) => {
     const objectIds = targetIds.map(id => new mongoose.Types.ObjectId(id));
 
     // Truy vấn song song dữ liệu suất chiếu, bookings và ghế liên quan
-    const [showtimes, bookings, activeSeats] = await Promise.all([
+    const [showtimes, bookings, activeSeats, paymentShowtimeIds] = await Promise.all([
       Showtime.find({ _id: { $in: objectIds } })
         .populate('movieId', 'title duration poster posterUrl')
         .populate('roomId', 'name roomType formatFeature totalSeats')
@@ -79,6 +80,9 @@ export const previewBulkDeleteShowtimes = async (req, res) => {
         showtimeId: { $in: objectIds },
         status: { $in: ['BOOKED', 'HOLDING'] },
       }).select('showtimeId status holdExpiresAt').lean(),
+      PaymentIntent.distinct('ticket.showtimeId', {
+        'ticket.showtimeId': { $in: [...objectIds, ...targetIds] }, status: { $in: ['PENDING', 'PAID', 'ISSUED', 'REFUND_REQUIRED'] },
+      }),
     ]);
 
     const bookingsBySt = new Map();
@@ -95,6 +99,7 @@ export const previewBulkDeleteShowtimes = async (req, res) => {
       activeSeatsBySt.get(stId).push(s);
     }
 
+    const paymentShowtimes = new Set(paymentShowtimeIds.map(String));
     const eligibleSlots = [];
     const blockedSlots = [];
     const now = new Date();
@@ -121,6 +126,8 @@ export const previewBulkDeleteShowtimes = async (req, res) => {
         blockReason = `Đã có ${bks.length} đơn đặt vé (${paidCount} đơn đã thanh toán).`;
       } else if (bks.some(b => b.status === 'CANCELLED')) {
         blockReason = `Có ${bks.length} đơn đặt vé đã hủy, cần bảo tồn dữ liệu kế toán và đối soát.`;
+      } else if (bks.length || paymentShowtimes.has(stId)) {
+        blockReason = 'Suất chiếu có đơn đặt vé hoặc giao dịch thanh toán cần bảo tồn.';
       } else if (seats.some(s => s.status === 'BOOKED')) {
         blockReason = 'Dữ liệu ghế ghi nhận trạng thái đã đặt.';
       } else if (seats.some(s => s.status === 'HOLDING' && (!s.holdExpiresAt || new Date(s.holdExpiresAt) > now))) {
@@ -203,184 +210,118 @@ export const previewBulkDeleteShowtimes = async (req, res) => {
   }
 };
 
-/**
- * 2. COMMIT XÓA HÀNG LOẠT (PER-SLOT TRANSACTIONS + IDEMPOTENCY)
- * POST /api/admin/showtimes/bulk-delete/commit
- */
-export const commitBulkDeleteShowtimes = async (req, res) => {
+const deleteActionTypes = ['BULK_DELETE', 'UNDO_BATCH'];
+const deletionStatusFilter = (req, requestId) => ({
+  requestId, actionType: { $in: deleteActionTypes },
+  adminId: req.admin?._id || req.user?._id || null,
+});
+
+const deletionResponse = (log, replay = false) => ({
+  success: true, isIdempotentReplay: replay, auditLogId: log._id,
+  ...log.details,
+  message: `Đã xóa ${log.details.deletedCount}/${log.details.requestedCount} suất chiếu an toàn.`,
+});
+
+export const getBulkDeleteShowtimesStatus = async (req, res, next) => {
   try {
-    const { previewId, confirmedIds, requestId, reason, batchId } = req.body;
+    const log = await AuditLog.findOne(deletionStatusFilter(req, req.params.requestId)).lean();
+    res.set('Cache-Control', 'no-store');
+    return log ? res.json(deletionResponse(log, true)) :
+      res.status(404).json({ message: 'Chưa ghi nhận kết quả đã hoàn tất cho yêu cầu này.' });
+  } catch (error) { return next(error); }
+};
 
-    if (!requestId || typeof requestId !== 'string' || !requestId.trim()) {
-      return res.status(400).json({ message: 'Mã yêu cầu requestId là bắt buộc để đảm bảo an toàn.' });
-    }
-
-    // Chống thực thi trùng lặp bền vững qua AuditLog trong MongoDB
-    const existingLog = await AuditLog.findOne({ requestId: requestId.trim() }).lean();
-    if (existingLog) {
-      return res.status(200).json({
-        success: true,
-        isIdempotentReplay: true,
-        message: 'Yêu cầu này đã được xử lý trước đó (kết quả trả về nhất quán).',
-        ...existingLog.details,
-      });
-    }
-
-    if (!Array.isArray(confirmedIds) || confirmedIds.length === 0) {
-      return res.status(400).json({ message: 'Danh sách suất chiếu xác nhận xóa trống.' });
-    }
-
-    // Xác minh Preview Token
+export const commitBulkDeleteShowtimes = async (req, res) => {
+  const { previewId, confirmedIds, requestId: rawRequestId, reason, batchId } = req.body;
+  const requestId = typeof rawRequestId === 'string' ? rawRequestId.trim() : '';
+  if (!requestId || requestId.length > 128) return res.status(400).json({ message: 'Mã yêu cầu không hợp lệ.' });
+  const auditFilter = deletionStatusFilter(req, requestId);
+  try {
+    const existingLog = await AuditLog.findOne(auditFilter).lean();
+    if (existingLog) return res.json(deletionResponse(existingLog, true));
+    if (!Array.isArray(confirmedIds) || !confirmedIds.length || confirmedIds.length > 300)
+      return res.status(400).json({ message: 'Danh sách xác nhận phải có từ 1 đến 300 suất.' });
     const preview = _bulkPreviewCache.get(previewId);
-    if (!preview) {
-      return res.status(410).json({ message: 'Phiên xem trước (Preview) đã hết hạn hoặc không tồn tại. Vui lòng thực hiện kiểm tra lại.' });
+    const actor = String(req.admin?._id || req.user?._id || 'ADMIN');
+    if (!preview || preview.adminId !== actor || Date.now() > preview.expiresAt)
+      return res.status(410).json({ message: 'Phiên xem trước đã hết hạn hoặc không tồn tại. Vui lòng kiểm tra lại.' });
+    const approved = new Set(preview.eligibleIds);
+    const ids = [...new Set(confirmedIds)];
+    if (ids.some(id => !approved.has(id))) {
+      return res.status(400).json({ message: 'Phát hiện suất chiếu chưa qua kiểm tra an toàn trong Preview. Không được phép xóa.' });
     }
-
-    if (Date.now() > preview.expiresAt) {
-      _bulkPreviewCache.delete(previewId);
-      return res.status(410).json({ message: 'Phiên xem trước đã hết thời gian hiệu lực (15 phút). Vui lòng tạo lại preview.' });
-    }
-
-    // Đảm bảo toàn bộ ID trong confirmedIds phải nằm trong danh sách ĐÃ ĐƯỢC PHÊ DUYỆT BỞI PREVIEW
-    const approvedSet = new Set(preview.eligibleIds);
-    const unapprovedIds = confirmedIds.filter(id => !approvedSet.has(id));
-    if (unapprovedIds.length > 0) {
-      return res.status(400).json({
-        message: 'Phát hiện suất chiếu chưa qua kiểm tra an toàn trong Preview. Không được phép xóa.',
-        unapprovedCount: unapprovedIds.length,
-      });
-    }
-
-    const deletedIds = [];
-    const skippedItems = [];
-    const failedItems = [];
-    const deletedShowtimesInfo = [];
-
-    // Duyệt qua từng suất chiếu: mỗi suất chiếu thực hiện trong 1 Transaction độc lập
-    for (const id of confirmedIds) {
-      if (!mongoose.Types.ObjectId.isValid(id)) {
-        skippedItems.push({ id, reason: 'ID không hợp lệ' });
-        continue;
+    const objectIds = ids.map(id => new mongoose.Types.ObjectId(id));
+    const outcome = await mongoose.connection.transaction(async session => {
+      const replay = await AuditLog.findOne(auditFilter).session(session).lean();
+      if (replay) return deletionResponse(replay, true);
+      const now = new Date();
+      const slots = await Showtime.find({ _id: { $in: objectIds } }).populate('movieId', 'title duration').session(session).lean();
+      const orders = await Booking.distinct('showtimeId', { showtimeId: { $in: objectIds } }).session(session);
+      const busySeats = await ShowtimeSeat.distinct('showtimeId', { showtimeId: { $in: objectIds }, $or: [
+        { status: 'BOOKED' }, { status: 'HOLDING', $or: [{ holdExpiresAt: null }, { holdExpiresAt: { $gt: now } }] },
+      ] }).session(session);
+      const intents = await PaymentIntent.distinct('ticket.showtimeId', {
+        'ticket.showtimeId': { $in: [...objectIds, ...ids] }, status: { $in: ['PENDING', 'PAID', 'ISSUED', 'REFUND_REQUIRED'] },
+      }).session(session);
+      const protectedOrders = new Set([...orders, ...intents].map(String));
+      const protectedSeats = new Set(busySeats.map(String));
+      const byId = new Map(slots.map(slot => [String(slot._id), slot]));
+      const deletedIds = [], skippedItems = [];
+      for (const id of ids) {
+        const slot = byId.get(id);
+        const phase = slot && computeShowtimeLifecycle(slot, now).lifecycleStatus;
+        const reason = !slot ? 'Suất chiếu không còn tồn tại hoặc đã được xóa.' :
+          phase === 'CANCELLED' || slot.cancelledAt ? 'Suất chiếu đã bị hủy trước đó.' :
+          phase === 'NOW_SHOWING' ? 'Suất chiếu đang diễn ra trong phòng chiếu.' :
+          phase === 'CLEANING' ? 'Phòng chiếu đang trong thời gian vệ sinh sau suất chiếu.' :
+          protectedOrders.has(id) ? 'Suất chiếu đã có đơn đặt vé hoặc giao dịch thanh toán.' :
+          protectedSeats.has(id) ? 'Ghế đã đặt hoặc đang giữ chỗ.' : null;
+        if (reason) skippedItems.push({ id, reason });
+        else deletedIds.push(id);
       }
-
-      try {
-        const slotResult = await mongoose.connection.transaction(async (session) => {
-          const txNow = new Date();
-          // 1. Tái xác minh suất chiếu ngay tại thời điểm ghi
-          const slot = await Showtime.findById(id).populate('movieId', 'title duration').session(session);
-          if (!slot) {
-            return { skipped: true, reason: 'Suất chiếu không còn tồn tại hoặc đã được xóa.' };
-          }
-
-          const lifecycle = computeShowtimeLifecycle(slot, txNow);
-          if (slot.cancelledAt) {
-            return { skipped: true, reason: 'Suất chiếu đã bị hủy trước đó.' };
-          }
-          if (lifecycle.lifecycleStatus === 'NOW_SHOWING') {
-            return { skipped: true, reason: 'Suất chiếu đang diễn ra trong phòng chiếu.' };
-          }
-          if (lifecycle.lifecycleStatus === 'CLEANING') {
-            return { skipped: true, reason: 'Phòng chiếu đang trong thời gian vệ sinh sau suất chiếu.' };
-          }
-
-          // 2. Tái xác minh Booking ngay trong Transaction
-          const bookingCount = await Booking.countDocuments({ showtimeId: slot._id }).session(session);
-          if (bookingCount > 0) {
-            return { skipped: true, reason: 'Suất chiếu vừa phát sinh đơn đặt vé, đã được bỏ qua để bảo vệ khách hàng.' };
-          }
-
-          // 3. Tái xác minh ghế BOOKED hoặc HOLDING còn hiệu lực
-          const activeSeatCount = await ShowtimeSeat.countDocuments({
-            showtimeId: slot._id,
-            $or: [
-              { status: 'BOOKED' },
-              {
-                status: 'HOLDING',
-                $or: [{ holdExpiresAt: null }, { holdExpiresAt: { $gt: txNow } }],
-              },
-            ],
-          }).session(session);
-          if (activeSeatCount > 0) {
-            return { skipped: true, reason: 'Ghế phòng chiếu vừa được khách hàng đặt hoặc đang giữ chỗ, bỏ qua để bảo vệ khách hàng.' };
-          }
-
-          // 4. Khóa phòng chiếu ghi nhận revision
-          if (slot.roomId) {
-            await lockRoomForDelete(slot.roomId, session);
-          }
-
-          // 5. Xóa sạch ghế và xóa suất chiếu
-          const seatDeleteResult = await ShowtimeSeat.deleteMany({ showtimeId: slot._id }, { session });
-          await Showtime.deleteOne({ _id: slot._id }, { session });
-
-          return {
-            deleted: true,
-            info: {
-              showtimeId: String(slot._id),
-              movieTitle: slot.movieId?.title || slot.roomName || 'Phim',
-              roomName: slot.roomName,
-              startTime: slot.startTime,
-              totalSeats: seatDeleteResult.deletedCount,
-            },
-          };
-        });
-
-        if (slotResult.deleted) {
-          deletedIds.push(id);
-          deletedShowtimesInfo.push(slotResult.info);
-        } else if (slotResult.skipped) {
-          skippedItems.push({ id, reason: slotResult.reason });
-        }
-      } catch (err) {
-        console.error(`Lỗi khi xóa suất ${id}:`, err);
-        failedItems.push({ id, reason: err.message || 'Lỗi giao dịch Transaction' });
+      const deletedSlots = deletedIds.map(id => byId.get(id));
+      const deleteFilter = { $in: deletedSlots.map(slot => slot._id) };
+      const seatCounts = new Map();
+      if (deletedSlots.length) {
+        const rooms = [...new Set(deletedSlots.map(slot => String(slot.roomId || '')).filter(Boolean))];
+        await Room.updateMany({ _id: { $in: rooms }, status: 'ACTIVE' }, { $inc: { scheduleRevision: 1 } }, { session });
+        // Checkout and settlement write the same Showtime and seat records. A competing
+        // purchase causes a transaction conflict, so the driver repeats all safety reads.
+        const counts = await ShowtimeSeat.aggregate([
+          { $match: { showtimeId: deleteFilter } }, { $group: { _id: '$showtimeId', seats: { $sum: 1 } } },
+        ]).session(session);
+        for (const count of counts) seatCounts.set(String(count._id), count.seats);
+        const removed = await Showtime.deleteMany({ _id: deleteFilter }, { session });
+        if (removed.deletedCount !== deletedIds.length) throw new Error('Showtime set changed during deletion.');
+        await ShowtimeSeat.deleteMany({ showtimeId: deleteFilter }, { session });
       }
-    }
-
-    const resultPayload = {
-      requestedCount: confirmedIds.length,
-      deletedCount: deletedIds.length,
-      skippedCount: skippedItems.length,
-      failedCount: failedItems.length,
-      deletedIds,
-      skippedItems,
-      failedItems,
-      requestId,
-    };
-
-    // Ghi nhật ký thao tác bền vững vào AuditLog (phục vụ đối soát và Idempotency)
-    const auditRecord = await AuditLog.create({
-      adminId: req.admin?._id || req.user?._id || null,
-      adminEmail: req.admin?.email || req.user?.email || 'admin@davenor.vn',
-      actionType: batchId ? 'UNDO_BATCH' : 'BULK_DELETE',
-      requestId: requestId.trim(),
-      batchId: batchId || null,
-      showtimeIds: confirmedIds.map(id => new mongoose.Types.ObjectId(id)),
-      deletedShowtimesInfo,
-      reason: reason || 'Xóa hàng loạt lịch thiết lập sai',
-      resultSummary: {
-        requestedCount: confirmedIds.length,
-        deletedCount: deletedIds.length,
-        skippedCount: skippedItems.length,
-        failedCount: failedItems.length,
-      },
-      details: resultPayload,
+      const resultSummary = { requestedCount: ids.length, deletedCount: deletedIds.length, skippedCount: skippedItems.length, failedCount: 0 };
+      const [log] = await AuditLog.create([{
+        ...auditFilter, actionType: batchId ? 'UNDO_BATCH' : 'BULK_DELETE',
+        adminEmail: req.admin?.email || req.user?.email || '', batchId: batchId || null,
+        showtimeIds: objectIds, reason: reason || 'Xóa hàng loạt lịch thiết lập sai', resultSummary,
+        deletedShowtimesInfo: deletedSlots.map(slot => ({
+          showtimeId: String(slot._id), movieTitle: slot.movieId?.title || slot.roomName || 'Phim',
+          roomName: slot.roomName, startTime: slot.startTime, totalSeats: seatCounts.get(String(slot._id)) ?? 0,
+        })),
+        details: { ...resultSummary, deletedIds, skippedItems, failedItems: [], requestId },
+      }], { session });
+      return deletionResponse(log);
     });
-
-    // Xóa preview sau khi hoàn tất
     _bulkPreviewCache.delete(previewId);
-
-    return res.status(200).json({
-      success: true,
-      message: `Đã xóa thành công ${deletedIds.length}/${confirmedIds.length} suất chiếu an toàn.`,
-      auditLogId: auditRecord._id,
-      ...resultPayload,
-    });
+    return res.json(outcome);
   } catch (error) {
+    // The unique audit request ID links repeat requests to the original atomic result.
+    if (error.code === 11000) {
+      const log = await AuditLog.findOne(auditFilter).lean();
+      if (log) return res.json(deletionResponse(log, true));
+      return res.status(409).json({ message: 'Mã yêu cầu đã được sử dụng.' });
+    }
     console.error('Lỗi khi commit xóa hàng loạt:', error);
-    return res.status(500).json({ message: 'Lỗi máy chủ khi thực hiện xóa hàng loạt: ' + error.message });
+    return res.status(500).json({ message: 'Chưa xác nhận được kết quả. Kiểm tra theo mã yêu cầu trước khi thử lại.' });
   }
 };
+
 
 /**
  * 3. TRUY VẤN SUẤT CHIẾU THEO ĐIỀU KIỆN NÂNG CAO (CHO MODAL CHỌN NHANH)

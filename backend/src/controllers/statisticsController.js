@@ -1,5 +1,6 @@
 import statisticsService from '../services/statisticsService.js';
-import { getFilmBusinessRevision } from '../services/filmBusinessConfigService.js';
+import { getFilmBusinessRevision, getYearFinanceConfiguration } from '../services/filmBusinessConfigService.js';
+import { getFilmBusinessYearReport } from '../services/filmBusinessService.js';
 
 const officialScope = async query => ({
   ...query,
@@ -70,7 +71,19 @@ export const getMovieDetail = async (req, res) => {
 
 export const getShowtimes = async (req, res) => {
   try {
-    const data = await statisticsService.getShowtimesStats(await officialScope(req.query));
+    const filters = await officialScope(req.query);
+    let purchaseSales;
+    if (filters.revenueBasis === 'purchase') {
+      const year = Number(filters.year || new Date().toLocaleDateString('sv-SE', {
+        timeZone:'Asia/Ho_Chi_Minh', year:'numeric',
+      }));
+      const configured = await getYearFinanceConfiguration(year);
+      purchaseSales = await getFilmBusinessYearReport({
+        year, ...configured, filters: { ...filters, revenueBasis:'sales' },
+        respectPeriod:true, salesContributionsOnly:true,
+      });
+    }
+    const data = await statisticsService.getShowtimesStats(filters, { purchaseSales });
     res.json({ success: true, data });
   } catch (error) {
     return handleStatsError(res, error, 'Lỗi lấy danh sách suất chiếu');

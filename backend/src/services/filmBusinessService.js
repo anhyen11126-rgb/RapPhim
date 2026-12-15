@@ -2,13 +2,14 @@ import Movie from '../models/Movie.js';
 import Room from '../models/Room.js';
 import Showtime from '../models/Showtime.js';
 import ShowtimeSeat from '../models/ShowtimeSeat.js';
+import Booking from '../models/Booking.js';
 import Expense from '../models/Expense.js';
 import PaymentRefund from '../models/PaymentRefund.js';
 import PlannedExpense from '../models/PlannedExpense.js';
 import MovieLicense from '../models/MovieLicense.js';
 import Cinema from '../models/Cinema.js';
 import { computeShowtimeLifecycle } from './showtimeLifecycleService.js';
-import { bookingSalesSplit, readBookingSales } from './bookingSalesService.js';
+import { bookingSalesStages, readBookingSales } from './bookingSalesService.js';
 import { countSeatsFromString, getVietnamParts, parseDateFilter } from '../utils/statisticsUtils.js';
 
 const levels = [0, 10, 25, 50, 75, 90, 100];
@@ -37,15 +38,67 @@ const validDate = value => typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v
   &&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
 const total = (rows, field) => rows.reduce((sum,row) => sum + row[field], 0);
 const moneyField = (row,k) => money(row?.[k]);
+const financeTicketCount = booking => booking.seatCount ?? (Array.isArray(booking.seats) ? booking.seats.length : countSeatsFromString(booking.seats));
+
+// Keep the original snapshot for legacy values that are not safe to sum as MongoDB numbers.
+const priceTotals = {
+  $let: {
+    vars: {tickets: {$ifNull: ['$priceSnapshot.tickets', []]}, combos: {$ifNull: ['$priceSnapshot.combos', []]}},
+    in: {$cond: [
+      {$and: [
+        {$allElementsTrue: [{$map: {input: '$$tickets', in: {$isNumber: '$$this.price'}}}]},
+        {$allElementsTrue: [{$map: {input: '$$combos', in: {$and: [{$isNumber: '$$this.price'}, {$isNumber: '$$this.quantity'}]}}}]},
+      ]},
+      {
+        ticket: {$reduce: {input: '$$tickets', initialValue: 0, in: {$add: ['$$value', '$$this.price']}}},
+        combo: {$reduce: {input: '$$combos', initialValue: 0, in: {$add: ['$$value', {$multiply: ['$$this.price', '$$this.quantity']}]}}},
+        hasTickets: {$gt: [{$size: '$$tickets'}, 0]},
+        hasCombos: {$gt: [{$size: '$$combos'}, 0]},
+        discount: '$priceSnapshot.discount',
+      },
+      {legacy: '$priceSnapshot'},
+    ]},
+  },
+};
+
+function readFinanceBookings(match) {
+  return Booking.aggregate([{ $match: match }, ...bookingSalesStages(), {$project: {
+    createdAt:1, showtimeId:1, movieId:1, roomId:1, paymentStatus:1, status:1, totalAmount:1,
+    concessions:1, salesNet:1, refundStatus:1, refundAmount:1,
+    seatCount: {$cond: [{$isArray: '$seats'}, {$size: '$seats'}, '$$REMOVE']},
+    seats: {$cond: [{$isArray: '$seats'}, '$$REMOVE', '$seats']},
+    priceTotals,
+  }}]).option({batchSize:1000});
+}
+
+function financePrices(booking) {
+  const totals=booking.priceTotals;
+  if(totals && !totals.legacy)return totals;
+  const snapshot=totals?.legacy??booking.priceSnapshot;
+  return {
+    ticket:(snapshot?.tickets??[]).reduce((sum,row)=>sum+row.price,0),
+    combo:(snapshot?.combos??[]).reduce((sum,row)=>sum+row.price*row.quantity,0),
+    discount:snapshot?.discount,
+    hasTickets:Boolean(snapshot?.tickets?.length),
+    hasCombos:Boolean(snapshot?.combos?.length),
+  };
+}
+
+function financeSalesSplit(booking) {
+  const {ticket:tickets,combo:combos,discount=0,hasTickets,hasCombos}=financePrices(booking);
+  const known=hasTickets&&tickets+combos-(discount??0)===booking.totalAmount;
+  return {tickets,combos,known,missingComboCost:!known&&
+    (typeof booking.concessions!=='string'||Boolean(booking.concessions.trim())||hasCombos)};
+}
 const blank = () => ({ completed:0, advance:0, refunded:0, tickets:0, occupiedTickets:0, splitUnknown:0,
   ticketRevenue:0, comboRevenue:0, discount:0, completedTicketRevenue:0, completedComboRevenue:0,
   completedMissingSplit:0,completedMissingComboCost:0,completedFeeBase:0 });
 const saleTotals = () => ({ net:0, tickets:0, orders:0, ticketGross:0, comboGross:0, missingSplit:0, missingComboCost:0 });
 function addSale(target, booking) {
-  const split=bookingSalesSplit(booking);
+  const split=financeSalesSplit(booking);
   target.net+=booking.salesNet;
   target.orders++;
-  target.tickets+=Array.isArray(booking.seats)?booking.seats.length:countSeatsFromString(booking.seats);
+  target.tickets+=financeTicketCount(booking);
   target.ticketGross+=split.known?split.tickets:0;
   target.comboGross+=split.known?split.combos:0;
   target.missingSplit+=Number(!split.known);
@@ -128,15 +181,13 @@ function realized(bookings, lifecycle, ledger) {
     if(b.status!=='PAID') continue;
     const amount=Number(b.totalAmount||0);
     const net=b.salesNet;
-    const tickets=Array.isArray(b.seats)?b.seats.length:countSeatsFromString(b.seats);
+    const tickets=financeTicketCount(b);
     item.occupiedTickets+=tickets;
     if(lifecycle==='COMPLETED'){item.completed+=net;item.tickets+=tickets;item.completedFeeBase+=Math.max(0,net);}
     else if(lifecycle!=='CANCELLED')item.advance+=net;
-    const snapshot=b.priceSnapshot;
-    const ticket=(snapshot?.tickets||[]).reduce((sum,t)=>sum+t.price,0);
-    const combo=(snapshot?.combos||[]).reduce((sum,c)=>sum+c.price*c.quantity,0);
-    const discount=Number(snapshot?.discount||0);
-    if(snapshot?.tickets?.length && Math.abs(ticket+combo-discount-amount)<1){
+    const {ticket,combo,discount:rawDiscount,hasTickets,hasCombos}=financePrices(b);
+    const discount=Number(rawDiscount||0);
+    if(hasTickets && Math.abs(ticket+combo-discount-amount)<1){
       item.ticketRevenue+=ticket;item.comboRevenue+=combo;item.discount+=discount;
       if(lifecycle==='COMPLETED'){
         item.completedTicketRevenue+=ticket;
@@ -146,7 +197,7 @@ function realized(bookings, lifecycle, ledger) {
       item.splitUnknown+=amount;
       if(lifecycle==='COMPLETED'){
         item.completedMissingSplit++;
-        if(typeof b.concessions!=='string'||b.concessions.trim()||snapshot?.combos?.length)item.completedMissingComboCost++;
+        if(typeof b.concessions!=='string'||b.concessions.trim()||hasCombos)item.completedMissingComboCost++;
       }
     }
   }
@@ -159,6 +210,20 @@ const nextMonth = month => {
   d.setUTCMonth(d.getUTCMonth()+1);
   return +d-7*3600000;
 };
+const financeRange = (months,period,officialStart) => ({
+  from:Math.max(monthsStart(months[0]),period?.start?+period.start:-Infinity,officialStart?midnight(officialStart):-Infinity),
+  to:Math.min(nextMonth(months.at(-1)),period?.end?+period.end+1:Infinity),
+});
+const reportPeriod = (period,from,to) => period?{start:day(from<to?new Date(from):period.start),end:day(new Date(to-1))}:null;
+
+export function getFinanceReportPeriod(year,filters,officialStart) {
+  if(filters.scope!=='period')return null;
+  const period=parseDateFilter(filters);
+  const yearText=String(year).padStart(4,'0');
+  const {from,to}=financeRange([yearText+'-01',yearText+'-12'],period,officialStart);
+  return reportPeriod(period,from,to);
+}
+
 const sumRevenue=(target,source)=>{
   for(const mode of sources)for(const k of Object.keys(target[mode]))target[mode][k]+=source[mode][k];
 };
@@ -190,7 +255,7 @@ function liveFinancePointSeries({slots,ledger,values,assumptions,source,start,en
     const point=event(booking.createdAt);
     point.revenue+=booking.salesNet;
     if(simulated){
-      const split=bookingSalesSplit(booking);
+      const split=financeSalesSplit(booking);
       point.cost+=(split.known?split.combos:0)*(assumptions?.comboCostRate??0)+booking.salesNet*(assumptions?.paymentRate??0);
     }
   }
@@ -430,7 +495,7 @@ function annualResult({annual,now,rows,model,expenses,plannedExpenses,knownMonth
     operationStart:model.operationStart??null,officialStart:model.officialStart??null,
     depreciationStart:model.depreciationStart??null,
     incompleteCostMonths:[...incompleteCosts],timelineThrough,
-    period:annual.period?{start:day(from<to?new Date(from):annual.period.start),end:day(new Date(to-1))}:null,
+    period:reportPeriod(annual.period,from,to),
     rows:rows.sort((a,b)=>a.month.localeCompare(b.month)||a.title.localeCompare(b.title,'vi')),monthly,daily,live,hourly,yearLive,
     summary:{actual:summarize(item=>item.actual),model:Object.fromEntries(sources.map(source=>[source,summarize(item=>item.model[source])]))}};
 }
@@ -446,26 +511,46 @@ export async function getFilmBusinessReport(body) {
   return buildReport(model,body?.filters || {});
 }
 
-export async function getFilmBusinessYearReport({ year,model,filters={},monthAssumptions={},respectPeriod=false }) {
+export async function getFilmBusinessYearReport({ year,model,filters={},monthAssumptions={},respectPeriod=false,salesContributionsOnly=false,requestReads }) {
   if (!Number.isInteger(year)||year<1||year>9999) fail();
   const months=Array.from({length:12},(_,i)=>String(year).padStart(4,'0')+'-'+String(i+1).padStart(2,'0'));
-  const cinemaId=model?.cinemaId ?? String((await Cinema.findOne().sort({_id:1}).select('_id').lean())?._id??'');
-  if(!oid(cinemaId)) return {year,rows:[],monthly:months.map(month=>({month,status:'NO_DATA'})),summary:null};
+  const findCinema=()=>Cinema.findOne().sort({_id:1}).select('_id').lean().exec();
+  const cinemaId=model?.cinemaId ?? String((await (requestReads?(requestReads.cinema??=findCinema()):findCinema()))?._id??'');
+  if(!oid(cinemaId)) return salesContributionsOnly ? [] : {year,rows:[],monthly:months.map(month=>({month,status:'NO_DATA'})),summary:null};
   return buildReport(model??{cinemaId,films:[],roomMonths:[],reserves:[],plannedSlots:[],capacityPlan:null,assumptions:null},
-    filters,{year,months,monthAssumptions,period:respectPeriod?parseDateFilter(filters):null});
+    filters,{year,months,monthAssumptions,period:respectPeriod?parseDateFilter(filters):null,salesContributionsOnly,requestReads});
+}
+
+function readReportCatalogue(model,roomIds,movieIds,months,scheduleRange,annual){
+  return Promise.all([
+    Movie.find(annual?{}:{_id:{$in:movieIds}}).select('title duration releaseMonths releaseDate releaseEndDate').lean(),
+    Room.find({...(annual?{}:{_id:{$in:roomIds}}),cinemaId:model.cinemaId}).select('name roomType totalSeats').lean(),
+    Showtime.find({cinemaId:model.cinemaId,...(annual?{}:{roomId:{$in:roomIds}}),startTime:scheduleRange})
+      .select('movieId roomId startTime endTime cleaningMinutes cancelledAt lifecycleStatus isLocked').batchSize(2000).lean(),
+    annual?MovieLicense.find({month:{$in:months}}).lean():[],
+  ]);
+}
+
+function readReportFacts(ids,from,to,now,salesBasis,salesContributionsOnly){
+  const screenings={showtimeId:{$in:ids}};
+  const purchases={createdAt:{$gte:new Date(from),$lt:new Date(to),$lte:now},status:'PAID'};
+  return Promise.all([
+    (salesContributionsOnly?readBookingSales:readFinanceBookings)({paymentStatus:{$in:sources},status:{$in:['PAID','CANCELLED','EXCHANGED']},
+      ...(salesBasis?{$or:[screenings,purchases]}:screenings)}),
+    salesContributionsOnly||!ids.length?[]:ShowtimeSeat.aggregate([{$match:{showtimeId:{$in:ids}}},{$group:{_id:'$showtimeId',count:{$sum:1}}}])
+      .option({batchSize:2000}),
+  ]);
 }
 
 async function buildReport(model,filters,annual=null) {
   for(const field of ['movieId','roomId','showtimeId']){
     if(filters[field]&&filters[field]!=='ALL'&&!oid(filters[field])) fail();
   }
-  const now=new Date();
+  const now=annual?.requestReads?.now??new Date();
   const modelMonths=[...new Set([...model.films,...model.roomMonths].map(item=>item.month))].sort();
   const months=annual?.months??modelMonths;
   const period=annual?.period??(!annual&&filters.wholeModel===false?parseDateFilter(filters):null);
-  const requestedFrom=Math.max(monthsStart(months[0]),period?.start?+period.start:-Infinity);
-  const from=Math.max(requestedFrom,model.officialStart?midnight(model.officialStart):-Infinity);
-  const to=Math.min(nextMonth(months.at(-1)),period?.end?+period.end+1:Infinity);
+  const {from,to}=financeRange(months,period,model.officialStart);
   const accruedTo=annual?Math.min(to,midnight(day(now))+DAY_MS):to;
   const salesBasis=Boolean(annual&&filters.revenueBasis==='sales');
   const share=(month,end)=>Math.max(0,Math.min(end,nextMonth(month))-Math.max(from,monthsStart(month)))/(nextMonth(month)-monthsStart(month));
@@ -477,16 +562,20 @@ async function buildReport(model,filters,annual=null) {
   const roomIds=[...new Set(model.roomMonths.map(r=>r.roomId))];
   const filmsById=new Map(model.films.map(f=>[f.movieId,f]));
   const expenseMatch={date:{$gte:new Date(from),$lt:new Date(to)},$or:[{cinemaId:model.cinemaId},{cinemaId:null}]};
-  const [movies,rooms,schedule,expenses,plannedExpenses,licenseRows]=await Promise.all([
-    Movie.find(annual?{}:{_id:{$in:[...filmsById.keys()]}}).select('title duration releaseMonths releaseDate releaseEndDate').lean(),
-    Room.find({...(annual?{}:{_id:{$in:roomIds}}),cinemaId:model.cinemaId}).select('name roomType totalSeats').lean(),
-    Showtime.find({cinemaId:model.cinemaId,...(annual?{}:{roomId:{$in:roomIds}}),startTime:{
-      $gte:new Date(Math.max(monthsStart(months[0]),model.officialStart?midnight(model.officialStart):-Infinity)),$lt:new Date(nextMonth(months.at(-1)))}})
-      .select('cinemaId movieId roomId startTime endTime cleaningMinutes cancelledAt lifecycleStatus isLocked').lean(),
+  const scheduleRange={
+    $gte:new Date(Math.max(monthsStart(months[0]),model.officialStart?midnight(model.officialStart):-Infinity,
+      annual&&from<to?monthsStart(day(new Date(from)).slice(0,7)):-Infinity)),
+    $lt:new Date(Math.min(nextMonth(months.at(-1)),annual&&from<to?nextMonth(day(new Date(to-1)).slice(0,7)):Infinity)),
+  };
+  const readCatalogue=()=>readReportCatalogue(model,roomIds,[...filmsById.keys()],months,scheduleRange,annual);
+  const requestReads=annual?.requestReads;
+  const catalogueKey=key(+scheduleRange.$gte,+scheduleRange.$lt);
+  if(requestReads&&!requestReads.catalogues.has(catalogueKey))requestReads.catalogues.set(catalogueKey,readCatalogue());
+  const [[movies,rooms,schedule,licenseRows],expenses,plannedExpenses]=await Promise.all([
+    requestReads?requestReads.catalogues.get(catalogueKey):readCatalogue(),
     Expense.find({...expenseMatch,type:{$ne:'DEPRECIATION'},...(annual&&{date:{...expenseMatch.date,$lte:now}})})
       .select('movieId roomId amount date type').lean(),
     annual?PlannedExpense.find(expenseMatch).select('movieId roomId amount date type').lean():[],
-    annual?MovieLicense.find({month:{$in:months}}).lean():[],
   ]);
   if(!annual&&(movies.length!==filmsById.size || rooms.length!==roomIds.length)) fail();
   const byMovie=new Map(movies.map(m=>[String(m._id),m]));
@@ -516,30 +605,39 @@ async function buildReport(model,filters,annual=null) {
   }
   const scopeSelected=['movieId','roomId','roomType','showtimeId'].some(k=>filters[k]&&filters[k]!=='ALL');
   const roomOrSlotScoped=['roomId','roomType','showtimeId'].some(k=>filters[k]&&filters[k]!=='ALL');
-  const selected=schedule.filter(s=>+s.startTime>=from&&+s.startTime<to&&scoped(s.movieId,filters.movieId)
-    &&scoped(s._id,filters.showtimeId)&&roomMatch(byRoom.get(String(s.roomId)))&&filmPeriods.has(key(s.movieId,day(s.startTime).slice(0,7))));
+  const matchesSlot=s=>scoped(s.movieId,filters.movieId)&&scoped(s._id,filters.showtimeId)
+    &&roomMatch(byRoom.get(String(s.roomId)))&&filmPeriods.has(key(s.movieId,day(s.startTime).slice(0,7)));
+  const selected=schedule.filter(s=>+s.startTime>=from&&+s.startTime<to&&matchesSlot(s));
   const applicablePlan=model.plannedSlots.filter(slot=>scoped(slot.movieId,filters.movieId)
     &&roomMatch(byRoom.get(slot.roomId))&&scoped(undefined,filters.showtimeId)
     &&from<=monthsStart(slot.month)&&to>=nextMonth(slot.month));
   const scopedFilmKeys=new Set([...selected.map(slot=>key(slot.movieId,day(slot.startTime).slice(0,7))),
     ...applicablePlan.filter(slot=>slot.count>0).map(slot=>key(slot.movieId,slot.month))]);
   const ids=selected.map(s=>s._id);
-  const screenings={showtimeId:{$in:ids}};
-  const purchases={createdAt:{$gte:new Date(from),$lt:new Date(to),$lte:now},status:'PAID'};
-  const [bookingFacts,counts]=await Promise.all([
-    readBookingSales({paymentStatus:{$in:sources},status:{$in:['PAID','CANCELLED','EXCHANGED']},
-      ...(salesBasis?{$or:[screenings,purchases]}:screenings)}),
-    ShowtimeSeat.aggregate([{$match:{showtimeId:{$in:ids}}},{$group:{_id:'$showtimeId',count:{$sum:1}}}]),
-  ]);
+  let facts;
+  if(requestReads?.shareMonth&&from<to){
+    // The three reports have the same filters and cover parts of this one month.
+    const factFrom=+scheduleRange.$gte;
+    const factTo=+scheduleRange.$lt;
+    if(!requestReads.financeFacts.has(catalogueKey)){
+      const monthSlotIds=schedule.filter(matchesSlot).map(slot=>slot._id);
+      requestReads.financeFacts.set(catalogueKey,readReportFacts(monthSlotIds,factFrom,factTo,now,salesBasis,annual.salesContributionsOnly));
+    }
+    facts=requestReads.financeFacts.get(catalogueKey);
+  }else facts=readReportFacts(ids,from,to,now,salesBasis,annual?.salesContributionsOnly);
+  const [bookingFacts,counts]=await facts;
   const screeningIds=new Set(ids.map(String));
   const bookings=bookingFacts.filter(booking=>screeningIds.has(String(booking.showtimeId)));
   const periodSales=salesBasis?bookingFacts.filter(booking=>booking.createdAt && booking.status==='PAID'
     && +booking.createdAt>=from&&+booking.createdAt<to&&+booking.createdAt<=+now):[];
-  const purchaseSlots=periodSales.length?await Showtime.find({
-    _id:{$in:[...new Map(periodSales.map(booking=>[String(booking.showtimeId),booking.showtimeId])).values()]},
+  const purchaseSlotMap=new Map(schedule.map(slot=>[String(slot._id),slot]));
+  const missingSlots=new Map(periodSales.filter(booking=>!purchaseSlotMap.has(String(booking.showtimeId)))
+    .map(booking=>[String(booking.showtimeId),booking.showtimeId]));
+  const purchaseSlots=missingSlots.size?await Showtime.find({
+    _id:{$in:[...missingSlots.values()]},
     cinemaId:model.cinemaId,
   }).select('movieId roomId').lean():[];
-  const purchaseSlotMap=new Map(purchaseSlots.map(slot=>[String(slot._id),slot]));
+  for(const slot of purchaseSlots)purchaseSlotMap.set(String(slot._id),slot);
   const sales=periodSales.flatMap(booking=>{
     const slot=purchaseSlotMap.get(String(booking.showtimeId));
     if(!slot)return [];
@@ -552,6 +650,7 @@ async function buildReport(model,filters,annual=null) {
     scopedFilmKeys.add(filmKey);
     return [{...booking,movieId,month}];
   });
+  if (annual?.salesContributionsOnly) return sales;
   const verified=bookings.filter(b=>b.paymentStatus==='VERIFIED').map(b=>b._id);
   const refunds=verified.length?await PaymentRefund.aggregate([
     {$match:{bookingId:{$in:verified},status:'REFUNDED'}},{$group:{_id:'$bookingId',amount:{$sum:'$amount'}}},

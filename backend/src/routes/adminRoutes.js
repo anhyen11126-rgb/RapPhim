@@ -5,6 +5,7 @@ import { getAdminBookingPolicy, updateAdminBookingPolicy } from '../controllers/
 import {
   previewBulkDeleteShowtimes,
   commitBulkDeleteShowtimes,
+  getBulkDeleteShowtimesStatus,
   queryShowtimesByCondition,
   deleteShowtimeSafe,
 } from '../controllers/bulkShowtimeController.js';
@@ -27,6 +28,7 @@ import {
   getAdminShowtimes,
   getAvailableShowtimeSlots,
   batchScheduleShowtimes,
+  getBatchMovies,
   previewRecurringShowtimes,
   commitRecurringShowtimes,
   getAdminPricingConfig,
@@ -108,6 +110,7 @@ router.delete('/cinemas/:id', authenticateAdmin, deleteCinema);
 router.get('/showtimes', authenticateAdmin, getAdminShowtimes);
 router.get('/showtimes/available-slots', authenticateAdmin, getAvailableShowtimeSlots);
 router.post('/showtimes/room-suggestions', authenticateAdmin, getBatchRoomSuggestions);
+router.get('/showtimes/batch-movies', authenticateAdmin, getBatchMovies);
 router.get('/showtimes/room-transfers', authenticateAdmin, listShowtimeRoomTransfers);
 router.post('/showtimes/room-transfers/incident/analyze', authenticateAdmin, analyzeShowtimeIncident);
 router.post('/showtimes/room-transfers/incident/handoff', authenticateAdmin, handoffShowtimeIncident);
@@ -126,6 +129,7 @@ router.post('/showtimes', authenticateAdmin, createShowtime);
 router.put('/showtimes/:id', authenticateAdmin, updateShowtime);
 router.post('/showtimes/bulk-delete/preview', authenticateAdmin, previewBulkDeleteShowtimes);
 router.post('/showtimes/bulk-delete/commit', authenticateAdmin, commitBulkDeleteShowtimes);
+router.get('/showtimes/bulk-delete/status/:requestId', authenticateAdmin, getBulkDeleteShowtimesStatus);
 router.post('/showtimes/query-condition', authenticateAdmin, queryShowtimesByCondition);
 router.delete('/showtimes/:id', authenticateAdmin, deleteShowtimeSafe);
 

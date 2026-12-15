@@ -19,6 +19,8 @@ import Movie from '../src/models/Movie.js';
 import Room from '../src/models/Room.js';
 import Showtime from '../src/models/Showtime.js';
 import ShowtimeSeat from '../src/models/ShowtimeSeat.js';
+import AuditLog from '../src/models/AuditLog.js';
+import { buildStandard88SeatTemplates } from '../src/utils/roomLayoutConfig.js';
 import User from '../src/models/User.js';
 import {
   computeShowtimeLifecycle,
@@ -37,6 +39,146 @@ let movieA;
 let movieB;
 
 const modulePath = process.env.DAVENOR_TEST_MONGO_MODULE || 'mongodb-memory-server';
+
+test('bulk-delete uses one transaction and exposes a committed outcome for 1 to 189 slots', async t => {
+  const start = Date.now() + 3 * 86400000;
+  const templates = buildStandard88SeatTemplates();
+  for (const count of [1, 9, 45, 135, 189]) {
+    const slots = await Showtime.insertMany(Array.from({ length: count }, (_, i) => ({
+      movieId: movieA._id, cinemaId: cinema._id, roomId: room1._id, roomName: room1.name,
+      startTime: new Date(start + i * 3600000), endTime: new Date(start + i * 3600000 + 60000), price: 100000,
+    })));
+    const ids = slots.map(slot => String(slot._id));
+    await ShowtimeSeat.insertMany(slots.flatMap(slot=>templates.map(seat=>({
+      ...seat,showtimeId:slot._id,roomId:room1._id,status:'AVAILABLE',
+    }))));
+    const preview = await apiReq('/api/admin/showtimes/bulk-delete/preview', {
+      account:admin, method:'POST', data:{ showtimeIds:ids },
+    });
+    const requestId = crypto.randomUUID();
+    const post = () => apiReq('/api/admin/showtimes/bulk-delete/commit', {
+      account:admin, method:'POST', data:{ previewId:preview.body.previewId, confirmedIds:ids, requestId },
+    });
+    const read = () => apiReq('/api/admin/showtimes/bulk-delete/status/'+requestId,{account:admin});
+    if(count===9){
+      const failLog=t.mock.method(AuditLog,'create',()=>{throw new Error('Fixture: audit write failed');});
+      assert.equal((await post()).status,500);
+      failLog.mock.restore();
+      assert.equal((await read()).status,404);
+      assert.equal(await ShowtimeSeat.countDocuments({showtimeId:{$in:ids}}),count*88);
+      assert.equal(await Showtime.countDocuments({_id:{$in:ids}}),count);
+    }
+    const transactions = t.mock.method(mongoose.connection, 'transaction');
+    const begin = performance.now();
+    const result = await post();
+    t.diagnostic(count+' slots / '+count*88+' seats: '+Math.round(performance.now()-begin)+' ms; transactions='+transactions.mock.callCount());
+    assert.equal(transactions.mock.callCount(),1);
+    transactions.mock.restore();
+    assert.equal(result.body.deletedCount,count);
+    assert.equal(await ShowtimeSeat.countDocuments({showtimeId:{$in:ids}}),0);
+    const status = await read();
+    assert.equal(status.status,200);
+    assert.deepEqual(status.body.deletedIds,result.body.deletedIds);
+    assert.equal((await post()).body.isIdempotentReplay,true);
+  }
+});
+
+test('batch movie catalogue returns eligible days for an already scheduled movie', async () => {
+  const date = new Date(Date.now()+86400000).toLocaleDateString('sv-SE',{timeZone:'Asia/Ho_Chi_Minh'});
+  const month = date.slice(0,7);
+  const original = movieA.releaseMonths;
+  await Movie.updateOne({_id:movieA._id},{$set:{releaseMonths:[month]}});
+  try {
+    const response = await apiReq('/api/admin/showtimes/batch-movies?startDate='+date+'&endDate='+date,{account:admin});
+    assert.equal(response.status,200);
+    const movie = response.body.movies.find(item=>item.id===String(movieA._id));
+    assert.deepEqual(movie.eligibleDates,[date]);
+  } finally {
+    await Movie.updateOne({_id:movieA._id},original==null?{$unset:{releaseMonths:1}}:{$set:{releaseMonths:original}});
+  }
+});
+
+test('bulk delete preserves a checkout after preview and recovers a dropped HTTP response', async t => {
+  const day = new Date(Date.now()+86400000).toLocaleDateString('sv-SE',{timeZone:'Asia/Ho_Chi_Minh'});
+  const original = movieA.releaseMonths;
+  await Movie.updateOne({_id:movieA._id},{$set:{releaseMonths:[day.slice(0,7)]}});
+  t.after(() => Movie.updateOne({_id:movieA._id},original==null?{$unset:{releaseMonths:1}}:{$set:{releaseMonths:original}}));
+  const [occupied, empty] = await Promise.all(['09:00','17:00'].map(clock=>seedShowtimeWithSeats({
+    startTime:new Date(day+'T'+clock+':00+07:00'),
+  })));
+  const showtimeIds = [occupied.id,empty.id];
+  const preview = await apiReq('/api/admin/showtimes/bulk-delete/preview',{
+    account:admin,method:'POST',data:{showtimeIds},
+  });
+  assert.equal(preview.body.eligibleCount,2);
+  const buyer = await apiReq('/api/bookings/checkout',{account:customer,method:'POST',key:crypto.randomUUID(),
+    data:{showtimeId:occupied.id,seatNumbers:['A1'],customerName:customer.name,customerPhone:customer.phone}});
+  assert.equal(buyer.status,201);
+
+  const requestId=crypto.randomUUID();
+  const data={previewId:preview.body.previewId,confirmedIds:showtimeIds,requestId};
+  const realCreate=AuditLog.create.bind(AuditLog);
+  let reachedAudit, release;
+  const atAudit=new Promise(resolve=>{reachedAudit=resolve;});
+  const continueCommit=new Promise(resolve=>{release=resolve;});
+  const spy=t.mock.method(AuditLog,'create',async (...args)=>{
+    reachedAudit();
+    await continueCommit;
+    return realCreate(...args);
+  });
+  const client=new AbortController();
+  const request=fetch(url+'/api/admin/showtimes/bulk-delete/commit',{
+    method:'POST',signal:client.signal,headers:{'content-type':'application/json',authorization:'Bearer '+makeToken(admin)},
+    body:JSON.stringify(data),
+  });
+  const rejected=assert.rejects(request,{name:'AbortError'});
+  const deadline=AbortSignal.timeout(5000);
+  try {
+    await Promise.race([atAudit,new Promise((_,reject)=>deadline.addEventListener('abort',()=>reject(new Error('Commit never reached audit')),{once:true}))]);
+  } finally {
+    client.abort();
+    release();
+    spy.mock.restore();
+  }
+  await rejected;
+  let status;
+  for(let i=0;i<25;i++){
+    status=await apiReq('/api/admin/showtimes/bulk-delete/status/'+requestId,{account:admin});
+    if(status.status===200)break;
+    await new Promise(resolve=>setTimeout(resolve,40));
+  }
+  assert.equal(status.status,200);
+  assert.deepEqual(status.body.deletedIds,[empty.id]);
+  assert.equal(status.body.skippedItems[0].id,occupied.id);
+  assert.equal(await Booking.countDocuments({showtimeId:occupied._id,status:'PAID'}),1);
+  assert.equal(await ShowtimeSeat.countDocuments({showtimeId:occupied._id,status:'BOOKED'}),1);
+  assert.equal(await ShowtimeSeat.countDocuments({showtimeId:empty._id}),0);
+});
+
+test('showtime sales drill-down selects purchases in the requested day even when screening is later', async () => {
+  const tomorrow = new Date(Date.now()+86400000);
+  const st = await seedShowtimeWithSeats({startTime:tomorrow});
+  const today = new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Ho_Chi_Minh'});
+  const order=await Booking.collection.insertOne({
+    userId:customer._id,showtimeId:st._id,movieId:movieA._id,roomId:room1._id,createdAt:new Date(),
+    seats:'A1',status:'PAID',paymentStatus:'SIMULATED',totalAmount:150000,
+    priceSnapshot:{tickets:[{seatNumber:'A1',price:100000}],combos:[{price:50000,quantity:1}],discount:0},
+  });
+  try {
+    const result=await apiReq('/api/admin/statistics/showtimes?revenueBasis=purchase&financeMode=SYSTEM&timeRange=custom&customStart='+today+
+      '&customEnd='+today+'&movieId='+movieA._id+'&sortBy=revenue',{account:admin});
+    assert.equal(result.status,200);
+    const row=result.body.data.items.find(item=>item.id===String(st._id));
+    assert.equal(row.revenue,150000);
+    assert.equal(row.ticketRevenue,100000);
+    assert.equal(row.concessionRevenue,50000);
+    assert.equal(row.orderCount,1);
+  } finally {
+    await Booking.collection.deleteOne({_id:order.insertedId});
+    await ShowtimeSeat.deleteMany({showtimeId:st._id});
+    await Showtime.deleteOne({_id:st._id});
+  }
+});
 
 function makeToken(account) {
   return jwt.sign({ id: String(account._id) }, process.env.JWT_SECRET, { expiresIn: '1h' });

@@ -6,7 +6,7 @@ import LiveFinanceChart from './LiveFinanceChart';
 
 const periodDate = value => value?.split('-').reverse().join('/');
 
-function RevenueRanking({ report, periodMovies, limit, loading }) {
+function RevenueRanking({ report, periodMovies, limit, loading, onInspectSales }) {
   const posters = new Map((periodMovies ?? []).map(movie => [movie.movieId, movie.poster]));
   const ranked = report?.revenueRanking?.[report.source] ?? [];
 
@@ -39,10 +39,15 @@ function RevenueRanking({ report, periodMovies, limit, loading }) {
                           {poster ? <img src={poster} alt="" loading="lazy" className="h-full w-full object-cover" />
                             : <Film aria-hidden="true" className="h-4 w-4 text-slate-400" />}
                         </span>
-                        <span>{movie.title}</span>
+                        <button type="button" className="text-left hover:underline" onClick={() => onInspectSales(movie, report.period)}>
+                          {movie.title}
+                        </button>
                       </div>
                     </th>
-                    <td className="whitespace-nowrap pr-3 text-right">{currency(movie.revenue)}</td>
+                    <td className="whitespace-nowrap pr-3 text-right">
+                      <button type="button" className="hover:underline" onClick={() => onInspectSales(movie, report.period)}
+                        aria-label={`Xem suất đóng góp doanh thu của ${movie.title}`}>{currency(movie.revenue)}</button>
+                    </td>
                     <td className="pr-3">
                       <div className="mb-1 text-xs text-slate-300">{percent(share)}</div>
                       <div aria-hidden="true" className="h-1.5 rounded-full bg-slate-800">
@@ -81,7 +86,7 @@ function FinanceCard({ title, amount, missingLabel, detail, icon: Icon, accent, 
   );
 }
 
-export default function OverviewTab({ data, loading, error, onRetry, financeMode, periodFinance, filters }) {
+export default function OverviewTab({ data, loading, error, onRetry, financeMode, periodFinance, filters, onInspectSales }) {
   const report = periodFinance.data;
   const summary = financeBasis(report?.summary, report?.source);
   const yearly = filters.timeRange === 'this_year';
@@ -127,7 +132,7 @@ export default function OverviewTab({ data, loading, error, onRetry, financeMode
         : report && <p className="text-sm text-slate-400">Chưa có ngày hoạt động trong kỳ đã chọn.</p>}
       {yearly && summary && <p className="text-xs text-slate-300">Tháng đã kết thúc · {summary.profitMonths} lời / {summary.lossMonths} lỗ / {summary.breakEvenMonths} hòa vốn</p>}
     </section>
-    <RevenueRanking report={report} periodMovies={data?.periodMovies} limit={yearly ? 5 : 3} loading={periodFinance.loading} />
+    <RevenueRanking report={report} periodMovies={data?.periodMovies} limit={yearly ? 5 : 3} loading={periodFinance.loading} onInspectSales={onInspectSales} />
     <section aria-label="Chỉ số vận hành" className="space-y-3">
       <h2 className="font-semibold text-white">Chỉ số vận hành</h2>
       {error && <p role="alert" className="text-[#F87171]">{error} <button type="button" onClick={onRetry} className="underline">Thử lại</button></p>}

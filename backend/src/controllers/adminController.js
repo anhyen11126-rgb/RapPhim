@@ -1168,6 +1168,49 @@ function buildPreferredDayAnchors(desiredCount, firstStartMin, userLatestStartMi
  *    - conflictSlots: Chỉ chứa các xung đột chồng lấn thời gian thực sự trong cùng một Room ID.
  *    - unallocatedCount / roomDaySummaries: Số suất không đủ quỹ thời gian để bố trí so với số suất mong muốn.
  */
+export const getBatchMovies = async (req, res, next) => {
+  try {
+    const { startDate, endDate } = req.query;
+    const start = new Date(startDate + 'T00:00:00+07:00');
+    const end = new Date(endDate + 'T00:00:00+07:00');
+    const dayMs = 86400000;
+    if (!Number.isFinite(+start) || !Number.isFinite(+end) || start > end || +end - +start > 30 * dayMs
+      || businessDate(start) !== startDate || businessDate(end) !== endDate) {
+      return res.status(400).json({ message: 'Chọn khoảng tối đa 31 ngày hợp lệ.' });
+    }
+    const today = businessDate(new Date());
+    const days = Array.from({ length: (+end - +start) / dayMs + 1 },
+      (_, i) => businessDate(new Date(+start + i * dayMs))).filter(date => date >= today);
+    const [movies, slots] = await Promise.all([
+      Movie.find({ status: { $ne: 'ENDED' } })
+        .select('title duration status releaseMonths releaseDate releaseEndDate').sort({ title: 1 }).lean(),
+      Showtime.find({ cancelledAt: null, isLocked: { $ne: true }, startTime: { $gte: start, $lt: new Date(+end + dayMs) } })
+        .select('movieId startTime').lean(),
+    ]);
+    const catalogue = movies.flatMap(movie => {
+      const eligibleDates = days.filter(date => !batchMovieIssue(movie, date));
+      return eligibleDates.length ? [{ id: String(movie._id), title: movie.title, duration: movie.duration, eligibleDates }] : [];
+    });
+    const eligible = new Map(catalogue.map(movie => [movie.id, new Set(movie.eligibleDates)]));
+    const bookedDays = new Set(), scheduledMovies = new Set();
+    for (const slot of slots) {
+      const date = businessDate(slot.startTime);
+      if (eligible.get(String(slot.movieId))?.has(date)) {
+        bookedDays.add(date);
+        scheduledMovies.add(date.slice(0,7) + '/' + slot.movieId);
+      }
+    }
+    const coverage = [...Map.groupBy(days, date => date.slice(0,7))].map(([month, dates]) => {
+      const planned = catalogue.filter(movie => movie.eligibleDates.some(date => date.startsWith(month)));
+      return { month, movieCount: planned.length,
+        moviesWithoutShowtimes: planned.filter(movie => !scheduledMovies.has(month + '/' + movie.id)).length,
+        daysWithoutShowtimes: dates.filter(date => planned.some(movie => eligible.get(movie.id).has(date)) && !bookedDays.has(date)),
+      };
+    });
+    return res.json({ movies: catalogue, coverage });
+  } catch (error) { return next(error); }
+};
+
 function batchMovieIssue(movie, date) {
   const duration = Number(movie.duration);
   if (!Number.isFinite(duration) || duration <= 0) return 'thiếu dữ liệu thời lượng hợp lệ';

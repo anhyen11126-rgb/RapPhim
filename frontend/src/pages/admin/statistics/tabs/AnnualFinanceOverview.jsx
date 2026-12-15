@@ -8,6 +8,9 @@ export const monthState = item=>item.status==='FUTURE'?'Tương lai':!item.hasDa
   :item.status==='CURRENT'?'Đang diễn ra':'Đã kết thúc';
 export const field = 'rounded-lg border border-slate-700 bg-[var(--bg-surface)] px-3 py-2 text-sm text-white';
 
+const CASH_REPORT_TIMEOUT_MS = 35000;
+const REPORT_REFRESH_MS = 15000;
+
 export function useAnnualFinance(filters,revision,scope='year',enabled=true,includeCash=false,timeline=false) {
   const [result,setResult]=useState(null);
   const {year,movieId,roomId,roomType,timeRange,month,quarter,customStart,customEnd}=filters;
@@ -18,16 +21,21 @@ export function useAnnualFinance(filters,revision,scope='year',enabled=true,incl
     const controller=new AbortController();
     let timer;
     async function refresh(){
+      const started=performance.now();
+      const requestOptions=includeCash
+        ? {timeout:0,signal:AbortSignal.any([controller.signal,AbortSignal.timeout(CASH_REPORT_TIMEOUT_MS)])}
+        : {signal:controller.signal};
       try{
         const response=await api.get('/admin/statistics/film-business/year',{
-          params:{year,movieId,roomId,roomType,scope,includeCash,timeline,...JSON.parse(period)},signal:controller.signal,
+          ...requestOptions,params:{year,movieId,roomId,roomType,scope,includeCash,timeline,...JSON.parse(period)},
         });
-        if(!controller.signal.aborted)setResult({key:requestKey,data:response.data.data,error:'',loading:false});
+        if(!controller.signal.aborted)setResult({key:requestKey,data:response.data.data,error:'',loading:false,updatedAt:new Date()});
       }catch(error){
         if(!controller.signal.aborted)setResult(previous=>({key:requestKey,data:previous?.key===requestKey?previous.data:null,
-          error:error.response?.data?.message||'Không tải được báo cáo tài chính.',loading:false}));
+          updatedAt:previous?.key===requestKey?previous.updatedAt:null,
+          status:error.response?.status,error:error.response?.data?.message||'Không tải được báo cáo tài chính.',loading:false}));
       }finally{
-        if(!controller.signal.aborted)timer=setTimeout(refresh,5000);
+        if(!controller.signal.aborted)timer=setTimeout(refresh,Math.max(1000,REPORT_REFRESH_MS-(performance.now()-started)));
       }
     }
     refresh();

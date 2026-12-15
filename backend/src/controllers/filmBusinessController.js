@@ -1,4 +1,4 @@
-import { getFilmBusinessReport, getFilmBusinessYearReport } from '../services/filmBusinessService.js';
+import { getFinanceReportPeriod, getFilmBusinessReport, getFilmBusinessYearReport } from '../services/filmBusinessService.js';
 import { getFilmBusinessCatalog, getFilmBusinessRevision, getYearFinanceConfiguration, saveFilmBusinessRevision } from '../services/filmBusinessConfigService.js';
 import Movie from '../models/Movie.js';
 import Showtime from '../models/Showtime.js';
@@ -42,14 +42,26 @@ async function systemFinanceReport(filters){
   const source=cashSource();
   const configured=await getYearFinanceConfiguration(year);
   const timeline=filters.timeline==='true';
-  const report=await getFilmBusinessYearReport({year,...configured,filters:{...filters,timeline},respectPeriod:filters.scope==='period'});
-  const isDay=(!timeline||filters.includeCash==='true')&&filters.scope==='period'&&filters.timeRange==='custom'
-    &&filters.customStart===filters.customEnd&&report.period?.start;
+  const shareMonth=(!timeline||filters.includeCash==='true')&&filters.scope==='period'&&filters.timeRange==='custom'
+    &&filters.customStart===filters.customEnd;
+  const requestReads={catalogues:new Map(),financeFacts:new Map(),shareMonth,now:new Date()};
+  const includeCash=filters.includeCash==='true';
+  const readPeriodCash=includeCash&&configured.model
+    ? readCash(getFinanceReportPeriod(year,filters,configured.model.officialStart),source,businessDate(requestReads.now),configured.model.officialStart)
+    : null;
+  const [report,periodCash]=await Promise.all([
+    getFilmBusinessYearReport({year,...configured,requestReads,filters:{...filters,timeline},respectPeriod:filters.scope==='period'}),
+    readPeriodCash,
+  ]);
+  const isDay=shareMonth&&report.period?.start;
   const month=report.period?.start?.slice(0,7);
-  const monthToDate=isDay?await getFilmBusinessYearReport({year,...configured,filters:{...filters,timeRange:'custom',
-    customStart:month+'-01',customEnd:report.period.start,timeline:false},respectPeriod:true}):null;
-  const monthTarget=isDay&&source==='SIMULATED'?await getFilmBusinessYearReport({year,...configured,filters:{...filters,
-    timeRange:'by_month',month:Number(month.slice(5)),timeline:false},respectPeriod:true}):null;
+  const [monthToDate,monthTarget,cash]=await Promise.all([
+    isDay?getFilmBusinessYearReport({year,...configured,requestReads,filters:{...filters,timeRange:'custom',
+      customStart:month+'-01',customEnd:report.period.start,timeline:false},respectPeriod:true}):null,
+    isDay&&source==='SIMULATED'?getFilmBusinessYearReport({year,...configured,requestReads,filters:{...filters,
+      timeRange:'by_month',month:Number(month.slice(5)),timeline:false},respectPeriod:true}):null,
+    includeCash?(periodCash??readCash(report.period,source,report.asOf,report.officialStart)):undefined,
+  ]);
   const target=monthTarget?.monthly.find(item=>item.month===month)?.recovery;
   const elapsed=monthToDate?.summary.model.SIMULATED;
   const contribution=elapsed?.variable==null?null:elapsed.revenue-elapsed.variable;
@@ -59,7 +71,6 @@ async function systemFinanceReport(filters){
     progress:contribution==null||fixed<=0?null:Math.max(0,contribution/fixed),
     projectedRevenue:report.period.start===report.asOf?target.projectedRevenue:null,
   }:filters.timeRange==='by_month'?report.monthly.find(item=>item.hasData)?.recovery:null;
-  const cash=filters.includeCash==='true'?await readCash(report.period,source,report.asOf,report.officialStart):undefined;
   return {...report,source,monthToDate:monthToDate?.summary??null,recovery,cash};
 }
 export const readFilmBusinessYear = respond(req=>systemFinanceReport(req.query));

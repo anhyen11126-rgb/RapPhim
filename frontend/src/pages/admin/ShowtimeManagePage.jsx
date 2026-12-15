@@ -21,7 +21,7 @@ import ShowtimeDetailDrawer from './statistics/drawers/ShowtimeDetailDrawer';
 import api from '../../services/api';
 import { layoutShowtimeTimeline } from '../../utils/showtimeTimeline';
 import ShowtimeRoomTransferPanel from './ShowtimeRoomTransferPanel';
-import { canScheduleMovieInRange, cinemaDate } from '../../utils/cinemaCalendar';
+import { cinemaDate } from '../../utils/cinemaCalendar';
 import {
   calculateDynamicPrices,
   loadPricingConfig,
@@ -29,6 +29,8 @@ import {
   ROOM_TYPES_ENUM,
   resolveCanonicalRoomType,
 } from '../../utils/pricing';
+
+const pendingBulkDeleteKey = 'davenor.pendingBulkDelete';
 
 const ShowtimeManagePage = () => {
   const [maintenanceRoomId, setMaintenanceRoomId] = useState(() => new URLSearchParams(window.location.search).get('maintenanceRoom'));
@@ -66,8 +68,14 @@ const ShowtimeManagePage = () => {
   // Chế độ Chọn xóa suất chiếu hàng loạt (Bulk Select & Delete)
   const [isBulkSelectMode, setIsBulkSelectMode] = useState(false);
   const [selectedShowtimeIds, setSelectedShowtimeIds] = useState(() => new Set());
-  const [isBulkDeleteModalOpen, setIsBulkDeleteModalOpen] = useState(false);
-  const [bulkDeletePreview, setBulkDeletePreview] = useState(null);
+  const [previousBulkDelete] = useState(() => {
+    try { return JSON.parse(sessionStorage.getItem(pendingBulkDeleteKey)); }
+    catch { return null; }
+  });
+  const [isBulkDeleteModalOpen, setIsBulkDeleteModalOpen] = useState(Boolean(previousBulkDelete));
+  const [bulkDeletePreview, setBulkDeletePreview] = useState(previousBulkDelete?.preview || null);
+  const bulkDeleteRequest = useRef(previousBulkDelete?.request || null);
+  const [bulkDeleteUncertain, setBulkDeleteUncertain] = useState(Boolean(previousBulkDelete));
   const [isBulkPreviewLoading, setIsBulkPreviewLoading] = useState(false);
   const [isBulkCommitting, setIsBulkCommitting] = useState(false);
   const [bulkDeleteBanner, setBulkDeleteBanner] = useState(null);
@@ -88,15 +96,6 @@ const ShowtimeManagePage = () => {
     try { return JSON.parse(sessionStorage.getItem('davenor.pendingScheduleBatch')); }
     catch { return null; }
   });
-  const [releaseCoverage, setReleaseCoverage] = useState([]);
-  useEffect(() => {
-    if (!isBatchModalOpen) return;
-    const request = new AbortController();
-    api.get('/admin/movie-release-coverage', { signal: request.signal })
-      .then(({ data }) => setReleaseCoverage(Array.isArray(data) ? data : []))
-      .catch(() => { if (!request.signal.aborted) setReleaseCoverage([]); });
-    return () => request.abort();
-  }, [isBatchModalOpen]);
   const [batchLoading, setBatchLoading] = useState(false);
   const [isConfirmingBatch, setIsConfirmingBatch] = useState(false);
   const isConfirmingBatchRef = useRef(false);
@@ -147,7 +146,6 @@ const ShowtimeManagePage = () => {
   // Form lên lịch chiếu hàng loạt thông minh (Smart & Manual)
   const DEFAULT_BATCH_MANUAL_SLOTS = ['09:30', '12:45', '16:00', '19:15', '22:30'];
   const [batchData, setBatchData] = useState({
-    cinemaId: 'ALL',
     startDate: todayStr,
     endDate: todayStr,
     selectedMovieIds: [],
@@ -163,13 +161,39 @@ const ShowtimeManagePage = () => {
     timeSlots: [...DEFAULT_BATCH_MANUAL_SLOTS],
   });
   const [batchMovieSearch, setBatchMovieSearch] = useState('');
+  const [batchCatalogue, setBatchCatalogue] = useState(null);
   const [batchRoomPreferences, setBatchRoomPreferences] = useState([]);
   const [batchRoomOccupancy, setBatchRoomOccupancy] = useState([]);
-  const { cinemaId: batchCinema, startDate: batchStart, endDate: batchEnd, selectedMovieIds: batchMovies } = batchData;
+  const [retryingBatchRooms, setRetryingBatchRooms] = useState(false);
+  const { startDate: batchStart, endDate: batchEnd, selectedMovieIds: batchMovies } = batchData;
+  const batchCinema = cinemas[0]?.id || cinemas[0]?._id || '';
+  const batchRoomsReady = Boolean(batchCinema) && rooms.some(room => String(room.cinemaId?._id || room.cinemaId) === batchCinema);
+  const batchRange = batchStart + '/' + batchEnd;
+  const batchCatalogueReady = batchCatalogue?.range === batchRange && !batchCatalogue.error;
+  useEffect(() => {
+    if (!isBatchModalOpen || !batchStart || !batchEnd || batchStart > batchEnd) return;
+    const request = new AbortController();
+    api.get('/admin/showtimes/batch-movies', {
+      params: { startDate: batchStart, endDate: batchEnd }, signal: request.signal,
+    }).then(({ data }) => {
+      if (request.signal.aborted) return;
+      setBatchCatalogue({ range: batchRange, movies: data.movies, coverage: data.coverage });
+      const eligible = new Set(data.movies.map(movie => movie.id));
+      setBatchData(previous => {
+        const selectedMovieIds = previous.selectedMovieIds.filter(id => eligible.has(id));
+        if (selectedMovieIds.length === previous.selectedMovieIds.length) return previous;
+        const roomAssignments = previous.roomAssignments.filter(item => eligible.has(item.movieId));
+        return { ...previous, selectedMovieIds, roomAssignments, roomIds: roomAssignments.map(item => item.roomId) };
+      });
+    }).catch(error => {
+      if (!request.signal.aborted) setBatchCatalogue({ range: batchRange, error: error.response?.data?.message || 'Không tải được phim đủ điều kiện.' });
+    });
+    return () => request.abort();
+  }, [isBatchModalOpen, batchStart, batchEnd, batchRange]);
   useEffect(() => {
     setBatchRoomPreferences([]);
     setBatchRoomOccupancy([]);
-    if (!isBatchModalOpen || !batchMovies.length || !batchStart || !batchEnd || batchStart > batchEnd) return;
+    if (!isBatchModalOpen || !batchRoomsReady || !batchCatalogueReady || !batchMovies.length) return;
     const controller = new AbortController();
     api.post('/admin/showtimes/room-suggestions', { cinemaId: batchCinema, movieIds: batchMovies,
       startDate: batchStart, endDate: batchEnd }, { signal: controller.signal })
@@ -179,7 +203,7 @@ const ShowtimeManagePage = () => {
       } })
       .catch(() => {});
     return () => controller.abort();
-  }, [isBatchModalOpen, batchCinema, batchStart, batchEnd, batchMovies]);
+  }, [isBatchModalOpen, batchRoomsReady, batchCatalogueReady, batchCinema, batchStart, batchEnd, batchMovies]);
   const [batchNewTimeInput, setBatchNewTimeInput] = useState('');
   const [batchTimeSlotError, setBatchTimeSlotError] = useState('');
   const [batchPreviewFilter, setBatchPreviewFilter] = useState('ALL'); // 'ALL' | 'VALID' | 'CONFLICT'
@@ -258,6 +282,22 @@ const ShowtimeManagePage = () => {
     ).priceStandard;
   };
 
+  const loadCinemaCatalogue = () => api.get('/admin/cinemas').then(response => {
+    setCinemas(Array.isArray(response.data) ? response.data : []);
+    return response;
+  });
+
+  const loadRoomCatalogue = () => api.get('/admin/rooms').then(response => {
+    setRooms(Array.isArray(response.data) ? response.data : []);
+    return response;
+  });
+
+  const retryBatchRoomCatalogue = async () => {
+    setRetryingBatchRooms(true);
+    await Promise.allSettled([loadCinemaCatalogue(), loadRoomCatalogue()]);
+    setRetryingBatchRooms(false);
+  };
+
   const loadData = async (silent = false) => {
     try {
       if (!silent) setLoading(true);
@@ -266,8 +306,8 @@ const ShowtimeManagePage = () => {
       const [stResult, mResult, cResult, rResult, cfgResult] = await Promise.allSettled([
         api.get('/admin/showtimes', { params }),
         api.get('/admin/movies'),
-        api.get('/admin/cinemas'),
-        api.get('/admin/rooms'),
+        loadCinemaCatalogue(),
+        loadRoomCatalogue(),
         loadPricingConfig(true),
       ]);
 
@@ -281,8 +321,6 @@ const ShowtimeManagePage = () => {
 
       setShowtimes(stList);
       setMovies(mList);
-      setCinemas(cList);
-      setRooms(rList);
       setLiveNowMs(Date.now());
 
       // Mặc định mở rộng tất cả các phim
@@ -299,11 +337,6 @@ const ShowtimeManagePage = () => {
           price: resolveSuggestedPrice(defaultRoom?.name, prev.startTime, activeCfg),
         }));
 
-        setBatchData((prev) => ({
-          ...prev,
-          cinemaId: cList[0].id || cList[0]._id,
-          roomIds: prev.roomIds.length > 0 ? prev.roomIds : rList.map((r) => String(r.id || r._id)),
-        }));
       }
       return stResult.status === 'fulfilled' && mResult.status === 'fulfilled';
     } catch (err) {
@@ -922,13 +955,13 @@ const ShowtimeManagePage = () => {
 
   const handleOpenBatchModal = () => {
     invalidateBatchPreview();
+    setBatchCatalogue(null);
     setBatchMovieSearch('');
     setBatchNewTimeInput('');
     setBatchTimeSlotError('');
     setBatchPreviewFilter('ALL');
     setBatchData((prev) => ({
       ...prev,
-      cinemaId: cinemas[0]?.id || cinemas[0]?._id || prev.cinemaId || 'ALL',
       startDate: viewDate,
       endDate: viewDate,
       selectedMovieIds: [],
@@ -956,12 +989,7 @@ const ShowtimeManagePage = () => {
         const roomAssignments = next.roomAssignments.filter(item => movieIds.includes(item.movieId));
         return { ...next, selectedMovieIds: movieIds, roomAssignments, roomIds: roomAssignments.map(item => item.roomId) };
       };
-      if (next.startDate === prev.startDate && next.endDate === prev.endDate) return normalize(next.selectedMovieIds);
-      if (!next.startDate || !next.endDate || next.startDate > next.endDate) return normalize(next.selectedMovieIds);
-      const eligibleIds = new Set(movies
-        .filter((movie) => canScheduleMovieInRange(movie, next.startDate, next.endDate))
-        .map((movie) => String(movie.id || movie._id)));
-      return normalize(next.selectedMovieIds.filter(id => eligibleIds.has(id)));
+      return normalize(next.selectedMovieIds);
     });
   };
 
@@ -1036,7 +1064,7 @@ const ShowtimeManagePage = () => {
 
   const buildBatchSchedulePayload = (isPreview) => {
     const base = {
-      cinemaId: batchData.cinemaId,
+      cinemaId: batchCinema,
       startDate: batchData.startDate,
       endDate: batchData.endDate,
       movieIds: batchData.selectedMovieIds.map(String),
@@ -1068,6 +1096,11 @@ const ShowtimeManagePage = () => {
   // Xếp lịch hàng loạt: Xem trước (Preview)
   const handlePreviewBatch = async () => {
     if (batchPreviewRequestRef.current || isConfirmingBatchRef.current) return;
+    if (!batchRoomsReady) return;
+    if (!batchCatalogueReady) {
+      alert(batchCatalogue?.error || 'Đang kiểm tra phim đủ điều kiện cho khoảng ngày đã chọn.');
+      return;
+    }
     if (!batchData.startDate || !batchData.endDate) {
       alert('Vui lòng chọn ngày bắt đầu và kết thúc!');
       return;
@@ -1372,6 +1405,10 @@ const ShowtimeManagePage = () => {
   };
 
   const handleOpenBulkDeletePreview = async () => {
+    if (bulkDeleteRequest.current) {
+      setIsBulkDeleteModalOpen(true);
+      return;
+    }
     const ids = Array.from(selectedShowtimeIds);
     if (ids.length === 0) return;
 
@@ -1393,19 +1430,43 @@ const ShowtimeManagePage = () => {
   };
 
   const handleCommitBulkDelete = async () => {
-    if (!bulkDeletePreview?.previewId || !Array.isArray(bulkDeletePreview?.eligibleSlots)) return;
+    if (isBulkCommitting || !bulkDeletePreview?.previewId || !Array.isArray(bulkDeletePreview?.eligibleSlots)) return;
     const confirmedIds = bulkDeletePreview.eligibleSlots.map((s) => String(s.id || s.showtimeId));
     if (confirmedIds.length === 0) return;
 
+    const previousRequest = bulkDeleteRequest.current;
+    const request = previousRequest || {
+      previewId: bulkDeletePreview.previewId,
+      confirmedIds,
+      requestId: `BULK-DEL-${crypto.randomUUID()}`,
+      reason: `Admin xóa hàng loạt ${confirmedIds.length} suất chiếu trên trang Điều phối lịch chiếu`,
+    };
+    bulkDeleteRequest.current = request;
+    try { sessionStorage.setItem(pendingBulkDeleteKey, JSON.stringify({ request, preview: bulkDeletePreview })); }
+    catch { /* in-memory request still protects retries in this tab */ }
+    const clearPendingRequest = () => {
+      bulkDeleteRequest.current = null;
+      setBulkDeleteUncertain(false);
+      try { sessionStorage.removeItem(pendingBulkDeleteKey); } catch { /* storage may be unavailable */ }
+    };
+    const statusUrl = '/admin/showtimes/bulk-delete/status/' + encodeURIComponent(request.requestId);
+    const readStatus = async () => {
+      const response = await api.get(statusUrl, { validateStatus: status => status === 200 || status === 404 });
+      return response.status === 200 ? response : null;
+    };
     try {
       setIsBulkCommitting(true);
-      const requestId = `BULK-DEL-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-      const res = await api.post('/admin/showtimes/bulk-delete/commit', {
-        previewId: bulkDeletePreview.previewId,
-        confirmedIds,
-        requestId,
-        reason: `Admin xóa hàng loạt ${confirmedIds.length} suất chiếu trên trang Điều phối lịch chiếu`,
-      });
+      let res = previousRequest ? await readStatus() : null;
+      if (!res) {
+        try {
+          res = await api.post('/admin/showtimes/bulk-delete/commit', request);
+        } catch (error) {
+          if ([400, 401, 403, 409, 410].includes(error.response?.status)) throw error;
+          res = await readStatus();
+          if (!res) throw error;
+        }
+      }
+      clearPendingRequest();
 
       const deletedCount = res.data?.deletedCount ?? confirmedIds.length;
       const skippedCount = res.data?.skippedCount ?? 0;
@@ -1423,7 +1484,15 @@ const ShowtimeManagePage = () => {
 
       await loadData();
     } catch (err) {
-      alert('Lỗi khi xóa hàng loạt suất chiếu: ' + (err.response?.data?.message || err.message));
+      if ([400, 401, 403, 409, 410].includes(err.response?.status)) {
+        clearPendingRequest();
+        setBulkDeletePreview(null);
+        setIsBulkDeleteModalOpen(false);
+        await loadData();
+        alert(err.response.data?.message || 'Không thể xác nhận yêu cầu xóa.');
+      } else {
+        setBulkDeleteUncertain(true);
+      }
     } finally {
       setIsBulkCommitting(false);
     }
@@ -3493,8 +3562,7 @@ const ShowtimeManagePage = () => {
               .toLowerCase()
               .trim();
 
-            const batchOptions = movies.filter((m) => {
-              if (m.releaseStatus === 'ENDED') return false;
+            const batchOptions = (batchCatalogueReady ? batchCatalogue.movies : []).filter((m) => {
               if (!normBatchQuery) return true;
               const titleNorm = String(m.title || '')
                 .normalize('NFD')
@@ -3503,9 +3571,9 @@ const ShowtimeManagePage = () => {
                 .toLowerCase();
               return titleNorm.includes(normBatchQuery);
             });
-            const eligible = movie => canScheduleMovieInRange(movie, batchData.startDate, batchData.endDate);
-            const filteredBatchMovies = batchOptions.filter(eligible);
-            const sortedBatchOptions = [...batchOptions].sort((a, b) => Number(eligible(b)) - Number(eligible(a)));
+            const eligible = movie => movie.eligibleDates.length > 0;
+            const filteredBatchMovies = batchOptions;
+            const sortedBatchOptions = batchOptions;
 
 
             const previewAllSlots = Array.isArray(batchPreview?.allSlots)
@@ -3551,6 +3619,8 @@ const ShowtimeManagePage = () => {
 
             const canPreview =
               !batchLoading &&
+              batchRoomsReady &&
+              batchCatalogueReady &&
               Boolean(batchData.startDate) &&
               Boolean(batchData.endDate) &&
               batchData.selectedMovieIds.length > 0 &&
@@ -3559,6 +3629,7 @@ const ShowtimeManagePage = () => {
 
             const canConfirm =
               !batchLoading &&
+              batchRoomsReady &&
               Boolean(batchPreview) &&
               Number(batchPreview?.validCount) > 0 &&
               batchData.selectedMovieIds.length > 0 &&
@@ -3745,11 +3816,13 @@ const ShowtimeManagePage = () => {
                         })}
                         {filteredBatchMovies.length === 0 && (
                           <span className="text-[11px] text-slate-400">
-                            {normBatchQuery ? 'Không tìm thấy phim phù hợp.' : 'Không có phim đủ điều kiện phát hành trong khoảng ngày đã chọn.'}
+                            {batchCatalogue?.range === batchRange && batchCatalogue.error ? batchCatalogue.error
+                              : !batchCatalogueReady ? 'Đang tải phim đủ điều kiện…'
+                              : normBatchQuery ? 'Không tìm thấy phim phù hợp.' : 'Không có phim đủ điều kiện phát hành trong khoảng ngày đã chọn.'}
                           </span>
                         )}
                       </div>
-                      {releaseCoverage.filter(item => item.movieCount < 3 || item.moviesWithoutShowtimes > 0 || item.daysWithoutShowtimes.length > 0)
+                      {(batchCatalogueReady ? batchCatalogue.coverage : []).filter(item => item.movieCount < 3 || item.moviesWithoutShowtimes > 0 || item.daysWithoutShowtimes.length > 0)
                         .map(item => (
                           <p key={item.month} className="mt-1 text-xs text-amber-300" title={item.daysWithoutShowtimes.join(', ')}>
                             {item.month} · {item.movieCount} phim trong kế hoạch · {item.daysWithoutShowtimes.length} ngày chưa có suất
@@ -3760,15 +3833,23 @@ const ShowtimeManagePage = () => {
 
                     <section className="space-y-3 rounded-xl border border-cyan-400/30 bg-gradient-to-br from-slate-900 to-indigo-950 p-3">
                       <h3 className="font-bold text-cyan-100">Gán phòng theo từng phim</h3>
+                      {!batchRoomsReady && (
+                        <div className="flex items-center gap-3 text-xs text-amber-200">
+                          <span role="status">{retryingBatchRooms ? 'Đang tải danh mục rạp và phòng…' : 'Chưa tải được danh mục rạp và phòng.'}</span>
+                          <button type="button" disabled={retryingBatchRooms} onClick={retryBatchRoomCatalogue} className="underline disabled:opacity-50">
+                            Tải lại danh mục
+                          </button>
+                        </div>
+                      )}
                       {!batchData.selectedMovieIds.length && <p className="text-xs text-slate-400">Chọn phim để gán phòng vật lý.</p>}
                       {batchData.selectedMovieIds.map(movieId => {
-                        const movie = movies.find(item => String(item.id || item._id) === movieId);
+                        const movie = batchCatalogue?.movies?.find(item => item.id === movieId);
                         return <div key={movieId} className="space-y-2 rounded-lg border border-indigo-400/25 p-2">
                           <h4 className="text-sm font-bold">{movie?.title}</h4>
                           <div className="grid gap-2 sm:grid-cols-3">
                             {['IMAX Laser', 'Dolby Atmos', 'Gold Class'].map(type => {
                               const options = sortedPhysicalRooms.filter(room => resolveCanonicalRoomType(room) === type
-                                && (!room.cinemaId || String(room.cinemaId._id || room.cinemaId) === String(batchData.cinemaId)));
+                                && String(room.cinemaId?._id || room.cinemaId) === batchCinema);
                               const current = batchData.roomAssignments.find(item => item.movieId === movieId && item.type === type);
                               const preferences = batchRoomPreferences.filter(item => item.movieId === movieId && item.roomType === type);
                               const lockedIds = new Set(preferences.map(item => item.roomId));
@@ -3785,7 +3866,7 @@ const ShowtimeManagePage = () => {
                               return <div key={type}>
                                 <label className="text-xs text-slate-200">{type}
                                   <select aria-label={movie?.title + ' · ' + type} className="mt-1 w-full rounded-lg border border-indigo-400/35 bg-slate-950 p-2"
-                                    value={current?.roomId || ''} disabled={conflicted} onChange={event => assign(event.target.value)}>
+                                    value={current?.roomId || ''} disabled={!batchRoomsReady || conflicted} onChange={event => assign(event.target.value)}>
                                     <option value="">Chưa chọn phòng</option>
                                     {options.map(room => <option key={room.id || room._id} value={room.id || room._id}
                                       disabled={!available(room)}>{room.name}</option>)}
@@ -4795,11 +4876,14 @@ const ShowtimeManagePage = () => {
                         ) : (
                           <>
                             <Trash2 className="w-4 h-4" />
-                            <span>Xác nhận xóa {bulkDeletePreview.eligibleCount || 0} suất hợp lệ</span>
+                            <span>{bulkDeleteUncertain ? 'Kiểm tra lại kết quả xóa' : `Xác nhận xóa ${bulkDeletePreview.eligibleCount || 0} suất hợp lệ`}</span>
                           </>
                         )}
                       </button>
                     </div>
+                    {bulkDeleteUncertain && <p role="status" className="text-xs text-amber-300">
+                      Chưa nhận được kết quả. Lần kiểm tra lại dùng cùng mã yêu cầu để tránh xóa lặp.
+                    </p>}
                   </>
                 )}
               </div>

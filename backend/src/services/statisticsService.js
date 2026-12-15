@@ -3616,7 +3616,7 @@ class StatisticsService {
   /**
    * 4. TAB THỐNG KÊ SUẤT CHIẾU (SHOWTIME ANALYTICS)
    */
-  async getShowtimesStats(filters = {}, { paginate = true } = {}) {
+  async getShowtimesStats(filters = {}, { paginate = true, purchaseSales } = {}) {
     const financeMode = selectedFinanceMode(filters);
     const {
       status,
@@ -3636,7 +3636,9 @@ class StatisticsService {
       allRooms
     );
 
-    const query = {
+    const purchases = purchaseSales?.filter(booking => booking.salesNet > 0 &&
+      (!financeMode || booking.paymentStatus === financeMode));
+    const query = purchases ? { _id: { $in: purchases.map(booking => booking.showtimeId) } } : {
       ...showtimeFilterMatch,
       startTime: { $gte: start, $lte: showtimeEnd || end },
     };
@@ -3678,7 +3680,8 @@ class StatisticsService {
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     const currentPage = Math.min(totalPages, Math.max(1, Number.parseInt(page, 10) || 1));
     const startIndex = (currentPage - 1) * pageSize;
-    const pageShowtimes = paginate
+    const sortKey = ['revenue', 'occupancyRate'].includes(filters.sortBy) ? filters.sortBy : null;
+    const pageShowtimes = paginate && !sortKey
       ? showtimes.slice(startIndex, startIndex + pageSize)
       : showtimes;
     const ids = pageShowtimes.map((slot) => slot._id);
@@ -3688,13 +3691,13 @@ class StatisticsService {
     const monthStart = new Date(`${businessMonth}-01T00:00:00+07:00`);
     const previousDay = new Date(monthStart.getTime() - 24 * 60 * 60 * 1000);
     const [orders, seatStats, currentMovieSlots] = await Promise.all([
-      Booking.find({
+      purchases ?? Booking.find({
         showtimeId: { $in: ids },
         createdAt: { $lte: financialEnd },
         status: 'PAID',
         paymentStatus: financeMode || validPayments,
       })
-        .select('showtimeId userId customerPhone totalAmount paymentStatus')
+        .select('showtimeId userId customerPhone totalAmount paymentStatus seats priceSnapshot concessions')
         .lean(),
       this.computeShowtimeSeatStats(showtimes, roomMap, now),
       Showtime.find({
@@ -3711,7 +3714,7 @@ class StatisticsService {
     }
     const movieStatuses = new Map();
 
-    await attachBookingSales(orders);
+    if (!purchases) await attachBookingSales(orders);
     const orderMap = new Map();
     for (const order of orders) {
       const id = String(order.showtimeId);
@@ -3729,6 +3732,13 @@ class StatisticsService {
         bookings.map((booking) => String(booking.userId || booking.customerPhone || booking._id))
       );
       const revenue = bookings.reduce((sum, booking) => sum + recognizedRevenue(booking), 0);
+      const split = bookings.reduce((result, booking) => {
+        const { ticketRev, concessionRev, unclassifiedRevenue } = bookingRevenueBreakdown(booking);
+        result.ticketRevenue += ticketRev;
+        result.concessionRevenue += concessionRev;
+        result.unclassifiedRevenue += unclassifiedRevenue;
+        return result;
+      }, { ticketRevenue: 0, concessionRevenue: 0, unclassifiedRevenue: 0 });
       const simulatedRevenue = bookings.reduce(
         (sum, booking) => sum + (booking.paymentStatus === 'SIMULATED' ? recognizedRevenue(booking) : 0), 0
       );
@@ -3772,6 +3782,7 @@ class StatisticsService {
         totalSeats,
         hasSeatRecords,
         customerCount,
+        orderCount: bookings.length,
         bookedSeats,
         holdingSeats,
         availableSeats,
@@ -3787,6 +3798,7 @@ class StatisticsService {
         occupancyRate,
         isSoldOut: bookedSeats >= totalSeats && totalSeats > 0,
         revenue,
+        ...split,
         verifiedRevenue: revenue - simulatedRevenue,
         simulatedRevenue,
         revenueFormatted: formatCurrency(revenue),
@@ -3800,6 +3812,11 @@ class StatisticsService {
       };
     });
 
+    if (sortKey) {
+      const direction = filters.sortOrder === 'asc' ? 1 : -1;
+      items.sort((left, right) => direction * (left[sortKey] - right[sortKey]));
+    }
+    const visibleItems = paginate && sortKey ? items.slice(startIndex, startIndex + pageSize) : items;
     const seatScope=seatBreakdown();
     for(const seat of seatStats.perShowtimeMap.values())addSeatBreakdown(seatScope,seat);
     return {
@@ -3808,11 +3825,12 @@ class StatisticsService {
       schedulePolicyWarning,
       total,
       capacityPeriodBasis: 'SHOWTIME_START_TIME',
+      revenueBasis: purchases ? 'BOOKING_DATE' : 'SHOWTIME_START_TIME',
       seatScope,
-      missingSeatShowtimesOnPage: pageShowtimes.filter(st=>seatStats.missingSeatShowtimeIds.includes(String(st._id))).length,
+      missingSeatShowtimesOnPage: visibleItems.filter(st=>seatStats.missingSeatShowtimeIds.includes(String(st.id))).length,
       page: currentPage,
       totalPages,
-      items,
+      items: visibleItems,
       periodMovies: periodMoviesDocs.map((m) => ({
         id: String(m._id),
         _id: String(m._id),

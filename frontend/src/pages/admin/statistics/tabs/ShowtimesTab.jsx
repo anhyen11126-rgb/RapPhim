@@ -13,6 +13,10 @@ const ShowtimesTab = ({
   onSearch,
   onStatusFilter,
   currentStatus = 'ALL',
+  sortBy = '',
+  onSort,
+  purchaseScope,
+  onExitPurchase,
 }) => {
   const [searchInput, setSearchInput] = useState('');
 
@@ -41,6 +45,8 @@ const ShowtimesTab = ({
   }
 
   const items = showtimesData?.items || [];
+  const showRevenue = !operationalOnly || Boolean(onSort);
+  const columnCount = showRevenue ? 11 : 10;
   const total = showtimesData?.total || 0;
   const page = showtimesData?.page || 1;
   const totalPages = showtimesData?.totalPages || 1;
@@ -101,12 +107,25 @@ const ShowtimesTab = ({
         <div>
           <h3 className="text-base sm:text-lg font-bold text-white">Thống Kê Chi Tiết Suất Chiếu ({formatNumber(total)} suất)</h3>
           <p className="text-xs text-slate-400">
-            Sức chứa, ghế đã bán và ghế trống theo suất chiếu{!operationalOnly&&' cùng doanh thu'}
+            {purchaseScope ? `${purchaseScope.title} · Ngày mua ${purchaseScope.start} – ${purchaseScope.end}` :
+              'Sức chứa, ghế đã bán, ghế trống và doanh thu theo suất chiếu'}
           </p>
+          {purchaseScope && <button type="button" className="text-xs text-cyan-300 hover:underline" onClick={onExitPurchase}>
+            Trở về thống kê theo ngày chiếu
+          </button>}
         </div>
 
         {/* Bộ lọc phòng chiếu, trạng thái & Tìm kiếm */}
         <div className="flex flex-wrap items-center gap-2">
+          {onSort && <label className="flex items-center gap-1.5 bg-[var(--bg-surface)] border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-slate-400">
+            Sắp xếp
+            <select value={sortBy} onChange={event => onSort(event.target.value)} className="bg-[var(--bg-background)] text-white rounded">
+              <option value="">Giờ chiếu mới nhất</option>
+              <option value="revenue">Doanh thu cao nhất</option>
+              <option value="occupancyRate">Lấp đầy cao nhất</option>
+              <option value="occupancyRate:asc">Lấp đầy thấp nhất</option>
+            </select>
+          </label>}
           <div className="flex items-center space-x-1.5 bg-[var(--bg-surface)] border border-slate-700 rounded-xl px-3 py-1.5 text-xs">
             <span className="text-slate-400">Trạng thái:</span>
             <select
@@ -149,11 +168,11 @@ const ShowtimesTab = ({
               <th className="py-3 px-3">Phòng chiếu</th>
               <th className="py-3 px-3">Loại phòng</th>
               <th className="py-3 px-3">Ngày & Giờ chiếu</th>
-              <th className="py-3 px-2.5 text-center">Khách</th>
+              <th className="py-3 px-2.5 text-center" title="Số đơn đã thanh toán trong phạm vi báo cáo">Đơn đã trả</th>
               <th className="py-3 px-2.5 text-center">Ghế đã bán</th>
               <th className="py-3 px-2.5 text-center">Ghế trống</th>
               <th className="py-3 px-3 min-w-[120px]">Lấp đầy (%)</th>
-                  {!operationalOnly&&<th className="py-3 px-3 text-right">Doanh thu</th>}
+              {showRevenue && <th className="py-3 px-3 text-right">{purchaseScope ? 'Doanh thu ngày mua' : 'Doanh thu suất'}</th>}
               <th className="py-3 px-3 text-center">Trạng thái</th>
               <th className="py-3 px-3 text-right">Thao tác</th>
             </tr>
@@ -161,7 +180,7 @@ const ShowtimesTab = ({
           <tbody className="divide-y divide-slate-800 font-medium">
             {loading ? (
               <tr>
-                <td colSpan={operationalOnly?10:11} className="py-16 text-center">
+                <td colSpan={columnCount} className="py-16 text-center">
                   <div className="w-8 h-8 border-2 border-cyan-400 border-t-transparent rounded-full animate-spin mx-auto mb-2"></div>
                   <span className="text-slate-400 text-xs">Đang nạp danh sách suất chiếu...</span>
                 </td>
@@ -226,7 +245,7 @@ const ShowtimesTab = ({
 
                     {/* Khách */}
                     <td className="py-3 px-2.5 text-center text-cyan-300 font-bold">
-                      {formatNumber(st.customerCount)}
+                      {formatNumber(st.orderCount)}
                     </td>
 
                     {/* Ghế đã bán */}
@@ -265,8 +284,15 @@ const ShowtimesTab = ({
                       </div>
                     </td>
 
-                    {!operationalOnly&&(<td className="py-3 px-3 text-right font-bold text-emerald-400">
-                      {formatCurrency(st.revenue)}
+                    {showRevenue && (<td className="py-3 px-3 text-right font-bold text-emerald-400">
+                      <details>
+                        <summary className="cursor-pointer whitespace-nowrap">{formatCurrency(st.revenue)}</summary>
+                        <div className="mt-1 space-y-1 whitespace-nowrap text-[10px] font-normal text-slate-300">
+                          <div>Vé {formatCurrency(st.ticketRevenue)}</div>
+                          <div>Bắp nước {formatCurrency(st.concessionRevenue)}</div>
+                          {st.unclassifiedRevenue !== 0 && <div>Chưa tách {formatCurrency(st.unclassifiedRevenue)}</div>}
+                        </div>
+                      </details>
                     </td>)}
                     {/* Trạng thái */}
                     <td className="py-3 px-3 text-center">
@@ -292,7 +318,7 @@ const ShowtimesTab = ({
               })
             ) : (
               <tr>
-                <td colSpan={operationalOnly?10:11} className="py-12 text-center text-slate-500">
+                <td colSpan={columnCount} className="py-12 text-center text-slate-500">
                   Không tìm thấy suất chiếu nào phù hợp với bộ lọc hiện tại.
                 </td>
               </tr>
