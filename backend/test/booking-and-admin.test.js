@@ -888,7 +888,8 @@ test('only one concurrent admin scan checks in the whole booking', { skip }, asy
 
 test('physical room overlap is rejected and room identity cannot be edited', { skip }, async () => {
   const overlapRoom = await Room.create({ name: 'Overlap fixture room', cinemaId: cinema._id, roomType: 'IMAX Laser', totalSeats: 3 });
-  const startTime = new Date(Date.now() + 60 * 3600000).toISOString();
+  const nextDay = businessDate(new Date(Date.now() + 24 * 3600000));
+  const startTime = new Date(`${nextDay}T09:30:00+07:00`).toISOString();
   const data = { movieId: String(movie._id), roomId: overlapRoom.id, startTime };
   const created = await request('/admin/showtimes', { method: 'POST', account: admin, data });
   assert.equal(created.status, 201, JSON.stringify(created.data));
