@@ -7,6 +7,7 @@ import Room from '../models/Room.js';
 import PaymentIntent from '../models/PaymentIntent.js';
 import PaymentRefund from '../models/PaymentRefund.js';
 import { bookingSalesStages } from '../services/bookingSalesService.js';
+import { isMovieInReleaseWindow } from '../services/bookingPolicy.js';
 
 const LIMIT = 30;
 const SORT = { createdAt: -1, _id: -1 };
@@ -71,6 +72,23 @@ function lookup(model, localField, as, projection) {
 }
 
 function bookingMovieScope(query) {
+  if (query.movieRoomPairs != null) {
+    const raw = query.movieRoomPairs;
+    if (typeof raw !== 'string' || raw.length > 12000 || query.movieId || query.movieIds) {
+      throw new InvalidBookingFilter('Danh sách phim và phòng không hợp lệ.');
+    }
+    if (raw === 'none') return [{ $match: { _id: { $in: [] } } }];
+    const pairs = new Map();
+    for (const value of new Set(raw.split(','))) {
+      const [movie, room, extra] = value.split(':');
+      if (extra !== undefined || !mongoose.isObjectIdOrHexString(movie) || !mongoose.isObjectIdOrHexString(room)) {
+        throw new InvalidBookingFilter('Cặp phim và phòng không hợp lệ.');
+      }
+      if (!pairs.has(movie)) pairs.set(movie, []);
+      pairs.get(movie).push(new mongoose.Types.ObjectId(room));
+    }
+    return [{ $match: { $or: [...pairs].map(([movie, rooms]) => ({ movieRef: new mongoose.Types.ObjectId(movie), roomRef: { $in: rooms } })) } }];
+  }
   const filter = {};
   if (query.movieIds == null) optionalId(filter, 'movieRef', query.movieId);
   else {
@@ -191,12 +209,38 @@ function requestFailed(res, error) {
 
 export async function getAdminBookingFilters(req, res) {
   try {
-    const [movies, rooms] = await Promise.all([
-      req.query.options === 'rooms' ? [] : Booking.aggregate([...bookingPipeline(req.query, false), ...bookingMovieOptions]).allowDiskUse(true),
-      Room.find().select('name roomType').sort({ roomNumber: 1, name: 1 }).lean(),
+    const { bookedFrom, bookedTo, showFrom, showTo, options } = req.query;
+    const period = { bookedFrom, bookedTo, showFrom, showTo };
+    const date = dateRange(showFrom ?? bookedFrom, showTo ?? bookedTo);
+    const [movies, rooms, slots, orders] = await Promise.all([
+      options === 'rooms' || options === 'pairs' ? [] : Booking.aggregate([...bookingPipeline(req.query, false), ...bookingMovieOptions]).allowDiskUse(true),
+      Room.find().select('name roomNumber roomType').sort({ roomNumber: 1, name: 1, _id: 1 }).lean(),
+      options === 'rooms' ? [] : Showtime.aggregate([
+        { $match: { cancelledAt: null, lifecycleStatus: { $ne: 'CANCELLED' }, ...(date && { startTime: date }) } },
+        { $group: { _id: { movie: '$movieId', room: '$roomId' }, dates: { $addToSet: {
+          $dateToString: { date: '$startTime', format: '%Y-%m-%d', timezone: 'Asia/Ho_Chi_Minh' },
+        } } } },
+        ...lookup(Movie, '_id.movie', 'movieDoc', { title: 1, releaseDate: 1, releaseEndDate: 1, releaseMonths: 1 }),
+      ]),
+      options === 'rooms' ? [] : Booking.aggregate([
+        ...bookingPipeline(period, false),
+        { $group: { _id: { movie: '$movieRef', room: '$roomRef' }, movieDoc: { $first: '$movieDoc' } } },
+      ]).allowDiskUse(true),
     ]);
+    const roomOrder = new Map(rooms.map((room, index) => [String(room._id), { room, index }]));
+    const catalogue = new Map();
+    for (const { _id, movieDoc, dates } of [...slots, ...orders]) {
+      const room = roomOrder.get(String(_id.room))?.room;
+      if (!movieDoc || !room || (dates && !dates.some(day => day && isMovieInReleaseWindow(movieDoc, day)))) continue;
+      const movieId = String(movieDoc._id);
+      if (!catalogue.has(movieId)) catalogue.set(movieId, { _id: movieId, title: movieDoc.title, rooms: new Map() });
+      catalogue.get(movieId).rooms.set(String(room._id), room);
+    }
     res.json({
       movies,
+      movieRooms: [...catalogue.values()].map(movie => ({ ...movie,
+        rooms: [...movie.rooms.values()].sort((a, b) => roomOrder.get(String(a._id)).index - roomOrder.get(String(b._id)).index),
+      })).sort((a, b) => a.title.localeCompare(b.title, 'vi') || a._id.localeCompare(b._id)),
       rooms: rooms.map(room => ({ ...room, displayName: roomDisplayNames.get(String(room._id)) || room.name })),
       roomTypes: [...new Set(rooms.map(room => room.roomType).filter(Boolean))],
     });

@@ -164,6 +164,35 @@ test('Admin analytics separates cleaning from completed and requires valid issue
   assert.equal((await current()).lifecycleStatus, 'COMPLETED');
 });
 
+test('seat-management sorting applies to the complete cinema-day scope before pagination', async t => {
+  const base = await createTestShowtime();
+  const secondRoom = await Room.create({ cinemaId: base.cinemaId, roomNumber: 99, name: 'Secondary sorting room' });
+  const rows = await Showtime.create([
+    ['2031-02-02T09:30:00+07:00', secondRoom._id],
+    ['2031-02-02T19:15:00+07:00', base.roomId],
+    ['2031-02-01T22:30:00+07:00', base.roomId],
+    ['2031-02-02T09:30:00+07:00', base.roomId],
+  ].map(([startTime, roomId]) => ({ movieId: base.movieId, cinemaId: base.cinemaId, roomId,
+    roomName: 'Sorting fixture', startTime: new Date(startTime), price: base.price })));
+  t.after(async () => {
+    await Showtime.deleteMany({ _id: { $in: rows.map(row => row._id) } });
+    await Room.deleteOne({ _id: secondRoom._id });
+    await ShowtimeSeat.deleteMany({ showtimeId: base._id });
+    await Showtime.deleteOne({ _id: base._id });
+  });
+  const search = { timeRange: 'custom', customStart: '2031-02-01', customEnd: '2031-02-02',
+    scheduleOrder: 'cinema-day', movieId: String(base.movieId), limit: 2 };
+  const order = async sortOrder => {
+    const first = await statisticsService.getShowtimesStats({ ...search, sortOrder });
+    const second = await statisticsService.getShowtimesStats({ ...search, sortOrder, page: 2 });
+    assert.equal(first.total, 4);
+    assert.equal(second.total, 4);
+    return [...first.items, ...second.items].map(row => String(row.id));
+  };
+  assert.deepEqual(await order('asc'), [3, 0, 1, 2].map(i => String(rows[i]._id)));
+  assert.deepEqual(await order('desc'), [1, 3, 0, 2].map(i => String(rows[i]._id)));
+});
+
 test('P5-1: GET /api/showtimes/:id/seats?lite=1 reduces payload significantly and isolates isHeldByMe per user', async () => {
   const st = await createTestShowtime(30);
 

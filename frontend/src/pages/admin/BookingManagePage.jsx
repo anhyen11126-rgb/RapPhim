@@ -1,11 +1,12 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
-import { CalendarDays, ChevronDown, Eye, MoreVertical, Copy, FileSpreadsheet, RefreshCw, Search } from 'lucide-react';
+import { CalendarDays, Eye, MoreVertical, Copy, FileSpreadsheet, RefreshCw, Search } from 'lucide-react';
 import AdminSectionTabs from '../../components/admin/AdminSectionTabs';
 import SidebarAdmin from '../../components/admin/SidebarAdmin';
 import TopbarAdmin from '../../components/admin/TopbarAdmin';
 import BookingDetailDrawer from './BookingDetailDrawer';
+import BookingMovieRooms from './BookingMovieRooms';
 import StatisticsCalendar from './statistics/components/StatisticsCalendar';
 import api from '../../services/api';
 import { cinemaDate } from '../../utils/cinemaCalendar';
@@ -30,14 +31,13 @@ const datePeriods = [
   ['this_year', 'Theo năm'],
   ['', 'Tất cả thời gian'],
 ];
-const roomGroups = ['IMAX Laser', 'Dolby Atmos', 'Gold Class'];
 const filterClass = 'min-w-0 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-white';
 const menuItemClass = 'w-full px-3 py-1.5 text-left hover:bg-slate-800 text-slate-200';
 
 function bookingFilterParams(filters) {
-  const { axis, period, customStart, year, month, movieIds, ...values } = filters;
+  const { period, customStart, year, month, movieRoomPairs, ...values } = filters;
   const params = Object.fromEntries(Object.entries(values).filter(([, value]) => value));
-  if (movieIds !== null) params.movieIds = movieIds.length ? movieIds.join(',') : 'none';
+  if (movieRoomPairs !== null) params.movieRoomPairs = movieRoomPairs.length ? movieRoomPairs.join(',') : 'none';
   if (!period) return params;
 
   const yearLabel = String(year).padStart(4, '0');
@@ -47,7 +47,7 @@ function bookingFilterParams(filters) {
   const ranges = { day: [customStart, customStart],
     by_month: [monthLabel + '-01', monthEnd.toISOString().slice(0, 10)],
     this_year: [yearLabel + '-01-01', yearLabel + '-12-31'] };
-  [params[axis + 'From'], params[axis + 'To']] = ranges[period];
+  [params.bookedFrom, params.bookedTo] = ranges[period];
   return params;
 }
 
@@ -93,54 +93,6 @@ function BookingPeriodPicker({ filters, onChange }) {
   </div>;
 }
 
-function BookingMovieFilter({ movies, value, onChange, loading }) {
-  const [open, setOpen] = useState(false);
-  const trigger = useRef(null);
-  const selected = new Set(value ?? movies.map(movie => movie._id));
-  const count = movies.filter(movie => selected.has(movie._id)).length;
-  const label = value === null ? `Tất cả phim (${movies.length})`
-    : count === 1 ? movies.find(movie => selected.has(movie._id)).title : `${count} phim đã chọn`;
-
-  return (
-    <div
-      className="relative min-w-0"
-      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}
-      onKeyDown={event => {
-        if (event.key !== 'Escape' || !open) return;
-        setOpen(false);
-        trigger.current.focus();
-      }}
-    >
-      <button ref={trigger} type="button" aria-label={`Lọc phim: ${label}`}
-        aria-expanded={open} aria-controls={open ? 'booking-movie-options' : undefined}
-        className={`${filterClass} flex h-full w-full items-center justify-between gap-2 text-left`}
-        onClick={() => setOpen(!open)}>
-        <span className="truncate">{label}</span>
-        <ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0" />
-      </button>
-      {open && (
-        <div id="booking-movie-options" role="group" aria-label="Danh sách phim"
-          className="absolute inset-x-0 top-full z-30 mt-1 max-h-64 overflow-y-auto overscroll-contain rounded-lg border border-slate-700 bg-slate-900 py-1 shadow-xl">
-          <div className="flex flex-wrap gap-1 border-b border-slate-700 px-2 pb-1">
-            <button type="button" className="rounded px-1 text-cyan-200" onClick={() => onChange(null)}>Chọn tất cả</button>
-            <button type="button" className="rounded px-1 text-slate-300" onClick={() => onChange([])}>Bỏ chọn tất cả</button>
-          </div>
-          {movies.map(movie => <label key={movie._id} className={`${menuItemClass} flex items-start gap-2 break-words`}>
-            <input type="checkbox" checked={selected.has(movie._id)} onChange={event => {
-              const next = new Set(movies.filter(item => selected.has(item._id)).map(item => item._id));
-              if (event.target.checked) next.add(movie._id); else next.delete(movie._id);
-              onChange([...next]);
-            }} />{movie.title}
-          </label>)}
-          {!movies.length && <p role="status" className="px-3 py-2 text-slate-400">
-            {loading ? 'Đang tải phim…' : 'Không có phim có đơn trong phạm vi này.'}
-          </p>}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function positionMenu(anchor, menu) {
   const rect = anchor.getBoundingClientRect();
   const { innerWidth, innerHeight } = window;
@@ -163,25 +115,17 @@ const statusBadge = {
   EXCHANGED: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
 };
 
+function initialFilters() {
+  const customStart = cinemaDate();
+  const [year, month] = customStart.split('-').map(Number);
+  return { search: '', period: 'day', customStart, year, month, movieRoomPairs: null, status: '' };
+}
+
 export default function BookingManagePage() {
-  const [filters, setFilters] = useState(() => {
-    const customStart = cinemaDate();
-    const [year, month] = customStart.split('-').map(Number);
-    return {
-      search: '',
-      axis: 'booked',
-      period: 'day',
-      customStart, year, month,
-      movieIds: null,
-      roomId: '',
-      roomType: '',
-      status: '',
-      paymentStatus: '',
-    };
-  });
+  const [filters, setFilters] = useState(initialFilters);
   const queryParams = useMemo(() => bookingFilterParams(filters), [filters]);
-  const [filterOptions, setFilterOptions] = useState({ rooms: [], roomTypes: [] });
-  const movieOptionsKey = JSON.stringify(Object.fromEntries(Object.entries(queryParams).filter(([key]) => key !== 'movieIds')));
+  const catalogueKey = JSON.stringify([queryParams.bookedFrom, queryParams.bookedTo]);
+  const [catalogue, setCatalogue] = useState(null);
   const [page, setPage] = useState(1);
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -239,13 +183,16 @@ export default function BookingManagePage() {
   }, [detailId]);
 
   useEffect(() => {
-    api.get('/admin/bookings/filters', { params: { options: 'rooms' } }).then(({ data }) => {
-      setFilterOptions({
-        rooms: data.rooms || [],
-        roomTypes: data.roomTypes || [],
+    const controller = new AbortController();
+    const [bookedFrom, bookedTo] = JSON.parse(catalogueKey);
+    api.get('/admin/bookings/filters', { params: { bookedFrom, bookedTo, options: 'pairs' }, signal: controller.signal })
+      .then(({ data }) => {
+        if (!controller.signal.aborted) setCatalogue({ key: catalogueKey, movies: data.movieRooms || [] });
+      }).catch(() => {
+        if (!controller.signal.aborted) setCatalogue({ key: catalogueKey, movies: [], error: 'Kh?ng t?i ???c phim v? ph?ng. Vui l?ng t?i l?i.' });
       });
-    }).catch(() => {});
-  }, []);
+    return () => controller.abort();
+  }, [catalogueKey, retry]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -256,7 +203,7 @@ export default function BookingManagePage() {
         const params = { ...queryParams, page };
         const { data } = await api.get('/admin/bookings', { params, signal: controller.signal });
         if (!controller.signal.aborted) {
-          setResult({ ...data, queryParams, movieOptionsKey });
+          setResult({ ...data, queryParams });
           setError('');
         }
       } catch (err) {
@@ -272,21 +219,10 @@ export default function BookingManagePage() {
     };
     timeout = setTimeout(() => refresh(true), 200);
     return () => { clearTimeout(timeout); controller.abort(); };
-  }, [queryParams, movieOptionsKey, page, retry]);
+  }, [queryParams, page, retry]);
 
   const updateFilter = (key, value) => {
     setFilters((prev) => ({ ...prev, [key]: value }));
-    setPage(1);
-  };
-
-  const updateRoom = (value) => {
-    const [kind, ...parts] = value.split(':');
-    const selected = parts.join(':');
-    setFilters((prev) => ({
-      ...prev,
-      roomId: kind === 'room' ? selected : '',
-      roomType: kind === 'type' ? selected : '',
-    }));
     setPage(1);
   };
 
@@ -315,12 +251,10 @@ export default function BookingManagePage() {
   };
 
   const scopedResult = result?.queryParams === queryParams ? result : null;
-  const movieOptions = result?.movieOptionsKey === movieOptionsKey ? result.movies || [] : [];
+  const currentCatalogue = catalogue?.key === catalogueKey ? catalogue : null;
   const stats = scopedResult?.stats;
   const bookings = scopedResult?.page === page ? scopedResult.bookings : [];
   const menuBooking = bookings.find((booking) => booking.id === openMenu?.id);
-  const selectedRoom = filters.roomId ? `room:${filters.roomId}` : filters.roomType ? `type:${filters.roomType}` : '';
-  const otherRoomTypes = filterOptions.roomTypes.filter((type) => !roomGroups.includes(type));
   const totalPages = Math.max(1, Math.ceil((scopedResult?.total || 0) / (scopedResult?.limit || 30)));
 
   return (
@@ -396,44 +330,18 @@ export default function BookingManagePage() {
                 className="w-full rounded-lg border border-slate-700 bg-slate-900 pl-8 pr-3 py-2 text-white focus:outline-none focus:border-cyan-400"
               />
             </div>
-            <BookingMovieFilter movies={movieOptions} value={filters.movieIds}
-              onChange={ids => updateFilter('movieIds', ids)} loading={loading} />
-            <select aria-label="Nhóm hoặc phòng chiếu" value={selectedRoom} onChange={(e) => updateRoom(e.target.value)} className={filterClass}>
-              <option value="">Tất cả phòng</option>
-              {[...roomGroups, ...otherRoomTypes].map((type) => (
-                <optgroup key={type} label={type}>
-                  <option value={`type:${type}`}>Tất cả phòng {type}</option>
-                  {filterOptions.rooms.filter((room) => room.roomType === type).map((room) => (
-                    <option key={room._id} value={`room:${room._id}`}>{room.displayName || room.name}</option>
-                  ))}
-                </optgroup>
-              ))}
-              {filterOptions.rooms.filter((room) => !room.roomType).map((room) => (
-                <option key={room._id} value={`room:${room._id}`}>{room.displayName || room.name}</option>
-              ))}
-            </select>
-
-            <select aria-label="Lọc theo ngày" value={filters.axis} onChange={(e) => updateFilter('axis', e.target.value)} className={filterClass}>
-              <option value="booked">Ngày đặt</option>
-              <option value="show">Ngày chiếu</option>
-              <option value="cancel">Ngày hủy</option>
-            </select>
             <BookingPeriodPicker filters={filters} onChange={selection => {
-              setFilters(previous => ({ ...previous, ...selection }));
+              setFilters(previous => ({ ...previous, ...selection, movieRoomPairs: null }));
               setPage(1);
             }} />
             <select aria-label="Trạng thái đơn" value={filters.status} onChange={(e) => updateFilter('status', e.target.value)} className={filterClass}>
               <option value="">Trạng thái đơn</option>
               {Object.entries(orderLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
-            {filters.axis === 'cancel' && filters.period && <p className="col-span-full text-slate-400">
-              Đơn cũ thiếu ngày hủy có thể tra bằng Tất cả thời gian và trạng thái Đã hủy.
-            </p>}
-            <select aria-label="Trạng thái thanh toán" value={filters.paymentStatus} onChange={(e) => updateFilter('paymentStatus', e.target.value)} className={filterClass}>
-              <option value="">Tất cả thanh toán</option>
-              <option value="SIMULATED">Mô phỏng</option>
-              <option value="VERIFIED">Thanh toán thật đã xác minh</option>
-            </select>
+            <BookingMovieRooms movies={currentCatalogue?.movies || []} value={filters.movieRoomPairs}
+              loading={!currentCatalogue} error={currentCatalogue?.error}
+              onChange={pairs => updateFilter('movieRoomPairs', pairs)}
+              onClear={() => { setFilters(initialFilters()); setPage(1); }} />
           </div>
 
           {error ? (

@@ -463,6 +463,36 @@ async function checkout(slot, account, seatNumbers, overrides = {}, key) {
   });
 }
 
+test('booking pair scope does not combine independently selected films and rooms', async t => {
+  const slot = await makeShowtime(45);
+  const nextFilm = await Movie.create({ title: 'Programme only', genre: 'Drama', posterUrl: '/fixture', duration: 95 });
+  const otherRoom = await Room.create({ cinemaId: cinema._id, roomNumber: 2, name: 'Second test room' });
+  const extraSlot = await Showtime.create({ movieId: nextFilm._id, roomId: slot.roomId, roomName: slot.roomName, cinemaId: slot.cinemaId,
+    startTime: new Date(+slot.startTime + 60000), price: slot.price });
+  t.after(async () => {
+    const fixtureIds = [slot._id, extraSlot._id];
+    await Booking.deleteMany({ showtimeId: { $in: fixtureIds } });
+    await ShowtimeSeat.deleteMany({ showtimeId: { $in: fixtureIds } });
+    await Showtime.deleteMany({ _id: { $in: fixtureIds } });
+    await Movie.deleteOne({ _id: nextFilm._id });
+    await Room.deleteOne({ _id: otherRoom._id });
+  });
+  assert.equal((await checkout(slot, first, ['A1'])).status, 201);
+  const day = slot.startTime.toLocaleDateString('sv-SE', {timeZone:'Asia/Ho_Chi_Minh'});
+  const catalog = await request('/admin/bookings/filters?' + new URLSearchParams({ bookedFrom:day,bookedTo:day }), { account:admin });
+  assert.ok(catalog.data.movieRooms.some(movie => movie._id === String(nextFilm._id) && movie.rooms.some(room => room._id === String(slot.roomId))));
+  const showFrom = day, showTo = day;
+  const list = pairs => request('/admin/bookings?' + new URLSearchParams({showFrom,showTo,movieRoomPairs:pairs}), { account:admin });
+  assert.equal((await list(`${slot.movieId}:${otherRoom._id},${nextFilm._id}:${slot.roomId}`)).data.total, 0);
+  assert.equal((await list(`${slot.movieId}:${slot.roomId}`)).data.bookings.filter(row => row.showtime.id === String(slot._id)).length, 1);
+  assert.equal((await list('none')).data.total, 0);
+  const params = new URLSearchParams({ showFrom, showTo, movieRoomPairs: `${slot.movieId}:${slot.roomId}` });
+  const response = await fetch(`${url}/admin/bookings/export?${params}`, { headers: { authorization: 'Bearer ' + token(admin) } });
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(Buffer.from(await response.arrayBuffer()));
+  assert.equal(workbook.getWorksheet('Tổng hợp').getCell('B2').value, (await list(params.get('movieRoomPairs'))).data.total);
+});
+
 test('voucher limits serialize checkout, Admin edits and AVEN availability', async () => {
   const code = 'LIMIT16C';
   const create = data => request('/admin/promotions', { account: admin, method: 'POST', data: { code, title: code, discountPercent: 37, validUntil: '2099-12-31', ...data } });

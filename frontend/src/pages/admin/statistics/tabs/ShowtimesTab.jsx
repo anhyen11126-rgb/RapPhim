@@ -16,6 +16,7 @@ const ShowtimesTab = ({
   currentStatus = 'ALL',
   sortBy = '',
   onSort,
+  seatScheduleSort = false,
   purchaseScope,
   onExitPurchase,
 }) => {
@@ -126,9 +127,15 @@ const ShowtimesTab = ({
           {onSort && <label className="flex items-center gap-1.5 bg-[var(--bg-surface)] border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-slate-400">
             Sắp xếp
             <select value={sortBy} onChange={event => onSort(event.target.value)} className="bg-[var(--bg-background)] text-white rounded">
-              <option value="">Giờ chiếu mới nhất</option>
-              <option value="revenue">Doanh thu cao nhất</option>
-              <option value="occupancyRate">Lấp đầy cao nhất</option>
+              {seatScheduleSort ? <>
+                <option value="time:asc">Giờ chiếu sớm nhất</option>
+                <option value="time:desc">Giờ chiếu muộn nhất</option>
+                <option value="occupancyRate:desc">Lấp đầy cao nhất</option>
+              </> : <>
+                <option value="">Giờ chiếu mới nhất</option>
+                <option value="revenue">Doanh thu cao nhất</option>
+                <option value="occupancyRate">Lấp đầy cao nhất</option>
+              </>}
               <option value="occupancyRate:asc">Lấp đầy thấp nhất</option>
             </select>
           </label>}

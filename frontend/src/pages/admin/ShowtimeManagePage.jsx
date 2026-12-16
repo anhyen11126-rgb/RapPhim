@@ -1394,7 +1394,6 @@ const ShowtimeManagePage = () => {
   const sortedListShowtimes = useMemo(() => {
     const byRoom = (a, b) => (showtimeRoomNumber(a) ?? Infinity) - (showtimeRoomNumber(b) ?? Infinity) || 0;
     const byTime = (a, b) => +new Date(a.startTime) - +new Date(b.startTime);
-    const byFilm = (a, b) => (a.movieId?.title || '').localeCompare(b.movieId?.title || '', 'vi');
     const occupancy = slot => slot.totalSeats > 0 ? (slot.bookedSeats || 0) / slot.totalSeats : null;
     const byOccupancy = (a, b, direction) => {
       const first = occupancy(a), second = occupancy(b);
@@ -1403,8 +1402,6 @@ const ShowtimeManagePage = () => {
     };
     const comparators = {
       TIME_ASC: byTime, TIME_DESC: (a, b) => byTime(b, a),
-      ROOM_ASC: byRoom, ROOM_DESC: (a, b) => byRoom(b, a),
-      FILM_ASC: byFilm, FILM_DESC: (a, b) => byFilm(b, a),
       FILL_ASC: (a, b) => byOccupancy(a, b, 1), FILL_DESC: (a, b) => byOccupancy(a, b, -1),
     };
     const primary = comparators[scheduleListSort];
@@ -2017,7 +2014,14 @@ const ShowtimeManagePage = () => {
                     key={tab.key}
                     type="button"
                     data-testid={`history-tab-${tab.key}`}
-                    onClick={() => setHistoryFilter(tab.key)}
+                    onClick={() => {
+                      setHistoryFilter(tab.key);
+                      if (tab.key === 'ALL') {
+                        setQuickFilter('ALL');
+                        setFilterMovieId('ALL');
+                        setFilterRoomType('ALL');
+                      }
+                    }}
                     className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
                       historyFilter === tab.key
                         ? tab.activeClass
@@ -2069,7 +2073,18 @@ const ShowtimeManagePage = () => {
                 </select>
               </div>
 
-              <div className="flex items-end justify-between text-xs text-slate-400 pb-1">
+              {viewMode === 'list' && <label className="text-[11px] text-slate-400 font-semibold">
+                Sắp xếp danh sách
+                <select aria-label="Sắp xếp danh sách suất" value={scheduleListSort}
+                  onChange={event => setScheduleListSort(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white">
+                  <option value="TIME_ASC">Giờ chiếu sớm nhất</option>
+                  <option value="TIME_DESC">Giờ chiếu muộn nhất</option>
+                  <option value="FILL_DESC">Lấp đầy cao nhất</option>
+                  <option value="FILL_ASC">Lấp đầy thấp nhất</option>
+                </select>
+              </label>}
+
+              <div className={`${viewMode === 'list' ? 'sm:col-span-3 ' : ''}flex items-end justify-between text-xs text-slate-400 pb-1`}>
                 <div className="flex items-center flex-wrap gap-2">
                   <span>
                     <span className="text-white font-bold">{filteredShowtimes.length}</span> suất chiếu hiển thị
@@ -2645,16 +2660,6 @@ const ShowtimeManagePage = () => {
               {/* ========================================================================= */}
               {viewMode === 'list' && (
                 <div className="bg-slate-900/90 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
-                  <label className="flex flex-wrap items-center gap-2 border-b border-slate-800 p-3 text-xs text-slate-300">
-                    Sắp xếp danh sách
-                    <select aria-label="Sắp xếp danh sách suất" value={scheduleListSort}
-                      onChange={event => setScheduleListSort(event.target.value)} className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-white">
-                      <option value="TIME_ASC">Ngày, giờ, phòng · Tăng dần</option><option value="TIME_DESC">Ngày, giờ · Giảm dần</option>
-                      <option value="ROOM_ASC">Phòng · Tăng dần</option><option value="ROOM_DESC">Phòng · Giảm dần</option>
-                      <option value="FILM_ASC">Phim · A–Z</option><option value="FILM_DESC">Phim · Z–A</option>
-                      <option value="FILL_ASC">Lấp đầy · Tăng dần</option><option value="FILL_DESC">Lấp đầy · Giảm dần</option>
-                    </select>
-                  </label>
                   {filteredShowtimes.length === 0 ? (
                     <div className="p-12 text-center text-slate-400 text-xs">
                       Không tìm thấy suất chiếu nào phù hợp.

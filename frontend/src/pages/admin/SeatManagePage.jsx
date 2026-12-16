@@ -11,6 +11,7 @@ const SeatManagePage = () => {
   const [loading, setLoading] = useState(true);
   const [selectedShowtimeId, setSelectedShowtimeId] = useState(null);
   const [rooms, setRooms] = useState([]);
+  const [seatSort, setSeatSort] = useState('time:asc');
 
   const [filters, setFilters] = useState({
     timeRange: '7_days',
@@ -23,7 +24,8 @@ const SeatManagePage = () => {
   const fetchShowtimes = useCallback(async (signal, silent = false) => {
     try {
       if (!silent) setLoading(true);
-      const res = await statisticsApi.getShowtimes(filters, signal);
+      const [sortBy, sortOrder] = seatSort.split(':');
+      const res = await statisticsApi.getShowtimes({ ...filters, sortBy, sortOrder, scheduleOrder: 'cinema-day' }, signal);
       if (!signal.aborted && res.data?.data) {
         setShowtimesData(res.data.data);
       }
@@ -32,7 +34,7 @@ const SeatManagePage = () => {
     } finally {
       if (!signal.aborted && !silent) setLoading(false);
     }
-  }, [filters]);
+  }, [filters, seatSort]);
 
   useEffect(() => {
     const request = new AbortController();
@@ -118,6 +120,9 @@ const SeatManagePage = () => {
             rooms={rooms}
             roomId={filters.roomId}
             currentStatus={filters.status}
+            seatScheduleSort
+            sortBy={seatSort}
+            onSort={value => { setSeatSort(value); setFilters(previous => ({ ...previous, page: 1 })); }}
             onRoomFilter={(roomId) => setFilters({ ...filters, roomId, page: 1 })}
             onStatusFilter={(status) => setFilters({ ...filters, status, page: 1 })}
           />

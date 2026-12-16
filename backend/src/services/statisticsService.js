@@ -3675,6 +3675,14 @@ class StatisticsService {
     const currentPage = Math.min(totalPages, Math.max(1, Number.parseInt(page, 10) || 1));
     const startIndex = (currentPage - 1) * pageSize;
     const sortKey = ['revenue', 'occupancyRate'].includes(filters.sortBy) ? filters.sortBy : null;
+    if (filters.scheduleOrder === 'cinema-day') {
+      const hoursDirection = filters.sortOrder === 'desc' && !sortKey ? -1 : 1;
+      const days = new Map(showtimes.map(slot => [String(slot._id), businessDate(slot.startTime)]));
+      showtimes.sort((a, b) => days.get(String(b._id)).localeCompare(days.get(String(a._id)))
+        || hoursDirection * (+a.startTime - +b.startTime)
+        || (a.roomId?.roomNumber ?? Infinity) - (b.roomId?.roomNumber ?? Infinity)
+        || String(a._id).localeCompare(String(b._id)));
+    }
     const pageShowtimes = paginate && !sortKey
       ? showtimes.slice(startIndex, startIndex + pageSize)
       : showtimes;
@@ -3809,7 +3817,9 @@ class StatisticsService {
 
     if (sortKey) {
       const direction = filters.sortOrder === 'asc' ? 1 : -1;
-      items.sort((left, right) => direction * (left[sortKey] - right[sortKey]));
+      items.sort((left, right) => (filters.scheduleOrder === 'cinema-day' && sortKey === 'occupancyRate'
+        ? Number(right.hasSeatRecords) - Number(left.hasSeatRecords) : 0)
+        || direction * (left[sortKey] - right[sortKey]));
     }
     const visibleItems = paginate && sortKey ? items.slice(startIndex, startIndex + pageSize) : items;
     const seatScope=seatBreakdown();
